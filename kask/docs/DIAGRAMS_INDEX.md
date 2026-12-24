@@ -88,7 +88,7 @@ Every row below is an actual `(id, location)` metadata pair. Dates and statuses 
 | `DIAG-RF-007` | [`reference/mcp-servers/media.md`](./reference/mcp-servers/media.md) | 2026-12-04 | VERIFIED |
 | `DIAG-RF-008` | [`reference/mcp-servers/media.md`](./reference/mcp-servers/media.md) | 2026-12-04 | VERIFIED |
 | `DIAG-SEQ-MCP-TOOL-CALL-001` | [`diagrams/architecture.md`](./diagrams/architecture.md) | 2026-12-21 | VERIFIED |
-| `DIAG-SKILL-COMPOSITION-001` | [`architecture/skills-and-composition.md`](./architecture/skills-and-composition.md) | 2026-12-04 | VERIFIED |
+| `DIAG-SKILL-COMPOSITION-001` | [`architecture/skills-and-composition.md`](./architecture/skills-and-composition.md) | 2026-12-24 | VERIFIED |
 | `DIAG-STATE-GOAL-LIFECYCLE` | [`diagrams/ui-widgets.md`](./diagrams/ui-widgets.md) | 2026-12-04 | VERIFIED |
 | `DIAG-STATE-KANBAN-MOVE` | [`diagrams/ui-widgets.md`](./diagrams/ui-widgets.md) | 2026-12-04 | VERIFIED |
 | `DIAG-STATE-TASK-STATUS` | [`diagrams/ui-widgets.md`](./diagrams/ui-widgets.md) | 2026-12-04 | VERIFIED |
@@ -134,8 +134,7 @@ the `corpus:zk-ref-open::fine:` prefix is elided below. The sealed run is
 `118577007ee4be206912d9be90e57bfd221054532442040d90af8a74d551ff2b`
 (311,606 passages, recorded in `kask/registry/zk-ref-open/bundle.json`).
 The derived-concept registry is code, not a corpus passage count:
-`DERIVED_CONCEPTS` has 335 top-level entries on `HEAD` and at `v0.42.3`
-(peeled commit `d6d76f2cb8`). Citations
+`DERIVED_CONCEPTS` has 335 top-level entries on `HEAD`. Citations
 marked `commentary` are operator-authorized own-words definitional records that
 stand in for their named origin works; the origin works themselves are cited
 where resolvable.
@@ -237,7 +236,7 @@ vocabulary: `implements`, `constrained-by`, `derived-from`.
 | DIAG-RF-007 | gallery scan/asset lifecycle | `kask/mcp-servers/hkask-mcp-media/src/gallery/store.rs:151-180` | DATA_SYSTEMS | constrained-by |
 | DIAG-RF-008 | asset presence/analysis state machine | `kask/mcp-servers/hkask-mcp-media/src/gallery/store.rs:788-903` | DATA_SYSTEMS | constrained-by |
 | DIAG-SEQ-MCP-TOOL-CALL-001 | enabled tools → runtime → envelope | `crates/agent/src/thread.rs:6161@Thread::run_tool` | MCP_SPEC, GOOD_REG | constrained-by |
-| DIAG-SKILL-COMPOSITION-001 | skill dependency composition | `crates/agent_skills/build.rs:61-125` | PKO, DIATAXIS | derived-from |
+| DIAG-SKILL-COMPOSITION-001 | 71-skill dependency composition, including `code-simplifier` routing | `crates/agent_skills/build.rs:61-125`; `.agents/skills/code-simplifier/SKILL.md` | PKO, DIATAXIS | derived-from |
 | DIAG-STATE-GOAL-LIFECYCLE | create → closure → assessment → recall | `kask/crates/hkask-kata-kanban/src/kanban/types/goal.rs:26` | GOAL_MODELS | constrained-by |
 | DIAG-STATE-KANBAN-MOVE | optimistic move/controller states | `crates/hkask-kanban-widget/src/move_controller.rs:124-260` | KANBAN_GUIDE | constrained-by |
 | DIAG-STATE-TASK-STATUS | Backlog→Ready→InProgress→Review→Done | `kask/crates/hkask-types/src/kanban_status.rs:24` | KANBAN_GUIDE | constrained-by |

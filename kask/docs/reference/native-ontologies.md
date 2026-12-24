@@ -33,7 +33,7 @@ inventory.
 Current counts on `HEAD`: **89 pinned files across 19 source directories** —
 18 indexed vocabularies plus one non-RDF authority pin — and **335 derived
 concepts** in `DERIVED_CONCEPTS` (335 top-level `DerivedConcept` entries).
-`v0.42.3` peels to `d6d76f2cb8` and carries the same 335 entries.
+Recount with `grep -c '^\s*DerivedConcept {' kask/crates/hkask-bridge-ontology/src/derived.rs`.
 
 ## 2. The resolution ladder in functional terms
 

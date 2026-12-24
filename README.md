@@ -13,6 +13,8 @@ and runs in-process. One clone, one build, and one CI produce the editor and
 its governed MCP tool fleet.
 
 - [What you get](#what-you-get)
+  - [Embedded Ardia browser](#embedded-ardia-browser)
+  - [Skills](#skills)
 - [The contract](#the-contract)
 - [MCP server inventory](#mcp-servers)
 - [Installation](#installation)
@@ -22,21 +24,19 @@ its governed MCP tool fleet.
 
 ## Release status
 
-**Workspace version:** `0.42.3`. **Tag:** `v0.42.3` at `d6d76f2cb8`.
-**Upstream base:** `7abc5cfe`.
+**Workspace version:** `0.42.3`. **Tag:** `v0.42.3`. **Upstream base:**
+`7abc5cfe`.
 
-The tag-triggered
-[release workflow](https://github.com/mdz-axo/zed-kask/actions/runs/51620144632)
-succeeded: `build-release`, `smoke-install`, and `publish-release`. The smoke
-job installs the candidate archive, runs `zed-kask --help`, and completes a
-JSON-RPC `initialize` against all 12 workspace MCP servers before publication.
-The archive and checksum are on the
+The `v0.42.3` archive and checksum are published on the
 [release page](https://github.com/mdz-axo/zed-kask/releases/tag/v0.42.3).
-Independent verification of the published archive also passed: its published
-SHA-256 is
-`1ab6df95187f82f3048760976d547083e2bc5d6ce86d332dfb4ac30108525469`,
-`ldd` reports no missing libraries, and all 12 MCP binaries answer
-`initialize`.
+The tag-triggered
+[release workflow](https://github.com/mdz-axo/zed-kask/actions/workflows/kask-release.yml)
+builds the editor, `zed_ardia_host`, and all 12 MCP servers. Its `smoke-install`
+job installs the candidate archive, runs `zed-kask --help`, and completes a
+JSON-RPC `initialize` against all 12 workspace MCP servers before
+`publish-release` runs. The workflow run for the tag's peeled commit is the
+validation record; verify a downloaded archive against its `.sha256` asset
+with `sha256sum -c`.
 
 The matching `zk-ref-open` corpus run is
 `118577007ee4be206912d9be90e57bfd221054532442040d90af8a74d551ff2b`

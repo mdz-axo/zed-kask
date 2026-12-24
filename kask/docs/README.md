@@ -29,7 +29,7 @@ mds_categories: [domain, composition, trust, lifecycle, curation]
 | Diataxis sets | **16 artifacts / 8 sets** | [Diataxis map](#diataxis-map) |
 | Diagram records | **81 current records / 81 unique IDs** | [`DIAGRAMS_INDEX.md`](DIAGRAMS_INDEX.md) |
 | Loop register | **21 current records (20 live + L20 retired); 4 historical-only IDs** | [`loop-register.md`](loop-register.md) |
-| Derived ontology registry | **335 derived concepts on `HEAD` and at `v0.42.3`** | `kask/crates/hkask-bridge-ontology/src/derived.rs` (335 top-level `DerivedConcept` entries; the tag peels to `d6d76f2cb8`) |
+| Derived ontology registry | **335 derived concepts on `HEAD`** | `kask/crates/hkask-bridge-ontology/src/derived.rs` (335 top-level `DerivedConcept` entries) |
 | D-seam register | **D1–D146: 98 active + 14 removal; 34 retired** | [`DIVERGENCE.md`](../../DIVERGENCE.md); `check-d-seam-audit-ledger.sh` |
 
 **Corpus size (measured 2026-12-24):** 73 files total under `find kask/docs -type f | wc -l` — 72 Markdown documents plus the live `principle-constraints.yaml` inventory, three above the 70-file working target and under the fewer-than-80 cap.
@@ -103,7 +103,7 @@ completed or stale plans are removed, with git history as the archive.
 | [`reference/kask-settings.md`](reference/kask-settings.md) | Kask settings and environment reference. |
 | [`reference/lisp-eval-dialect.md`](reference/lisp-eval-dialect.md) | Sandboxed `lisp_eval` dialect and `form`/`env` contract. |
 | [`reference/ontology-bridge.md`](reference/ontology-bridge.md) | Published-vocabulary bridge, exact term resolver, and `onto_anchor` ladder. |
-| [`reference/native-ontologies.md`](reference/native-ontologies.md) | 89 pinned ontology source files, 335 derived concepts on `HEAD` and at `v0.42.3`, and ladder tiers. |
+| [`reference/native-ontologies.md`](reference/native-ontologies.md) | 89 pinned ontology source files, 335 derived concepts on `HEAD`, and ladder tiers. |
 | [`reference/upstream-rebase-process.md`](reference/upstream-rebase-process.md) | Upstream rebase process and removal principles for numbered D-seams. |
 
 ## Diagrams
@@ -167,24 +167,25 @@ seam register.
 
 ## Verification gate
 
-**Current pass:** docs gates re-run on the 2026-12-23 tree; Phase 6 convergence returns true. Remaining warning-tier drift is listed below. Required checks:
+**Current pass:** docs gates re-run on the 2026-12-24 tree; Phase 6 convergence returns true. Remaining warning-tier drift is listed below. Required checks:
 
-- [x] `bash kask/scripts/check-docs-count-gate.sh` — Document count is 73 (72 Markdown + 1 live `principle-constraints.yaml`), three above the 70-file working target and under the fewer-than-80 cap; measured 2026-12-23
-- [x] frontmatter (72 files), citation sweep (1746 resolved, 0 rotted; 0 line-drift and 35 ambiguous-name warnings), citation anchors (128 annotated matched; 223 unannotated grandfathered)
-- [x] citation drift — 0 @sym mismatches (exit 0); 15 shifted-region and 36 ambiguous-name warnings on the pre-rebaseline audit hash. Re-run `--refresh` after the final release commit to pin the audited point.
-- [x] relative-link sweep — 383 relative links checked, 0 broken
-- [x] no-deleted-surfaces sweep — removed crate/tool identifiers appear only as tombstones or negative registration pins; no live link or current-surface claim
+- [x] `bash kask/scripts/check-docs-count-gate.sh` — Document count is 73 (72 Markdown + 1 live `principle-constraints.yaml`), three above the 70-file working target and under the fewer-than-80 cap; measured 2026-12-24
+- [x] frontmatter (72 files), citation sweep (1750 resolved, 0 rotted; 0 line-drift and 35 ambiguous-name warnings), citation anchors (128 annotated matched; 223 unannotated grandfathered)
+- [x] citation drift — 0 @sym mismatches (exit 0); 91 shifted-region and 36 ambiguous-name warnings on the current audit hash
+- [x] relative-link sweep — 415 repo-relative links checked, 0 broken (`file://` artifact references excluded as external local evidence)
+- [x] no-deleted-surfaces sweep — exact deleted-path and retired-run-ID probes returned zero hits; surviving removed-mechanism names are explicit tombstones or historical audit records, and the remaining `curator_static_context` hits are live test/function names
 - [x] Phase 6 convergence — `count_ok`, `links_ok`, `citations_ok`, `frontmatter_ok`, and `no_deleted_ok` all evaluated true in `lisp_eval`
 - [x] `bash kask/scripts/check-diagram-registry-parity.sh` — 81 implementation fences = 81 records = 81 index rows
 - [x] `bash kask/scripts/check-mcp-readme-counts.sh`, `check-mcp-servers.sh`, and `check-mcp-registration.sh` — 12 servers, 0 failed
 - [x] `bash kask/scripts/check-d-seam-audit-ledger.sh` — 112 live seams; 98 active + 14 removal records, 34 retired
-- [x] per-server `tool_surface_pin!` tests and MCP registry gates — 12 servers, 0 failed (measured 2026-12-23)
+- [x] `bash kask/scripts/check-template-contracts.sh` — 264 templates checked, 0 flagged, 7 skipped (no contract)
+- [x] per-server `tool_surface_pin!` tests and MCP registry gates — 12 servers / 272 tools, 0 failed (measured 2026-12-24)
 - [ ] full canonical validation entry points (Phase 2)
 - [ ] manual review of recomposed claims against current code, including release/package behavior (in progress)
 
-The previous `0 rotted`, `0 @sym mismatches`, and green-gate statements were
-removed because they were stale or unverified for the consolidated tree. This
-section is updated only from observed command results.
+Warning-tier citation drift (91 shifted regions, 36 ambiguous names) remains
+visible; it is not a gate failure. This section is updated only from observed
+command results.
 
 ## See also
 
