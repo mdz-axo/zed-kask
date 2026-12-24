@@ -1,8 +1,8 @@
 ---
 title: "kask_bridge — Reference"
 audience: [developers, architects, agents working at the zed↔hKask seam]
-last_updated: 2026-12-16
-version: "1.8.0"
+last_updated: 2026-12-23
+version: "1.9.0"
 status: "Active"
 domain: "Integration"
 mds_categories: [domain, composition, trust, lifecycle]
@@ -35,6 +35,19 @@ The public re-exports are defined at
 `kask/crates/kask_bridge/src/kask_bridge.rs:29-143`. Skill execution is not a
 bridge module; the agent-side `SkillTool` owns body injection — the bridge root
 exports no skill executor (`kask/crates/kask_bridge/src/kask_bridge.rs:59-143`).
+
+### Inference IPC transport bounds
+
+`InferenceIpcServer` no longer stops its only listener on an accept error:
+`accept_one_with_retry` logs and retries with capped exponential backoff
+(100 ms doubling to 5 s), and an admitted connection resets the failure budget
+(`kask/crates/kask_bridge/src/inference_ipc_server.rs:76-117,719-729`). A
+connected child must send its request line within 30 s
+(`inference_ipc_server.rs:70-72,942-949`), and a ready response is written and
+flushed under a separate 30 s deadline so a non-draining peer cannot hold a
+handler task open (`inference_ipc_server.rs:73-75,119-140,1033-1034`). The
+client-side 10 s connect and 30 s request-write deadlines are documented in
+the [`hkask-inference` reference](../hkask-inference/reference.md#inferenceipcclient).
 
 ## Settings hierarchy
 

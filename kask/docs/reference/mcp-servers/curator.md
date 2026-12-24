@@ -1,8 +1,8 @@
 ---
 title: "Curator MCP Server Reference"
 audience: [developers, architects, agents]
-last_updated: 2026-12-16
-version: "0.42.3"
+last_updated: 2026-12-23
+version: "0.42.4"
 status: "Active"
 domain: "Composition"
 mds_categories: [domain, composition, trust, lifecycle]
@@ -184,34 +184,34 @@ line numbers are for `kask/mcp-servers/hkask-mcp-curator/src/tools_write.rs`.
     `deferred_delete_note` naming the floor (CU-31).
   - `memory_resolve_contradiction`: `forget` deletes the target;
     `update_confidence` sets the target's confidence to `new_confidence`.
-    A `forget` attempts to persist the `reason`, `h_mem_ids` and target id
-    as a `reg.curation` record in the Regulation archive (`reg_query`),
-    never in the memory store — the archive answers "what did the server
-    do to the store?", never "what should I recall?". The response's
-    `audit_persisted` boolean reports that write independently of the
-    deletion: `resolved: true` with `audit_persisted: false` means the row
-    was deleted but its audit record was not persisted.
+    A `forget` records a requested `reg.curation` event before deleting and
+    a terminal event after the outcome in the Regulation archive
+    (`reg_query`), never in the memory store (`kask/mcp-servers/hkask-mcp-curator/src/tools_write.rs:568-652`).
+    If the request audit fails, the row is left intact and a
+    `failed_precondition` error is returned; a delete error or
+    terminal-audit failure returns an internal error reporting the uncertain
+    outcome. On success, `audit_persisted` is `true`.
   - `curator_report_skill_use_issue` stores the report at confidence 0.5
     and returns its `h_mem_id`, which `memory_insert` accepts as evidence.
     The report row carries the CALL's inference provenance (CU-19 a,
     2026-11-14): a report filed from a private thread lands private-marked,
     embeds through the private leg's LOCAL model and never recalls into a
     public context; a public call is unchanged.
-- **Maintenance** — `curator_memory_prune` (`tools_write.rs:723`, age-gated;
+- **Maintenance** — `curator_memory_prune` (`tools_write.rs:756,889-931`, age-gated;
   default scope is turn storage; `prefixes` may narrow it to the
   allowlisted episodic namespaces `curator:thread:` and `skill_use_issue:`;
   `all_layers=true` is refused at the tool boundary so a model caller can
   never delete knowledge-layer rows; public calls exclude private-marked
   rows and report `excluded_private_rows`),
-  `curator_memory_dedup` (`:868`, scans the newest `limit` raw rows,
+  `curator_memory_dedup` (`:945`, scans the newest `limit` raw rows,
   applies the call's admission filter, then groups within
   `(entity, attribute, normalized value, inference provenance)` so private
   and public lanes never delete each other; says `limit_reached` when older
   rows may remain),
   `curator_memory_backfill_embeddings` (`:964`),
-  `curator_memory_extract` (`:1016`, lists one thread's turns by
+  `curator_memory_extract` (`:1136`, lists one thread's turns by
   its complete id; read-only),
-  `curator_citation_staleness_sweep` (`kask/mcp-servers/hkask-mcp-curator/src/tools_write.rs:1097@CuratorServer::curator_citation_staleness_sweep`, therapy category g;
+  `curator_citation_staleness_sweep` (`kask/mcp-servers/hkask-mcp-curator/src/tools_write.rs:1204@CuratorServer::curator_citation_staleness_sweep`, therapy category g;
   read-only — flags knowledge-layer h_mems whose code citations no
   longer resolve against the live workspace tree at `repo_root`: missing
   files, out-of-bounds `file:line`, `D<N>` seams retired from

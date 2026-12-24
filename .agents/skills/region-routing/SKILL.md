@@ -66,7 +66,7 @@ the curator as oracles for semantic questions.
    the step list for the remaining sub-steps. Do not let a second render derive
    a different model. If a decomposition was provided, use it unchanged.
 2. For each step, call `render_template` with
-   `template_ref: "pragmatic-semantics/semantics-route-step"` and context:
+   `template_ref: "pragmatic-semantics/semantics-route-step"`. Write the following JSON object document to a UTF-8 file and pass its path as `context_path`; do not pass the object itself as `context`. When using `context` instead, supply the complete JSON text string encoding the same object:
    ```json
    {
      "step_description": "<numeric step id>: <step line>",
@@ -184,7 +184,7 @@ commitment device: deviations become visible against it.
 
 Repeat until termination (max `max_iterations` rounds):
 
-1. **Decompose**: Render `region-routing/decomp-decompose` with context:
+1. **Decompose**: Render `region-routing/decomp-decompose`. Write the following JSON object document to a UTF-8 file and pass its path as `context_path`; do not pass the object itself as `context`. When using `context` instead, supply the complete JSON text string encoding the same object:
    ```json
    {
      "task_description": "<from decomp-state.json>",
@@ -360,7 +360,7 @@ Template context variables (from the template's [inference] contract):
 - `decomp-decompose.j2`: `task_description`, `routing_plan`, `history`, `iteration`, `max_iterations`
 - `decomp-execute.j2`: `routing_plan`, `decomp_state`, `config`
 
-Copyable `render_template` context:
+Copyable context documents. Write each example below to a UTF-8 JSON file and pass its path as `context_path`, not as a wire-format `context` object; when using `context`, pass the complete JSON text string encoding the same object.
 
 - `region-routing/route`: `{"task_description": "Audit and refactor a crate", "steps": ["Read module", "Propose edits", "Run tests"], "available_oracles": ["read_file", "edit_file", "cargo test", "operator"], "step_tags": [{"step": 1, "regime": "D", "oracle": "read_file", "critique": "file read result", "mismatch_diseases": [], "reasoning": "the source bytes are pinned"}, {"step": 2, "regime": "P:propose-verify", "oracle": "cargo test", "critique": "compiler and tests", "mismatch_diseases": [], "reasoning": "the model proposes an edit against messy source and the toolchain collapses it"}, {"step": 3, "regime": "D", "oracle": "cargo test", "critique": "test exit status", "mismatch_diseases": [], "reasoning": "the test result is pinned"}]}`
 

@@ -16633,14 +16633,13 @@ async fn durable_resume_after_restart_preserves_bindings(cx: &mut TestAppContext
         tool.clone()
             .run(ToolInput::resolved(resume_input), resume_stream, cx)
     });
-    let authorization = resume_receiver.expect_authorization().await;
-    authorization
-        .response
-        .send(acp_thread::SelectedPermissionOutcome::new(
-            acp_v2::PermissionOptionId::new("approve_resume"),
-            acp_v2::PermissionOptionKind::AllowOnce,
-        ))
-        .expect("resume approval");
+    cx.run_until_parked();
+    while let Ok(event) = resume_receiver.try_recv() {
+        assert!(
+            !matches!(event, Ok(ThreadEvent::ToolCallAuthorization(_))),
+            "resume under the original contract must not prompt again"
+        );
+    }
     let Ok(SpawnAgentToolOutput::Success {
         session_id: resumed_session,
         ..
@@ -16721,14 +16720,13 @@ async fn durable_resume_imports_phase_2a_record_as_suspended(cx: &mut TestAppCon
         tool.clone()
             .run(ToolInput::resolved(resume_input), resume_stream, cx)
     });
-    let authorization = resume_receiver.expect_authorization().await;
-    authorization
-        .response
-        .send(acp_thread::SelectedPermissionOutcome::new(
-            acp_v2::PermissionOptionId::new("approve_resume"),
-            acp_v2::PermissionOptionKind::AllowOnce,
-        ))
-        .expect("resume approval");
+    cx.run_until_parked();
+    while let Ok(event) = resume_receiver.try_recv() {
+        assert!(
+            !matches!(event, Ok(ThreadEvent::ToolCallAuthorization(_))),
+            "legacy resume under the original contract must not prompt again"
+        );
+    }
     let Ok(SpawnAgentToolOutput::Success { .. }) = resume.await else {
         panic!("legacy resume must succeed");
     };
@@ -16820,7 +16818,7 @@ async fn durable_resume_rejects_mismatched_legacy_binding(cx: &mut TestAppContex
 }
 
 #[gpui::test]
-async fn durable_resume_renews_expired_approvals(cx: &mut TestAppContext) {
+async fn durable_resume_does_not_reprompt_for_expired_approvals(cx: &mut TestAppContext) {
     init_test(cx);
     let environment = Rc::new(
         FakeThreadEnvironment::default().with_subagent(FakeSubagentHandle {
@@ -16834,11 +16832,15 @@ async fn durable_resume_renews_expired_approvals(cx: &mut TestAppContext) {
         environment.clone(),
         Arc::new(DelegationPromptHost),
     ));
+    let mut contract = tool_delegation_contract();
+    contract.resources.max_retries = 1;
+    let mut first_input = durable_spawn_input();
+    first_input.delegation_contract = Some(contract.clone());
     let (stream, mut receiver) =
         ToolCallEventStream::test_for_actor(hkask_types::WebID::for_agent_name("operator-thread"));
     let first = cx.update(|cx| {
         tool.clone()
-            .run(ToolInput::resolved(durable_spawn_input()), stream, cx)
+            .run(ToolInput::resolved(first_input), stream, cx)
     });
     for kind in ["envelope", "assignment"] {
         let authorization = receiver.expect_authorization().await;
@@ -16853,7 +16855,6 @@ async fn durable_resume_renews_expired_approvals(cx: &mut TestAppContext) {
     let Ok(SpawnAgentToolOutput::Success { session_id, .. }) = first.await else {
         panic!("first durable spawn must succeed");
     };
-    let contract = tool_delegation_contract();
     let execution = reset_execution_to_executing(cx, &contract).await;
     let (envelope, envelope_binding) =
         expired_approval(&contract, hkask_kata_kanban::ApprovalKind::Envelope);
@@ -16880,27 +16881,25 @@ async fn durable_resume_renews_expired_approvals(cx: &mut TestAppContext) {
 
     let mut resume_input = durable_spawn_input();
     resume_input.session_id = Some(session_id.clone());
+    resume_input.delegation_contract = Some(contract.clone());
     let (resume_stream, mut resume_receiver) =
         ToolCallEventStream::test_for_actor(hkask_types::WebID::for_agent_name("operator-thread"));
     let resume = cx.update(|cx| {
         tool.clone()
             .run(ToolInput::resolved(resume_input), resume_stream, cx)
     });
-    for kind in ["envelope", "assignment", "resume"] {
-        let authorization = resume_receiver.expect_authorization().await;
-        authorization
-            .response
-            .send(acp_thread::SelectedPermissionOutcome::new(
-                acp_v2::PermissionOptionId::new(format!("approve_{kind}")),
-                acp_v2::PermissionOptionKind::AllowOnce,
-            ))
-            .expect("approval response");
+    cx.run_until_parked();
+    while let Ok(event) = resume_receiver.try_recv() {
+        assert!(
+            !matches!(event, Ok(ThreadEvent::ToolCallAuthorization(_))),
+            "an expired approval must not force a second native decision"
+        );
     }
     let Ok(SpawnAgentToolOutput::Success { .. }) = resume.await else {
-        panic!("renewal resume must succeed");
+        panic!("resume under the original contract must succeed");
     };
     let replay = database
-        .verify_delegation_ledger(execution.execution_key)
+        .verify_delegation_ledger(execution.execution_key.clone())
         .await
         .expect("ledger replay");
     assert_eq!(
@@ -16911,7 +16910,115 @@ async fn durable_resume_renews_expired_approvals(cx: &mut TestAppContext) {
                 event.kind == crate::delegation_ledger::DelegationEventKind::ApprovalRenewed
             })
             .count(),
-        2
+        0
+    );
+}
+
+#[gpui::test]
+async fn durable_failed_retry_requires_native_approval(cx: &mut TestAppContext) {
+    init_test(cx);
+    let environment = Rc::new(
+        FakeThreadEnvironment::default().with_subagent(FakeSubagentHandle {
+            session_id: acp_v2::SessionId::new("retry-subagent"),
+            send_task: Task::ready("done".to_string()).shared(),
+            sent_messages: Default::default(),
+        }),
+    );
+    #[allow(clippy::arc_with_non_send_sync)]
+    let tool = Arc::new(SpawnAgentTool::new_with_native_goal_host(
+        environment.clone(),
+        Arc::new(DelegationPromptHost),
+    ));
+    let mut contract = tool_delegation_contract();
+    contract.resources.max_retries = 1;
+    let mut first_input = durable_spawn_input();
+    first_input.delegation_contract = Some(contract.clone());
+    let (stream, mut receiver) =
+        ToolCallEventStream::test_for_actor(hkask_types::WebID::for_agent_name("operator-thread"));
+    let first = cx.update(|cx| {
+        tool.clone()
+            .run(ToolInput::resolved(first_input), stream, cx)
+    });
+    for kind in ["envelope", "assignment"] {
+        let authorization = receiver.expect_authorization().await;
+        authorization
+            .response
+            .send(acp_thread::SelectedPermissionOutcome::new(
+                acp_v2::PermissionOptionId::new(format!("approve_{kind}")),
+                acp_v2::PermissionOptionKind::AllowOnce,
+            ))
+            .expect("approval response");
+    }
+    let Ok(SpawnAgentToolOutput::Success { session_id, .. }) = first.await else {
+        panic!("first durable spawn must succeed");
+    };
+
+    let execution = reset_execution_to_executing(cx, &contract).await;
+    let database = cx
+        .update(|cx| crate::db::ThreadsDatabase::connect(cx))
+        .await
+        .expect("database");
+    let failed_event = crate::delegation_ledger::DelegationLedgerEvent::new(
+        format!("ledger:{}:test-failed", execution.contract_digest),
+        chrono::Utc::now(),
+        hkask_kata_kanban::DelegationActor {
+            kind: hkask_kata_kanban::ActorKind::NativeHost,
+            id: "delegation-test".into(),
+        },
+        crate::delegation_ledger::DelegationEventKind::ExecutionTerminated,
+        serde_json::json!({
+            "terminal_state": "failed",
+            "contract_digest": execution.contract_digest,
+            "execution_key": execution.execution_key,
+        }),
+        None,
+        None,
+        None,
+    );
+    database
+        .append_delegation_event(failed_event)
+        .await
+        .expect("record failed terminal state");
+    let mut failed = database
+        .delegation_execution(execution.execution_key.clone())
+        .await
+        .expect("load execution")
+        .expect("execution exists");
+    failed.state = crate::delegation_ledger::DelegationExecutionState::Failed;
+    database
+        .update_delegation_execution(failed)
+        .await
+        .expect("mark execution failed");
+
+    let mut retry_input = durable_spawn_input();
+    retry_input.session_id = Some(session_id);
+    retry_input.delegation_contract = Some(contract.clone());
+    let (retry_stream, mut retry_receiver) =
+        ToolCallEventStream::test_for_actor(hkask_types::WebID::for_agent_name("operator-thread"));
+    let retry = cx.update(|cx| {
+        tool.clone()
+            .run(ToolInput::resolved(retry_input), retry_stream, cx)
+    });
+    let authorization = retry_receiver.expect_authorization().await;
+    authorization
+        .response
+        .send(acp_thread::SelectedPermissionOutcome::new(
+            acp_v2::PermissionOptionId::new("approve_resume"),
+            acp_v2::PermissionOptionKind::AllowOnce,
+        ))
+        .expect("failed-retry approval");
+    let retry = retry.await;
+    let Ok(SpawnAgentToolOutput::Success { .. }) = retry else {
+        panic!("failed retry must succeed after fresh native approval: {retry:?}");
+    };
+    let replay = database
+        .verify_delegation_ledger(execution.execution_key)
+        .await
+        .expect("ledger replay");
+    assert!(
+        replay.events.iter().any(
+            |event| event.kind == crate::delegation_ledger::DelegationEventKind::ResumeApproved
+        )
     );
 }
 

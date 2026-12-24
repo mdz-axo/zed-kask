@@ -39,9 +39,10 @@ pub struct DelegationContract {
     pub stop_conditions: Vec<StopCondition>,
     pub recovery_policy: RecoveryPolicy,
     pub closure_policy: ClosurePolicy,
-    /// Optional lifetime of envelope/assignment approvals, in seconds.
-    /// Absent for contracts written before Phase 2B; those approvals use the
-    /// host's default validity window and are never silently reused after it.
+    /// Optional lifetime stamped on approval receipts, in seconds. An
+    /// unchanged non-terminal contract's envelope/assignment approval covers
+    /// resume; the lifetime still applies to checkpoint-receipt reuse. Absent
+    /// for contracts written before Phase 2B.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub approval_ttl_seconds: Option<u64>,
 }
@@ -497,6 +498,9 @@ pub enum StopCondition {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct RecoveryPolicy {
+    /// Whether a failed execution retry requires fresh native resume
+    /// approval. Non-terminal resume is always covered by the original
+    /// envelope/assignment approval and never adds a second gate.
     pub require_explicit_resume_approval: bool,
     pub requirement_change: RequirementChange,
     pub preserve_evidence: bool,
@@ -504,10 +508,6 @@ pub struct RecoveryPolicy {
 
 impl RecoveryPolicy {
     fn validate(&self) -> Result<(), DelegationError> {
-        require(
-            self.require_explicit_resume_approval,
-            "explicit resume approval is required",
-        )?;
         require(self.preserve_evidence, "evidence must be preserved")
     }
 }
@@ -810,8 +810,9 @@ struct RevocationReceiptPayload<'a> {
     session_id: &'a str,
 }
 
-/// A fresh native approval that replaces an expired approval for the same
-/// contract digest. The replacement's own `supersedes_approval_id` names the
+/// Historical record of a fresh native approval replacing an expired one.
+/// New resume no longer renews approvals; this remains so old ledgers decode.
+/// The replacement's own `supersedes_approval_id` names the
 /// prior approval; the wrapper keeps the lineage explicit.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -1117,6 +1118,20 @@ mod tests {
         let mut invalid = contract;
         invalid.approval_ttl_seconds = Some(0);
         assert!(invalid.validate().is_err());
+    }
+
+    #[test]
+    fn recovery_policy_can_skip_failed_retry_approval() {
+        let mut contract: DelegationContract =
+            serde_json::from_str(CO_MANAGED).expect("co-managed fixture deserializes");
+        contract.recovery_policy.require_explicit_resume_approval = false;
+        contract
+            .validate()
+            .expect("a lower-friction failed-retry policy is valid");
+        let restored: DelegationContract =
+            serde_json::from_str(&serde_json::to_string(&contract).expect("contract serializes"))
+                .expect("contract round-trips");
+        assert!(!restored.recovery_policy.require_explicit_resume_approval);
     }
 
     #[test]

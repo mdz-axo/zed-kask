@@ -73,13 +73,7 @@ Refusals shared by these gates, each naming what is missing: `rows-missing`, `ro
 4. Call `render_template` with `template_ref: "direct-model-edit/baseline"` and `context`:
 
 ```json
-{
-  "model_name": "<target model name>",
-  "model_card_notes": "<the saved vendor card text>",
-  "run_config": {},
-  "baseline_counts": { "hit_limit": 0, "wrong_complete": 0, "correct_complete": 0 },
-  "benchmark_name": "<the practice benchmark family>"
-}
+"{\"model_name\": \"<target model name>\", \"model_card_notes\": \"<the saved vendor card text>\", \"run_config\": {}, \"baseline_counts\": {\"hit_limit\": 0, \"wrong_complete\": 0, \"correct_complete\": 0}, \"benchmark_name\": \"<the practice benchmark family>\"}"
 ```
 
 5. Copy the template's `card_row` object into the run config file under the key `card_row`, and probe again if the rows were written before the key was there. The harness embeds the config file in every row (`config_file`), so the row a run claims to follow is recorded with the run. `card_row` holds: `row` (the card's name for the row), `source_quote` (the card's line for that row, copied character for character), `enable_thinking` and `default_enable_thinking` (the row's mode and the card's default mode), and optionally `cap` and `penalty_last_n` when the card states them. It holds no sampling value: DME-0 reads temperature, top_p, top_k, min_p, presence_penalty and repetition_penalty out of the quote itself (`name=value` or `name: value`). Which row: the one for the mode the deployment will use.
@@ -141,12 +135,7 @@ Sibling gate (DME-1S) — the skill-presence probe. When the route question is w
 2. Call `render_template` with `template_ref: "direct-model-edit/localize"` and `context`:
 
 ```json
-{
-  "model_name": "<target>",
-  "failure_mode": "<the classified failure from Step 1>",
-  "trajectory_contrast": { "progressing": [], "failing": [], "layers": 0 },
-  "localization_notes": "<which sites were compared and how>"
-}
+"{\"model_name\": \"<target>\", \"failure_mode\": \"<the classified failure from Step 1>\", \"trajectory_contrast\": {\"progressing\": [], \"failing\": [], \"layers\": 0}, \"localization_notes\": \"<which sites were compared and how>\"}"
 ```
 
 3. Following the template's schema, isolate the candidate direction: the internal pattern that separates failing from progressing trajectories at named sites. The anchor's signature: a direction written by the MLPs of two layers (two vectors, absolute cosine 0.849), appearing before repetition.
@@ -187,13 +176,7 @@ jq -n -c -L kask/crates/dme-harness/gates --slurpfile b <base.jsonl> --slurpfile
 1. Call `render_template` with `template_ref: "direct-model-edit/edit-plan"` and `context`:
 
 ```json
-{
-  "model_name": "<target>",
-  "selected_site": { "layers": [], "module": "<mlp|attention>", "columns": 0, "direction_source": "<capture set>" },
-  "total_weights": 0,
-  "edited_weights": 0,
-  "forward_pass_budget": 0
-}
+"{\"model_name\": \"<target>\", \"selected_site\": {\"layers\": [], \"module\": \"<mlp|attention>\", \"columns\": 0, \"direction_source\": \"<capture set>\"}, \"total_weights\": 0, \"edited_weights\": 0, \"forward_pass_budget\": 0}"
 ```
 
 2. Check the surface budget with `lisp_eval` (DME-2) over the convert manifest as written — it carries `projected_weights_touched`, `projected_edited_share` and the config's `total_weights`:
@@ -244,22 +227,7 @@ jq -n -c -L kask/crates/dme-harness/gates --slurpfile p <preservation.jsonl> --s
 4. Call `render_template` with `template_ref: "direct-model-edit/verify"` and `context`:
 
 ```json
-{
-  "model_name": "<target>",
-  "edit_summary": {},
-  "gate_results": {
-    "dme3": null,
-    "dme3_preservation": null,
-    "dme2c": null,
-    "dme2d": null,
-    "open_findings": "not measured"
-  },
-  "control_model_result": {
-    "control_name": "<sibling model name>",
-    "control_delta": "<DME-3b details.control_delta>",
-    "dme3b_verdict": "<DME-3b verdict>"
-  }
-}
+"{\"model_name\": \"<target>\", \"edit_summary\": {}, \"gate_results\": {\"dme3\": null, \"dme3_preservation\": null, \"dme2c\": null, \"dme2d\": null, \"open_findings\": \"not measured\"}, \"control_model_result\": {\"control_name\": \"<sibling model name>\", \"control_delta\": \"<DME-3b details.control_delta>\", \"dme3b_verdict\": \"<DME-3b verdict>\"}}"
 ```
 
    DME-3b is the producer for the sibling verdict: set `dme3b_verdict` to the
@@ -321,7 +289,7 @@ The report carries: the DME-0 result with its silent settings and notes, the DME
 | `edit-plan.j2` | Plan the minimal weight edit: choose the smallest parameter surface for the candidate direction and name the preservation set whose baseline is measured before the edit, under an explicit budget of edited weights and forward passes. |
 | `verify.j2` | Tabulate the verification of an applied weight edit from the gate results: answer-class changes, the attribution verdict and operation class, the preservation verdict and the sibling control. |
 
-To render a template, call the `render_template` tool with the ref (e.g. `direct-model-edit/baseline`) and a context object with the required variables.
+To render a template, call the `render_template` tool with the ref (e.g. `direct-model-edit/baseline`) and `context` as a JSON text string encoding an object with the required variables. Pass complete JSON text such as `"{\"task\":\"simplify\",\"items\":[1,2]}"`, not a wire-format object.
 
 Template context variables (from each template's `[inference]` contract):
 - `baseline.j2`: `model_name`, `model_card_notes`, `run_config`, `baseline_counts`, `benchmark_name`

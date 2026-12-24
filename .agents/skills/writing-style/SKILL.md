@@ -280,7 +280,7 @@ There is no iteration loop — a miss either re-composes once or surfaces.
 | `style-recommend.j2` | Recommend a style for a document brief: weigh the catalog's voices against the brief's document type, audience, and tone constraints, with the corpus-shape heuristic. |
 | `conversational-turn.j2` | Compose a single conversational turn in an adopted style: apply the style's measured mechanics (from the cognition config) to the draft reply, keeping technical content verbatim. |
 
-To render a template, call the `render_template` tool with the template ref (e.g., `writing-style/style-recommend`) and a context object with the required variables.
+To render a template, call the `render_template` tool with the template ref (e.g., `writing-style/style-recommend`) and `context` as a JSON text string encoding an object with the required variables. Pass complete JSON text such as `"{\"task\":\"simplify\",\"items\":[1,2]}"`, not a wire-format object.
 
 Template context variables (from each template's `[inference]` contract):
 - `style-recommend.j2`: `document_brief`, `available_styles`
@@ -288,8 +288,8 @@ Template context variables (from each template's `[inference]` contract):
 
 Copyable `render_template` contexts:
 
-- `writing-style/style-recommend`: `{"document_brief": "Release notes for v0.4", "available_styles": ["hemingway", "woolf", "agatha-eliot", "jane-wilde", "ulysses-s-twain"]}`
-- `writing-style/conversational-turn`: `{"style_name": "hemingway", "style_mechanics": "Short declarative sentences, parataxis_ratio_min 0.6", "draft_reply": "Run cargo test in src/lib.rs.", "technical_content": ["cargo test", "src/lib.rs"]}`
+- `writing-style/style-recommend`: `"{\"document_brief\": \"Release notes for v0.4\", \"available_styles\": [\"hemingway\", \"woolf\", \"agatha-eliot\", \"jane-wilde\", \"ulysses-s-twain\"]}"`
+- `writing-style/conversational-turn`: `"{\"style_name\": \"hemingway\", \"style_mechanics\": \"Short declarative sentences, parataxis_ratio_min 0.6\", \"draft_reply\": \"Run cargo test in src/lib.rs.\", \"technical_content\": [\"cargo test\", \"src/lib.rs\"]}"`
 
 ## Regression case
 

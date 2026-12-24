@@ -1,8 +1,8 @@
 ---
 title: "Memory System Specification"
 audience: [developers, architects, agents, operators]
-last_updated: 2026-12-21
-version: "5.4.2"
+last_updated: 2026-12-23
+version: "5.4.3"
 status: "Active"
 domain: "Lifecycle"
 mds_categories: [lifecycle, domain, curation, trust]
@@ -1220,7 +1220,7 @@ floor — live in the curator server, pinned by
   only supported strategies (operator reaffirmation 2026-09-04); there is no
   merge. `h_mem_ids` and `reason` are required, echoed in the response, and
   not stored (open operator decision, CU-23).
-- **`curator_memory_prune`** (`kask/mcp-servers/hkask-mcp-curator/src/tools_write.rs:736@CuratorServer::curator_memory_prune`) — deterministic bulk hygiene:
+- **`curator_memory_prune`** (`kask/mcp-servers/hkask-mcp-curator/src/tools_write.rs:758@CuratorServer::curator_memory_prune`) — deterministic bulk hygiene:
   hard-delete curator h_mems older than `max_age_days`, optionally sparing
   those recalled within a recent window. The default scope is turn storage
   (`curator:thread:`); `prefixes` may narrow it to the allowlisted episodic
@@ -1231,7 +1231,7 @@ floor — live in the curator server, pinned by
   `hkask-memory` maintenance kernel performs the uncapped prefix scan and
   excludes private-marked rows from public calls; any excluded rows are
   reported as `excluded_private_rows`.
-- **`curator_memory_dedup`** (`kask/mcp-servers/hkask-mcp-curator/src/tools_write.rs:881@CuratorServer::curator_memory_dedup`) — deterministic bulk hygiene: take
+- **`curator_memory_dedup`** (`kask/mcp-servers/hkask-mcp-curator/src/tools_write.rs:947@CuratorServer::curator_memory_dedup`) — deterministic bulk hygiene: take
   the newest `limit` raw rows (default 10000), apply the call's admission
   filter, group by (entity, attribute, normalized string value, inference
   provenance), keep the highest-confidence h_mem, and delete the rest.
@@ -1239,7 +1239,7 @@ floor — live in the curator server, pinned by
   public row. Non-string values and turn storage are skipped; the result
   reports `deleted_count`, `excluded_private_rows`, and `limit_reached` when
   older rows may remain unscanned.
-- **`curator_memory_extract`** (`kask/mcp-servers/hkask-mcp-curator/src/tools_write.rs:1029@CuratorServer::curator_memory_extract`) — lists one thread's stored turns, by its
+- **`curator_memory_extract`** (`kask/mcp-servers/hkask-mcp-curator/src/tools_write.rs:1136@CuratorServer::curator_memory_extract`) — lists one thread's stored turns, by its
   complete id, as candidates for `memory_insert`; read-only.
 - **`curator_report_skill_use_issue`** (`kask/mcp-servers/hkask-mcp-curator/src/tools_write.rs:47@CuratorServer::curator_report_skill_use_issue`) — skill-reported tool
   issues stored at the 0.5 floor under `skill_use_issue:<skill_name>`,
@@ -1306,8 +1306,8 @@ graph TD
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-MEM-THERAPY-TOOLS
-verified_against: kask/mcp-servers/hkask-mcp-curator/src/hkask_mcp_curator.rs:924 (curator_semantic_search),971 (curator_federated_search),1188 (curator_memory_recall); kask/mcp-servers/hkask-mcp-curator/src/tools_write.rs:45 (curator_report_skill_use_issue),147 (memory_insert),338 (memory_update),549 (memory_resolve_contradiction),711 (curator_memory_prune),855 (curator_memory_dedup),950 (curator_memory_backfill_embeddings),1002 (curator_memory_extract); kask/registry/templates/therapy/scan.j2; kask/registry/templates/therapy/classify.j2; kask/registry/templates/therapy/report.j2; crates/agent/src/tests/mod.rs
-verified_date: 2026-12-09
+verified_against: kask/mcp-servers/hkask-mcp-curator/src/hkask_mcp_curator.rs:941 (curator_semantic_search),988 (curator_federated_search),1205 (curator_memory_recall); kask/mcp-servers/hkask-mcp-curator/src/tools_write.rs:45 (curator_report_skill_use_issue),153 (memory_insert),357 (memory_update),568 (memory_resolve_contradiction),756 (curator_memory_prune),945 (curator_memory_dedup),1082 (curator_memory_backfill_embeddings),1134 (curator_memory_extract); kask/registry/templates/therapy/scan.j2; kask/registry/templates/therapy/classify.j2; kask/registry/templates/therapy/report.j2; crates/agent/src/tests/mod.rs
+verified_date: 2026-12-23
 status: VERIFIED
 -->
 
@@ -1356,8 +1356,8 @@ sovereignty:
 
 - **The user can purge memory.** The `memory_resolve_contradiction` tool
   allows the user to forget or reduce confidence in a memory
-  (`kask/mcp-servers/hkask-mcp-curator/src/tools_write.rs:571@CuratorServer::memory_resolve_contradiction`). `curator_memory_prune` (`kask/mcp-servers/hkask-mcp-curator/src/tools_write.rs:736@CuratorServer::curator_memory_prune`)
-  and `curator_memory_dedup` (`kask/mcp-servers/hkask-mcp-curator/src/tools_write.rs:881@CuratorServer::curator_memory_dedup`) provide deterministic bulk hygiene.
+  (`kask/mcp-servers/hkask-mcp-curator/src/tools_write.rs:571@CuratorServer::memory_resolve_contradiction`). `curator_memory_prune` (`kask/mcp-servers/hkask-mcp-curator/src/tools_write.rs:758@CuratorServer::curator_memory_prune`)
+  and `curator_memory_dedup` (`kask/mcp-servers/hkask-mcp-curator/src/tools_write.rs:947@CuratorServer::curator_memory_dedup`) provide deterministic bulk hygiene.
   The user is never trapped by accumulated memory.
 
 - **Two things are deleted without a request, and both are bounded.**

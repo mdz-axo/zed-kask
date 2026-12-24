@@ -25,6 +25,91 @@ async fn native_first_window_caps_and_keeps_recency() {
     );
 }
 
+fn snapshot(
+    domain: &str,
+    live_ops: u64,
+    live_rate: Option<f64>,
+    estimate: Option<f64>,
+    estimate_samples: f64,
+) -> crate::runtime::DomainOutcomeSnapshot {
+    crate::runtime::DomainOutcomeSnapshot {
+        domain: domain.to_string(),
+        successes: 0,
+        failures: 0,
+        total_operations: live_ops,
+        success_rate: live_rate,
+        error_kinds: Vec::new(),
+        reliability_estimate: estimate,
+        reliability_samples: estimate_samples,
+    }
+}
+
+/// Before 2026-12-24 the sensor had one horizon: a 60-second window. Because
+/// consumers review at a cadence of hours, it read `no data` for most of any
+/// working day. These tests pin the two-horizon contract.
+#[test]
+fn live_window_wins_over_the_surviving_estimate() {
+    let breakdown = vec![
+        snapshot("kata-kanban", 8, Some(0.25), Some(1.0), 64.0),
+        // No live window, and its surviving estimate must not join a live read.
+        snapshot("research", 0, None, Some(0.0), 10.0),
+    ];
+    let aggregate = aggregate_tool_reliability(&breakdown).expect("a live domain reports");
+    assert!(
+        (aggregate - 0.25).abs() < 1e-9,
+        "the live window decides when it has anything to say: {aggregate}"
+    );
+}
+
+#[test]
+fn expired_window_falls_back_to_the_surviving_estimate() {
+    let breakdown = vec![
+        snapshot("curator", 0, None, Some(0.5), 10.0),
+        snapshot("research", 0, None, Some(0.75), 20.0),
+    ];
+    let aggregate =
+        aggregate_tool_reliability(&breakdown).expect("the estimate survives the reset");
+    assert!(
+        (aggregate - 0.625).abs() < 1e-9,
+        "equal-weighted mean of the surviving estimates: {aggregate}"
+    );
+}
+
+#[test]
+fn nothing_recorded_is_still_no_data_not_a_healthy_rate() {
+    let breakdown = vec![snapshot("curator", 0, None, None, 0.0)];
+    assert!(
+        aggregate_tool_reliability(&breakdown).is_none(),
+        "a cold domain must never read as 1.0 — the unwrap_or(0) trap"
+    );
+    assert!(aggregate_tool_reliability(&[]).is_none());
+}
+
+#[test]
+fn decayed_sample_count_below_the_floor_is_no_data() {
+    let breakdown = vec![snapshot(
+        "curator",
+        0,
+        None,
+        Some(0.5),
+        TOOL_RELIABILITY_MIN_DOMAIN_SAMPLES as f64 - 0.1,
+    )];
+    assert!(
+        aggregate_tool_reliability(&breakdown).is_none(),
+        "the same floor retires stale estimates as retires small samples"
+    );
+}
+
+#[test]
+fn a_small_live_sample_does_not_suppress_a_sufficient_estimate() {
+    let breakdown = vec![snapshot("media", 3, Some(0.0), Some(0.9), 30.0)];
+    let aggregate = aggregate_tool_reliability(&breakdown).expect("the estimate clears the floor");
+    assert!(
+        (aggregate - 0.9).abs() < 1e-9,
+        "three live calls are noise by the tuned rule, so the estimate answers: {aggregate}"
+    );
+}
+
 struct FixedSensor(f64);
 
 #[async_trait::async_trait]

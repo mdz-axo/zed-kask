@@ -553,9 +553,9 @@ measured remainder to the operator.
 | `verification-compression/elimination.j2` | Synthesize falsifiability, architecture, and essentialist outputs into one safe reduction candidate. |
 | `verification-compression/experiment.j2` | Compare fixed-oracle before/after observations and issue the non-compensable verdict. |
 
-To render a template, call the `render_template` tool with the template ref and a context object with the required variables.
+To render a template, call the `render_template` tool with the template ref and `context` as a JSON text string encoding an object with the required variables. Pass complete JSON text such as `"{\"task\":\"simplify\",\"items\":[1,2]}"`, not a wire-format object.
 
-Copyable `render_template` context blocks (field names and types from each template's `[inference]` contract):
+Copyable `render_template` `context_path` file contents (field names and types from each template's `[inference]` contract); write each block below to a file containing one JSON object document and pass its path as `context_path`:
 
 `verification-compression/inventory`:
 ```json

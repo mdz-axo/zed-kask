@@ -30,9 +30,14 @@ HKASK_REPO_URL="${HKASK_REPO_URL:-https://github.com/mdz-axo/zed-kask.git}"
 HKASK_RAW_URL_BASE="${HKASK_RAW_URL_BASE:-https://raw.githubusercontent.com/mdz-axo/zed-kask}"
 HKASK_ALLOW_FALLBACK="${HKASK_ALLOW_FALLBACK:-false}"
 
-# Bounded outbound transfer: fail a dead connection in 20s and abort a
-# transfer that delivers under 1 KiB/s for 60s.
+# Bounded outbound transfer: curl and HTTP git fail a dead connection in
+# 20s and abort a transfer below 1 KiB/s for 60s. wget's read timeout is an
+# idle-peer bound, not a throughput floor. SSH gets connect and dead-peer
+# keepalive bounds.
 CURL_BOUND_ARGS=(--connect-timeout 20 --speed-time 60 --speed-limit 1024)
+WGET_BOUND_ARGS=(--dns-timeout=20 --connect-timeout=20 --read-timeout=60 --tries=3 --waitretry=2)
+GIT_BOUND_ARGS=(-c http.connectTimeout=20 -c http.lowSpeedLimit=1024 -c http.lowSpeedTime=60)
+export GIT_SSH_COMMAND="${GIT_SSH_COMMAND:-ssh} -o ConnectTimeout=20 -o ServerAliveInterval=20 -o ServerAliveCountMax=3"
 
 case "$HKASK_VERSION" in
     *[!A-Za-z0-9.-]*)
@@ -71,7 +76,7 @@ if [ "$binary_mode" = true ]; then
         if command -v curl >/dev/null 2>&1; then
             curl "${CURL_BOUND_ARGS[@]}" -fsSL --retry 2 -o "$temp/kask/scripts/build/$script" "$url"
         elif command -v wget >/dev/null 2>&1; then
-            wget -qO "$temp/kask/scripts/build/$script" "$url"
+            wget "${WGET_BOUND_ARGS[@]}" -nv -O "$temp/kask/scripts/build/$script" "$url"
         else
             echo "Binary installation requires curl or wget" >&2
             exit 1
@@ -85,12 +90,12 @@ fi
 
 # Source mode: clone the pinned tag. --binary is the only path that skips
 # this checkout.
-if clone_err="$(git clone --depth 1 --branch "v${HKASK_VERSION}" "$HKASK_REPO_URL" "$temp/repo" 2>&1)"; then
+if clone_err="$(git "${GIT_BOUND_ARGS[@]}" clone --depth 1 --branch "v${HKASK_VERSION}" "$HKASK_REPO_URL" "$temp/repo" 2>&1)"; then
     :
 else
     if [ "$HKASK_ALLOW_FALLBACK" = "true" ]; then
         echo "Tag v${HKASK_VERSION} not found; HKASK_ALLOW_FALLBACK=true, cloning main" >&2
-        git clone --depth 1 "$HKASK_REPO_URL" "$temp/repo"
+        git "${GIT_BOUND_ARGS[@]}" clone --depth 1 "$HKASK_REPO_URL" "$temp/repo"
     else
         echo "Failed to clone tag v${HKASK_VERSION} from $HKASK_REPO_URL" >&2
         echo "$clone_err" >&2

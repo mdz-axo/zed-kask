@@ -109,7 +109,7 @@ PD-1 rejects a routed claim whose `pattern` is not in the set; routing *correctn
 adjudicated by the operator when `confidence` is not `high`. If refused → stop and report
 the reason verbatim; do not re-route without new information.
 
-Copyable `render_template` context:
+Copyable context document. Write the block to a UTF-8 JSON file and pass its path as `context_path`, or pass the complete JSON text string encoding the same object as `context`:
 
 ```json
 {"problem": "<the observed behavior to route>", "context": {"domain": "<system or codebase>", "notes": "<optional routing context>"}}
@@ -119,8 +119,7 @@ Copyable `render_template` context:
 
 Render `patterns/pattern-claim`. The judgments and their oracles:
 
-Copyable `render_template` context (`evidence` and `context` are optional;
-empty defaults are shown):
+Copyable context document (`evidence` and `context` are optional; empty defaults are shown). Write the block to a UTF-8 JSON file and pass its path as `context_path`, or pass the complete JSON text string encoding the same object as `context`:
 
 ```json
 {"pattern": "critical_transition", "observation": "<the observed behavior>", "evidence": [], "context": {"notes": "<optional claim context>"}}

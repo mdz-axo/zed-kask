@@ -482,8 +482,8 @@ fn replay_transition(
             DelegationEventKind::ContractSuperseded | DelegationEventKind::ApprovalRevoked
         )
     {
-        // A failed execution may be retried exactly through a fresh native
-        // resume approval. Every other terminal state requires a successor.
+        // A failed execution may be retried under the original delegation
+        // grant. Every other terminal state requires a successor.
         let failed_retry = current == DelegationExecutionState::Failed
             && matches!(
                 event.kind,
@@ -517,7 +517,7 @@ fn replay_transition(
             | DelegationExecutionState::CheckpointWait => DelegationExecutionState::Executing,
             _ => {
                 return Err(anyhow!(
-                    "resume claim event {} requires a prior resume approval",
+                    "resume claim event {} requires a resumable execution state",
                     event.event_id
                 ));
             }
@@ -677,6 +677,9 @@ impl ThreadsDatabase {
         })
     }
 
+    // Test-only state advance without a ledger event. Production transitions
+    // always carry an event through `apply_execution_event`.
+    #[cfg(test)]
     pub(crate) fn update_delegation_execution(
         &self,
         execution: DelegationExecution,

@@ -217,7 +217,7 @@ All receipts executed live (2026-10-01, batch-13 audit):
 Template context variables (from the template's `[inference]` contract):
 - `intake-brief.j2` inputs: `requirement`, `spec_provenance`, `acceptance_criteria`, `constraints`, `standing_rules`; output: `missing_fields` — the one-round question set
 
-Copyable `render_template` context:
+Copyable context document. Write the example to a UTF-8 JSON file and pass its path as `context_path`, or pass the complete JSON text string encoding the same object as `context`:
 
 - `product-manager/intake-brief`: `{"requirement": "Users can export transcripts as SRT captions", "spec_provenance": "no spec exists — design with the operator", "acceptance_criteria": ["Exported SRT parses in VLC", "Timestamps match word timings within 50ms"], "constraints": ["Do not alter source audio"], "standing_rules": ["Fix root causes"]}`
 

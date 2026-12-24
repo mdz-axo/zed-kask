@@ -329,7 +329,7 @@ run here.
 | `scenario-quality-gate.j2` | Separate gate scoring divergence, consistency and coverage (0–1) with fix notes; `gate_pass` computed by `SP-2` `lisp_eval`. |
 | `implications-indicators.j2` | Robust and contingent strategies with stable references, complete trigger/evidence objects, action comparison, residual risks and next evidence; shape-checked by `SP-4`. |
 
-Copyable `render_template` context blocks (field names and types from each template's `[inference]` contract):
+Copyable context documents (field names and types from each template's `[inference]` contract). Write each block below to a UTF-8 JSON file and pass its path as `context_path`, not as a wire-format `context` object; when using `context`, pass the complete JSON text string encoding the same object.
 
 `scenario-planning/type-framing`:
 ```json

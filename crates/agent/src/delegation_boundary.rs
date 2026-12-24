@@ -335,7 +335,7 @@ impl DelegationRuntime {
                     .to_string(),
             ),
             DelegationExecutionState::Suspended => Err(
-                "durable delegation is suspended; resume it through the native approval path"
+                "durable delegation is suspended; resume it through the durable delegation tool"
                     .to_string(),
             ),
             state => Err(format!(

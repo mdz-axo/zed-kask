@@ -87,7 +87,19 @@ fn tagging_request(chunks: &[InputChunk]) -> Result<PassageTaggingRequest, Taggi
         .enumerate()
         .map(|(index, chunk)| Passage::new(correlation_id(index), chunk.text.clone()))
         .collect();
-    PassageTaggingRequest::new(passages, ExpertiseMode::ServerDerived).map_err(TaggingError::from)
+    let validated = PassageTaggingRequest::new(passages, ExpertiseMode::ServerDerived)
+        .map_err(TaggingError::from)?;
+    let guarded = validated
+        .passages()
+        .iter()
+        .map(|passage| {
+            Passage::new(
+                passage.correlation_id.clone(),
+                crate::guard_content(&passage.text),
+            )
+        })
+        .collect();
+    PassageTaggingRequest::new(guarded, ExpertiseMode::ServerDerived).map_err(TaggingError::from)
 }
 
 /// Accept a response only when it covers exactly this batch's correlation set.
@@ -336,6 +348,8 @@ impl CorpusServer {
 
                     let tagging_request = tagging_request(&batch_chunks)?;
                     let prompt = render_deployed_tagging_prompt(&tagging_request)?;
+                    let prompt =
+                        format!("{}{}", crate::CONTENT_GUARD_INSTRUCTION, prompt);
 
                     let params = crate::helpers::structured_generation_parameters();
 

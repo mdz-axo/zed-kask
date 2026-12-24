@@ -82,6 +82,12 @@ const TOOLS: &[ToolInfo] = &[
         regex_explanation: "Patterns are matched against the absolute path to the skill's SKILL.md file.",
     },
     ToolInfo {
+        id: "lean_check",
+        name: "Lean Check",
+        description: "Saved-file Lean checks through the project's Lake toolchain",
+        regex_explanation: "Patterns are matched against the project-relative .lean path. Lake may execute project code.",
+    },
+    ToolInfo {
         id: "curator_directive",
         name: "Curator Directive",
         description: "Curator regulation-loop directives (escalation excluded)",
@@ -1460,9 +1466,6 @@ mod tests {
             // Deterministic sandboxed computation — no I/O, no network, no
             // side effects. No permission checks needed.
             "lisp_eval",
-            // Executes local project code only after a mandatory per-call prompt,
-            // independent of configurable allow rules.
-            "lean_check",
             // Read-only ontology resolution against fixture-pinned published
             // vocabularies — no I/O, no side effects. No permission checks
             // needed.

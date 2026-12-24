@@ -119,13 +119,13 @@ clone_repo() {
     # explicitly opted into fallback — silent fallback breaks reproducibility
     # (two users running the same HKASK_VERSION get different binaries).
     local clone_err
-    if clone_err=$(git clone --depth 1 --branch "v${HKASK_VERSION}" "$HKASK_REPO_URL" "$clone_dir" 2>&1); then
+    if clone_err=$(git "${GIT_BOUND_ARGS[@]}" clone --depth 1 --branch "v${HKASK_VERSION}" "$HKASK_REPO_URL" "$clone_dir" 2>&1); then
         log "Checked out tag v${HKASK_VERSION}"
     else
         if echo "$clone_err" | grep -qE '(Remote branch.*not found|pathspec.*did not match|could not find remote branch)'; then
             if [ "${HKASK_ALLOW_FALLBACK:-false}" = "true" ]; then
                 log_warning "Tag v${HKASK_VERSION} not found — HKASK_ALLOW_FALLBACK=true, cloning main branch"
-                git clone --depth 1 "$HKASK_REPO_URL" "$clone_dir"
+                git "${GIT_BOUND_ARGS[@]}" clone --depth 1 "$HKASK_REPO_URL" "$clone_dir"
             else
                 log_error "Tag v${HKASK_VERSION} not found in $HKASK_REPO_URL"
                 log_error "Set HKASK_ALLOW_FALLBACK=true to fall back to main, or check the tag name."
@@ -151,7 +151,7 @@ download_file() {
     if command -v curl >/dev/null 2>&1; then
         curl "${CURL_BOUND_ARGS[@]}" -fsSL --retry 2 -o "$destination" "$url"
     elif command -v wget >/dev/null 2>&1; then
-        wget -qO "$destination" "$url"
+        wget "${WGET_BOUND_ARGS[@]}" -nv -O "$destination" "$url"
     else
         log_error "Binary installation requires curl or wget"
         return 1

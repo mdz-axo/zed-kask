@@ -412,8 +412,10 @@ empty list, while scalar non-list values fail closed.
 | `implement.j2` | Implement the recorded isolation, locking or optimistic conflict-control decisions and add one prevention test per reproduced anomaly, returning the changes and the tests that prove conflict-safe behavior. |
 | `verify.j2` | Verify the implemented data-layer changes against the reproduced anomaly rows and recorded decisions, reading only the supplied test results, and return the verification object and the open findings for the PDCA loop. |
 
-Copyable `render_template` context blocks (field names and types from each
-template's `[inference]` contract):
+Copyable context documents (field names and types from each template's
+`[inference]` contract). Write each block below to a UTF-8 JSON file and pass
+its path as `context_path`, not as a wire-format `context` object; when using
+`context`, pass the complete JSON text string encoding the same object.
 
 `data-systems-correctness/workload`:
 ```json

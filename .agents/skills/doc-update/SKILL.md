@@ -250,7 +250,7 @@ the doc's claims (mark unverified), never silently pass them through.
 Template context variables (from the template's `[inference]` contract):
 - `triage.j2`: `date`, `count_before`, `count_after`, `triage_rows` (each row: `path`, `role`, `reason`, `successor_or_none`), `fold_rows` (each row: `source`, `section`, `content`, `links`)
 
-Copyable `render_template` context:
+Copyable context document. Write the example to a UTF-8 JSON file and pass its path as `context_path`, or pass the complete JSON text string encoding the same object as `context`:
 
 - `doc-update/triage`: `{"date": "2026-11-26", "count_before": 77, "count_after": 70, "triage_rows": [{"path": "example/old.md", "role": "DELETE", "reason": "superseded", "successor_or_none": "none"}], "fold_rows": []}`
 

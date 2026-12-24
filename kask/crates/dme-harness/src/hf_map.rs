@@ -312,7 +312,12 @@ pub fn write_decoded_gguf(source: &Path, output: &Path, decoded: &[HfTensor]) ->
         Ok(())
     })();
     if let Err(error) = result {
-        let _ = std::fs::remove_file(output);
+        if let Err(cleanup_error) = std::fs::remove_file(output) {
+            log::warn!(
+                "could not remove partial GGUF output {}: {cleanup_error}",
+                output.display()
+            );
+        }
         return Err(error);
     }
     Ok(gguf_writer::sha256_file(output)?)
@@ -321,6 +326,36 @@ pub fn write_decoded_gguf(source: &Path, output: &Path, decoded: &[HfTensor]) ->
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs;
+    use std::sync::{Mutex, Once};
+
+    static LOGGER_INIT: Once = Once::new();
+    static LOG_RECORDS: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+    struct TestLogger;
+
+    impl log::Log for TestLogger {
+        fn enabled(&self, _metadata: &log::Metadata<'_>) -> bool {
+            true
+        }
+
+        fn log(&self, record: &log::Record<'_>) {
+            LOG_RECORDS
+                .lock()
+                .expect("lock log records")
+                .push(format!("{}", record.args()));
+        }
+
+        fn flush(&self) {}
+    }
+
+    fn init_logger() {
+        LOGGER_INIT.call_once(|| {
+            log::set_logger(&TestLogger).expect("install test logger");
+            log::set_max_level(log::LevelFilter::Warn);
+        });
+        LOG_RECORDS.lock().expect("lock log records").clear();
+    }
 
     #[test]
     fn nanbeige_names_round_trip_and_shapes_reverse() {
@@ -508,6 +543,66 @@ mod tests {
         assert!(
             write_decoded_gguf(&source, &output, &state).is_err(),
             "overwrite refused"
+        );
+    }
+
+    #[test]
+    fn cleanup_error_is_logged_and_original_error_preserved() {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        init_logger();
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("source.gguf");
+        let values: Vec<f32> = (0..4).map(|v| v as f32).collect();
+        let tensors = [gguf_writer::GgufF32Tensor {
+            name: "blk.0.ffn_norm.weight",
+            dims: &[4],
+            data: &values,
+        }];
+        gguf_writer::write_f32_gguf(
+            &source,
+            &[
+                (
+                    "general.architecture",
+                    gguf_writer::GgufKvValue::Str("nanbeige"),
+                ),
+                ("general.type", gguf_writer::GgufKvValue::Str("model")),
+            ],
+            &tensors,
+        )
+        .unwrap();
+        let links = dir.path().join("links");
+        let targets = dir.path().join("targets");
+        fs::create_dir(&links).unwrap();
+        fs::create_dir(&targets).unwrap();
+        let output = links.join("decoded.gguf");
+        std::os::unix::fs::symlink(targets.join("decoded.gguf"), &output).unwrap();
+        let mut permissions = fs::metadata(&links).unwrap().permissions();
+        permissions.set_mode(0o500);
+        fs::set_permissions(&links, permissions).unwrap();
+
+        let error = write_decoded_gguf(&source, &output, &[])
+            .expect_err("a decoded-tensor mismatch must fail after the copy");
+        let rendered = format!("{error:#}");
+        let records = LOG_RECORDS.lock().expect("lock log records").clone();
+        let mut permissions = fs::metadata(&links).unwrap().permissions();
+        permissions.set_mode(0o700);
+        fs::set_permissions(&links, permissions).unwrap();
+
+        assert!(
+            rendered.contains("decoded state dict lacks GGUF tensor"),
+            "the transformation error was not preserved: {rendered}"
+        );
+        assert!(
+            !rendered.contains("could not remove partial GGUF output"),
+            "the cleanup error replaced the original error: {rendered}"
+        );
+        assert!(
+            records.iter().any(|line| {
+                line.contains("could not remove partial GGUF output")
+                    && line.contains("decoded.gguf")
+            }),
+            "the cleanup failure was not logged: {records:?}"
         );
     }
 }

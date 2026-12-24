@@ -156,7 +156,7 @@ When an output-shaping skill (e.g., adhd-mode) is active in the session:
 | `guidelines-assess.j2` | Assess a coding task against the four principles before implementation and generate constrained directives (`assumptions`, `simplicity_risks`, `scope_creep_warnings`, `success_criteria`, `constrained_plan`, `guardrails`), including the orthogonality, broken-windows, and DRY-of-knowledge checks. |
 | `guidelines-verify.j2` | Audit an implementation or diff against the four principles and the seven anti-patterns, with the changed files set against the plan. Checks orthogonality, broken windows (repaired or ticketed), and DRY of knowledge (not textual similarity). Returns `violations`, each with its correction, and `compliance_score`. |
 
-Copyable `render_template` contexts (variable names from each template's `[inference]` contract; use `context_path` when the diff is large):
+Copyable context documents (variable names from each template's `[inference]` contract). Write each block below to a UTF-8 JSON file and pass its path as `context_path` (especially when the diff is large), not as a wire-format `context` object; when using `context`, pass the complete JSON text string encoding the same object.
 
 `coding-guidelines/guidelines-assess`:
 ```json

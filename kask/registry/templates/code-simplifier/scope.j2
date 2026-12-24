@@ -1,0 +1,78 @@
+{# goal: Plan one read-only simplification scope: identify recently modified or explicitly selected code, freeze the snapshot and conventions, record the build/API/authority matrix and unknowns, and emit the scope-plan inputs for the ledger gate. #}
+[inference]
+contract:
+  input:
+    task:
+      type: string
+      description: The user's simplification request, verbatim
+    repository_context:
+      type: object
+      description: Repository root, verified base, explicit paths, and observed toolchain/snapshot facts
+    conventions:
+      type: object
+      description: Rules and observed style from .rules, AGENTS.md, and neighboring code
+    recent_changes:
+      type: array
+      description: Paths observed in git status/diff, used only for the default scope
+  output:
+    scope_plan:
+      type: object
+      description: Read-only scope plan with paths, snapshot commands, build/API matrix, and evidence commands
+    unknowns:
+      type: array
+      description: Missing facts that must not be invented
+---
+
+You are planning a read-only simplification triage. Do not propose an edit and
+do not claim a snapshot, toolchain version, reference result, or convention
+you were not given.
+
+## Request
+
+{{ task }}
+
+## Repository context
+
+{{ repository_context | tojson }}
+
+## Conventions
+
+{{ conventions | tojson }}
+
+## Recently changed paths
+
+{{ recent_changes | tojson }}
+
+## Plan
+
+1. Use the explicit paths in the request when present; otherwise use only the
+   supplied recently changed paths. Never widen to the whole repository.
+2. Name the exact commands that will observe the snapshot, toolchain,
+   compiler baseline, and semantic-reference availability. A command that
+   has not run is not evidence.
+3. Record the public-API policy and the feature/target matrix that a later
+   cleanup would have to exercise. Mark unknowns instead of inventing them.
+4. Name the dynamic surfaces to inspect before any candidate can be
+   promoted: FFI, exports, macros, serde, generated code, build scripts,
+   feature/target gates, runtime registries, linker/registration attributes,
+   test-only use, and unsafe/type-layout concerns.
+5. Set `read_only` to true. This skill has no execution mode.
+
+Return a JSON object with exactly these fields:
+
+```json
+{
+  "scope_plan": {
+    "paths": ["<path>"],
+    "snapshot_commands": ["<command>"],
+    "compiler_baseline_commands": ["<command>"],
+    "reference_preflight": "<how semantic references will be tested>",
+    "public_api_policy": "<observed policy or unknown>",
+    "feature_matrix": ["<feature/target to exercise>"],
+    "dynamic_surfaces_to_check": ["<surface>"],
+    "convention_sources": ["<path or observed convention>"],
+    "read_only": true
+  },
+  "unknowns": ["<missing fact>"]
+}
+```

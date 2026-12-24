@@ -83,7 +83,7 @@ Decomposition, dependency mapping, base criterion scores (`base_gate_scores`) an
      {"gate":"TB-COUNT","case":"count-20","env":{"tasks":[{"id":"fixture"},{"id":"fixture"},{"id":"fixture"},{"id":"fixture"},{"id":"fixture"},{"id":"fixture"},{"id":"fixture"},{"id":"fixture"},{"id":"fixture"},{"id":"fixture"},{"id":"fixture"},{"id":"fixture"},{"id":"fixture"},{"id":"fixture"},{"id":"fixture"},{"id":"fixture"},{"id":"fixture"},{"id":"fixture"},{"id":"fixture"},{"id":"fixture"}]},"expected":{"task_count":20,"task_count_penalty":0.0}}
      {"gate":"TB-COUNT","case":"count-21","env":{"tasks":[{"id":"fixture"},{"id":"fixture"},{"id":"fixture"},{"id":"fixture"},{"id":"fixture"},{"id":"fixture"},{"id":"fixture"},{"id":"fixture"},{"id":"fixture"},{"id":"fixture"},{"id":"fixture"},{"id":"fixture"},{"id":"fixture"},{"id":"fixture"},{"id":"fixture"},{"id":"fixture"},{"id":"fixture"},{"id":"fixture"},{"id":"fixture"},{"id":"fixture"},{"id":"fixture"}]},"expected":{"task_count":21,"task_count_penalty":0.1}}
      ```
-2. Render the independent quality gate once with this complete decoded context; JSON-encode the outer object for `render_template.context`:
+2. Render the independent quality gate once with this complete context shape; replace the placeholders with actual values, write the resulting object to a file containing one JSON object document, and pass the file path to `render_template` as `context_path`:
    ```json
    { "tasks": <from DECOMPOSE>, "slices": <from DECOMPOSE>, "dependency_graph": <from PLAN>,
      "context_summary": "<from PLAN>", "target_condition": "<confirmed target>",
@@ -115,7 +115,7 @@ Decomposition, dependency mapping, base criterion scores (`base_gate_scores`) an
 
 ### task-breakdown-write-plan
 
-1. Render `task-breakdown/task-breakdown-write-plan` with this complete context shape; encode the whole object once as JSON text for `render_template.context`, keeping its arrays and objects structured inside it:
+1. Render `task-breakdown/task-breakdown-write-plan` with this complete context shape; replace the placeholders with actual values, write the resulting object to a file containing one JSON object document, and pass the file path to `render_template` as `context_path`, keeping its arrays and objects structured inside it:
    ```json
    { "context_summary": "<from PLAN>", "target_condition": "<confirmed target>",
      "dependency_graph": <from PLAN>, "tasks": <from DECOMPOSE>, "slices": <from DECOMPOSE>,
@@ -152,9 +152,9 @@ After a complete, input-valid TB-2 quality result, before write-plan (protocol e
 | `task-breakdown-quality-gate.j2` | Independent CHECK quality gate — scores the plan against seven weighted criteria: target condition coverage (0.20), task sizing (0.20, including task-count awareness for >20 or <3 tasks), vertical-slice integrity (0.15), acceptance-criteria specificity (0.15), dependency ordering (0.10), checkpoint presence (0.10), red-flag absence (0.10). Receives context_summary for project-specific convention checking (Good Regulator) and emits gate_findings, task-addressable refinement_directives, and red_flags; `TB-2` `lisp_eval` computes `gate_weighted_total` and `gate_pass`. |
 | `task-breakdown-write-plan.j2` | ACT phase — finalize the plan into plan.md (target condition, overview, architecture decisions, phased task list with checkpoints, risks, open questions) and todo.md (checklist-style task list), with a pko_anchors map giving each element a PKO process-axis identity. Includes the target condition at the top of plan.md so the plan is always anchored to what it's achieving. Includes Refinement History section in plan.md documenting what was refined across PDCA iterations, making the loop visible in the artifact. |
 
-To render a template, call the `render_template` tool with the template ref (e.g., `task-breakdown/task-breakdown-plan`) and a context object with the required variables.
+To render a template, call the `render_template` tool with the template ref (e.g., `task-breakdown/task-breakdown-plan`) and `context` as a JSON text string encoding an object with the required variables. Pass complete JSON text such as `"{\"task\":\"simplify\",\"items\":[1,2]}"`, not a wire-format object.
 
-Copyable `render_template` context blocks for `plan` and `decompose` (`quality-gate` and `write-plan` carry their copyable JSON blocks inline above; `skill_catalog` is optional `required: false`):
+Copyable `render_template` `context_path` file contents for `plan` and `decompose`; write each block to a file containing one JSON object document and pass its path as `context_path` (`quality-gate` and `write-plan` use the same file-based approach with their context shapes inline above; `skill_catalog` is optional `required: false`):
 
 `task-breakdown/task-breakdown-plan`:
 ```json

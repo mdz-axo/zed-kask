@@ -1,6 +1,6 @@
 ---
 name: speaking
-description: "Compose a destination-specific publication from selected listening-archive items or outputs, preserve evidence links, show the exact payload, and require native approval per destination. Nostr uses the existing editor-signed article/note/highlight/list tools; Substack starts as a manual draft handoff. Listening never publishes."
+description: "Compose a destination-specific publication from selected listening-archive items or outputs, preserve evidence links, show the exact payload, and honor each destination tool's approval policy, including autopublish where supported. Nostr uses the existing editor-signed article/note/highlight/list tools; Substack starts as a manual draft handoff. Listening never publishes."
 audience: user
 dependencies: []
 ---
@@ -13,13 +13,16 @@ destinations. The archive is local evidence, not protocol truth. Speaking
 is the only skill that publishes; `listening` has no publish mode.
 
 **Target condition:** each destination has an exact, reviewable payload,
-the operator approved that destination natively, the publication result
+the destination tool's approval policy is satisfied, the publication result
 is recorded in the archive's `publication.destinations`, and the archive
-still validates. A denied or unavailable approval publishes nothing.
+still validates. A tool refusal publishes nothing. When `autopublish` is
+enabled for a supported tool, its standing user authorization replaces the
+interactive approval.
 
 This is a `pko:Procedure`. Composition is a `pplan:Step`; each destination
-is a separate approval and a separate `pko:ProcedureExecution`. Evidence
-links are provenance, not proof that a claim is true.
+is a separate tool execution and a separate `pko:ProcedureExecution`, with
+approval following that destination tool's policy. Evidence links are
+provenance, not proof that a claim is true.
 
 ## Step types (D/P labelling)
 
@@ -27,18 +30,18 @@ links are provenance, not proof that a claim is true.
 |---|---|---|
 | Archive read and validation | D | `session-archive.schema.json` via `jsonschema`; missing/invalid archive stops |
 | Composition | P | Operator review; Observed / Inference / Proposal labels |
-| Payload preview | D | Exact destination payload rendered before approval |
-| Approval and publication | D | Native editor approval per destination; existing editor-signed tools |
+| Payload preview | D | Exact destination payload rendered before publication |
+| Approval and publication | D | Existing editor-signed tool result: native approval when required, or autopublish when enabled for the tool |
 | Archive write-back | D | `publication.destinations` updated; archive re-validates |
 
 ## When to Use
 
 - Publish selected listening-archive items or outputs to Nostr.
 - Prepare a manual Substack draft handoff from archive material.
-- Record a publication destination and its approval in the archive.
+- Record a publication destination and its result in the archive.
 - **When NOT to use:** collecting sources (use `listening`), replying in a
-  live conversation without an archive, unattended/automatic publishing,
-  or any destination the operator has not approved.
+  live conversation without an archive, unattended publishing outside a
+  user-invoked session, or any destination the operator has not approved.
 
 ## Instructions
 
@@ -83,7 +86,7 @@ selects it and confirms the rights to republish it.
 
 ### 3. Show the exact payload and destination
 
-Before any approval, show:
+Before publication, show:
 
 - the destination kind and its concrete target (relays, publication, or
   file path);
@@ -91,24 +94,34 @@ Before any approval, show:
   Substack draft;
 - the evidence links included and any item excluded, with the reason.
 
-### 4. Require native approval per destination
+### 4. Publish through the destination tool's approval policy
 
-Each destination is a separate approval. Use the existing editor-signed
-tools; the editor shows the payload and the operator approves or denies.
-No approval means no publication. Never batch destinations under one
-approval, never retry a denied destination with a changed payload without
-fresh approval, and never enable autopublish.
+Call the destination tool once per destination; do not add a skill-level
+approval on top of the tool's policy.
+
+- `nostr_publish_note` (including its media upload) and
+  `nostr_publish_highlight` honor `kask.nostr.autopublish`: off shows the
+  payload in the editor's native approval window; on publishes under the
+  user's standing setting.
+- `nostr_publish_article` and `nostr_publish_list` always require native
+  approval, regardless of autopublish.
+- A missing editor window when approval is required, or a denied approval,
+  publishes nothing. Do not retry a denied payload with changed content
+  without a new user request.
+- Substack remains a manual draft handoff; this skill does not publish it.
 
 ### 5. Write the result back to the archive
 
 On an accepted Nostr publication, append to `publication.destinations`:
 
 ```json
-{"kind": "nostr", "ref": "<event id or naddr>", "approved_at": "<RFC3339>"}
+{"kind": "nostr", "ref": "<event id or naddr>", "approved_at": "<RFC3339 or null>"}
 ```
 
-Set `publication.status` to `approved` when a payload is approved but not
-yet accepted, and to `published` when at least one destination accepted.
+Use the native approval time when a prompt occurred. When autopublish
+supplied the standing authorization, use `null` and report that basis. Set
+`publication.status` to `approved` when a payload is approved but not yet
+accepted, and to `published` when at least one destination accepted.
 For a Substack manual handoff, record
 `{"kind": "substack", "ref": "manual-draft:<UTC date>", "approved_at": null}`
 until the operator confirms the manual publication. Re-validate the
@@ -116,16 +129,17 @@ archive after the write.
 
 ### 6. Report
 
-Report each destination, its approval state, the accepted refs, the
-archive path, and any destination that was skipped or refused. Stop at
-the operator's command.
+Report each destination, its approval or autopublish basis, the accepted
+refs, the archive path, and any destination that was skipped or refused.
+Stop at the operator's command.
 
 ## Constraints
 
 - Speaking alone owns publication. Listening never acquires a publish
   mode, and no listening session calls a publish tool.
-- Native approval is per destination and per payload. No autopublish, no
-  unattended publishing, no automatic retries with changed content.
+- Approval belongs to the destination tool, not a second skill-level gate.
+  Autopublish is honored only where that tool supports it. No unattended
+  publishing or automatic retries with changed content.
 - Secrets stay in the OS keychain behind editor-side brokers. Settings
   and MCP children receive only non-secret configuration and
   `kask://credentials/...` references.
@@ -139,10 +153,13 @@ the operator's command.
 ## Regression corpus
 
 - Missing or schema-invalid archive: stop; do not compose from memory.
-- No native approval: no publish call is made.
+- Autopublish off and no native approval: no publish call is made.
+- Autopublish on for a note or highlight: no skill-level approval is added;
+  the tool's result governs.
+- Article or list with autopublish on: native approval is still required.
 - A destination denied after preview: nothing is published and the
   archive records no destination.
-- A payload changed after approval: fresh approval is required.
+- A payload changed after denial: no retry without a new user request.
 - Subscriber-delivered email selected without explicit rights
   confirmation: excluded.
 - Substack handoff: a draft file is written; no browser or network

@@ -556,10 +556,41 @@ impl FfmpegRunner {
                 }
                 cmd.arg("-version")
                     .stdout(Stdio::null())
-                    .stderr(Stdio::null())
-                    .status()
-                    .map(|s| s.success())
-                    .unwrap_or(false)
+                    .stderr(Stdio::null());
+                let spawned = super::spawn_probe(&mut cmd);
+                match spawned {
+                    Ok(mut child) => {
+                        match super::wait_for_probe_child(
+                            &mut child,
+                            super::PROCESS_DETECTION_TIMEOUT,
+                        ) {
+                            Ok(Some(status)) => status.success(),
+                            Ok(None) => {
+                                tracing::warn!(
+                                    target: "hkask.mcp.media.ffmpeg",
+                                    "ffmpeg -version timed out — video tools will be unavailable"
+                                );
+                                false
+                            }
+                            Err(error) => {
+                                tracing::warn!(
+                                    target: "hkask.mcp.media.ffmpeg",
+                                    %error,
+                                    "ffmpeg -version could not be waited on"
+                                );
+                                false
+                            }
+                        }
+                    }
+                    Err(error) => {
+                        tracing::warn!(
+                            target: "hkask.mcp.media.ffmpeg",
+                            %error,
+                            "ffmpeg -version could not be spawned — video tools will be unavailable"
+                        );
+                        false
+                    }
+                }
             }
         };
 
@@ -693,27 +724,30 @@ impl FfmpegRunner {
         Self::run_to_completion_with_timeout(command, what, ffmpeg_timeout()).await
     }
 
-    async fn run_to_completion_with_timeout(
+    async fn run_output_with_timeout(
         mut command: Command,
         what: &'static str,
         timeout: Duration,
-    ) -> Result<(), crate::MediaError> {
+    ) -> Result<std::process::Output, crate::MediaError> {
         Self::scrub_child_env(&mut command);
-        let output = match tokio::time::timeout(timeout, command.kill_on_drop(true).output()).await
-        {
-            Ok(Ok(output)) => output,
-            Ok(Err(e)) => {
-                return Err(crate::MediaError::FfmpegFailed(format!(
-                    "ffmpeg {what} spawn failed: {e}"
-                )));
-            }
-            Err(_) => {
-                return Err(crate::MediaError::FfmpegFailed(format!(
-                    "ffmpeg {what} timed out after {}s",
-                    timeout.as_secs()
-                )));
-            }
-        };
+        match tokio::time::timeout(timeout, command.kill_on_drop(true).output()).await {
+            Ok(Ok(output)) => Ok(output),
+            Ok(Err(e)) => Err(crate::MediaError::FfmpegFailed(format!(
+                "ffmpeg {what} spawn failed: {e}"
+            ))),
+            Err(_) => Err(crate::MediaError::FfmpegFailed(format!(
+                "ffmpeg {what} timed out after {}s",
+                timeout.as_secs()
+            ))),
+        }
+    }
+
+    async fn run_to_completion_with_timeout(
+        command: Command,
+        what: &'static str,
+        timeout: Duration,
+    ) -> Result<(), crate::MediaError> {
+        let output = Self::run_output_with_timeout(command, what, timeout).await?;
         if !output.status.success() {
             return Err(crate::MediaError::FfmpegFailed(format!(
                 "ffmpeg {what} failed with status {}: {}",
@@ -2154,6 +2188,17 @@ impl FfmpegRunner {
         interval_sec: f32,
         max_frames: u32,
     ) -> Result<ExtractedFrames, crate::MediaError> {
+        self.extract_keyframes_with_timeout(input, interval_sec, max_frames, ffmpeg_timeout())
+            .await
+    }
+
+    async fn extract_keyframes_with_timeout(
+        &self,
+        input: &str,
+        interval_sec: f32,
+        max_frames: u32,
+        timeout: Duration,
+    ) -> Result<ExtractedFrames, crate::MediaError> {
         if !self.available {
             return Err(crate::MediaError::FfmpegUnavailable);
         }
@@ -2190,9 +2235,7 @@ impl FfmpegRunner {
             .arg("-frames:v")
             .arg(max_frames.to_string())
             .arg(&pattern);
-        let output = command.kill_on_drop(true).output().await.map_err(|error| {
-            crate::MediaError::FfmpegFailed(format!("frame extraction spawn: {error}"))
-        })?;
+        let output = Self::run_output_with_timeout(command, "frame extraction", timeout).await?;
         if !output.status.success() {
             return Err(crate::MediaError::FfmpegFailed(format!(
                 "frame extraction failed: {}",
@@ -2364,6 +2407,30 @@ impl FfmpegRunner {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn keyframe_extraction_is_bounded_by_the_injected_deadline() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let directory = tempfile::tempdir().expect("temp dir");
+        let script = directory.path().join("fake-ffmpeg");
+        std::fs::write(&script, "#!/bin/sh\nexec sleep 30\n").expect("write fake ffmpeg");
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755))
+            .expect("chmod fake ffmpeg");
+        let runner = FfmpegRunner::with_binary(
+            script.to_string_lossy().into_owned(),
+            directory.path().join("scratch"),
+        );
+        let error = runner
+            .extract_keyframes_with_timeout("input.mp4", 2.0, 1, Duration::from_millis(200))
+            .await
+            .expect_err("a sleeping fake ffmpeg must hit the extraction deadline");
+        assert!(
+            matches!(error, crate::MediaError::FfmpegFailed(ref message)
+                if message.contains("timed out after")),
+            "unexpected error: {error:?}"
+        );
+    }
 
     #[tokio::test]
     async fn ffmpeg_timeout_kills_a_stalled_child() {

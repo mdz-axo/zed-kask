@@ -7,6 +7,7 @@
 //! `pip install --user` copy works). When unavailable, the `video_fetch`
 //! tool returns a clear `unavailable` error.
 
+use std::io::{Read, Seek, SeekFrom};
 use std::process::Stdio;
 use tokio::process::Command;
 
@@ -19,6 +20,24 @@ pub(crate) const FETCH_TIMEOUT: std::time::Duration = std::time::Duration::from_
 /// downloaded stream of the ≤720p format pair is refused above 4 GiB, so
 /// a runaway download cannot fill the artifacts directory.
 pub(crate) const MAX_DOWNLOAD_BYTES: u64 = 4 * 1024 * 1024 * 1024;
+
+/// Bound captured `--version` output so a noisy or broken candidate cannot
+/// inflate memory and logs.
+const MAX_VERSION_OUTPUT_BYTES: usize = 64 * 1024;
+
+fn read_probe_output(reader: impl Read) -> std::io::Result<Vec<u8>> {
+    let mut bytes = Vec::new();
+    reader
+        .take(MAX_VERSION_OUTPUT_BYTES as u64 + 1)
+        .read_to_end(&mut bytes)?;
+    if bytes.len() > MAX_VERSION_OUTPUT_BYTES {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            format!("yt-dlp --version output exceeded {MAX_VERSION_OUTPUT_BYTES} bytes"),
+        ));
+    }
+    Ok(bytes)
+}
 
 /// Candidate yt-dlp binaries probed at startup, in priority order.
 ///
@@ -56,7 +75,7 @@ impl YtDlpRunner {
     pub fn detect() -> Self {
         let mut best: Option<(String, Vec<u64>)> = None;
         for candidate in candidate_paths() {
-            // Startup detection only — blocking spawn is acceptable here,
+            // Startup detection only — a bounded blocking spawn here,
             // mirroring the ffmpeg runner's detect step.
             let mut cmd = std::process::Command::new(&candidate);
             cmd.env_clear();
@@ -72,17 +91,98 @@ impl YtDlpRunner {
                     cmd.env(key, value);
                 }
             }
+            // Capture version output in a temp file, not a pipe: a forked
+            // descendant that inherited a pipe could keep it open after the
+            // version command exits and block the read indefinitely.
+            let mut stdout = match tempfile::tempfile() {
+                Ok(file) => file,
+                Err(error) => {
+                    tracing::warn!(
+                        target: "hkask.mcp.media.ytdlp",
+                        path = %candidate,
+                        %error,
+                        "yt-dlp --version output could not be captured"
+                    );
+                    continue;
+                }
+            };
+            let child_stdout = match stdout.try_clone() {
+                Ok(file) => file,
+                Err(error) => {
+                    tracing::warn!(
+                        target: "hkask.mcp.media.ytdlp",
+                        path = %candidate,
+                        %error,
+                        "yt-dlp --version output could not be captured"
+                    );
+                    continue;
+                }
+            };
             #[allow(clippy::disallowed_methods)]
-            let output = cmd
-                .arg("--version")
-                .stdout(Stdio::piped())
-                .stderr(Stdio::null())
-                .output();
-            let Ok(output) = output else { continue };
-            if !output.status.success() {
+            let spawned = {
+                cmd.arg("--version")
+                    .stdout(Stdio::from(child_stdout))
+                    .stderr(Stdio::null());
+                super::spawn_probe(&mut cmd)
+            };
+            let mut child = match spawned {
+                Ok(child) => child,
+                Err(error) => {
+                    tracing::warn!(
+                        target: "hkask.mcp.media.ytdlp",
+                        path = %candidate,
+                        %error,
+                        "yt-dlp --version could not be spawned"
+                    );
+                    continue;
+                }
+            };
+            let status =
+                match super::wait_for_probe_child(&mut child, super::PROCESS_DETECTION_TIMEOUT) {
+                    Ok(Some(status)) => status,
+                    Ok(None) => {
+                        tracing::warn!(
+                            target: "hkask.mcp.media.ytdlp",
+                            path = %candidate,
+                            "yt-dlp --version timed out"
+                        );
+                        continue;
+                    }
+                    Err(error) => {
+                        tracing::warn!(
+                            target: "hkask.mcp.media.ytdlp",
+                            path = %candidate,
+                            %error,
+                            "yt-dlp --version could not be waited on"
+                        );
+                        continue;
+                    }
+                };
+            if !status.success() {
                 continue;
             }
-            let version_text = String::from_utf8_lossy(&output.stdout).to_string();
+            if let Err(error) = stdout.seek(SeekFrom::Start(0)) {
+                tracing::warn!(
+                    target: "hkask.mcp.media.ytdlp",
+                    path = %candidate,
+                    %error,
+                    "yt-dlp --version output could not be rewound"
+                );
+                continue;
+            }
+            let version_bytes = match read_probe_output(&mut stdout) {
+                Ok(bytes) => bytes,
+                Err(error) => {
+                    tracing::warn!(
+                        target: "hkask.mcp.media.ytdlp",
+                        path = %candidate,
+                        %error,
+                        "yt-dlp --version output could not be read"
+                    );
+                    continue;
+                }
+            };
+            let version_text = String::from_utf8_lossy(&version_bytes).to_string();
             let Some(version) = hkask_media::ytdlp::parse_version(&version_text) else {
                 tracing::warn!(
                     target: "hkask.mcp.media.ytdlp",
@@ -331,6 +431,16 @@ mod tests {
             url_pos,
             "-- must immediately precede url: {args:?}"
         );
+    }
+
+    #[test]
+    fn version_output_is_capped() {
+        let parsed = read_probe_output(&b"2026.08.19\n"[..]).expect("small version output");
+        assert_eq!(parsed, b"2026.08.19\n");
+
+        let oversized = vec![b'x'; MAX_VERSION_OUTPUT_BYTES + 1];
+        let error = read_probe_output(&oversized[..]).expect_err("oversized output must fail");
+        assert_eq!(error.kind(), std::io::ErrorKind::InvalidData);
     }
 
     #[tokio::test]

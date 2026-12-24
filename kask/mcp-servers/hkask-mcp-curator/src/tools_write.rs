@@ -565,7 +565,7 @@ impl CuratorServer {
     /// in the memory store by forgetting or de-conflicting contradictory
     /// h_mems.
     #[tool(
-        description = "Resolve a contradiction between memories by acting on one target h_mem: 'forget' deletes it, 'update_confidence' replaces its confidence and returns its current id. Tool observations keep their ID and require unchanged inference routing. The replacement mode is ConfidenceUpdate::Replace, not Bayesian combination. Requires a non-blank reason citing the contradiction. A forget attempts to persist the reason and ids as a reg.curation record in the Regulation archive — never in the memory store — and the response's audit_persisted field reports whether that audit write succeeded."
+        description = "Resolve a contradiction between memories by acting on one target h_mem: 'forget' deletes it, 'update_confidence' replaces its confidence and returns its current id. Tool observations keep their ID and require unchanged inference routing. The replacement mode is ConfidenceUpdate::Replace, not Bayesian combination. Requires a non-blank reason citing the contradiction. A forget records a requested reg.curation event before deleting and a terminal event after the outcome — never in the memory store. If the request audit fails, the row is left intact and a failed_precondition error is returned; a delete error or terminal-audit failure returns an internal error reporting the uncertain outcome. The success response's audit_persisted field is true."
     )]
     pub async fn memory_resolve_contradiction(
         &self,
@@ -599,33 +599,56 @@ impl CuratorServer {
 
             match req.strategy.as_str() {
                 "forget" => {
-                    source_memory
-                        .delete_h_mem(&target_id)
-                        .map_err(|e| map_memory_store_error(e, "Failed to forget h_mem"))?;
-                    RegulationSpan::Curation.emit("contradiction_forgotten");
-                    // CU-23 + S044-F03: persist the reason and contradicting ids
-                    // when the archive is available, stamped with
+                    // CU-23 + S044-F03: record the request before deletion and
+                    // a terminal outcome afterward, stamped with
                     // `effective_provenance` so public `reg_query` calls never
-                    // leak private curation reasons. The response discloses a
-                    // missing or failed audit write independently of the deletion.
-                    let audit_persisted = persist_curation_record(
-                        &self.db.stores_for_provenance(effective_provenance),
-                        &self.webid,
-                        "contradiction_forgotten",
-                        json!({
-                            "target_h_mem_id": req.target_h_mem_id,
-                            "contradicting_h_mem_ids": req.h_mem_ids,
-                            "reason": req.reason,
-                        }),
-                        effective_provenance,
-                    );
+                    // leak private curation reasons. A missing request audit
+                    // refuses deletion; a delete error or missing terminal
+                    // audit is surfaced as uncertain rather than false success.
+                    let persist_audit = |operation: &str, outcome: &str| {
+                        persist_curation_record(
+                            &self.db.stores_for_provenance(effective_provenance),
+                            &self.webid,
+                            operation,
+                            json!({
+                                "target_h_mem_id": req.target_h_mem_id,
+                                "contradicting_h_mem_ids": req.h_mem_ids,
+                                "reason": req.reason,
+                                "outcome": outcome,
+                            }),
+                            effective_provenance,
+                        )
+                    };
+                    if !persist_audit("contradiction_forget_requested", "requested") {
+                        return Err(McpToolError::failed_precondition(
+                            "cannot forget h_mem: the curation request audit record could not be persisted",
+                        ));
+                    }
+                    if let Err(error) = source_memory
+                        .delete_h_mem(&target_id)
+                        .map_err(|e| map_memory_store_error(e, "Failed to forget h_mem"))
+                    {
+                        let audit_persisted = persist_audit(
+                            "contradiction_forget_outcome_uncertain",
+                            "uncertain",
+                        );
+                        return Err(McpToolError::internal(format!(
+                            "the forget outcome is uncertain after the delete error (terminal audit persisted: {audit_persisted}): {error}"
+                        )));
+                    }
+                    if !persist_audit("contradiction_forgotten", "completed") {
+                        return Err(McpToolError::internal(
+                            "h_mem was deleted, but the completion audit record could not be persisted; the outcome is uncertain",
+                        ));
+                    }
+                    RegulationSpan::Curation.emit("contradiction_forgotten");
                     Ok(json!({
                         "resolved": true,
                         "strategy": "forget",
                         "target_h_mem_id": req.target_h_mem_id,
                         "contradicting_h_mem_ids": req.h_mem_ids,
                         "reason": req.reason,
-                        "audit_persisted": audit_persisted
+                        "audit_persisted": true
                     }))
                 }
                 "update_confidence" => {
@@ -730,7 +753,7 @@ impl CuratorServer {
     /// confidence decay (lowers weight, never deletes) and confidence-based
     /// consolidation (deletes low-confidence).
     #[tool(
-        description = "Hard-delete curator h_mems older than max_age_days: by default turn storage only (curator:thread:), leaving knowledge-layer rows untouched. prefixes=[\"...\"] prunes only allowlisted episodic prefixes (curator:thread:, skill_use_issue:); any other prefix is refused. all_layers=true is refused — full-store pruning is not available through this MCP tool, so a model caller cannot delete knowledge-layer memories; name an allowlisted episodic prefix instead. spare_recalled_within_days spares rows recalled within that many days. Deterministic, non-LLM. Distinct from confidence-based consolidation."
+        description = "Hard-delete curator h_mems older than max_age_days: by default turn storage only (curator:thread:), leaving knowledge-layer rows untouched. prefixes=[\"...\"] prunes only allowlisted episodic prefixes (curator:thread:, skill_use_issue:); any other prefix is refused. all_layers=true is refused — full-store pruning is not available through this MCP tool, so a model caller cannot delete knowledge-layer memories; name an allowlisted episodic prefix instead. spare_recalled_within_days spares rows recalled within that many days. Deterministic, non-LLM. Distinct from confidence-based consolidation. A request audit is required before deletion and a terminal audit after the outcome; request failure leaves rows intact, mutation or terminal-audit failure reports an uncertain outcome, and success carries audit_persisted=true."
     )]
     pub async fn curator_memory_prune(
         &self,
@@ -816,6 +839,24 @@ impl CuratorServer {
                 limit: None,
                 admission,
             };
+            if !persist_curation_record(
+                &self.db.stores_for_provenance(call_provenance),
+                &self.webid,
+                "memory_prune_requested",
+                json!({
+                    "scope": "prefixes",
+                    "prefixes": explicit_scope,
+                    "max_age_days": req.max_age_days,
+                    "spare_recalled_within_days": req.spare_recalled_within_days,
+                    "outcome": "requested",
+                }),
+                call_provenance,
+            ) {
+                return Err(McpToolError::failed_precondition(
+                    "cannot prune h_mems: the curation request audit record could not be persisted",
+                ));
+            }
+
             let mut outcome = hkask_memory::memory_store::PruneOutcome {
                 candidates: 0,
                 deleted_count: 0,
@@ -823,37 +864,63 @@ impl CuratorServer {
                 failed_count: 0,
             };
             let mut excluded_private = 0usize;
+            let mut mutation_error = None;
             for memory in &memories {
-                let report = memory
-                    .prune_by_age_in_scope(&scope)
-                    .map_err(|error| map_memory_store_error(error, "Age-based prune failed"))?;
-                let part = report.outcome;
-                outcome.candidates += part.candidates;
-                outcome.deleted_count += part.deleted_count;
-                outcome.spared_count += part.spared_count;
-                outcome.failed_count += part.failed_count;
-                excluded_private += report.excluded_private;
+                match memory.prune_by_age_in_scope(&scope) {
+                    Ok(report) => {
+                        let part = report.outcome;
+                        outcome.candidates += part.candidates;
+                        outcome.deleted_count += part.deleted_count;
+                        outcome.spared_count += part.spared_count;
+                        outcome.failed_count += part.failed_count;
+                        excluded_private += report.excluded_private;
+                    }
+                    Err(error) => {
+                        mutation_error =
+                            Some(map_memory_store_error(error, "Age-based prune failed"));
+                        break;
+                    }
+                }
             }
 
-            RegulationSpan::Curation.emit("memory_pruned");
-            persist_curation_record(
+            let (operation, audit_outcome) = if mutation_error.is_some() {
+                ("memory_prune_outcome_uncertain", "uncertain")
+            } else {
+                ("memory_pruned", "completed")
+            };
+            let audit_persisted = persist_curation_record(
                 &self.db.stores_for_provenance(call_provenance),
                 &self.webid,
-                "memory_pruned",
+                operation,
                 json!({
                     "scope": "prefixes",
-                    "prefixes": req.prefixes,
+                    "prefixes": explicit_scope,
                     "max_age_days": req.max_age_days,
                     "candidates": outcome.candidates,
                     "deleted_count": outcome.deleted_count,
                     "spared_count": outcome.spared_count,
                     "failed_count": outcome.failed_count,
+                    "outcome": audit_outcome,
+                    "counts_are_partial": mutation_error.is_some(),
+                    "error": mutation_error.as_ref().map(|error| error.to_string()),
                 }),
                 call_provenance,
             );
+            if !audit_persisted {
+                return Err(McpToolError::internal(
+                    "the prune terminal audit record could not be persisted; the outcome is uncertain",
+                ));
+            }
+            if let Some(error) = mutation_error {
+                return Err(McpToolError::internal(format!(
+                    "age-based prune may have partially mutated h_mems; outcome is uncertain: {error}"
+                )));
+            }
+            RegulationSpan::Curation.emit("memory_pruned");
 
             let mut out = json!({
                 "pruned": true,
+                "audit_persisted": true,
                 "scope": "prefixes",
                 "prefixes": req.prefixes,
                 "max_age_days": req.max_age_days,
@@ -875,7 +942,7 @@ impl CuratorServer {
     /// (entity, attribute, normalized_value, inference_provenance), keeps
     /// highest-confidence, deletes the rest. Non-string values skipped.
     #[tool(
-        description = "Delete duplicate curator h_mems: among the newest `limit` rows (default 10000), rows sharing entity, attribute, normalized value, and inference-provenance lane keep the highest-confidence row. Public calls never delete private-marked rows. Deterministic, non-LLM. Non-string values and turn storage (curator:thread:) skipped. limit_reached is true when older rows may have been left unscanned."
+        description = "Delete duplicate curator h_mems: among the newest `limit` rows (default 10000), rows sharing entity, attribute, normalized value, and inference-provenance lane keep the highest-confidence row. Public calls never delete private-marked rows. Deterministic, non-LLM. Non-string values and turn storage (curator:thread:) skipped. limit_reached is true when older rows may have been left unscanned. A request audit is required before deletion and a terminal audit after the outcome; request failure leaves rows intact, mutation or terminal-audit failure reports an uncertain outcome, and success carries audit_persisted=true."
     )]
     pub async fn curator_memory_dedup(
         &self,
@@ -889,6 +956,21 @@ impl CuratorServer {
             let memories = read_memories_for_call(&self.db)?;
             let call_provenance = hkask_mcp_server::current_call_provenance();
 
+            if !persist_curation_record(
+                &self.db.stores_for_provenance(call_provenance),
+                &self.webid,
+                "memory_dedup_requested",
+                json!({
+                    "limit": limit,
+                    "outcome": "requested",
+                }),
+                call_provenance,
+            ) {
+                return Err(McpToolError::failed_precondition(
+                    "cannot deduplicate h_mems: the curation request audit record could not be persisted",
+                ));
+            }
+
             let mut outcome = hkask_memory::memory_store::DedupOutcome {
                 scanned: 0,
                 groups_with_dupes: 0,
@@ -900,6 +982,7 @@ impl CuratorServer {
             let mut excluded_private = 0usize;
             let mut limit_reached = false;
             let admission = maintenance_admission();
+            let mut mutation_error = None;
             for memory in &memories {
                 let remaining = limit.saturating_sub(outcome.scanned);
                 if remaining == 0 {
@@ -913,43 +996,68 @@ impl CuratorServer {
                     limit: Some(remaining),
                     admission,
                 };
-                let report =
-                    memory
-                        .dedup_by_normalized_value_in_scope(&scope)
-                        .map_err(|error| {
-                            map_memory_store_error(error, "Normalized-value dedup failed")
-                        })?;
-                let part = report.outcome;
-                if part.scanned == remaining {
-                    limit_reached = true;
+                match memory.dedup_by_normalized_value_in_scope(&scope) {
+                    Ok(report) => {
+                        let part = report.outcome;
+                        if part.scanned == remaining {
+                            limit_reached = true;
+                        }
+                        outcome.scanned += part.scanned;
+                        outcome.groups_with_dupes += part.groups_with_dupes;
+                        outcome.deleted_count += part.deleted_count;
+                        outcome.failed_count += part.failed_count;
+                        outcome.skipped_non_string += part.skipped_non_string;
+                        outcome.skipped_turn_storage += part.skipped_turn_storage;
+                        excluded_private += report.excluded_private;
+                    }
+                    Err(error) => {
+                        mutation_error = Some(map_memory_store_error(
+                            error,
+                            "Normalized-value dedup failed",
+                        ));
+                        break;
+                    }
                 }
-                outcome.scanned += part.scanned;
-                outcome.groups_with_dupes += part.groups_with_dupes;
-                outcome.deleted_count += part.deleted_count;
-                outcome.failed_count += part.failed_count;
-                outcome.skipped_non_string += part.skipped_non_string;
-                outcome.skipped_turn_storage += part.skipped_turn_storage;
-                excluded_private += report.excluded_private;
             }
 
-            RegulationSpan::Curation.emit("memory_deduped");
-            persist_curation_record(
+            let (operation, audit_outcome) = if mutation_error.is_some() {
+                ("memory_dedup_outcome_uncertain", "uncertain")
+            } else {
+                ("memory_deduped", "completed")
+            };
+            let audit_persisted = persist_curation_record(
                 &self.db.stores_for_provenance(call_provenance),
                 &self.webid,
-                "memory_deduped",
+                operation,
                 json!({
+                    "limit": limit,
                     "scanned": outcome.scanned,
                     "groups_with_dupes": outcome.groups_with_dupes,
                     "deleted_count": outcome.deleted_count,
                     "failed_count": outcome.failed_count,
                     "skipped_non_string": outcome.skipped_non_string,
                     "skipped_turn_storage": outcome.skipped_turn_storage,
+                    "outcome": audit_outcome,
+                    "counts_are_partial": mutation_error.is_some(),
+                    "error": mutation_error.as_ref().map(|error| error.to_string()),
                 }),
                 call_provenance,
             );
+            if !audit_persisted {
+                return Err(McpToolError::internal(
+                    "the dedup terminal audit record could not be persisted; the outcome is uncertain",
+                ));
+            }
+            if let Some(error) = mutation_error {
+                return Err(McpToolError::internal(format!(
+                    "normalized-value dedup may have partially mutated h_mems; outcome is uncertain: {error}"
+                )));
+            }
+            RegulationSpan::Curation.emit("memory_deduped");
 
             let mut out = json!({
                 "deduped": true,
+                "audit_persisted": true,
                 "scanned": outcome.scanned,
                 "limit_reached": limit_reached,
                 "groups_with_dupes": outcome.groups_with_dupes,

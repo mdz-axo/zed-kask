@@ -545,9 +545,12 @@ GPUI version recorded in the file; unverified entries are omitted, not guessed.
 | `idiomatic-rust-design.j2` | Propose type-driven solutions with code examples, informed by the `get_code_actions` output. Returns the design, its rationale, ecosystem references, the code actions used, and the API-guideline rows with a `status`. |
 | `idiomatic-rust-challenge.j2` | Adversarial review of the proposal against what the compiler, clippy, `find_references` and Miri measured on it. Returns gaps, edge cases, challenged assumptions, connections and refinement directives; each compiler-confirmed finding cites its diagnostic codes. |
 
-Render with `render_template` and `context_path` (the contexts carry code and
-tool output, too large to inline). Copyable context shapes, variable names from
-each template's `[inference]` contract:
+Render with `render_template`. For each copyable context shape below, write the
+JSON object document to a UTF-8 file and pass that file's path as `context_path`
+(the contexts carry code and tool output, too large to inline); do not pass the
+object itself as `context`. When using `context` instead, pass the complete JSON
+text string encoding the same object. Variable names come from each template's
+`[inference]` contract:
 
 `idiomatic-rust/idiomatic-rust-inquiry`:
 ```json

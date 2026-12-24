@@ -381,7 +381,7 @@ The full process, with the `main.rs` functional inventory (28 units), DAG, and c
 | `document.j2` | Update DIVERGENCE.md and produce the final report from the typed `verification_result` (`compiled`, `tests_passed`, `invariant_holds`, `marker_count`, `call_site_count`, `markers_before`, `markers_after`, `ur3`); Jinja computes unit/marker counts and marker density. |
 | `reflect.j2` | After the merge commit: compare what happened against this skill, and propose amendments each tied to a falsifiable held-out case. |
 
-To render a template, call the `render_template` tool with the template ref (e.g., `upstream-rebase/map`) and a context object with the required variables:
+To render a template, call the `render_template` tool with the template ref (e.g., `upstream-rebase/map`) and `context` as a JSON text string encoding an object with the required variables. Pass complete JSON text such as `"{\"task\":\"simplify\",\"items\":[1,2]}"`, not a wire-format object.
 - `map.j2`: `target_file`, `upstream_ref`, `assessment_result`, `task`
 - `decide.j2`: `target_file`, `survival_records`, `assessment_result`, `inventory_result`, `task`
 - `execute.j2`: `target_file`, `upstream_ref`, `inventory_result`, `decision_result`, `task`

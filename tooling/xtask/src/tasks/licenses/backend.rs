@@ -7,8 +7,10 @@ use std::{
 use anyhow::{Result, anyhow};
 
 use super::{
+    MAX_LICENSE_ARTIFACT_BYTES,
     git::RepositoryPort,
     policy::{BackendPolicy, GenerationPolicy, Severity},
+    read_regular_file_bounded,
     verify::{BackendReport, BackendStatus, Finding, FindingCode},
 };
 
@@ -39,6 +41,80 @@ impl ProcessBackend {
     pub fn new(root: PathBuf) -> Self {
         Self { root }
     }
+
+    fn generate_licenses_with_limit(&self, script: &Path, limit: u64) -> Result<GenerationOutput> {
+        let canonical_root = fs::canonicalize(&self.root)
+            .map_err(|error| anyhow!("backend operation failed: {error}"))?;
+        let target = canonical_root.join("target");
+        match fs::symlink_metadata(&target) {
+            Ok(metadata) if metadata.file_type().is_symlink() => {
+                return Err(anyhow!(
+                    "backend operation failed: target directory {} escapes repository root {}",
+                    target.display(),
+                    canonical_root.display()
+                ));
+            }
+            Ok(metadata) if !metadata.is_dir() => {
+                return Err(anyhow!(
+                    "backend operation failed: target path {} is not a directory",
+                    target.display()
+                ));
+            }
+            Ok(_) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(anyhow!("backend operation failed: {error}")),
+        }
+        fs::create_dir_all(&target)
+            .map_err(|error| anyhow!("backend operation failed: {error}"))?;
+        let canonical_target = fs::canonicalize(&target)
+            .map_err(|error| anyhow!("backend operation failed: {error}"))?;
+        if canonical_target != target {
+            return Err(anyhow!(
+                "backend operation failed: target directory {} escapes repository root {}",
+                canonical_target.display(),
+                canonical_root.display()
+            ));
+        }
+        let preserved = canonical_target.join("kask-license-candidate.md");
+        match fs::remove_file(&preserved) {
+            Ok(()) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(anyhow!("backend operation failed: {error}")),
+        }
+        let temporary = tempfile::tempdir_in(&canonical_target)
+            .map_err(|error| anyhow!("backend operation failed: {error}"))?;
+        let candidate = temporary.path().join("licenses.md");
+        let command = execute(
+            Command::new("bash")
+                .current_dir(&self.root)
+                .arg(script)
+                .arg(&candidate)
+                .env_remove("ALLOW_MISSING_LICENSES"),
+        )?;
+        if !command.success {
+            return Ok(GenerationOutput {
+                command,
+                artifact: None,
+            });
+        }
+        fs::rename(&candidate, &preserved)
+            .map_err(|error| anyhow!("backend operation failed: {error}"))?;
+        let bytes = match read_regular_file_bounded(&preserved, limit) {
+            Ok(bytes) => bytes,
+            Err(error) => {
+                if let Err(cleanup_error) = fs::remove_file(&preserved) {
+                    return Err(anyhow!(
+                        "{error}; could not remove invalid preserved candidate: {cleanup_error}"
+                    ));
+                }
+                return Err(error);
+            }
+        };
+        Ok(GenerationOutput {
+            command,
+            artifact: Some(bytes),
+        })
+    }
 }
 
 impl BackendPort for ProcessBackend {
@@ -54,25 +130,7 @@ impl BackendPort for ProcessBackend {
     }
 
     fn generate_licenses(&self, script: &Path) -> Result<GenerationOutput> {
-        let temporary =
-            tempfile::tempdir().map_err(|error| anyhow!("backend operation failed: {error}"))?;
-        let candidate = temporary.path().join("licenses.md");
-        let command = execute(
-            Command::new("bash")
-                .current_dir(&self.root)
-                .arg(script)
-                .arg(&candidate)
-                .env_remove("ALLOW_MISSING_LICENSES"),
-        )?;
-        let artifact = if command.success {
-            Some(
-                fs::read(&candidate)
-                    .map_err(|error| anyhow!("backend operation failed: {error}"))?,
-            )
-        } else {
-            None
-        };
-        Ok(GenerationOutput { command, artifact })
+        self.generate_licenses_with_limit(script, MAX_LICENSE_ARTIFACT_BYTES)
     }
 }
 
@@ -300,6 +358,49 @@ mod tests {
     }
 
     #[test]
+    fn process_backend_preserves_successful_candidate() {
+        let root = tempfile::tempdir().expect("root");
+        fs::write(
+            root.path().join("generate.sh"),
+            "#!/usr/bin/env bash\nprintf 'generated\\n' > \"$1\"\n",
+        )
+        .expect("generator");
+
+        let output = ProcessBackend::new(root.path().to_path_buf())
+            .generate_licenses(Path::new("generate.sh"))
+            .expect("generation");
+
+        assert!(output.command.success);
+        assert_eq!(output.artifact.as_deref(), Some(&b"generated\n"[..]));
+        assert_eq!(
+            fs::read(root.path().join("target/kask-license-candidate.md"))
+                .expect("preserved candidate"),
+            b"generated\n"
+        );
+    }
+
+    #[test]
+    fn process_backend_removes_stale_candidate_on_failure() {
+        let root = tempfile::tempdir().expect("root");
+        let preserved = root.path().join("target/kask-license-candidate.md");
+        fs::create_dir_all(preserved.parent().expect("target")).expect("target");
+        fs::write(&preserved, b"stale").expect("stale candidate");
+        fs::write(
+            root.path().join("generate.sh"),
+            "#!/usr/bin/env bash\nexit 1\n",
+        )
+        .expect("generator");
+
+        let output = ProcessBackend::new(root.path().to_path_buf())
+            .generate_licenses(Path::new("generate.sh"))
+            .expect("generation");
+
+        assert!(!output.command.success);
+        assert!(output.artifact.is_none());
+        assert!(!preserved.exists());
+    }
+
+    #[test]
     fn one_backend_failure_does_not_mask_the_other() {
         let repository = FakeRepository::new().with_bytes("assets/licenses.md", b"new");
         let backend = backend(None, Some(generation(true, Some(b"new"))));
@@ -392,5 +493,79 @@ mod tests {
         let reports = verify_backends(&FakeRepository::new(), &backend, &policy);
         assert_eq!(reports.len(), 1);
         assert_eq!(reports[0].name, "generate-licenses");
+    }
+
+    #[test]
+    fn process_backend_enforces_limit_and_removes_invalid_candidate() {
+        let root = tempfile::tempdir().expect("root");
+        fs::write(
+            root.path().join("generate.sh"),
+            "#!/usr/bin/env bash\nprintf '12345' > \"$1\"\n",
+        )
+        .expect("generator");
+        let preserved = root.path().join("target/kask-license-candidate.md");
+        let error = ProcessBackend::new(root.path().to_path_buf())
+            .generate_licenses_with_limit(Path::new("generate.sh"), 4)
+            .expect_err("limit+1 accepted");
+        assert!(error.to_string().contains("exceeds"), "{error}");
+        assert!(!preserved.exists(), "invalid candidate was preserved");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn process_backend_rejects_candidate_symlink() {
+        let root = tempfile::tempdir().expect("root");
+        fs::write(
+            root.path().join("generate.sh"),
+            "#!/usr/bin/env bash\nprintf 'outside\\n' > \"$1.target\"\nln -s \"$1.target\" \"$1\"\n",
+        )
+        .expect("generator");
+        let preserved = root.path().join("target/kask-license-candidate.md");
+        let error = ProcessBackend::new(root.path().to_path_buf())
+            .generate_licenses_with_limit(Path::new("generate.sh"), 100)
+            .expect_err("candidate symlink accepted");
+        assert!(error.to_string().contains("regular file"), "{error}");
+        assert!(!preserved.exists(), "symlink candidate was preserved");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn process_backend_rejects_target_symlink() {
+        let root = tempfile::tempdir().expect("root");
+        let outside = tempfile::tempdir().expect("outside");
+        std::os::unix::fs::symlink(outside.path(), root.path().join("target"))
+            .expect("target symlink");
+        fs::write(
+            root.path().join("generate.sh"),
+            "#!/usr/bin/env bash\nprintf 'generated\\n' > \"$1\"\n",
+        )
+        .expect("generator");
+        let error = ProcessBackend::new(root.path().to_path_buf())
+            .generate_licenses_with_limit(Path::new("generate.sh"), 100)
+            .expect_err("target symlink accepted");
+        assert!(error.to_string().contains("escapes"), "{error}");
+        assert!(!outside.path().join("kask-license-candidate.md").exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn process_backend_rejects_dangling_target_symlink_without_creating_it() {
+        let root = tempfile::tempdir().expect("root");
+        let outside = root.path().join("outside");
+        std::os::unix::fs::symlink(&outside, root.path().join("target"))
+            .expect("dangling target symlink");
+        fs::write(
+            root.path().join("generate.sh"),
+            "#!/usr/bin/env bash\nprintf 'generated\\n' > \"$1\"\n",
+        )
+        .expect("generator");
+        let error = ProcessBackend::new(root.path().to_path_buf())
+            .generate_licenses_with_limit(Path::new("generate.sh"), 100)
+            .expect_err("dangling target symlink accepted");
+        assert!(error.to_string().contains("escapes"), "{error}");
+        assert!(
+            !outside.exists(),
+            "target creation escaped through the symlink"
+        );
     }
 }

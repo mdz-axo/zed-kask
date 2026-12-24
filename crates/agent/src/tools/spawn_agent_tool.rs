@@ -1,5 +1,5 @@
 use super::delegation_approval::{
-    approve_delegation_with_execution, approve_resume_with_execution, renew_approval_with_execution,
+    approve_delegation_with_execution, approve_resume_with_execution,
 };
 use super::goal_tools::NativeGoalHost;
 use crate::db::ThreadsDatabase;
@@ -14,8 +14,7 @@ use chrono::Utc;
 use futures::FutureExt as _;
 use gpui::{App, AsyncApp, SharedString, Task};
 use hkask_kata_kanban::{
-    ActorKind, ApprovalKind, ApprovedDelegation, DelegationActor, DelegationContract,
-    DelegationPromptVariant,
+    ActorKind, ApprovedDelegation, DelegationActor, DelegationContract, DelegationPromptVariant,
 };
 use language_model::LanguageModelToolResultContent;
 use schemars::JsonSchema;
@@ -1616,7 +1615,7 @@ impl SpawnAgentTool {
                 .map_err(|message| fail(None, message.to_string()))?;
             execution = Some(legacy);
         }
-        let mut execution = execution.ok_or_else(|| {
+        let execution = execution.ok_or_else(|| {
             fail(
                 Some(session_id.clone()),
                 "delegation execution is missing".into(),
@@ -1675,7 +1674,7 @@ impl SpawnAgentTool {
             | DelegationExecutionState::CheckpointWait
             | DelegationExecutionState::Failed => {}
         }
-        let mut approved: ApprovedDelegation = match execution.approved_delegation_json.as_deref() {
+        let approved: ApprovedDelegation = match execution.approved_delegation_json.as_deref() {
             Some(json) => {
                 serde_json::from_str(json).map_err(|message| fail(None, message.to_string()))?
             }
@@ -1702,52 +1701,10 @@ impl SpawnAgentTool {
                 "persisted approval does not match the resume contract".into(),
             ));
         }
-        approved
-            .validate()
-            .map_err(|message| fail(None, message.to_string()))?;
 
-        let now = Utc::now();
-        let mut renewed_any = false;
-        for index in 0..approved.approvals.len() {
-            if !approved.approvals[index].is_expired_at(now) {
-                continue;
-            }
-            if !matches!(
-                approved.approvals[index].kind,
-                ApprovalKind::Envelope | ApprovalKind::Assignment
-            ) {
-                return Err(fail(
-                    Some(session_id.clone()),
-                    "only envelope and assignment approvals can be renewed".into(),
-                ));
-            }
-            let previous = approved.approvals[index].clone();
-            let (renewed, binding) = renew_approval_with_execution(
-                contract.clone(),
-                execution.execution_key.clone(),
-                previous,
-                event_stream.clone(),
-                cx,
-            )
-            .await
-            .map_err(|message| fail(Some(session_id.clone()), message))?;
-            approved.approvals[index] = renewed;
-            approved.native_bindings[index] = binding;
-            renewed_any = true;
-        }
         approved
             .validate()
             .map_err(|message| fail(Some(session_id.clone()), message.to_string()))?;
-        if renewed_any {
-            execution.approved_delegation_json = Some(
-                serde_json::to_string(&approved)
-                    .map_err(|message| fail(Some(session_id.clone()), message.to_string()))?,
-            );
-            database
-                .update_delegation_execution(execution.clone())
-                .await
-                .map_err(|message| fail(Some(session_id.clone()), message.to_string()))?;
-        }
 
         if !self
             .environment
@@ -1761,22 +1718,26 @@ impl SpawnAgentTool {
             ));
         }
 
-        let request_id = format!(
-            "resume:{}:{}",
-            execution.execution_key,
-            execution.run_index + 1
-        );
-        let (resume_approval, _) = approve_resume_with_execution(
-            contract.clone(),
-            execution.execution_key.clone(),
-            request_id.clone(),
-            event_stream.clone(),
-            cx,
-        )
-        .await
-        .map_err(|message| fail(None, message))?;
-
         let from_state = execution.state;
+        let retry_requires_approval = from_state == DelegationExecutionState::Failed
+            && contract.recovery_policy.require_explicit_resume_approval
+            && execution.retries < contract.resources.max_retries;
+        if retry_requires_approval {
+            let request_id = format!(
+                "retry:{}:{}",
+                execution.execution_key,
+                execution.run_index + 1
+            );
+            approve_resume_with_execution(
+                contract.clone(),
+                execution.execution_key.clone(),
+                request_id,
+                event_stream.clone(),
+                cx,
+            )
+            .await
+            .map_err(|message| fail(None, message))?;
+        }
         let mut execution = match database
             .claim_delegation_resume(
                 execution.execution_key.clone(),
@@ -1813,9 +1774,12 @@ impl SpawnAgentTool {
             &execution,
             DelegationEventKind::Resumed,
             serde_json::json!({
-                "approval_id": resume_approval.approval_id,
-                "request_id": request_id,
                 "from_state": from_state.as_str(),
+                "approval_basis": if retry_requires_approval {
+                    "fresh_retry_approval"
+                } else {
+                    "original_contract"
+                },
             }),
         );
         database

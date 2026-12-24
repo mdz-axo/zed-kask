@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Selftest for kask/scripts/check-untrusted-content-label.sh:
 # verifies the gate passes the real tree and fails closed on planted
-# violations (a removed struct field, a removed corpus insert, a removed
+# violations (a removed struct field, removed corpus/chunk inserts, a removed
 # nostr precedent const, a corrupted label sentence).
 set -euo pipefail
 
@@ -23,6 +23,8 @@ fixture() {
         "$root/kask/mcp-servers/hkask-mcp-research/src/hkask_mcp_research.rs"
     cp "$repo/kask/mcp-servers/hkask-mcp-corpus/src/tools/storage.rs" \
         "$root/kask/mcp-servers/hkask-mcp-corpus/src/tools/storage.rs"
+    cp "$repo/kask/mcp-servers/hkask-mcp-corpus/src/tools/document.rs" \
+        "$root/kask/mcp-servers/hkask-mcp-corpus/src/tools/document.rs"
     cp "$repo/kask/mcp-servers/hkask-mcp-nostr-client/src/server.rs" \
         "$root/kask/mcp-servers/hkask-mcp-nostr-client/src/server.rs"
 }
@@ -87,4 +89,13 @@ if CHECK_UNTRUSTED_ROOT="$tmp/neg_manifest" bash "$gate" >/dev/null 2>&1; then
     exit 1
 fi
 
-echo "PASS: check-untrusted-content-label.sh (positive + 6 negative controls)"
+# 8. Negative control: one chunk-response label removed (two -> one).
+fixture neg_chunk
+sed -i '0,/"content_trust": CONTENT_TRUST,/s///' \
+    "$tmp/neg_chunk/kask/mcp-servers/hkask-mcp-corpus/src/tools/document.rs"
+if CHECK_UNTRUSTED_ROOT="$tmp/neg_chunk" bash "$gate" >/dev/null 2>&1; then
+    echo "FAIL: a removed chunk-response label should fail" >&2
+    exit 1
+fi
+
+echo "PASS: check-untrusted-content-label.sh (positive + 7 negative controls)"

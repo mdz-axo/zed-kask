@@ -439,55 +439,33 @@ Env: `{ "assertions": [["tweety","+","Bird"],["tweety","-","Rock"]], "subsumed":
 | `logic-dl.j2` | Reason over an explicit TBox and ABox fragment — classify the query, check finite-TBox acyclicity mechanically, name the DL fragment, and state what the classification does and does not establish. |
 | `logic-category.j2` | Check the categorical structure of the stated composition — objects, morphisms, composability, endpoints, functoriality where claimed — and report the composability verdict mechanically. |
 
-To render a template, call `render_template` with the template ref (e.g. `logic/logic-route`) and a context object with the required variables.
+To render a template, call `render_template` with the template ref (e.g. `logic/logic-route`) and `context` as a JSON text string encoding an object with the required variables. Pass complete JSON text such as `"{\"task\":\"simplify\",\"items\":[1,2]}"`, not a wire-format object.
 
 Copyable `render_template` context blocks (field names and types verified against each template's `[inference]` contract):
 
 `logic/logic-route`:
 ```json
-{
-  "problem": "<the question or claim to route>",
-  "context": {}
-}
+"{\"problem\": \"<the question or claim to route>\", \"context\": {}}"
 ```
 
 `logic/logic-deductive`:
 ```json
-{
-  "claim": "<the claim to analyze>",
-  "premises": ["<premise 1>", "<premise 2>"],
-  "context": {}
-}
+"{\"claim\": \"<the claim to analyze>\", \"premises\": [\"<premise 1>\", \"<premise 2>\"], \"context\": {}}"
 ```
 
 `logic/logic-inferential`:
 ```json
-{
-  "hypothesis": "<the hypothesis under test>",
-  "evidence": ["<evidence 1>", "<evidence 2>"],
-  "mode": "inductive | abductive",
-  "rivals": [],
-  "context": {}
-}
+"{\"hypothesis\": \"<the hypothesis under test>\", \"evidence\": [\"<evidence 1>\", \"<evidence 2>\"], \"mode\": \"inductive | abductive\", \"rivals\": [], \"context\": {}}"
 ```
 
 `logic/logic-dl`:
 ```json
-{
-  "tbox": ["<axiom 1>", "<axiom 2>"],
-  "query": "<classification question, e.g. 'is every Employee a Person?'>",
-  "abox": [],
-  "context": {}
-}
+"{\"tbox\": [\"<axiom 1>\", \"<axiom 2>\"], \"query\": \"<classification question, e.g. 'is every Employee a Person?'>\", \"abox\": [], \"context\": {}}"
 ```
 
 `logic/logic-category`:
 ```json
-{
-  "arrows": [["A", "f", "B"], ["B", "g", "C"]],
-  "query": "<what to check: composability, endpoints, functoriality>",
-  "context": {}
-}
+"{\"arrows\": [[\"A\", \"f\", \"B\"], [\"B\", \"g\", \"C\"]], \"query\": \"<what to check: composability, endpoints, functoriality>\", \"context\": {}}"
 ```
 
 ## Constraints

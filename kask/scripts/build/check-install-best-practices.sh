@@ -61,7 +61,7 @@ fi
 # the tree (not a filename list):
 #   - `set -euo pipefail` (the default discipline), or
 #   - `set -uo pipefail` with an adjacent NOT-set-e justification comment
-#     (a sampler must survive bad samples — the documented deviation), or
+#     (documented deviations such as status capture or a sampler surviving bad samples), or
 #   - the HKASK_INSTALL_COMMON_LOADED double-source guard (a sourced
 #     library governed by the sourcing script's errexit).
 for f in "$IBP_SCRIPTS_DIR"/*.sh; do
@@ -113,7 +113,7 @@ if [ -f "$wrapper" ]; then
     elif [ "$wrapper_default" != "$ws_version" ]; then
         fail "script/install.sh: HKASK_VERSION default ($wrapper_default) != workspace version ($ws_version)"
     fi
-    if ! grep -q 'git clone --depth 1 --branch "v${HKASK_VERSION}"' "$wrapper"; then
+    if ! grep -q 'GIT_BOUND_ARGS.*clone --depth 1 --branch "v${HKASK_VERSION}"' "$wrapper"; then
         fail "script/install.sh: source installs must clone the pinned tag, not a floating branch"
     fi
 fi
@@ -166,13 +166,21 @@ fi
 # including the curl|bash bootstrap in script/install.sh. The exemption is
 # structural, not URL-based — a raw.githubusercontent.com URL is not evidence
 # that a line is documentation.
+# script/install.sh is the optional public bootstrap; minimal/fixture repos
+# may omit it. Scan every file that exists rather than letting awk emit a
+# missing-file error, and let the SSH check below distinguish the required
+# shared library from the optional wrapper.
+install_scan_files=("$IBP_SCRIPTS_DIR/install.sh" "$IBP_SCRIPTS_DIR/install-common.sh")
+if [ -f "$wrapper" ]; then
+    install_scan_files+=("$wrapper")
+fi
+
 install_curl_lines() {
     awk '
         /^[[:space:]]*cat <</ && /EOF/ { in_help = 1; next }
         in_help { if ($0 ~ /^EOF[[:space:]]*$/) in_help = 0; next }
         /^[[:space:]]*curl / { print FILENAME ":" FNR ":" $0 }
-    ' "$IBP_SCRIPTS_DIR/install.sh" "$IBP_SCRIPTS_DIR/install-common.sh" \
-        "$IBP_REPO_ROOT/script/install.sh"
+    ' "${install_scan_files[@]}"
 }
 while IFS= read -r hit; do
     case "$hit" in
@@ -180,6 +188,70 @@ while IFS= read -r hit; do
         *) fail "install path has an unbounded curl (missing CURL_BOUND_ARGS): $hit" ;;
     esac
 done < <(install_curl_lines)
+
+# A6c-2. The wget fallbacks carry connect/read/retry bounds, and every git
+# clone carries HTTP connect/low-speed limits. A missing bound is a regression
+# even though curl is the primary path. Quiet wget also hides the diagnostic
+# operators need when an install fails.
+# The call-site scans above prove the variables are used. Pin their effective
+# definitions too: an empty or weakened array would otherwise pass the gate
+# while removing the transfer bound.
+bound_definition_files=("$IBP_SCRIPTS_DIR/install-common.sh")
+if [ -f "$wrapper" ]; then
+    bound_definition_files+=("$wrapper")
+fi
+require_literal() {
+    local file="$1" literal="$2" description="$3"
+    if ! grep -Fqx -- "$literal" "$file"; then
+        fail "$description is missing or weakened in $file"
+    fi
+}
+for file in "${bound_definition_files[@]}"; do
+    require_literal "$file" \
+        'CURL_BOUND_ARGS=(--connect-timeout 20 --speed-time 60 --speed-limit 1024)' \
+        "bounded curl definition"
+    require_literal "$file" \
+        'WGET_BOUND_ARGS=(--dns-timeout=20 --connect-timeout=20 --read-timeout=60 --tries=3 --waitretry=2)' \
+        "bounded wget definition"
+    require_literal "$file" \
+        'GIT_BOUND_ARGS=(-c http.connectTimeout=20 -c http.lowSpeedLimit=1024 -c http.lowSpeedTime=60)' \
+        "bounded git clone definition"
+    require_literal "$file" \
+        'export GIT_SSH_COMMAND="${GIT_SSH_COMMAND:-ssh} -o ConnectTimeout=20 -o ServerAliveInterval=20 -o ServerAliveCountMax=3"' \
+        "unbounded SSH clone (GIT_SSH_COMMAND bounds)"
+done
+
+install_wget_lines() {
+    awk '
+        /^[[:space:]]*wget / { print FILENAME ":" FNR ":" $0 }
+    ' "${install_scan_files[@]}"
+}
+while IFS= read -r hit; do
+    case "$hit" in
+        *WGET_BOUND_ARGS*) ;;
+        *) fail "install path has an unbounded wget (missing WGET_BOUND_ARGS): $hit" ;;
+    esac
+    case "$hit" in
+        *[[:space:]]-q*|*--quiet*) fail "install path has a quiet wget (failure hidden): $hit" ;;
+    esac
+done < <(install_wget_lines)
+
+install_git_clone_lines() {
+    awk '
+        /^[[:space:]]*#/ { next }
+        /git .* clone/ { print FILENAME ":" FNR ":" $0 }
+    ' "${install_scan_files[@]}"
+}
+while IFS= read -r hit; do
+    case "$hit" in
+        *GIT_BOUND_ARGS*) ;;
+        *) fail "install path has an unbounded git clone (missing GIT_BOUND_ARGS): $hit" ;;
+    esac
+done < <(install_git_clone_lines)
+
+# SSH clones get connect and dead-peer keepalive limits where the shared
+# installer environment is defined. The exact definition is pinned above;
+# install-common.sh is required and the bootstrap is optional (A4b).
 
 # A6d. Both CLI smoke probes share the bounded helper; neither may invoke the
 # editor directly without a timeout.

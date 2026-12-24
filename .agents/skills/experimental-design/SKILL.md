@@ -356,7 +356,7 @@ Before handoff, an optional read-only prior-art check may use the registry's `po
 
 ### 6. Interpret executed evidence
 
-After execution, render `experimental-design/interpret-findings` with the sealed `DesignSpec`, real reports, observations, deviations and audit sources:
+After execution, render `experimental-design/interpret-findings` with the sealed `DesignSpec`, real reports, observations, deviations and audit sources. Write the following JSON object document to a UTF-8 file and pass its path as `context_path`; do not pass the object itself as `context`. When using `context` instead, supply the complete JSON text string encoding the same object:
 
 ```json
 {
@@ -439,7 +439,7 @@ Revise a design when new evidence or an identified repair warrants it, preservin
 | `select-design.j2` | Compare retained drafts and produce the selected `design-spec-v1`, strongest rejected alternative and evidence-based rationale, preserving allocation evidence and emitting an always-present, conditionally applicable minimal-core comparison for every ledger entry. |
 | `interpret-findings.j2` | Reconcile real executor reports against the sealed `DesignSpec` and emit `findings-spec-v1` with observations, uncertainty, observed units/nesting/allocation deviations, limitations and ED-2 inputs; never turn imprecision, invalid measurement or field presence into support. |
 
-Copy these complete contexts at the render call sites; do not reconstruct them from prose.
+Copy these complete context documents at the render call sites; do not reconstruct them from prose. Write each block to a UTF-8 JSON file and pass its path as `context_path`, or pass the complete JSON text string encoding the same object as `context`.
 
 `experimental-design/normalize-hypothesis`:
 

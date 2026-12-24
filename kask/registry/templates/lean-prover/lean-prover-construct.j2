@@ -119,7 +119,7 @@ theorem append_nil_demo (xs : List Nat) : xs ++ [] = xs := by
 #print axioms append_nil_demo
 ```
 
-In agent chat, use `lean_check` with `path` set to the saved local project-relative `.lean` file and `theorem` set to the named declaration when that tool is exposed; it requires operator approval. `completion_status: "axiom_free"` requires a confirmed `#print axioms` for that name, whereas `checked_not_axiom_audited` is only a successful file check. Read its `lean_version`, `exit_code`, `diagnostics`, `goal_text` and `axioms`. When not exposed, run `lean <file>` (or the project's `lake env lean --json <file>`) through `terminal`, record version, exit code, warnings and axiom output. This example is exercised by `kask/scripts/test-lean-prover-skill.sh`; the tool's saved-file and permission behavior is exercised by `crates/agent/src/tools/lean_check_tool.rs` tests.
+In agent chat, use `lean_check` with `path` set to the saved local project-relative `.lean` file and `theorem` set to the named declaration when that tool is exposed; ordinary tool permissions govern execution. `completion_status: "axiom_free"` requires a confirmed `#print axioms` for that name, whereas `checked_not_axiom_audited` is only a successful file check. Read its `lean_version`, `exit_code`, `diagnostics`, `goal_text` and `axioms`. When not exposed, run `lean <file>` (or the project's `lake env lean --json <file>`) through `terminal`, record version, exit code, warnings and axiom output. This example is exercised by `kask/scripts/test-lean-prover-skill.sh`; the tool's saved-file and permission behavior is exercised by `crates/agent/src/tools/lean_check_tool.rs` tests.
 
 ## Output
 

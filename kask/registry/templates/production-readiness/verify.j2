@@ -1,4 +1,4 @@
-{# goal: Reconcile audit rows, the capacity model, and test and clippy results against the recorded pre-hardening baseline into a verification record and the remaining open findings; this is an LLM-bearing prompt and the render itself is deterministic. #}
+{# goal: Reconcile audit rows, the capacity model, removal-evidence records, and test and clippy results against the recorded pre-hardening baseline into a verification record and the remaining open findings; this is an LLM-bearing prompt and the render itself is deterministic. #}
 [inference]
 contract:
   input:
@@ -6,19 +6,22 @@ contract:
     audit_rows: array
     capacity_model: object
     test_results: object
+    changes: array
+    removals: array
+    removal_defects: array
     open_findings: array
     iteration: number
   output:
     verification: object
     open_findings: array
 ---
-{# Phase 5 — VERIFY (assemble the record; PR-1/PR-2/PR-3 are authoritative) #}
+{# Phase 5 — VERIFY (assemble the record; PR-1/PR-2/PR-3/PR-4 are authoritative) #}
 
 You are assembling the verification record from the deterministic
 checks. Do not score the service yourself: `cargo test`, `cargo clippy`,
-and the PR-1/PR-2/PR-3 `lisp_eval` gates are the check signals. The counts
-below are computed by this render from the supplied arrays, never typed by
-the model.
+and the PR-1/PR-2/PR-3/PR-4 `lisp_eval` gates are the check signals. The
+counts below are computed by this render from the supplied arrays, never
+typed by the model.
 
 ## Integration points
 {{ integration_points | tojson }}
@@ -31,6 +34,15 @@ the model.
 
 ## Test and gate results
 {{ test_results | tojson }}
+
+## Changes and their removal records
+{{ changes | tojson }}
+
+## Removal records
+{{ removals | tojson }}
+
+## PR-4 removal-evidence defects
+{{ removal_defects | tojson }}
 
 ## Open findings entering this check
 {{ open_findings | tojson }}
@@ -78,21 +90,32 @@ the model.
    row is `audited` only when all six stability decisions are recorded
    with evidence; an absent or unknown decision is still an audited row
    and remains an open finding until hardening closes it. For every
-   change that named `replaces`, read the diff and confirm the
-   superseded code is gone; a partial or missing removal is an open
-   finding — passing tests do not establish removal.
+   change that named `replaces`, read the diff as context for PR-4. A
+   partial or missing removal is a PR-4 defect, not a new
+   `open_findings` row — passing tests do not establish removal. PR-4 is
+   the deterministic check over `changes` and `removals`; its
+   `removal_defects` are supplied by the caller and are never
+   model-authored. A change whose `replaces` is not "none" must have a
+   `removal_id` matching exactly one complete removal row. Missing,
+   malformed, residual-reference, unknown-external-consumer, and
+   post-deletion defects all keep the loop open in `removal_defects`.
 2. Confirm the capacity model carries the inputs and the rendered
    average QPS, peak QPS, and storage, and that PR-2 returned true. A
    capacity model with nulls is incomplete and belongs in the open
    findings.
-3. Carry the remaining open findings into the output. Do not drop a
-   finding because it is inconvenient, and do not invent new ones here.
+3. Carry the remaining non-removal open findings and PR-4's removal
+   defects into the output as separate, disjoint arrays. `open_findings`
+   excludes every PR-4 defect; each such defect appears only in
+   `removal_defects`. Do not drop a finding because it is inconvenient,
+   and do not invent new ones here. This disjointness prevents a defect
+   from being counted twice when the next iteration passes both arrays
+   back to PR-3.
 4. PR-1 is evaluated over `integration_points` and `audit_rows` plus the
    recorded `baseline_failures` and `final_failures` (no new failure
    against the baseline) and `clippy_exit`; PR-2 over the
    capacity inputs and the mapped `reported_*` values. PR-3 is evaluated
-   separately over the `open_findings` array and the iteration; this render
-   does not branch the loop. `integration_point_names_valid` and
+   over `open_findings` plus `removal_defects` and the iteration; this
+   render does not branch the loop. `integration_point_names_valid` and
    `integration_point_names_unique` surface the identity checks PR-1
    enforces.
 
@@ -114,11 +137,12 @@ Emit `verification` and `open_findings`:
     "new_failures_total": {{ new_failure_count.value }},
     "clippy_exit": {{ clippy_exit }},
     "capacity_model": {{ capacity_model | tojson }},
+    "removal_defects": {{ removal_defects | tojson }},
     "iteration": {{ iteration }},
     "pr_1": {{ test_results.pr_1 | default(false) | tojson }},
     "pr_2": {{ test_results.pr_2 | default(false) | tojson }},
     "pr_3": {{ test_results.pr_3 | default("invalid") | tojson }},
-    "note": "PR-1/PR-2/PR-3 lisp_eval results are authoritative; this render computes counts from the supplied arrays."
+    "note": "PR-1/PR-2/PR-3/PR-4 lisp_eval results are authoritative; this render computes counts from the supplied arrays."
   },
   "open_findings": {{ open_findings | tojson }}
 }
@@ -128,4 +152,6 @@ Emit `verification` and `open_findings`:
 
 - Never convert a tool result into a model-scored verdict.
 - Never mark a finding closed without code and test evidence.
+- PR-4 defects are deterministic gate output. Missing PR-4 output is
+  unknown, never a pass.
 - `stop-and-report` lists every open item; it is not a pass.

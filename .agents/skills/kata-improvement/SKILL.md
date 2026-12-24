@@ -54,7 +54,7 @@ where `<today>` is `$(( $(date +%s) / 86400 ))`. Selection and graduation are de
   ```
 - returns `selection` — the drill to render, or `graduated` — with the figures it derived from the log (`history_count`, `days_since_last`, latest and prior automaticity per drill; a drill never run reads 0). The rule: no history, seven or more days since the last drill, or observation automaticity under 0.3 → observation drill; PDCA automaticity under 0.3 → PDCA drill; both drills above 0.5 in each of their last two sessions → `graduated`; otherwise the drill with the lower latest automaticity.
 
-Render the selected drill with `{ "context": <object>, "learner_bot": <string>, "previous_steps": <array|null> }`. Each drill runs one session, produces its declared output, and self-assesses automaticity on a 0–1 scale (P — the learner's own honest rating, not a test score); the log line carries that rating as returned. Graduation is `KI-1`'s `graduated`, never the learner's claim.
+Render the selected drill with `context` as a JSON text string encoding `{ "context": <object>, "learner_bot": <string>, "previous_steps": <array|null> }`, or with `context_path` for a file containing that object. Each drill runs one session, produces its declared output, and self-assesses automaticity on a 0–1 scale (P — the learner's own honest rating, not a test score); the log line carries that rating as returned. Graduation is `KI-1`'s `graduated`, never the learner's claim.
 
 ## When NOT to Use
 
@@ -148,7 +148,7 @@ Render `kata-improvement/improvement-step4-experiment` with `context`, `learner_
     {"gate": "KI-2", "case": "question-6-is-invalid", "env": {"assessments": [{"question":6,"coach_assessment":"clear"}]}, "expected": {"verdict":"invalid","question":1,"statuses":["unasked","unasked","unasked","unasked","unasked"],"gaps":[],"followups":[0,0,0,0,0],"malformed":1}}
     {"gate": "KI-2", "case": "empty-assessment-is-invalid", "env": {"assessments": [{"question":1,"coach_assessment":""}]}, "expected": {"verdict":"invalid","question":1,"statuses":["follow_up","unasked","unasked","unasked","unasked"],"gaps":[],"followups":[0,0,0,0,0],"malformed":1}}
     ```
-  - `ask` with `question` n: emit question n's fixed text, wait for `learner_answer`, render question n's template with `{ "context": <object>, "learner_bot": <string>, "previous_steps": <array|null>, "learner_answer": <non-empty string> }`, append its `coach_assessment` to the list. `follow_up` with `question` n: the last assessment of n did not pass and n has had fewer than two follow-ups — ask one follow-up on n (the template's probe), render again, append. A third non-passing assessment of n is `gap_recorded` in `statuses` and the loop moves on — the gap is coaching data, not a reason to answer for the learner. `complete` or `complete_with_gaps` (`gaps` names the questions) ends the kata; `followups` reports the per-question count. `invalid` means an entry is outside 1..5 or has an empty assessment.
+  - `ask` with `question` n: emit question n's fixed text, wait for `learner_answer`, render question n's template with `context` as a JSON text string encoding `{ "context": <object>, "learner_bot": <string>, "previous_steps": <array|null>, "learner_answer": <non-empty string> }`, or with `context_path` for a file containing that object; append its `coach_assessment` to the list. `follow_up` with `question` n: the last assessment of n did not pass and n has had fewer than two follow-ups — ask one follow-up on n (the template's probe), render again, append. A third non-passing assessment of n is `gap_recorded` in `statuses` and the loop moves on — the gap is coaching data, not a reason to answer for the learner. `complete` or `complete_with_gaps` (`gaps` names the questions) ends the kata; `followups` reports the per-question count. `invalid` means an entry is outside 1..5 or has an empty assessment.
   The learner's answers are the learner's. The coach's assessments are P, critiqued by the next session's observed result: an assessment of `testable` whose prediction could not be checked is a coaching miss to record.
 
 ## Registry Templates
@@ -167,38 +167,23 @@ Render `kata-improvement/improvement-step4-experiment` with `context`, `learner_
 | `improvement-step3-target.j2` | Step 3 of the Improvement Kata — establish a measurable next target condition bounded in experiments, not calendar time. |
 | `improvement-step4-experiment.j2` | Step 4 of the Improvement Kata — define next experiment with testable predictions toward the target. |
 
-To render a template, call the `render_template` tool with the template ref (e.g., `kata-improvement/beginner-observation-drill`) and a context object with the required variables.
+To render a template, call the `render_template` tool with the template ref (e.g., `kata-improvement/beginner-observation-drill`) and `context` as a JSON text string encoding an object with the required variables. Pass complete JSON text such as `"{\"task\":\"simplify\",\"items\":[1,2]}"`, not a wire-format object.
 
 Copyable `render_template` context blocks (field names and types from each template's `[inference] contract` — the 11 templates share a uniform base shape with two exceptions):
 
 `kata-improvement/beginner-observation-drill`, `kata-improvement/beginner-pdca-cycle`, `kata-improvement/improvement-step2-current`, `kata-improvement/improvement-step3-target`, `kata-improvement/improvement-step4-experiment` (base shape):
 ```json
-{
-  "context": {},
-  "learner_bot": "<learner name>",
-  "previous_steps": []
-}
+"{\"context\": {}, \"learner_bot\": \"<learner name>\", \"previous_steps\": []}"
 ```
 
 `kata-improvement/coaching-q1-target`, `kata-improvement/coaching-q2-actual`, `kata-improvement/coaching-q3-obstacles`, `kata-improvement/coaching-q4-experiment`, `kata-improvement/coaching-q5-learn` (base shape + `learner_answer` — required for the ASSESS render; the ASK phase emits fixed D question text directly):
 ```json
-{
-  "context": {},
-  "learner_bot": "<learner name>",
-  "previous_steps": [],
-  "learner_answer": "<the learner's answer to this coach question>"
-}
+"{\"context\": {}, \"learner_bot\": \"<learner name>\", \"previous_steps\": [], \"learner_answer\": \"<the learner's answer to this coach question>\"}"
 ```
 
 `kata-improvement/improvement-step1-direction` (base shape + `prior_kanban` (`object|null`) + `prior_boards` (`object|null`)):
 ```json
-{
-  "context": {},
-  "prior_kanban": { "tasks": [ { "title": "<prior task title>", "status": "<status>" } ] },
-  "prior_boards": { "boards": [ { "name": "<board name>", "board_id": "<board id>", "column_count": 0 } ] },
-  "learner_bot": "<learner name>",
-  "previous_steps": []
-}
+"{\"context\": {}, \"prior_kanban\": { \"tasks\": [ { \"title\": \"<prior task title>\", \"status\": \"<status>\" } ] }, \"prior_boards\": { \"boards\": [ { \"name\": \"<board name>\", \"board_id\": \"<board id>\", \"column_count\": 0 } ] }, \"learner_bot\": \"<learner name>\", \"previous_steps\": []}"
 ```
 
 ## Regression case

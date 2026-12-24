@@ -60,6 +60,25 @@ pub enum ToolPermissionDecision {
 }
 
 impl ToolPermissionDecision {
+    /// Whether this destructive Curator-memory MCP tool requires native
+    /// confirmation under global Allow when no explicit rule authorizes the call.
+    pub(crate) fn mcp_tool_requires_confirmation_by_default(tool_name: &str) -> bool {
+        matches!(
+            tool_name,
+            "mcp:curator:memory_resolve_contradiction"
+                | "mcp:curator:curator_memory_prune"
+                | "mcp:curator:curator_memory_dedup"
+        )
+    }
+
+    /// Whether an unconfigured MCP tool defaults to Allow under global Confirm.
+    /// Ardia is a user-enabled local browser. Global Deny and every explicit
+    /// per-tool rule still apply; under global Allow these tools are already
+    /// allowed because they are not in the sensitive set.
+    fn mcp_tool_allows_under_global_confirm(tool_name: &str) -> bool {
+        tool_name.starts_with("mcp:ardia:")
+    }
+
     /// Determines the permission decision for a tool invocation based on configured rules.
     ///
     /// # Precedence Order (highest to lowest)
@@ -72,9 +91,14 @@ impl ToolPermissionDecision {
     ///    the user is prompted for confirmation.
     /// 4. **`always_allow`** - If any allow pattern matches (and no deny/confirm matched),
     ///    the tool call proceeds without prompting.
-    /// 5. **Tool-specific `default`** - If no patterns match and the tool has an explicit
+    /// 5. **Sensitive MCP confirmation** - Under global Allow, knowledge-layer
+    ///    deletion requires confirmation when no explicit rule authorizes it.
+    /// 6. **Ardia default fallback** - With no tool entry at all, Ardia browser
+    ///    tools are allowed under global Confirm so browser work does not prompt;
+    ///    global Deny still denies them.
+    /// 7. **Tool-specific `default`** - If no patterns match and the tool has an explicit
     ///    `default` configured, that mode is used.
-    /// 6. **Global `default`** - Falls back to `tool_permissions.default` when no
+    /// 8. **Global `default`** - Falls back to `tool_permissions.default` when no
     ///    tool-specific default is set, or when the tool has no entry at all.
     ///
     /// # Shell Compatibility (Terminal Tool Only)
@@ -136,11 +160,25 @@ impl ToolPermissionDecision {
         let rules = match rules {
             Some(rules) => rules,
             None => {
-                // No tool-specific rules, use the global default
+                // Knowledge-layer deletion requires an explicit native decision
+                // under global Allow. Global Deny and Confirm keep their existing
+                // meanings; explicit per-tool rules are evaluated below and remain
+                // authoritative.
                 return match permissions.default {
-                    ToolPermissionMode::Allow => ToolPermissionDecision::Allow,
+                    ToolPermissionMode::Allow => {
+                        if Self::mcp_tool_requires_confirmation_by_default(tool_name) {
+                            ToolPermissionDecision::Confirm
+                        } else {
+                            ToolPermissionDecision::Allow
+                        }
+                    }
                     ToolPermissionMode::Deny => {
                         ToolPermissionDecision::Deny("Blocked by global default: deny".into())
+                    }
+                    ToolPermissionMode::Confirm
+                        if Self::mcp_tool_allows_under_global_confirm(tool_name) =>
+                    {
+                        ToolPermissionDecision::Allow
                     }
                     ToolPermissionMode::Confirm => ToolPermissionDecision::Confirm,
                 };
@@ -267,6 +305,16 @@ fn check_commands(
 
     if allow_enabled && all_matched_allow && had_any_commands {
         return ToolPermissionDecision::Allow;
+    }
+
+    // Matching patterns returned above and an explicit tool default below remain
+    // authoritative. Only an entry without its own default inherits this
+    // sensitive-tool confirmation fallback under global Allow.
+    if rules.default.is_none()
+        && global_default == ToolPermissionMode::Allow
+        && ToolPermissionDecision::mcp_tool_requires_confirmation_by_default(tool_name)
+    {
+        return ToolPermissionDecision::Confirm;
     }
 
     match rules.default.unwrap_or(global_default) {
@@ -846,6 +894,192 @@ mod tests {
             no_rules("x", ToolPermissionMode::Deny),
             ToolPermissionDecision::Deny(_)
         ));
+    }
+
+    #[test]
+    fn destructive_memory_tools_default_to_confirm_under_global_allow() {
+        for tool in [
+            "mcp:curator:memory_resolve_contradiction",
+            "mcp:curator:curator_memory_prune",
+            "mcp:curator:curator_memory_dedup",
+        ] {
+            let decision = ToolPermissionDecision::from_input(
+                tool,
+                &[String::new()],
+                &ToolPermissions {
+                    default: ToolPermissionMode::Allow,
+                    tools: collections::HashMap::default(),
+                },
+                ShellKind::Posix,
+            );
+            assert_eq!(
+                decision,
+                ToolPermissionDecision::Confirm,
+                "global Allow must not auto-approve {tool} without an explicit rule"
+            );
+        }
+
+        let unrelated = ToolPermissionDecision::from_input(
+            "mcp:research:web_search",
+            &[String::new()],
+            &ToolPermissions {
+                default: ToolPermissionMode::Allow,
+                tools: collections::HashMap::default(),
+            },
+            ShellKind::Posix,
+        );
+        assert_eq!(
+            unrelated,
+            ToolPermissionDecision::Allow,
+            "unrelated MCP tools keep the global default"
+        );
+    }
+
+    #[test]
+    fn destructive_memory_tools_preserve_global_deny_without_a_tool_entry() {
+        for tool in [
+            "mcp:curator:memory_resolve_contradiction",
+            "mcp:curator:curator_memory_prune",
+            "mcp:curator:curator_memory_dedup",
+        ] {
+            let decision = ToolPermissionDecision::from_input(
+                tool,
+                &[String::new()],
+                &ToolPermissions {
+                    default: ToolPermissionMode::Deny,
+                    tools: collections::HashMap::default(),
+                },
+                ShellKind::Posix,
+            );
+            assert!(
+                matches!(decision, ToolPermissionDecision::Deny(_)),
+                "global Deny must not become Confirm for {tool}: {decision:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn destructive_memory_tools_confirm_for_empty_or_nonmatching_entries() {
+        let nonmatching = ToolRules {
+            always_deny: vec![CompiledRegex {
+                pattern: "^does-not-match$".to_string(),
+                case_sensitive: false,
+                regex: regex::Regex::new("^does-not-match$").expect("valid regex"),
+            }],
+            ..Default::default()
+        };
+        for tool in [
+            "mcp:curator:memory_resolve_contradiction",
+            "mcp:curator:curator_memory_prune",
+        ] {
+            for rules in [ToolRules::default(), nonmatching.clone()] {
+                let mut tools = collections::HashMap::default();
+                tools.insert(Arc::from(tool), rules);
+                let decision = ToolPermissionDecision::from_input(
+                    tool,
+                    &[String::new()],
+                    &ToolPermissions {
+                        default: ToolPermissionMode::Allow,
+                        tools,
+                    },
+                    ShellKind::Posix,
+                );
+                assert_eq!(
+                    decision,
+                    ToolPermissionDecision::Confirm,
+                    "an empty or nonmatching entry is not explicit authority for {tool}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn explicit_sensitive_tool_rule_still_wins() {
+        let tool = "mcp:curator:memory_resolve_contradiction";
+        let mut tools = collections::HashMap::default();
+        tools.insert(
+            Arc::from(tool),
+            ToolRules {
+                default: Some(ToolPermissionMode::Allow),
+                ..Default::default()
+            },
+        );
+        let decision = ToolPermissionDecision::from_input(
+            tool,
+            &[String::new()],
+            &ToolPermissions {
+                default: ToolPermissionMode::Allow,
+                tools,
+            },
+            ShellKind::Posix,
+        );
+        assert_eq!(
+            decision,
+            ToolPermissionDecision::Allow,
+            "an explicit per-tool grant remains authoritative"
+        );
+    }
+
+    #[test]
+    fn ardia_tools_follow_the_global_default_without_forced_confirmation() {
+        for tool in ["mcp:ardia:browser_repl", "mcp:ardia:browser_act"] {
+            for mode in [ToolPermissionMode::Allow, ToolPermissionMode::Confirm] {
+                let decision = ToolPermissionDecision::from_input(
+                    tool,
+                    &[String::new()],
+                    &ToolPermissions {
+                        default: mode,
+                        tools: collections::HashMap::default(),
+                    },
+                    ShellKind::Posix,
+                );
+                assert_eq!(
+                    decision,
+                    ToolPermissionDecision::Allow,
+                    "Ardia access must not have a special confirmation gate under {mode:?}"
+                );
+            }
+
+            let denied = ToolPermissionDecision::from_input(
+                tool,
+                &[String::new()],
+                &ToolPermissions {
+                    default: ToolPermissionMode::Deny,
+                    tools: collections::HashMap::default(),
+                },
+                ShellKind::Posix,
+            );
+            assert!(
+                matches!(denied, ToolPermissionDecision::Deny(_)),
+                "global Deny must remain absolute for {tool}: {denied:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn explicit_ardia_rule_overrides_the_default_allow_fallback() {
+        let mut tools = collections::HashMap::default();
+        tools.insert(
+            Arc::from("mcp:ardia:browser_act"),
+            ToolRules {
+                default: Some(ToolPermissionMode::Confirm),
+                ..Default::default()
+            },
+        );
+        let decision = ToolPermissionDecision::from_input(
+            "mcp:ardia:browser_act",
+            &[String::new()],
+            &ToolPermissions {
+                default: ToolPermissionMode::Confirm,
+                tools,
+            },
+            ShellKind::Posix,
+        );
+        assert_eq!(
+            decision,
+            ToolPermissionDecision::Confirm,
+            "an explicit per-tool rule must outrank the Ardia fallback"
+        );
     }
 
     #[test]

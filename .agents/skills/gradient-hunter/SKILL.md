@@ -92,7 +92,7 @@ Feedback loop closure: convergence emits `next_prior_focus` (consumed by next it
 Start this route at intake for a substantive uncertain inquiry by selecting a question whose possible answer matters to the active user goal, stating a falsifiable expectation **before** the first evidence probe. The loop adapts Platt's strong inference (Platt 1964, *Science*) and Chamberlin's method of multiple working hypotheses (1890): competing explanations with differing predictions, the smallest probe whose outcomes discriminate them, predictions stated before execution. A routine check that meets the expectation needs no investigation; a contradiction or a consequentially vague expectation opens the next-probe loop. Use this route **instead of forcing a shape or reason class** when a single observation contradicts an expectation, or the expectation cannot make a discriminating prediction. It also supplies the next probe for the ordinary gradient route. A surprise nominates an inquiry; it does not authorize spending the user's time on it. If the operator has already dismissed this line of inquiry, apply step 3 immediately, before any more tool calls.
 
 1. **Commit a checkable expectation.** At task intake, select one uncertainty whose resolution changes the active goal; before inspecting the target, state the expected observation or evidence slot, source (sibling, empirical comparator, convention, principle, model), scope, comparable measure, and what result would contradict it. Render `gradient-hunter/gradient-prior` when an expected field must be constructed. If the discrepancy was noticed first, label the reconstructed expectation `retrospective`; never claim a before-the-fact prediction. If no grounded expectation can be formed, record `unknown` and, only when the task relevance gate passes, select a probe to establish one, not a surprise score.
-2. **Sense and compare.** Fetch direct evidence with `grep`/`read_file` or the relevant read-only tool; render `gradient-hunter/gradient-map` when mapping a field. Record observation, source and comparability. In a rich field, inventory which expected slots are actually covered: distinguish `observed`, `explicitly not measured`, `not reported in inspected scope`, and `not retrieved`. Use `metacognition/ellipsis-analysis` for source-text gaps, rendered with `{ "text": <the source passage>, "expectations": <the prior's expected slots for it>, "biases": <the known cognitive biases to check, [] when none are named>, "assumptions": <the prior's stated assumptions about the source>, "domain": <the field's domain> }`: only evidence of deliberate omission supports `ellipsis`, only evidence of accidental loss supports `leak`; otherwise mark intent unknown. A paper's acknowledged missing variable is evidence about that study set, not proof that no one has studied it. An unobserved region is `unmeasured`, not empty. A mismatch in units, scope, measurement or authorization is a measurement problem, not yet evidence the world violates the prior.
+2. **Sense and compare.** Fetch direct evidence with `grep`/`read_file` or the relevant read-only tool; render `gradient-hunter/gradient-map` when mapping a field. Record observation, source and comparability. In a rich field, inventory which expected slots are actually covered: distinguish `observed`, `explicitly not measured`, `not reported in inspected scope`, and `not retrieved`. Use `metacognition/ellipsis-analysis` for source-text gaps, rendered with `context` as a JSON text string encoding `{ "text": <the source passage>, "expectations": <the prior's expected slots for it>, "biases": <the known cognitive biases to check, [] when none are named>, "assumptions": <the prior's stated assumptions about the source>, "domain": <the field's domain> }` (or `context_path` for a file containing that object): only evidence of deliberate omission supports `ellipsis`, only evidence of accidental loss supports `leak`; otherwise mark intent unknown. A paper's acknowledged missing variable is evidence about that study set, not proof that no one has studied it. An unobserved region is `unmeasured`, not empty. A mismatch in units, scope, measurement or authorization is a measurement problem, not yet evidence the world violates the prior.
 3. **Gate relevance before inquiry.** Compare the discrepancy with the active user goal: what decision, capability assessment, or user experience could resolving it change? Is the expectation actually uncertain and potentially learnable, or merely surprising to this agent? Use explicit operator feedback as the priority signal. If the operator calls it uninteresting or no consequence for the active goal can be named, stop this branch and return to the goal; do not ask for permission to continue chasing it. If it exposes a mandatory correctness or safety risk, surface that risk once with evidence rather than silently burying it, but do not extend an unrelated investigation without authorization.
 4. **Choose a question, not a spectacle.** Before rendering `gradient-hunter/expectation-inquiry` (and before any re-render), run the deterministic `GH-2` preflight with `lisp_eval` to enforce a non-blank `active_goal`, no operator dismissal, and the 2-probe bound:
    - form (`GH-2`): `(and (stringp active_goal) (> (length active_goal) 0) (eq operator_dismissed false) (listp probe_results) (< (length probe_results) 2))`
@@ -170,63 +170,38 @@ Field-mapping route: render `gradient-hunter/gradient-prior` with `target_region
 | `gradient-hypothesize.j2` | For each gradient, generate multiple hypotheses for why it exists. Use the seven-class reason taxonomy: intentional boundary (MCAR), explainable gap (MAR), forgotten wire (MNAR), stale refactor (MNAR drift), scope creep (MNAR missing abstraction), metastable trap (spin glass non-ergodic), broken allosteric coupling (ensemble redistribution). Delegates to falsifiability for counterfactual hypothesis discrimination ("if this desert were intentional, what else would be true?") and to metacognition for prior perspective rotation (different priors surface different gradients). |
 | `gradient-report.j2` | Compile detected gradients into a structured report. Each gradient entry includes location, shape, ontology anchor, scale, domain, fractal recurrence, prior, populated side, desert side, magnitude, reason hypotheses, recommended reason, and action. Prioritizes by reason class (broken allosteric coupling > metastable trap > MNAR > MAR > MCAR), then magnitude. Emits lessons_learned and pattern_signatures for the next iteration's prior (feedback loop closure). |
 
-To render a template, call the `render_template` tool with the template ref (e.g., `gradient-hunter/gradient-prior`) and a context object with the required variables.
+To render a template, call the `render_template` tool with the template ref (e.g., `gradient-hunter/gradient-prior`) and `context` as a JSON text string encoding an object with the required variables. Pass complete JSON text such as `"{\"task\":\"simplify\",\"items\":[1,2]}"`, not a wire-format object.
 
 Copyable `render_template` context blocks (field names and types from each template's `[inference]` contract):
 
 `gradient-hunter/gradient-prior`:
 ```json
-{
-  "target_region": {},
-  "field_type": "<tests|spans|error_branches>",
-  "prior_iteration": null
-}
+"{\"target_region\": {}, \"field_type\": \"<tests|spans|error_branches>\", \"prior_iteration\": null}"
 ```
 
 `gradient-hunter/gradient-map`:
 ```json
-{
-  "target_region": {},
-  "field_type": "<tests|spans|error_branches>",
-  "prior": {}
-}
+"{\"target_region\": {}, \"field_type\": \"<tests|spans|error_branches>\", \"prior\": {}}"
 ```
 
 `gradient-hunter/gradient-detect`:
 ```json
-{
-  "prior": {},
-  "actual_field": {},
-  "target_region": {}
-}
+"{\"prior\": {}, \"actual_field\": {}, \"target_region\": {}}"
 ```
 
 `gradient-hunter/gradient-hypothesize`:
 ```json
-{
-  "gradients": [],
-  "prior": {}
-}
+"{\"gradients\": [], \"prior\": {}}"
 ```
 
 `gradient-hunter/gradient-report`:
 ```json
-{
-  "gradients": [],
-  "gradient_hypotheses": [],
-  "prior": {}
-}
+"{\"gradients\": [], \"gradient_hypotheses\": [], \"prior\": {}}"
 ```
 
 `gradient-hunter/expectation-inquiry`:
 ```json
-{
-  "active_goal": "<user's stated outcome>",
-  "operator_feedback": null,
-  "expectation": {},
-  "observation": {},
-  "probe_results": []
-}
+"{\"active_goal\": \"<user's stated outcome>\", \"operator_feedback\": null, \"expectation\": {}, \"observation\": {}, \"probe_results\": []}"
 ```
 
 

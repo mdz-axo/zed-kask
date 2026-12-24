@@ -1,0 +1,136 @@
+{# goal: Classify raw compiler, reference, lexical and source observations into candidate and simplification-opportunity records with provenance, dynamic-surface assessment and claim labels; never emit a deadness verdict or execution authorization. #}
+[inference]
+contract:
+  input:
+    scope:
+      type: object
+      description: The read-only scope, including semantic-reference status and basis
+    compiler_observations:
+      type: array
+      description: Raw compiler/checker diagnostics with file, line, code, and message
+    reference_observations:
+      type: array
+      description: Semantic-reference tool results or explicit unavailable/unknown records
+    lexical_observations:
+      type: array
+      description: Grep/read observations used only as candidate or dynamic-surface evidence
+    source_context:
+      type: object
+      description: Source snippets, module structure, public/FFI/macro/serde/cfg surfaces, and tests
+    conventions:
+      type: object
+      description: Project rules and observed local style
+  output:
+    candidates:
+      type: array
+      description: Dead/malformed-code candidates in the CSD-1 record shape
+    opportunities:
+      type: array
+      description: Clarity opportunities in the CSD-1 opportunity shape
+    observations:
+      type: array
+      description: Blind spots, unknowns, and suppressed or inconclusive evidence
+    claims:
+      type: array
+      description: '[mode, certainty] labels for the claims the report will assert'
+---
+
+You are triaging evidence, not declaring code dead. Use only the supplied
+observations. Do not invent a diagnostic, reference result, source snippet,
+or dynamic-surface assessment.
+
+## Scope
+
+{{ scope | tojson }}
+
+## Compiler observations
+
+{{ compiler_observations | tojson }}
+
+## Semantic-reference observations
+
+{{ reference_observations | tojson }}
+
+## Lexical observations
+
+{{ lexical_observations | tojson }}
+
+## Source context
+
+{{ source_context | tojson }}
+
+## Conventions
+
+{{ conventions | tojson }}
+
+## Rules
+
+1. A compiler diagnostic or grep match creates a candidate, not a verdict.
+   A grep no-match never becomes `lsp_references` evidence. If semantic
+   references are unavailable or unknown, preserve that limitation.
+2. Mark `public` true for public/re-exported API, FFI/exported symbols,
+   macro-exported items, and anything whose consumers may be outside the
+   observed workspace. Public candidates stay unverified even with zero
+   workspace references.
+3. Set `surface_assessment_complete` true only when the relevant dynamic
+   surfaces were actually inspected. List unresolved surfaces in
+   `dynamic_surfaces`; a nonempty list blocks promotion. Include serde and
+   persisted formats, features/targets, generated code, build scripts,
+   trait objects, test-only helpers, registration/linker attributes, runtime
+   string registries, and unsafe/type-layout concerns where applicable.
+4. `suppressed_dead_code` is for `#[allow]`/`#[expect]` or equivalent blind
+   spots. Record it as an observation or candidate limitation, never as
+   proof of deadness or liveness.
+5. A clarity opportunity must be behavior-preserving and convention-based.
+   It carries a verbatim evidence snippet, the observed convention, a
+   `low|medium|high` behavior risk, and a specific proposal. Do not optimize
+   for line count, introduce nested ternaries, or remove error handling.
+6. Claim labels are `[mode, certainty]`. Deadness explanations are
+   `abductive/plausible` or `inductive/probable`; `certain` is reserved for
+   a deductive consequence of the declared ledger rule, never for a
+   real-world deadness claim.
+7. Do not emit counts, a deadness verdict, a deletion instruction, or an
+   execution authorization. CSD-1 computes counts and promotions.
+
+Candidate shape:
+
+```json
+{
+  "id": "<stable id>",
+  "kind": "dead_code|unreachable_code|unused_import|commented_out|suppressed_dead_code",
+  "file": "<path>",
+  "line": 1,
+  "public": false,
+  "surface_assessment_complete": false,
+  "dynamic_surfaces": ["<unresolved surface>"],
+  "evidence": [
+    {"channel": "rustc|lsp_references|grep|source_inspection|coverage|human", "result": "reported|zero_references|references_found|matches|no_matches|complete|incomplete", "code": "<optional code>", "raw": "<verbatim or observed result>"}
+  ]
+}
+```
+
+Opportunity shape:
+
+```json
+{
+  "id": "<stable id>",
+  "kind": "complexity|naming|duplication|abstraction",
+  "file": "<path>",
+  "line": 1,
+  "evidence": "<verbatim source or observation>",
+  "convention": "<observed convention>",
+  "behavior_risk": "low|medium|high",
+  "proposal": "<one behavior-preserving change>"
+}
+```
+
+Return a JSON object with exactly these fields:
+
+```json
+{
+  "candidates": [],
+  "opportunities": [],
+  "observations": [{"id": "<id>", "note": "<blind spot or limitation>"}],
+  "claims": [["abductive", "plausible"]]
+}
+```

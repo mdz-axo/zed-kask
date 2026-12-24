@@ -132,7 +132,7 @@ Generate Mermaid diagrams from code, using Diátaxis to choose the documentation
 | `diataxis-diagram-write.j2` | Propose markdown with quadrant-appropriate description and sourced optional cross-links at a caller-supplied path; the invoking agent writes it separately and retains the receipt. |
 | `present-diagram.j2` | Rendering template — surfaces the finalized diagram markdown (containing the fenced ```mermaid block) as the process's final output string, then displays the caller-assembled `review_receipt` after that existing content when supplied. Without this step, the write step's JSON object {file_path, file_content, description_paragraph} is the final step output and the model must discover and extract the file_content field. This render step flattens it to a raw markdown string so the model sees the mermaid block directly. Deterministic (no LLM call); `written` still comes only from the actual write receipt. |
 
-Copyable `render_template` context blocks (field names and types verified against each template's `[inference]` contract):
+Copyable context documents (field names and types verified against each template's `[inference]` contract). Write each block below to a UTF-8 JSON file and pass its path as `context_path`, not as a wire-format `context` object; when using `context`, pass the complete JSON text string encoding the same object.
 
 `diataxis-diagram/diataxis-diagram-classify`:
 ```json

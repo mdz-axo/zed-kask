@@ -13,9 +13,9 @@ every integration point has explicit timeout/retry/breaker/bulkhead
 decisions, a capacity estimate and a deploy/rollback plan are recorded,
 `cargo test` shows no new failure against the pre-hardening baseline
 recorded in step 3, clippy passes, superseded code named by a decision
-is removed and verified gone, and no critical finding remains open. The
-loop is bounded: at most 3 iterations, then stop and report what is still
-open rather than implying readiness.
+is removed with its consumer and removal evidence complete, and no
+critical finding remains open. The loop is bounded: at most 3 iterations,
+then stop and report what is still open rather than implying readiness.
 
 ## Reference models
 
@@ -55,7 +55,8 @@ ontology definitions; this skill mints no ontology terms.
   recorded; a health/observability and rollback plan is recorded; the
   test suite shows no new failure against the recorded pre-hardening
   baseline and clippy passes; every superseded mechanism named by a
-  decision is deleted and verified gone; no open critical findings.
+  decision is deleted with complete removal evidence; no open critical
+  findings.
 
 ## When to Use
 
@@ -96,7 +97,7 @@ check signals are D and never the model's self-score.
 | 2 Audit | P | Operator critique plus file:line evidence for every finding; the `audit` render is D feeding P. |
 | 3 Harden | P + D | `tdd` drives red→green at confirmed seams; the pre-edit `cargo test` baseline record and the post-change run are the D oracle. The `harden` render is D feeding P. |
 | 4 Capacity/release | P + D | Human gates on SLOs, thresholds, capacity assumptions, and rollback; PR-2 recomputes the arithmetic in step 5. The `capacity` render is D feeding P. |
-| 5 Verify | D | `cargo test`, `cargo clippy`, and `lisp_eval` gates PR-1/PR-2/PR-3. The `verify` render is D feeding P; it computes counts from the supplied arrays and does not branch the loop. |
+| 5 Verify | D | `cargo test`, `cargo clippy`, and `lisp_eval` gates PR-1/PR-2/PR-3/PR-4. The `verify` render is D feeding P; it computes counts from the supplied arrays and does not branch the loop. |
 | 6 Act | D | PR-3 branches `done` / `iterate` / `stop-and-report`; maximum 3 iterations. |
 
 ## Instructions
@@ -178,12 +179,23 @@ abort and do not silently skip the failed check.
 3. Apply the confirmed decisions at real code seams: explicit timeouts,
    bounded retries with backoff (and jitter where the client supports it),
    circuit breakers, bulkheads, and health checks. When a decision
-   replaces an existing mechanism, delete the superseded code, its
-   imports, references, and helpers in the same change (P5.5) and name
-   it in the change record (`replaces`) — the old path does not stay
-   alive beside the new one. Keep changes surgical
-   and consistent with the surrounding code. Do not execute chaos or
-   failure injection.
+   replaces an existing mechanism, run the `program-manager` **Removal
+   evidence contract** (`.agents/skills/program-manager/SKILL.md`,
+   *Implement and remove*) before and after deletion:
+   - Census the old mechanism's consumers, migrate each to the
+     replacement, and record the pre-deletion oracle.
+     `zero_references` requires `find_references`; grep is not a
+     substitute. `obsolete_by_intent` needs the user or domain owner's
+     explicit decision. `external_consumer_status: "unknown"` blocks
+     automatic deletion.
+   - Delete the superseded code, its imports, references, helpers,
+     removed-behavior tests, settings, and guidance in the same change
+     (P5.5). Name the mechanism in `replaces` and give the change a
+     `removal_id` matching one `removals` row.
+   - Sweep the removed identifiers across code, tests, settings,
+     skills, templates, and documentation; run `cargo check` and clippy.
+   Keep changes surgical and consistent with the surrounding code. Do
+   not execute chaos or failure injection.
 4. Add tests at confirmed seams through the `tdd` skill: one failing test
    (red), the minimal change, then green. Tests assert the stability
    decision (for example: the call times out, the retry budget is
@@ -191,7 +203,10 @@ abort and do not silently skip the failed check.
    existence — and never only that an interface is absent or present:
    the pre-existing suite is the primary oracle, agent-written tests
    are secondary evidence.
-5. Emit `changes`, `tests`, and `baseline_failures`.
+5. Emit `changes`, `tests`, `removals`, and `baseline_failures`. Every
+   `replaces` other than `"none"` carries a `removal_id` matching exactly
+   one complete `removals` row. A change with `"replaces": "none"`
+   carries `"removal_id": null` and needs no removal row.
 
 ### 4. Capacity/release (Do)
 
@@ -232,11 +247,61 @@ abort and do not silently skip the failed check.
    real exit code. A test that passed at baseline and fails now is an
    automatic critical finding; a baseline failure that persists is named
    in the report as pre-existing, never silently absorbed.
-2. For every change that named `replaces`, confirm the superseded code
-   is actually gone — read the diff or the touched files, not just the
-   test results. Passing tests do not establish removal; a partial or
-   missing removal is an open finding.
-3. Call `lisp_eval` for **PR-1** (coverage and machine-check gate):
+2. Read the diff or touched files for every change that named
+   `replaces`; passing tests do not establish removal. This read is
+   context for the evidence check, not the check itself.
+3. Call `lisp_eval` for **PR-4** (removal-evidence gate). It compares
+   `changes` to `removals` and returns a defect list; an empty list is
+   required before the loop can finish:
+
+   - form: `(begin   (define changes (if (listp changes_in) changes_in (list)))   (define removals (if (listp removals_in) removals_in (list)))   (define well-formed (and (listp changes_in) (listp removals_in)))   (define kinds (list "compiler_unreachable" "zero_references" "superseded" "obsolete_by_intent"))   (define statuses (list "not_public" "checked" "unknown"))   (define text (lambda (r k) (if (and (listp r) (stringp (assoc k r))) (assoc k r) "")))   (define nonblank (lambda (s) (> (length s) 0)))   (define strings (lambda (xs) (if (is_null xs) true (and (stringp (car xs)) (nonblank (car xs)) (strings (cdr xs))))))   (define has-key (lambda (k row) (if (not (listp row)) false (if (is_null row) false (if (and (listp (car row)) (stringp (car (car row))) (string= k (car (car row)))) true (has-key k (cdr row)))))))   (define row-id (lambda (r) (text r "id")))   (define defect (lambda (id reason) (list (list "removal_id" (if (stringp id) id "<unknown>")) (list "severity" "high") (list "defect" reason))))   (define id-count (lambda (id rs) (if (is_null rs) 0 (+ (if (and (listp (car rs)) (string= id (row-id (car rs)))) 1 0) (id-count id (cdr rs))))))   (define change-id-count (lambda (id cs) (if (is_null cs) 0 (+ (if (and (listp (car cs)) (stringp (assoc "removal_id" (car cs))) (string= id (assoc "removal_id" (car cs)))) 1 0) (change-id-count id (cdr cs))))))   (define find-removal (lambda (id rs) (if (is_null rs) nil (if (and (listp (car rs)) (string= id (row-id (car rs)))) (car rs) (find-removal id (cdr rs))))))   (define oracle-ok (lambda (kind oracle) (or     (and (string= kind "compiler_unreachable") (string= oracle "compiler"))     (and (string= kind "zero_references") (string= oracle "find_references"))     (and (string= kind "superseded") (or (string= oracle "compiler") (string= oracle "find_references")))     (and (string= kind "obsolete_by_intent") (string= oracle "domain_owner")))))   (define removal-defects (lambda (r)     (if (not (listp r)) (list (defect "<unknown>" "malformed-removal-row"))       (let ((id (row-id r)) (kind (text r "kind")))         (let ((pre (assoc "pre_deletion" r)) (post (assoc "post_deletion" r)))           (append             (if (has-key "id" r) (list) (list (defect id "missing-removal-id-field")))             (if (nonblank id) (list) (list (defect id "blank-removal-id")))             (if (= (id-count id removals) 1) (list) (list (defect id "duplicate-removal-id")))             (if (= (change-id-count id changes) 1) (list) (list (defect id "removal-must-have-exactly-one-change")))             (if (has-key "kind" r) (list) (list (defect id "missing-kind")))             (if (member kind kinds) (list) (list (defect id "invalid-kind")))             (if (and (has-key "paths" r) (listp (assoc "paths" r)) (not (is_null (assoc "paths" r))) (strings (assoc "paths" r))) (list) (list (defect id "paths-must-be-nonempty-strings")))             (if (and (has-key "identifiers" r) (listp (assoc "identifiers" r)) (not (is_null (assoc "identifiers" r))) (strings (assoc "identifiers" r))) (list) (list (defect id "identifiers-must-be-nonempty-strings")))             (if (and (has-key "pre_deletion" r) (listp pre)) (list) (list (defect id "pre-deletion-must-be-object")))             (if (and (has-key "consumer_oracle" pre) (oracle-ok kind (text pre "consumer_oracle"))) (list) (list (defect id "kind-oracle-mismatch")))             (if (and (has-key "consumers" pre) (listp (assoc "consumers" pre)) (strings (assoc "consumers" pre))) (list) (list (defect id "consumers-must-be-strings")))             (if (and (has-key "migrated_consumers" pre) (listp (assoc "migrated_consumers" pre)) (strings (assoc "migrated_consumers" pre))) (list) (list (defect id "migrated-consumers-must-be-strings")))             (if (and (has-key "residual_references" pre) (listp (assoc "residual_references" pre)) (is_null (assoc "residual_references" pre))) (list) (list (defect id "residual-references-present")))             (if (and (has-key "external_consumer_status" pre) (member (text pre "external_consumer_status") statuses)) (list) (list (defect id "invalid-external-consumer-status")))             (if (and (or (string= (text pre "external_consumer_status") "not_public") (string= (text pre "external_consumer_status") "checked")) (has-key "external_evidence" pre) (nonblank (text pre "external_evidence"))) (list) (list (defect id "external-consumer-check-missing")))             (if (and (has-key "decision_evidence" pre) (nonblank (text pre "decision_evidence"))) (list) (list (defect id "decision-evidence-missing")))             (if (and (has-key "post_deletion" r) (listp post)) (list) (list (defect id "post-deletion-must-be-object")))             (if (and (has-key "identifier_sweep_matches" post) (numberp (assoc "identifier_sweep_matches" post)) (= (assoc "identifier_sweep_matches" post) 0)) (list) (list (defect id "identifier-sweep-not-zero")))             (if (and (has-key "cargo_check_exit" post) (numberp (assoc "cargo_check_exit" post)) (= (assoc "cargo_check_exit" post) 0)) (list) (list (defect id "cargo-check-not-green")))             (if (and (has-key "clippy_exit" post) (numberp (assoc "clippy_exit" post)) (= (assoc "clippy_exit" post) 0)) (list) (list (defect id "clippy-not-green")))             (if (and (has-key "verification_evidence" post) (nonblank (text post "verification_evidence"))) (list) (list (defect id "verification-evidence-missing")))))))))   (define all-removal-defects (lambda (rs) (if (is_null rs) (list) (append (removal-defects (car rs)) (all-removal-defects (cdr rs))))))   (define change-defects (lambda (c)     (if (not (listp c)) (list (defect "<unknown>" "malformed-change-row"))       (let ((replaces (text c "replaces")) (rid (assoc "removal_id" c)))         (append           (if (has-key "replaces" c) (list) (list (defect "<unknown>" "missing-replaces-field")))           (if (nonblank replaces) (list) (list (defect "<unknown>" "blank-replaces-field")))           (if (has-key "removal_id" c) (list) (list (defect replaces "missing-removal-id-field")))           (if (string= replaces "none")             (if (and (has-key "removal_id" c) (not (is_null rid)) (not (and (stringp rid) (string= rid "")))) (list (defect replaces "unexpected-removal-id")) (list))             (if (and (stringp rid) (nonblank rid) (not (is_null (find-removal rid removals)))) (list) (list (defect (if (stringp rid) rid replaces) "change-needs-one-complete-removal-row")))))))))   (define all-change-defects (lambda (cs) (if (is_null cs) (list) (append (change-defects (car cs)) (all-change-defects (cdr cs))))))   (if (not well-formed)     (list (defect "<input>" "changes-and-removals-must-be-arrays"))     (append (all-removal-defects removals) (all-change-defects changes))))`
+
+   - env: `{ "changes_in": <step 3 changes>, "removals_in": <step 3 removals> }`
+
+     The gate checks evidence shape and cross-row references, not the
+     truth of the cited evidence. `changes_in` and `removals_in` must be
+     arrays. Every change whose `replaces` is not `"none"` must have a
+     nonblank `removal_id` matching exactly one removal row, and every
+     removal row must be claimed by exactly one change. `replaces:
+     "none"` requires a null/empty `removal_id`.
+
+     A complete removal row has a nonblank unique id, one of the four
+     `kind` values, non-empty `paths` and `identifiers`, and the
+     `pre_deletion`/`post_deletion` objects. The post-deletion sweep runs
+     over those identifiers, so an empty identifier list is a defect, not
+     a vacuous zero-match pass. The kind/oracle pairs are
+     `compiler_unreachable`→`compiler`,
+     `zero_references`→`find_references`, `superseded`→`compiler` or
+     `find_references`, and `obsolete_by_intent`→`domain_owner`.
+     `residual_references` must be empty, external consumers must not be
+     `unknown`, `decision_evidence` and `verification_evidence` must be
+     nonblank, and the post-deletion sweep, `cargo check`, and clippy
+     must show zero matches/failures. `external_evidence` must be nonblank
+     for both `not_public` and `checked`. Malformed `pre_deletion` or
+     `post_deletion` values produce defect rows rather than aborting the
+     gate.
+
+   - receipts:
+
+     ```lisp-receipts
+     {"gate":"PR-4","case":"complete","env":{"changes_in":[{"replaces":"old retry loop","removal_id":"rm-1"}],"removals_in":[{"id":"rm-1","kind":"superseded","paths":["src/retry.rs"],"identifiers":["old_retry"],"pre_deletion":{"consumer_oracle":"find_references","consumers":["src/a.rs:old_retry"],"migrated_consumers":["src/a.rs:new_retry"],"residual_references":[],"external_consumer_status":"not_public","external_evidence":"not_public","decision_evidence":"PRO hardening decision"},"post_deletion":{"identifier_sweep_matches":0,"cargo_check_exit":0,"clippy_exit":0,"verification_evidence":"run log"}}]},"expected":[]}
+     {"gate":"PR-4","case":"no-replacement-needs-no-removal","env":{"changes_in":[{"replaces":"none","removal_id":null}],"removals_in":[]},"expected":[]}
+     {"gate":"PR-4","case":"missing-removal-fails","env":{"changes_in":[{"replaces":"old retry loop","removal_id":"rm-1"}],"removals_in":[]},"expected":[{"removal_id":"rm-1","severity":"high","defect":"change-needs-one-complete-removal-row"}]}
+     {"gate":"PR-4","case":"residual-reference-fails","env":{"changes_in":[{"replaces":"old retry loop","removal_id":"rm-1"}],"removals_in":[{"id":"rm-1","kind":"superseded","paths":["src/retry.rs"],"identifiers":["old_retry"],"pre_deletion":{"consumer_oracle":"find_references","consumers":["src/a.rs:old_retry"],"migrated_consumers":[],"residual_references":["src/a.rs:old_retry"],"external_consumer_status":"not_public","external_evidence":"not_public","decision_evidence":"PRO hardening decision"},"post_deletion":{"identifier_sweep_matches":0,"cargo_check_exit":0,"clippy_exit":0,"verification_evidence":"run log"}}]},"expected":[{"removal_id":"rm-1","severity":"high","defect":"residual-references-present"}]}
+     {"gate":"PR-4","case":"unknown-external-fails","env":{"changes_in":[{"replaces":"old retry loop","removal_id":"rm-1"}],"removals_in":[{"id":"rm-1","kind":"superseded","paths":["src/retry.rs"],"identifiers":["old_retry"],"pre_deletion":{"consumer_oracle":"find_references","consumers":[],"migrated_consumers":[],"residual_references":[],"external_consumer_status":"unknown","external_evidence":"","decision_evidence":"PRO hardening decision"},"post_deletion":{"identifier_sweep_matches":0,"cargo_check_exit":0,"clippy_exit":0,"verification_evidence":"run log"}}]},"expected":[{"removal_id":"rm-1","severity":"high","defect":"external-consumer-check-missing"}]}
+     {"gate":"PR-4","case":"identifier-remains-fails","env":{"changes_in":[{"replaces":"old retry loop","removal_id":"rm-1"}],"removals_in":[{"id":"rm-1","kind":"superseded","paths":["src/retry.rs"],"identifiers":["old_retry"],"pre_deletion":{"consumer_oracle":"find_references","consumers":[],"migrated_consumers":[],"residual_references":[],"external_consumer_status":"not_public","external_evidence":"not_public","decision_evidence":"PRO hardening decision"},"post_deletion":{"identifier_sweep_matches":2,"cargo_check_exit":0,"clippy_exit":0,"verification_evidence":"run log"}}]},"expected":[{"removal_id":"rm-1","severity":"high","defect":"identifier-sweep-not-zero"}]}
+     {"gate":"PR-4","case":"empty-identifiers-fails","env":{"changes_in":[{"replaces":"old retry loop","removal_id":"rm-1"}],"removals_in":[{"id":"rm-1","kind":"superseded","paths":["src/retry.rs"],"identifiers":[],"pre_deletion":{"consumer_oracle":"find_references","consumers":[],"migrated_consumers":[],"residual_references":[],"external_consumer_status":"not_public","external_evidence":"not_public","decision_evidence":"PRO hardening decision"},"post_deletion":{"identifier_sweep_matches":0,"cargo_check_exit":0,"clippy_exit":0,"verification_evidence":"run log"}}]},"expected":[{"removal_id":"rm-1","severity":"high","defect":"identifiers-must-be-nonempty-strings"}]}
+     {"gate":"PR-4","case":"duplicate-removal-fails","env":{"changes_in":[{"replaces":"old retry loop","removal_id":"rm-1"}],"removals_in":[{"id":"rm-1","kind":"superseded","paths":["src/retry.rs"],"identifiers":["old_retry"],"pre_deletion":{"consumer_oracle":"find_references","consumers":[],"migrated_consumers":[],"residual_references":[],"external_consumer_status":"not_public","external_evidence":"not_public","decision_evidence":"PRO hardening decision"},"post_deletion":{"identifier_sweep_matches":0,"cargo_check_exit":0,"clippy_exit":0,"verification_evidence":"run log"}},{"id":"rm-1","kind":"superseded","paths":["src/retry.rs"],"identifiers":["old_retry"],"pre_deletion":{"consumer_oracle":"find_references","consumers":[],"migrated_consumers":[],"residual_references":[],"external_consumer_status":"not_public","external_evidence":"not_public","decision_evidence":"PRO hardening decision"},"post_deletion":{"identifier_sweep_matches":0,"cargo_check_exit":0,"clippy_exit":0,"verification_evidence":"run log"}}]},"expected":[{"removal_id":"rm-1","severity":"high","defect":"duplicate-removal-id"},{"removal_id":"rm-1","severity":"high","defect":"duplicate-removal-id"}]}
+     {"gate":"PR-4","case":"missing-decision-evidence-fails","env":{"changes_in":[{"replaces":"old retry loop","removal_id":"rm-1"}],"removals_in":[{"id":"rm-1","kind":"superseded","paths":["src/retry.rs"],"identifiers":["old_retry"],"pre_deletion":{"consumer_oracle":"find_references","consumers":[],"migrated_consumers":[],"residual_references":[],"external_consumer_status":"not_public","external_evidence":"not_public","decision_evidence":""},"post_deletion":{"identifier_sweep_matches":0,"cargo_check_exit":0,"clippy_exit":0,"verification_evidence":"run log"}}]},"expected":[{"removal_id":"rm-1","severity":"high","defect":"decision-evidence-missing"}]}
+     {"gate":"PR-4","case":"extra-removal-fails","env":{"changes_in":[{"replaces":"none","removal_id":null}],"removals_in":[{"id":"rm-1","kind":"superseded","paths":["src/retry.rs"],"identifiers":["old_retry"],"pre_deletion":{"consumer_oracle":"find_references","consumers":[],"migrated_consumers":[],"residual_references":[],"external_consumer_status":"not_public","external_evidence":"not_public","decision_evidence":"PRO hardening decision"},"post_deletion":{"identifier_sweep_matches":0,"cargo_check_exit":0,"clippy_exit":0,"verification_evidence":"run log"}}]},"expected":[{"removal_id":"rm-1","severity":"high","defect":"removal-must-have-exactly-one-change"}]}
+     {"gate":"PR-4","case":"malformed-rows-fail-closed","env":{"changes_in":["bad"],"removals_in":[42]},"expected":[{"removal_id":"<unknown>","severity":"high","defect":"malformed-removal-row"},{"removal_id":"<unknown>","severity":"high","defect":"malformed-change-row"}]}
+     {"gate":"PR-4","case":"malformed-input-shape-fails-closed","env":{"changes_in":"bad","removals_in":[]},"expected":[{"removal_id":"<input>","severity":"high","defect":"changes-and-removals-must-be-arrays"}]}
+     {"gate":"PR-4","case":"not-public-external-evidence-required","env":{"changes_in":[{"replaces":"old retry loop","removal_id":"rm-1"}],"removals_in":[{"id":"rm-1","kind":"superseded","paths":["src/retry.rs"],"identifiers":["old_retry"],"pre_deletion":{"consumer_oracle":"find_references","consumers":[],"migrated_consumers":[],"residual_references":[],"external_consumer_status":"not_public","decision_evidence":"PRO hardening decision"},"post_deletion":{"identifier_sweep_matches":0,"cargo_check_exit":0,"clippy_exit":0,"verification_evidence":"run log"}}]},"expected":[{"removal_id":"rm-1","severity":"high","defect":"external-consumer-check-missing"}]}
+     {"gate":"PR-4","case":"malformed-pre-deletion-fails","env":{"changes_in":[{"replaces":"old retry loop","removal_id":"rm-1"}],"removals_in":[{"id":"rm-1","kind":"superseded","paths":["src/retry.rs"],"identifiers":["old_retry"],"pre_deletion":"bad","post_deletion":{"identifier_sweep_matches":0,"cargo_check_exit":0,"clippy_exit":0,"verification_evidence":"run log"}}]},"expected":[{"removal_id":"rm-1","severity":"high","defect":"pre-deletion-must-be-object"},{"removal_id":"rm-1","severity":"high","defect":"kind-oracle-mismatch"},{"removal_id":"rm-1","severity":"high","defect":"consumers-must-be-strings"},{"removal_id":"rm-1","severity":"high","defect":"migrated-consumers-must-be-strings"},{"removal_id":"rm-1","severity":"high","defect":"residual-references-present"},{"removal_id":"rm-1","severity":"high","defect":"invalid-external-consumer-status"},{"removal_id":"rm-1","severity":"high","defect":"external-consumer-check-missing"},{"removal_id":"rm-1","severity":"high","defect":"decision-evidence-missing"}]}
+     {"gate":"PR-4","case":"malformed-post-deletion-fails","env":{"changes_in":[{"replaces":"old retry loop","removal_id":"rm-1"}],"removals_in":[{"id":"rm-1","kind":"superseded","paths":["src/retry.rs"],"identifiers":["old_retry"],"pre_deletion":{"consumer_oracle":"find_references","consumers":[],"migrated_consumers":[],"residual_references":[],"external_consumer_status":"not_public","external_evidence":"not_public","decision_evidence":"PRO hardening decision"},"post_deletion":"bad"}]},"expected":[{"removal_id":"rm-1","severity":"high","defect":"post-deletion-must-be-object"},{"removal_id":"rm-1","severity":"high","defect":"identifier-sweep-not-zero"},{"removal_id":"rm-1","severity":"high","defect":"cargo-check-not-green"},{"removal_id":"rm-1","severity":"high","defect":"clippy-not-green"},{"removal_id":"rm-1","severity":"high","defect":"verification-evidence-missing"}]}
+     ```
+
+4. Call `lisp_eval` for **PR-1** (coverage and machine-check gate):
 
    - form: `(begin (define ips (if (listp integration_points) integration_points (list))) (define rows (if (listp audit_rows) audit_rows (list))) (define findings (if (listp open_findings) open_findings (list))) (define critical (lambda (xs) (if (is_null xs) 0 (+ (if (string= (assoc "severity" (car xs)) "critical") 1 0) (critical (cdr xs)))))) (define same-id (lambda (a b) (and (stringp a) (stringp b) (string= a b)))) (define ip-name (lambda (ip) (assoc "name" ip))) (define valid-name (lambda (ip) (let ((n (ip-name ip))) (and (stringp n) (not (string= n "")))))) (define all-valid-names (lambda (xs) (if (is_null xs) true (and (valid-name (car xs)) (all-valid-names (cdr xs)))))) (define name-known (lambda (n xs) (if (is_null xs) false (or (same-id n (ip-name (car xs))) (name-known n (cdr xs)))))) (define unique-names (lambda (xs) (if (is_null xs) true (and (not (name-known (ip-name (car xs)) (cdr xs))) (unique-names (cdr xs)))))) (define covered (lambda (ip xs) (if (is_null xs) false (if (and (same-id (assoc "integration_point" (car xs)) (ip-name ip)) (eq (assoc "audited" (car xs)) true)) true (covered ip (cdr xs)))))) (define all-covered (lambda (xs ys) (if (is_null xs) true (and (covered (car xs) ys) (all-covered (cdr xs) ys))))) (define known (lambda (row xs) (if (is_null xs) false (if (same-id (assoc "integration_point" row) (ip-name (car xs))) true (known row (cdr xs)))))) (define all-known (lambda (xs ys) (if (is_null xs) true (and (known (car xs) ys) (all-known (cdr xs) ys))))) (define all-strings (lambda (xs) (if (is_null xs) true (and (stringp (car xs)) (all-strings (cdr xs)))))) (define in-baseline (lambda (n xs) (if (is_null xs) false (if (and (stringp (car xs)) (string= n (car xs))) true (in-baseline n (cdr xs)))))) (define no-new-failures (lambda (fs bs) (if (is_null fs) true (and (stringp (car fs)) (in-baseline (car fs) bs) (no-new-failures (cdr fs) bs))))) (and (listp integration_points) (listp audit_rows) (listp open_findings) (listp baseline_failures) (listp final_failures) (all-valid-names ips) (unique-names ips) (= (length rows) (length ips)) (all-covered ips rows) (all-known rows ips) (= (critical findings) 0) (all-strings baseline_failures) (no-new-failures final_failures baseline_failures) (numberp clippy_exit) (= clippy_exit 0)))`
    - env: `{ "integration_points": <step 1 integration_points>, "audit_rows": <array of audit rows>, "open_findings": <array of open findings>, "baseline_failures": <step 3 failing-test names, verbatim>, "final_failures": <failing-test names from the step 5.1 run, verbatim>, "clippy_exit": <int> }`
@@ -277,7 +342,7 @@ abort and do not silently skip the failed check.
      {"gate":"PR-1","case":"clippy-failure-fails","env":{"integration_points":[{"name":"db"}],"audit_rows":[{"integration_point":"db","audited":true}],"open_findings":[],"baseline_failures":[],"final_failures":[],"clippy_exit":101},"expected":false}
      ```
 
-4. Call `lisp_eval` for **PR-2** (capacity arithmetic gate). Map the
+5. Call `lisp_eval` for **PR-2** (capacity arithmetic gate). Map the
    `capacity_model` fields to the gate's reported inputs:
    `reported_avg = capacity_model.avg_qps`,
    `reported_peak = capacity_model.peak_qps`, and
@@ -296,25 +361,31 @@ abort and do not silently skip the failed check.
      {"gate":"PR-2","case":"peak-multiplier-below-one-fails","env":{"dau":86400,"actions":1,"peak_mult":0,"records_per_day":1000,"record_bytes":500,"retention_days":30,"reported_avg":1.0,"reported_peak":0.0,"reported_storage":15000000},"expected":false}
      ```
 
-5. Call `lisp_eval` for **PR-3** (loop control). `iteration` is 1-based;
-   the maximum is 3:
+6. Call `lisp_eval` for **PR-3** (loop control). `iteration` is 1-based;
+   the maximum is 3. PR-3 counts the original findings plus PR-4's
+   `removal_defects`:
 
-   - form: `(if (and (listp open_findings) (numberp iteration) (>= iteration 1)) (let ((n (length open_findings))) (cond ((= n 0) "done") ((>= iteration 3) "stop-and-report") (t "iterate"))) "invalid")`
-   - env: `{ "open_findings": <array of open findings>, "iteration": <int> }`
+   - form: `(if (and (listp open_findings) (listp removal_defects) (numberp iteration) (>= iteration 1)) (let ((n (+ (length open_findings) (length removal_defects)))) (cond ((= n 0) "done") ((>= iteration 3) "stop-and-report") (t "iterate"))) "invalid")`
+   - env: `{ "open_findings": <array of open findings>, "removal_defects": <PR-4 defect array>, "iteration": <int> }`
 
-     The gate counts the array in-form; the model never types the count.
+     The gate counts the arrays in-form; the model never types the count.
+     A missing PR-4 run is not an empty defect array: pass PR-4's actual
+     result, never a fabricated `[]`.
 
    - receipts:
 
      ```lisp-receipts
-     {"gate":"PR-3","case":"clean-done","env":{"open_findings":[],"iteration":1},"expected":"done"}
-     {"gate":"PR-3","case":"open-findings-iterate","env":{"open_findings":[{"severity":"high"},{"severity":"low"}],"iteration":1},"expected":"iterate"}
-     {"gate":"PR-3","case":"bound-exhausted-stops","env":{"open_findings":[{"severity":"high"},{"severity":"low"}],"iteration":3},"expected":"stop-and-report"}
-     {"gate":"PR-3","case":"zero-open-at-bound-is-done","env":{"open_findings":[],"iteration":3},"expected":"done"}
-     {"gate":"PR-3","case":"non-list-findings-invalid","env":{"open_findings":-1,"iteration":1},"expected":"invalid"}
+     {"gate":"PR-3","case":"clean-done","env":{"open_findings":[],"removal_defects":[],"iteration":1},"expected":"done"}
+     {"gate":"PR-3","case":"open-findings-iterate","env":{"open_findings":[{"severity":"high"},{"severity":"low"}],"removal_defects":[],"iteration":1},"expected":"iterate"}
+     {"gate":"PR-3","case":"bound-exhausted-stops","env":{"open_findings":[{"severity":"high"},{"severity":"low"}],"removal_defects":[],"iteration":3},"expected":"stop-and-report"}
+     {"gate":"PR-3","case":"zero-open-at-bound-is-done","env":{"open_findings":[],"removal_defects":[],"iteration":3},"expected":"done"}
+     {"gate":"PR-3","case":"non-list-findings-invalid","env":{"open_findings":-1,"removal_defects":[],"iteration":1},"expected":"invalid"}
+     {"gate":"PR-3","case":"removal-defects-iterate","env":{"open_findings":[],"removal_defects":[{"severity":"high","defect":"residual-references-present"}],"iteration":1},"expected":"iterate"}
+     {"gate":"PR-3","case":"removal-defects-at-bound-stop","env":{"open_findings":[],"removal_defects":[{"severity":"high","defect":"residual-references-present"}],"iteration":3},"expected":"stop-and-report"}
+     {"gate":"PR-3","case":"non-list-removal-defects-invalid","env":{"open_findings":[],"removal_defects":-1,"iteration":1},"expected":"invalid"}
      ```
 
-6. Render `production-readiness/verify` to assemble the record:
+7. Render `production-readiness/verify` to assemble the record:
 
    ```json
    {
@@ -331,12 +402,17 @@ abort and do not silently skip the failed check.
        "cargo_test_summary": "<verbatim summary>",
        "clippy_summary": "<verbatim summary>"
      },
+     "changes": [<step 3 changes>],
+     "removals": [<step 3 removals>],
+     "removal_defects": <PR-4 defect array from step 5.3>,
      "open_findings": [<findings still open after hardening>],
      "iteration": <current 1-based iteration>
    }
    ```
 
-   It emits `verification` and `open_findings`. PR-1 is evaluated over
+   It emits `verification` and `open_findings`; PR-4 defects stay only in
+   `removal_defects`, and `open_findings` excludes them, so the next
+   iteration does not count them twice. PR-1 is evaluated over
    `integration_points` and `audit_rows` plus the recorded
    `baseline_failures`/`final_failures` and `clippy_exit`; PR-2 over the
    capacity inputs and the mapped `reported_*` values. PR-3 is
@@ -347,18 +423,22 @@ abort and do not silently skip the failed check.
 - **PR-3 `done`:** deliver the report: scope, integration-point audit
   rows, changes and tests, capacity model, release/rollback plan,
   `cargo test`/clippy evidence with the baseline-vs-final failure
-  comparison (naming any pre-existing failure that persists), removal
-  verification for every `replaces`, PR-1/PR-2 `true`, and PR-3 `done`.
+  comparison (naming any pre-existing failure that persists), the
+  `removals` evidence for every `replaces`, PR-1/PR-2 `true`, PR-4
+  `[]` (the actual empty defect array), and PR-3 `done`.
   Run `grounding-verify` over the report's load-bearing claims
   (citations, arithmetic, capacity numbers) before delivery.
-- **PR-3 `iterate`:** carry `open_findings` into the next iteration.
-  Re-enter step 2 when audit rows or decisions are incomplete, or step 3
-  when hardening or tests are incomplete. Increment `iteration`; do not
-  reset the bound.
+- **PR-3 `iterate`:** carry `open_findings` and `removal_defects` into
+  the next iteration as separate, disjoint arrays — PR-4 defects appear
+  only in `removal_defects`. Re-enter step 2 when audit rows
+  or decisions are incomplete, or step 3 when hardening, tests, or
+  removal evidence are incomplete. Increment `iteration`; do not reset
+  the bound.
 - **PR-3 `stop-and-report`:** deliver what exists with every open item,
-  unverified assumption, and required human decision named. Never imply
-  the service is production-ready.
-- **PR-3 `invalid`:** stop and re-measure the counts before branching.
+  every PR-4 removal defect, unverified assumption, and required human
+  decision named. Never imply the service is production-ready.
+- **PR-3 `invalid`:** stop and re-measure the counts and the PR-4 inputs
+  before branching.
 
 ## Relationship to Other Skills
 
@@ -372,6 +452,9 @@ abort and do not silently skip the failed check.
 - **security-audit**: owns security findings.
 - **diagnose**: takes over when a stability test exposes a defect whose
   root cause is not yet isolated.
+- **program-manager**: owns the canonical removal-evidence contract used
+  by harden and PR-4; production-readiness supplies the service-scoped
+  decisions and observations.
 
 ## Registry Templates
 
@@ -379,9 +462,9 @@ abort and do not silently skip the failed check.
 |----------|---------|
 | `intake.j2` | Scope the service for production readiness: identify in-scope flows, enumerate outbound integration points, capture load reality and SLO context, and surface explicit unknowns; this is an LLM-bearing prompt and the render itself is deterministic. |
 | `audit.j2` | Audit each in-scope integration point for explicit timeouts, bounded retries with backoff, circuit breakers, bulkheads, health checks, and observability, emitting findings and audit rows with file:line evidence and naming superseded mechanisms (`replaces`) the confirmed decision will delete; this is an LLM-bearing prompt and the render itself is deterministic. |
-| `harden.j2` | Apply confirmed audit decisions at real code seams — timeouts, bounded retries with backoff, circuit breakers, bulkheads, and health checks — after a clean-tree check and a recorded `baseline_failures` run, deleting superseded code (`replaces`) in the same change, with tests that fail before the fix and pass after; this is an LLM-bearing prompt and the render itself is deterministic. |
+| `harden.j2` | Apply confirmed audit decisions at real code seams — timeouts, bounded retries with backoff, circuit breakers, bulkheads, and health checks — after a clean-tree check and a recorded `baseline_failures` run, deleting superseded code (`replaces`) with a complete `removals` evidence record, with tests that fail before the fix and pass after; this is an LLM-bearing prompt and the render itself is deterministic. |
 | `capacity.j2` | Compute an honest capacity model of average QPS, peak QPS, and storage from explicit assumptions, and record a deploy and rollback plan with human-gated thresholds; this is an LLM-bearing prompt and the render itself is deterministic. |
-| `verify.j2` | Reconcile audit rows, the capacity model, and test and clippy results against the recorded pre-hardening baseline into a verification record and the remaining open findings; this is an LLM-bearing prompt and the render itself is deterministic. |
+| `verify.j2` | Reconcile audit rows, the capacity model, removal-evidence records, and test and clippy results against the recorded pre-hardening baseline into a verification record and the remaining open findings; this is an LLM-bearing prompt and the render itself is deterministic. |
 
 Render with `render_template` using the template ref
 `production-readiness/<name>` and the copyable context block in the step
@@ -401,8 +484,8 @@ that uses it.
 - Call `curator_memory_recall` for prior service analyses before starting,
   and `curator_report_skill_use_issue` on any tool failure.
 - All capacity arithmetic and all gate verdicts go through `lisp_eval`
-  (PR-1/PR-2/PR-3). Check signals come from `cargo test`, `cargo clippy`,
-  and `lisp_eval`, never from a model self-score.
+  (PR-1/PR-2/PR-3/PR-4). Check signals come from `cargo test`,
+  `cargo clippy`, and `lisp_eval`, never from a model self-score.
 - Findings carry file:line evidence; an uncited finding is not a finding.
 - Harden never begins over unrelated uncommitted changes: a dirty tree is
   reported and the pass waits; never stash, restore, or revert around it.
@@ -411,7 +494,8 @@ that uses it.
   suite; a pass-to-fail regression is an automatic critical finding, and
   persistent baseline failures are named in the report as pre-existing.
 - When a decision supersedes existing code, the superseded code is
-  deleted in the same change and the deletion verified against the diff;
-  passing tests alone do not establish removal.
+  deleted in the same change and PR-4's `removal_defects` must be the
+  actual empty array; passing tests or a diff read alone do not establish
+  removal.
 - At most 3 iterations; `stop-and-report` is a valid terminal state and
   must list every open item.

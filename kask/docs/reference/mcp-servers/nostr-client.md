@@ -1,8 +1,8 @@
 ---
 title: "Nostr Client MCP Server Reference"
 audience: [developers, architects, agents]
-last_updated: 2026-12-17
-version: "0.1.1"
+last_updated: 2026-12-23
+version: "0.1.2"
 status: "Active"
 domain: "Composition"
 mds_categories: [domain, composition, trust, lifecycle]
@@ -90,7 +90,7 @@ All tool handlers live on `NostrClientServer` in `kask/mcp-servers/hkask-mcp-nos
 | `nostr_fetch_events` | `kask/mcp-servers/hkask-mcp-nostr-client/src/server.rs:1288@NostrClientServer::nostr_fetch_events` | `pko:ProcedureExecution` / `dcterms:Dataset` | Fetches verified events newest-first across local + seed relays (15 s timeout/relay; requires >= 1 author, event ID, `#e` `references`, `#a` `address_references` (`<kind>:<64-hex>:<d-tag>`), NIP-50 `search` query, or explicit scoped `relays`; optional opt-in `use_outbox: true` NIP-65 routing with `role: "outbox"`; `search` consults operator's `kind: 10007` search relays with `role: "search"`; explicit `relays` queries only those 1–8 relays with `role: "scoped"`; `limit` default 20, max 100; refuses DM kinds; fails visibly if zero relays answer). `include_raw_events: true` also returns the complete NIP-01 objects under `raw_events` for signature-preserving consumers such as the relay's Following-cache ingest; display rows stay bounded. |
 | `nostr_thread` | `kask/mcp-servers/hkask-mcp-nostr-client/src/server.rs:1530@NostrClientServer::nostr_thread` | `pko:ProcedureExecution` / `dcterms:Dataset` | Reconstructs a `kind: 1` (NIP-10) or `kind: 1111` (NIP-22, including addressable roots) conversation in reading order (max 200 events), surfacing missing referenced event IDs explicitly.[^nip-10][^nip-22] |
 
-Publishing uses `SEND_TIMEOUT = 30 s` per relay (`kask/mcp-servers/hkask-mcp-nostr-client/src/read.rs:34-36`), and concurrent outbound relay sessions are bounded process-wide to 8 (`read.rs:38-50`), so concurrent tool calls cannot multiply sockets without limit.
+Publishing uses `SEND_TIMEOUT = 30 s` per relay (`kask/mcp-servers/hkask-mcp-nostr-client/src/read.rs:34-36`), and concurrent outbound relay sessions are bounded process-wide to 8 (`read.rs:38-50`), so concurrent tool calls cannot multiply sockets without limit. Both `Session::open` and `open_scoped` acquire that permit **before** opening any relay socket; the ninth concurrent session waits before connecting rather than connecting and accounting afterward (`read.rs:185-195,229-239`). The permit remains stored for the session lifetime.
 | `nostr_profile` | `kask/mcp-servers/hkask-mcp-nostr-client/src/server.rs:1672@NostrClientServer::nostr_profile` | `pko:ProcedureExecution` / `bibo:Report` | Reads newest `kind: 0` metadata for 1–20 authors (`about` up to 2,000 chars); NIP-05 addresses are reported as unverified claims by default, or verified via SSRF-checked HTTPS `/.well-known/nostr.json` when `verify_nip05: true`. |
 | `nostr_author_relays` | `kask/mcp-servers/hkask-mcp-nostr-client/src/server.rs:1769@NostrClientServer::nostr_author_relays` | `pko:ProcedureExecution` / `bibo:Report` | Reads an author's NIP-65 (`kind: 10002`) read/write relay list without contacting listed relays.[^nip-65] |
 | `nostr_notifications` | `kask/mcp-servers/hkask-mcp-nostr-client/src/server.rs:1839@NostrClientServer::nostr_notifications` | `pko:ProcedureExecution` / `dcterms:Dataset` | Reads replies, mentions, reposts, reactions, and comments tagging the configured `npub` (`limit` default 20, max 100; fails when no identity is configured). |

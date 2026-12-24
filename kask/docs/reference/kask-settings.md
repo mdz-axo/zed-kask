@@ -1,8 +1,8 @@
 ---
 title: "Kask Settings Reference"
 audience: [developers, operators, agents]
-last_updated: 2026-12-18
-version: "0.42.5"
+last_updated: 2026-12-23
+version: "0.43.0"
 status: "Active"
 domain: "Composition"
 mds_categories: [composition, domain]
@@ -20,7 +20,7 @@ system deserializes `SettingsContent`, not `KaskSettings`).
 
 ## Top-level struct (`KaskSettings`)
 
-`KaskSettings` has 15 subsections plus two top-level storage-root fields (`kask/crates/kask_bridge/src/settings.rs:47-103`; `affordance` is additionally serialized on `KaskSettingsContent` at `crates/settings_content/src/settings_content.rs:1697` and read directly per turn):
+`KaskSettings` has 16 subsections plus two top-level storage-root fields (18 fields total; `kask/crates/kask_bridge/src/settings.rs:41-109`; `affordance` is additionally serialized on `KaskSettingsContent` at `crates/settings_content/src/settings_content.rs:1697` and read directly per turn):
 
 | Field | Type | Default source |
 |-------|------|---------------|
@@ -39,10 +39,18 @@ system deserializes `SettingsContent`, not `KaskSettings`).
 | `models` | `KaskModelsSettings` | `Default` |
 | `private_inference` | `KaskPrivateInferenceSettings` | `Default` |
 | `nostr` | `KaskNostrSettings` | derived `Default` |
+| `listening_posts` | `KaskListeningPostsSettings` | `Default` (`version: 1`, no posts) |
 | `wallet` | `KaskWalletSettings` | `Default` |
 | `security` | `KaskSecuritySettings` | `Default` (IFC observe-only and prototype flags off) |
 
 ## Inference admission and resilience (`KaskGeneralSettings`)
+
+| Field | Type | Default | Notes |
+|-------|------|---------|-------|
+| `max_concurrency` | `u32` | `96` | Process-global cloud inference concurrency ceiling; admission capacity is twice this value |
+| `inference_timeout_secs` | `u64` | `300` | Admission-to-completion deadline; `0` disables the server timer |
+| `inference_circuit_failure_threshold` | `u32` | `3` | Consecutive transient failures that open the circuit |
+| `inference_circuit_open_secs` | `u64` | `30` | Open-circuit delay before one half-open recovery probe; values above 86,400 warn and fall back to the default (`kask/crates/kask_bridge/src/settings.rs:139-172`) |
 
 The operator-ratified core-review D3 contract (2026-09-04) is a total
 **admission-to-completion** deadline: queue wait, model resolution, stream
@@ -77,6 +85,20 @@ The crates live under `kask/mcp-servers/` (12 `hkask-mcp-*` crates).
 
 The master `load_default` toggle controls all servers; individual `overrides`
 take precedence. Set `load_default: false` to disable all kask MCP servers.
+
+### External Ardia opt-in
+
+`BUILT_IN_MCP_SERVERS` also contains the externally packaged `ardia` executable
+(`binary: "ardia"`, `args: ["mcp"]`), outside the 12-workspace/272-tool count
+(`kask/crates/kask_bridge/src/mcp_servers/catalog.rs:519-526`). Its tool surface
+is discovered at runtime. Unlike the 12 workspace servers,
+`BuiltinMcpServer::default_loaded()` is false for `ardia`
+(`kask/crates/kask_bridge/src/mcp_servers/catalog.rs:28-30`), so it requires
+an explicit `kask.mcp.overrides["ardia"] = true` even while `load_default`
+is true. `KaskMcpSettings::server_loaded()` applies `load_default && override`
+with that per-server default (`kask/crates/kask_bridge/src/settings.rs:205-216`);
+setting `load_default: false` therefore keeps Ardia off even when its override
+is true. `ARDIA_DATA_DIR` is injected only for this external server.
 Load/unload toggles take effect at runtime: the `SettingsStore` observer
 (`sync_kask_mcp_runtime_servers`, D45) stops/starts the governed server
 through the `McpRuntime`'s own primitives. The servers also appear in
@@ -128,6 +150,16 @@ starts on refusal or a lost reply. A queued UI thread is reported as pending,
 not proof of execution. Grants remain server-scoped: native agents use their
 host-bound `create_thread`/`spawn_agent` path; native `kanban_task_spawn` is denied
 until per-invocation attribution/authority is implemented (repair plan P2).
+
+## Experimentation (`KaskExperimentationSettings`)
+
+The evaluator-reliability gate is nested under `reliability`
+(`kask/crates/hkask-experimentation/src/reliability.rs:23-39`):
+
+| Field | Type | Default | Notes |
+|-------|------|---------|-------|
+| `reliability.no_headroom_baseline_pass_rate` | `f64` | `0.75` | Baseline at or above this value is flagged as lacking headroom; valid range is `[0,1)` |
+| `reliability.budget_runs_per_variant` | `u64` | `2` | Positive minimum run budget before the reliability check flags the variant |
 
 ## Data Services
 
@@ -223,6 +255,15 @@ study record `research/native-first-denominator-sample.md` was removed
 ## Guard
 
 There is no `KaskGuardSettings` struct. Direct chat is unguarded (provider-side safety + refusal fallback); the guard only wraps the skill cascade path. There is no configurable `direct_chat_strategy` — the `cascade_only` behavior is hardcoded.[^owasp-llm-guard-settings]
+
+## Security (`KaskSecuritySettings`)
+
+| Field | Type | Default | Notes |
+|-------|------|---------|-------|
+| `ifc_enabled` | `bool` | `false` | Attach trust labels at ingress and emit observe-only would-be decisions at sensitive sinks; nothing is blocked in this phase |
+| `ifc_provenance_prototype` | `bool` | `false` | Experimental control/data-flow provenance prototype for the terminal, independent of `ifc_enabled` |
+
+Both defaults are false (`kask/crates/kask_bridge/src/settings.rs:112-126`); an absent `kask.security` section leaves behavior unchanged.
 
 ## Memory (`KaskMemorySettings`)
 

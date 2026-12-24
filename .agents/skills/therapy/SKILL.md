@@ -118,7 +118,7 @@ The scan's counts, the approved-proposal count, the execution check and the post
 1. **Inventory the memory architecture's own valves (before any maintenance proposal).** The memory system maintains itself; a session proposing manual maintenance must first reconcile the store's actual state against what the architecture is already doing — routine architecture behavior is not a finding (operator correction 2026-10-13). For curator memory, enumerate from the tree and live settings: the decay setting (`memory_life_days`, Settings → Kask → Memory — confidence decays with days since last recall, recall resets the clock), the distillation timer (compresses finished conversations into lessons, watermarks what it covered), the forgetting horizon (`forgetting_days`, default 7 days — deletes the covered conversation copies once the watermark ages past the horizon; rides the distillation timer), the manual prune valve (`curator_memory_prune` — the valve for residue the automatic chain can't reach), the condensation-candidate scan (read-only daily detection: `condensation_candidates_<date>` records under `curator-process`; it detects duplicate-key clusters but never edits or deletes a lesson — therapy is the execution path), and the alarm layer (the memory-life and growth sensors). Reconcile the store's state against each valve (e.g., episodic-tier age span vs the forgetting horizon; **sheddable-tier row count — turn storage (`curator:thread:`) plus goal events (`curator:goal:`) — vs the growth ceiling; the additive-by-design knowledge layer is exempt — its growth is distillation working, not a valve stall**, algedonic card 33b0eebb option (A), 2026-10-18) and record the reconciliation. Any manual-maintenance proposal from this session names the valve it replicates or adjusts and the reason the automatic path hasn't already done the work.
 2. Call `render_template` to render the scan template:
    - template_ref: `"therapy/scan"`
-   - context: `{}` — curator memory is fixed in the template; no target-selection inputs.
+   - context: `"{}"` — complete JSON text encoding an empty object; curator memory is fixed in the template, with no target-selection inputs.
 
 3. Following the template's guidance, scan the memory database for five categories of issues:
 
@@ -180,7 +180,7 @@ The scan's counts, the approved-proposal count, the execution check and the post
 
 1. Call `render_template` to render the classification template:
    - template_ref: `"therapy/classify"`
-   - context: `{ "findings": <scan findings> }`
+   - context: `"{\"findings\":[]}"` — complete JSON text; replace the empty array with the scan findings.
 
 2. Following the template's guidance, classify each finding. For a skill-use finding, verify `failure_origin` first: `skill_contract` and repeated `agent_execution` can produce skill changes; `tool_implementation`, `provider_transport`, `environment_or_baseline`, `operator_interruption`, and `expected_absence` route to those owners; `unknown` remains unresolved. Attribution changes ownership, never suppresses the raw failure.
 
@@ -333,9 +333,9 @@ the operator approved only partial merges is expected, not a failure.
    The gap is the session's calibration signal about this memory store, carried into the report's hygiene summary.
 1. Call `render_template` to render the report template:
    - template_ref: `"therapy/report"`
-   - context: { "findings": <scan findings>, "proposals": <all proposals, each with its Phase-4 approved flag>, "executions": <execution results, each with finding_id, strategy, success and outcome>, "values_pass": <the Phase-2f values-pass record, or omitted when the pass did not run> }
+   - context: "<complete JSON text string encoding the report context object in the copyable shape below>" — not a wire-format object.
 
-   Copyable context shape:
+   Copyable context document (encode this object as the JSON text string for `context`, or write it to a UTF-8 file and pass its path as `context_path`):
    ```json
    {
 

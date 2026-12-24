@@ -1,8 +1,8 @@
 ---
 title: "hkask-inference — Reference"
 audience: [developers, architects, agents]
-last_updated: 2026-12-16
-version: "3.7.0"
+last_updated: 2026-12-23
+version: "3.8.0"
 status: "Active"
 domain: "Inference"
 mds_categories: [domain, composition]
@@ -35,7 +35,7 @@ The crate root declares ten modules: seven public (`inference_ipc_client`, `medi
 | Root export | Definition |
 |---|---|
 | `InferenceConfig`, `ProviderId` | `kask/crates/hkask-inference/src/config.rs:38-71` |
-| `InferenceIpcClient` | `kask/crates/hkask-inference/src/inference_ipc_client.rs:299-313` |
+| `InferenceIpcClient` | `kask/crates/hkask-inference/src/inference_ipc_client.rs:386-391` |
 | `resolve_inference_port()` | `kask/crates/hkask-inference/src/hkask_inference.rs:101-103` |
 | `resolve_tool_dispatch_port()` | `kask/crates/hkask-inference/src/hkask_inference.rs:1001-1008` |
 | `resolve_worktree_spawn_port()` | `kask/crates/hkask-inference/src/hkask_inference.rs:1057-1064` |
@@ -104,8 +104,8 @@ classDiagram
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-INF-REF
-verified_date: 2026-12-16
-verified_against: kask/crates/hkask-inference/src/config.rs:38-158; kask/crates/hkask-inference/src/inference_ipc_client.rs:337-360,518-720,1060-1255; kask/crates/hkask-inference/src/hkask_inference.rs:88-105,179-417,463-533; kask/crates/hkask-inference/src/media_router.rs:9-72
+verified_date: 2026-12-23
+verified_against: kask/crates/hkask-inference/src/config.rs:38-158; kask/crates/hkask-inference/src/inference_ipc_client.rs:208-295,386-1050; kask/crates/hkask-inference/src/hkask_inference.rs:88-105,179-417,463-533; kask/crates/hkask-inference/src/media_router.rs:9-72
 status: VERIFIED
 -->
 
@@ -186,14 +186,16 @@ The client is cloneable and stores an `Arc<PathBuf>` socket path plus an `Arc<At
 
 | API | Behavior | Evidence |
 |---|---|---|
-| `connect(path)` | Tests reachability, then stores the path | `kask/crates/hkask-inference/src/inference_ipc_client.rs:315-330` |
-| `from_env()` | Uses `HKASK_INFERENCE_SOCKET`, then runtime-file fallback | `kask/crates/hkask-inference/src/inference_ipc_client.rs:332-349` |
-| `embed(model, texts)` | Rejects empty input, performs `Embed` roundtrip | `kask/crates/hkask-inference/src/inference_ipc_client.rs:526-580` |
-| `rerank_documents(model, query, documents)` | Rejects empty documents, performs `Rerank` roundtrip | `kask/crates/hkask-inference/src/inference_ipc_client.rs:612-655` |
-| `invoke_tool(server, tool, args, allowed)` | Sends governed tool request and allowlist | `kask/crates/hkask-inference/src/inference_ipc_client.rs:657-700` |
-| `create_worktree_thread(...)` | Requests a zed-side worktree thread | `kask/crates/hkask-inference/src/inference_ipc_client.rs:703-750` |
+| `connect(path)` | Tests reachability with a 10 s connect deadline, then stores the path | `kask/crates/hkask-inference/src/inference_ipc_client.rs:393-414` |
+| `from_env()` | Uses `HKASK_INFERENCE_SOCKET`, then runtime-file fallback | `kask/crates/hkask-inference/src/inference_ipc_client.rs:423-443` |
+| `embed(model, texts)` | Rejects empty input, performs `Embed` roundtrip | `kask/crates/hkask-inference/src/inference_ipc_client.rs:588-637` |
+| `rerank_documents(model, query, documents)` | Rejects empty documents, performs `Rerank` roundtrip | `kask/crates/hkask-inference/src/inference_ipc_client.rs:640-684` |
+| `decide_questions(model, questions)` | Performs the typed Decisions API roundtrip | `kask/crates/hkask-inference/src/inference_ipc_client.rs:687-708` |
+| `create_worktree_thread(...)` | Requests a zed-side worktree thread | `kask/crates/hkask-inference/src/inference_ipc_client.rs:711-736` |
 
-`ipc_roundtrip` serializes one request line, opens a fresh connection, writes and flushes it, reads one capped response line, deserializes it, and verifies the correlation ID (`kask/crates/hkask-inference/src/inference_ipc_client.rs:420-470`). The line cap is 16 MiB (`kask/crates/hkask-inference/src/inference_ipc_client.rs:68-74`); the read deadline is the larger of the configured inference timeout plus 30 seconds and the per-request `timeout_hint_secs` plus 30 seconds, or a 600-second fallback (`kask/crates/hkask-inference/src/inference_ipc_client.rs:182-249`).[^cwe400]
+The client also exposes typed editor-side signing and wallet methods (Nostr notes, zaps, nutzaps, reactions, deletions, reposts, follows, articles, Blossom upload authorization, wallet approval, NWC queries, and wallet tool calls) at `kask/crates/hkask-inference/src/inference_ipc_client.rs:739-1050`. The former `invoke_tool` method is not part of the current surface.
+
+`ipc_roundtrip` serializes one request line, opens a fresh connection through a 10 s connect deadline, writes and flushes it through a 30 s write deadline, reads one capped response line, deserializes it, and verifies the correlation ID (`kask/crates/hkask-inference/src/inference_ipc_client.rs:445-530`). The shared line cap is 16 MiB (`kask/crates/hkask-ipc-wire/src/inference_ipc.rs:66-73`); the read deadline is the larger of the configured inference timeout plus 30 seconds and the per-request `timeout_hint_secs` plus 30 seconds, or a 600-second fallback (`kask/crates/hkask-inference/src/inference_ipc_client.rs:208-295`).[^cwe400]
 
 ## Media API
 

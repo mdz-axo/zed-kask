@@ -364,9 +364,9 @@ Validate both directions: render `skill-maintenance/skill-maintenance-validate` 
 | `skill-maintenance-audit.j2` | SKILL.md-first staleness audit: verified dead tools, missing referenced templates, removed dispatch vocabulary, vague instructions, malformed templates; traceable health penalties and advisory recommendations. |
 | `skill-maintenance-optimize.j2` | Compare distinct SKILL.md and companion-template architectures on fixed task outcomes, hard constraints and regressions, and package the measured comparison as a proposal for the operator's gemba walk; never select or apply a winner. |
 
-To render a template, call the `render_template` tool with the template ref (e.g., `skill-maintenance/skill-maintenance-validate`) and a context object with the required variables.
+To render a template, call the `render_template` tool with the template ref (e.g., `skill-maintenance/skill-maintenance-validate`) and `context` as a JSON text string encoding an object with the required variables. Pass complete JSON text such as `"{\"task\":\"simplify\",\"items\":[1,2]}"`, not a wire-format object.
 
-Copyable `render_template` context blocks (field names and types from each template's `[inference] contract`):
+Copyable `render_template` `context_path` file contents (field names and types from each template's `[inference] contract`); write each block below to a file containing one JSON object document and pass its path as `context_path`:
 
 `skill-maintenance/logic-critique-template`:
 ```json

@@ -6850,7 +6850,7 @@ Software.
 
 ##### Used by:
 
-* [ammonia 4.1.8]( https://github.com/rust-ammonia/ammonia )
+* [ammonia 4.1.11]( https://github.com/rust-ammonia/ammonia )
 * [annotate-snippets 0.12.12]( https://github.com/rust-lang/annotate-snippets-rs )
 * [anstream 0.6.21]( https://github.com/rust-cli/anstyle.git )
 * [anstyle-parse 0.2.7]( https://github.com/rust-cli/anstyle.git )

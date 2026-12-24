@@ -172,8 +172,9 @@ pub(crate) fn abstract_namespace_tag_key(pred_ns: &str) -> Option<&'static str> 
 ///   emit any `gc:`/`SEPIO:` predicate to bypass the guard for chunks where
 ///   that ontology was never detected — admitting hallucinated assertions
 ///   at full LLM-reported confidence (the M4 fix).
-/// - All other assertions: subject and object strings must appear in the chunk
+/// - All other assertions: subject and nonblank string objects must appear in the chunk
 ///   text, or confidence is capped at 0.5 (not 0.3 — too aggressive).
+///   Non-string structured literals retain their existing confidence semantics.
 pub(crate) fn assertion_confidence(
     subject: &str,
     predicate: &str,
@@ -182,6 +183,10 @@ pub(crate) fn assertion_confidence(
     chunk_text: &str,
     chunk_namespaces: &std::collections::HashSet<String>,
 ) -> f64 {
+    if matches!(object, serde_json::Value::String(s) if s.trim().is_empty()) && raw_confidence > 0.5
+    {
+        return 0.5;
+    }
     let pred_ns = predicate.split(':').next().unwrap_or("").to_lowercase();
     let tag_key = abstract_namespace_tag_key(&pred_ns);
     let namespace_tagged = match tag_key {

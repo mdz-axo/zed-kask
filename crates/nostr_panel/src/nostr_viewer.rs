@@ -35,7 +35,7 @@
 //! reactions & NIP-09 deletion/unreact, NIP-18 reposts, NIP-02 follow/unfollow,
 //! NIP-57 Lightning zaps & NIP-61 Cashu nutzaps, a Notifications tab, and the
 //! editor-only NIP-17 DM tab. All signing stays in the editor process behind
-//! operator approval.
+//! the operator's approval policy (including autopublish where supported).
 //!
 //! Three rules:
 //!

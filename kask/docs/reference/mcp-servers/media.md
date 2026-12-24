@@ -1,8 +1,8 @@
 ---
 title: "Media MCP Server Reference"
 audience: [developers, architects, agents]
-last_updated: 2026-12-11
-version: "0.44.1"
+last_updated: 2026-12-23
+version: "0.45.0"
 status: "Active"
 domain: "Composition"
 mds_categories: [composition, domain]
@@ -96,6 +96,8 @@ research model settings and remove retired creative model overrides. See the
 [inference policy](../../diataxis/hkask-inference/reference.md#configure-strict-media-routing).
 
 **Provider resilience.** The child-local media path applies bounded retry (3 attempts, 500 ms doubling to an 8 s cap with up to 25% jitter) to transient `Timeout`/`Connection`/`Overloaded` failures and a per-provider circuit breaker (3 consecutive failures opens for 60 s; one half-open probe) in `kask/crates/hkask-inference/src/provider.rs`. Permanent failures (`Auth`, `NotConfigured`, `Model`, `VisionUnsupported`) are not retried and do not open the breaker. Provider HTTP 429 maps to `Overloaded` (`kask/crates/hkask-inference/src/media_providers.rs:74-81`). ffmpeg/ffprobe run under wall-clock bounds (`HKASK_MEDIA_FFMPEG_TIMEOUT_SECS` default 1800 s, `HKASK_MEDIA_FFPROBE_TIMEOUT_SECS` default 60 s) with the credential-scrubbed child environment (`kask/mcp-servers/hkask-mcp-media/src/video/ffmpeg.rs`). The four-slot heavy-operation authority covers `gallery_add_media`, `media_fetch_image`, and `youtube_search` as well as the other heavy RPCs (`kask/mcp-servers/hkask-mcp-media/src/tools/gallery.rs`, `fetch_image.rs`, `youtube.rs`).
+
+**Local process detection and extraction.** FFmpeg/yt-dlp startup version probes have a 2 s ceiling (`video.rs:13-15`). Probes start in their own Unix process group, and the timeout path kills/reaps that group so a forked descendant cannot keep the probe's output inode alive (`video.rs:17-102`). yt-dlp version output uses an anonymous temp file rather than a descendant-held pipe and is capped at 64 KiB (`kask/mcp-servers/hkask-mcp-media/src/video/ytdlp.rs:24-40,94-184`). Keyframe extraction routes through the same injected FFmpeg deadline as other ffmpeg operations; the former direct `kill_on_drop(...).output()` call in that path is gone (`ffmpeg.rs:725-747,2193-2236`). Non-Unix platforms retain direct-child timeout behavior; normal-exit descendants are not claimed to be cleaned.
 
 **Credentials:** the media server's registration allowlists `OPENROUTER_API_KEY`, `DEEPINFRA_API_KEY`, `HKASK_SERPAPI_API_KEY`, and `HKASK_DB_PASSPHRASE` (`kask/crates/kask_bridge/src/mcp_servers/catalog.rs:286-291`). The first two serve the child-local `MediaRouter`; SerpApi supplies structured YouTube discovery metadata. Vision/chat/embed use the IPC bridge to zed's `LanguageModelRegistry`. The routes are distinct — `yt-dlp` is not a metadata provider and needs no credential.
 

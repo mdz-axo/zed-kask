@@ -27,7 +27,7 @@ const MAX_SOURCE: u64 = 1024 * 1024;
 const RUN_LIMIT: Duration = Duration::from_secs(30);
 
 /// Check a saved local .lean file using the project's pinned Lake toolchain.
-/// This runs project code; every invocation requires the user's approval.
+/// This runs project code; ordinary tool permissions govern execution.
 /// A successful Lean exit is NOT a claim of axiom freedom. Supply `theorem`
 /// to audit that named declaration with `#print axioms`.
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
@@ -285,7 +285,7 @@ fn parse_output(stdout: &str, stderr: &str) -> (Vec<serde_json::Value>, Vec<Stri
     (diagnostics, text)
 }
 
-// Called only after explicit user approval. The optional audit uses stdin
+// Called only after the tool permission check. The optional audit uses stdin
 // containing exactly the saved bytes plus one validated #print command;
 // this avoids writing a synthetic .lean file into the worktree.
 async fn check_saved(
@@ -450,7 +450,7 @@ impl AgentTool for LeanCheckTool {
                     .await;
                 checked?;
                 let prompt = cx.update(|cx| {
-                    event_stream.authorize_always_prompt(
+                    event_stream.authorize(
                         format!(
                             "Run project Lean on {}? Lake may execute project code",
                             input.path
@@ -483,10 +483,11 @@ impl AgentTool for LeanCheckTool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use agent_settings::{AgentSettings, ToolRules};
     use fs::FakeFs;
     use gpui::TestAppContext;
     use serde_json::json;
-    use settings::SettingsStore;
+    use settings::{SettingsStore, ToolPermissionMode};
 
     #[gpui::test]
     async fn public_tool_rejects_invalid_path_without_prompt_and_requires_approval(
@@ -568,6 +569,66 @@ mod tests {
             ))
             .map_err(|_| anyhow!("permission response channel closed"))?;
         assert!(task.await.is_err());
+        Ok(())
+    }
+
+    #[gpui::test]
+    async fn public_tool_honors_explicit_allow_without_prompt(cx: &mut TestAppContext) {
+        if let Err(error) = run_public_tool_allow_test(cx).await {
+            panic!("{error:#}");
+        }
+    }
+
+    async fn run_public_tool_allow_test(cx: &mut TestAppContext) -> Result<()> {
+        cx.update(|cx| {
+            gpui_tokio::init(cx);
+            let store = SettingsStore::test(cx);
+            cx.set_global(store);
+            let mut settings = AgentSettings::get_global(cx).clone();
+            settings.tool_permissions.tools.insert(
+                Arc::from(LeanCheckTool::NAME),
+                ToolRules {
+                    default: Some(ToolPermissionMode::Allow),
+                    ..Default::default()
+                },
+            );
+            AgentSettings::override_global(settings, cx);
+        });
+        let dir = tempfile::tempdir()?;
+        let fs = FakeFs::new(cx.executor());
+        fs.insert_tree(
+            dir.path(),
+            json!({ "Proof.lean": "theorem t : True := by trivial\n" }),
+        )
+        .await;
+        let project = Project::test(fs, [dir.path()], cx).await;
+        let tool = Arc::new(LeanCheckTool::new(project));
+        std::fs::write(
+            dir.path().join("Proof.lean"),
+            "theorem t : True := by trivial\n",
+        )?;
+        let root_name = dir
+            .path()
+            .file_name()
+            .context("temp root has no name")?
+            .to_string_lossy();
+        let (stream, mut events) = ToolCallEventStream::test();
+        let task = cx.update(|cx| {
+            tool.run(
+                ToolInput::resolved(LeanCheckToolInput {
+                    path: format!("{root_name}/Proof.lean"),
+                    theorem: None,
+                }),
+                stream,
+                cx,
+            )
+        });
+        cx.run_until_parked();
+        assert!(
+            events.try_recv().is_err(),
+            "an explicit allow must skip the permission prompt"
+        );
+        drop(task);
         Ok(())
     }
 
