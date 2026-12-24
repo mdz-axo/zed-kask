@@ -89,7 +89,7 @@ The current catalog is `.agents/skills/` (project) and the effective
 | Test-first or exploratory quality | `tdd`; `bug-hunt` |
 | Hard bug or regression | `diagnose` → `bug-hunt` |
 | Low confidence / competing hypotheses | `metacognition` → `falsifiability`; `improv` for divergent exploration |
-| Module design / simplification | `essentialist` → `deep-module`; `refactor-architecture` for migration |
+| Module design / simplification | `code-simplifier` (read-only triage) → `essentialist` → `deep-module`; `refactor-architecture` for migration |
 | Prompt/scaffold evolution | `metacognition` → `self-improvement` |
 | Any variant or efficacy comparison | `experimental-design` → `hypothesis-testing` → experimentation MCP |
 | Skill routing / capability gap | `skill-discovery`; decompose first with `task-breakdown` when useful |
