@@ -44,6 +44,60 @@ Requirement recovery, scoping, severity calls and the outcome summary are P — 
 - Do not hide failures behind empty results, silent defaults or invented configuration. Use existing typed errors and visible failure reporting. Keep diagnostics out of production data and remove temporary residue.
 - If repeated attempts produce no new evidence, stop and explain the blocker instead of repeating the approach.
 
+### Removal evidence contract (canonical)
+
+Every code removal carries a structured `removal` record. Model suspicion that
+code "looks unused" authorizes investigation, never deletion. The deletion
+classes are `compiler_unreachable`, `zero_references`, `superseded`, and
+`obsolete_by_intent`; each has a different required oracle.
+
+```json
+{
+  "id": "rm-1",
+  "kind": "compiler_unreachable | zero_references | superseded | obsolete_by_intent",
+  "paths": ["<file or module being removed>"],
+  "identifiers": ["<symbol, setting, template key, or documentation term>"],
+  "pre_deletion": {
+    "consumer_oracle": "compiler | find_references | domain_owner",
+    "consumers": ["<known consumer with location>"],
+    "migrated_consumers": ["<consumer moved to the replacement>"],
+    "residual_references": [],
+    "external_consumer_status": "not_public | checked | unknown",
+    "external_evidence": "<public API/CFG/dynamic-lookup check, or 'not_public'>",
+    "decision_evidence": "<compiler diagnostic, replacement requirement, or domain-owner ruling>"
+  },
+  "post_deletion": {
+    "identifier_sweep_matches": 0,
+    "cargo_check_exit": 0,
+    "clippy_exit": 0,
+    "verification_evidence": "<tool result, run log, or command receipt>"
+  }
+}
+```
+
+- `compiler_unreachable` requires an actual compiler diagnostic and
+  `consumer_oracle: "compiler"`.
+- `zero_references` requires the LSP `find_references` oracle before deletion.
+  Grep is a post-deletion identifier sweep, never a substitute for it.
+- `superseded` requires a working replacement, every known consumer migrated,
+  and a compiler or `find_references` checkpoint before the old path is
+  removed.
+- `obsolete_by_intent` requires an explicit user or domain-owner decision.
+  Static analysis cannot establish that a feature is no longer wanted.
+- A public API, `cfg`-gated code, macros, FFI, generated code, string-keyed
+  registries, templates, and MCP tool names require an explicit consumer
+  assessment. `external_consumer_status: "unknown"` blocks automatic
+  deletion; `not_public` and `checked` both require nonblank
+  `external_evidence`.
+- The identifier sweep after deletion covers code, tests, settings, skills,
+  templates, and documentation. Compiler success and tests establish
+  compilation and exercised behavior; they do not establish removal by
+  themselves.
+
+A removal is complete only when its `post_deletion` checks and the change's
+own tests are actually observed. Missing evidence stays `unmeasured`, never a
+pass.
+
 ### Verify the actual claim
 
 Run the existing capability through the task it is meant to perform. A hand-completed instance does not establish that a skill or pipeline works. Use the existing tests and tools that exercise the changed behavior; add or adapt a regression only for retained requirements, not deleted ceremony.

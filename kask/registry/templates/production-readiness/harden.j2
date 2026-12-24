@@ -1,4 +1,4 @@
-{# goal: Apply confirmed audit decisions at real code seams — timeouts, bounded retries with backoff, circuit breakers, bulkheads, and health checks — after a clean-tree check and a recorded baseline run, deleting superseded code in the same change, with tests that fail before the fix and pass after; this is an LLM-bearing prompt and the render itself is deterministic. #}
+{# goal: Apply confirmed audit decisions at real code seams — timeouts, bounded retries with backoff, circuit breakers, bulkheads, and health checks — after a clean-tree check and a recorded baseline run, deleting superseded code with pre-deletion consumer evidence and post-deletion verification in the same change, with tests that fail before the fix and pass after; this is an LLM-bearing prompt and the render itself is deterministic. #}
 [inference]
 contract:
   input:
@@ -9,6 +9,7 @@ contract:
     baseline_failures: array
     changes: array
     tests: array
+    removals: array
 ---
 {# Phase 3 — HARDEN (apply decisions at confirmed seams, tests red → green) #}
 
@@ -46,10 +47,25 @@ before the fix and passes after.
      pool, or queue.
    - **Health check:** make liveness and readiness reflect the real
      dependency state.
-3. When a confirmed decision replaces an existing mechanism, delete the
-   superseded code, its imports, references, and helpers in the same
-   change and name it in the change record (`replaces`). The old path
-   does not stay alive beside the new one.
+3. When a confirmed decision replaces an existing mechanism, run the
+   `program-manager` removal-evidence contract before deleting it:
+   a. Census every known consumer of the old mechanism and record the
+      `consumer_oracle` (`compiler`, `find_references`, or `domain_owner`).
+   b. Migrate every consumer to the replacement.
+   c. Run the pre-deletion checkpoint. `zero_references` requires
+      `find_references`; do not substitute grep for that checkpoint.
+      `obsolete_by_intent` requires the user's or domain owner's explicit
+      decision. `external_consumer_status: "unknown"` blocks automatic
+      deletion.
+   d. Delete the old path, its imports, references, helpers, tests of
+      removed behavior, settings, and guidance in the same change. Name
+      the mechanism in the change record (`replaces`) and give the change
+      a `removal_id`.
+   e. Sweep the removed identifiers across code, tests, settings,
+      skills, templates, and documentation; run `cargo check` and clippy.
+   f. Emit one `removals` row with the observed pre- and post-deletion
+      evidence. A change with `"replaces": "none"` carries
+      `"removal_id": null` and needs no removal row.
 4. Add observability only where the audit row named it: latency, errors,
    saturation, retry attempts, and breaker state.
 5. Write the test first at a confirmed seam (the `tdd` skill owns the
@@ -65,7 +81,7 @@ before the fix and passes after.
 
 ## Output
 
-Emit `baseline_failures`, `changes`, and `tests`:
+Emit `baseline_failures`, `changes`, `tests`, and `removals`:
 
 ```json
 {
@@ -78,6 +94,7 @@ Emit `baseline_failures`, `changes`, and `tests`:
       "line": "<line or range>",
       "change": "<what changed and why>",
       "replaces": "<superseded mechanism with file:line, or 'none'>",
+      "removal_id": "<matching removals[].id, or null when replaces is 'none'>",
       "decision_evidence": "<audit row evidence this implements>"
     }
   ],
@@ -89,6 +106,29 @@ Emit `baseline_failures`, `changes`, and `tests`:
       "red": "<observed failure before the fix>",
       "green": "<observed pass after the fix>"
     }
+  ],
+  "removals": [
+    {
+      "id": "<stable id matched by changes[].removal_id>",
+      "kind": "compiler_unreachable | zero_references | superseded | obsolete_by_intent",
+      "paths": ["<removed file or module>"],
+      "identifiers": ["<removed symbol, setting, template key, or term>"],
+      "pre_deletion": {
+        "consumer_oracle": "compiler | find_references | domain_owner",
+        "consumers": ["<known consumer with location>"],
+        "migrated_consumers": ["<consumer moved to the replacement>"],
+        "residual_references": [],
+        "external_consumer_status": "not_public | checked | unknown",
+        "external_evidence": "<public API/CFG/dynamic-lookup check, or 'not_public'>",
+        "decision_evidence": "<compiler diagnostic, replacement requirement, or domain-owner ruling>"
+      },
+      "post_deletion": {
+        "identifier_sweep_matches": 0,
+        "cargo_check_exit": 0,
+        "clippy_exit": 0,
+        "verification_evidence": "<tool result, run log, or command receipt>"
+      }
+    }
   ]
 }
 ```
@@ -99,6 +139,9 @@ Emit `baseline_failures`, `changes`, and `tests`:
   decision is a finding for the next audit, not a guess.
 - A change that adds beside superseded code without deleting it is
   incomplete; removal is part of the decision.
+- Every `replaces` other than `none` has a `removal_id` matching exactly
+  one complete `removals` row. Missing evidence is an open finding, not a
+  pass.
 - Every test records observed red and observed green evidence.
 - Keep the change set consistent with the surrounding code and the
   repo's `.rules`.
