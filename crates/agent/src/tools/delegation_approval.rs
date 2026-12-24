@@ -136,126 +136,6 @@ pub async fn approve_delegation_with_execution(
     Ok(approved)
 }
 
-/// Issue and record a fresh native resume approval for an existing durable
-/// execution. The approval binds the contract digest, resume request ID, and
-/// host-captured interaction/session.
-pub async fn approve_resume_with_execution(
-    contract: DelegationContract,
-    execution_key: String,
-    request_id: String,
-    stream: ToolCallEventStream,
-    cx: &mut AsyncApp,
-) -> Result<(DelegationApproval, NativeApprovalBinding), String> {
-    let actor = stream.calling_actor().ok_or_else(|| {
-        "Native delegation approval requires a host-authenticated thread".to_string()
-    })?;
-    let session_id = stream
-        .calling_session_id()
-        .ok_or_else(|| "Native delegation approval requires a captured session".to_string())?
-        .to_string();
-    let (approval, binding) = request_native_approval(
-        &contract,
-        ApprovalKind::Resume,
-        None,
-        "Resume the durable delegation under its original contract.",
-        &stream,
-        &actor,
-        &session_id,
-        None,
-        Some(request_id.clone()),
-        None,
-        Some(format!("resume:{request_id}")),
-        cx,
-    )
-    .await?;
-    let contract_digest = contract.digest().map_err(|error| error.to_string())?;
-    let payload = serde_json::json!({
-        "execution_key": execution_key,
-        "contract_digest": contract_digest,
-        "request_id": request_id,
-        "approval": approval,
-        "native_binding": binding,
-    });
-    let event = DelegationLedgerEvent::new(
-        format!(
-            "ledger:{contract_digest}:resume:{request_id}:{}",
-            approval.approval_id
-        ),
-        Utc::now(),
-        human_actor(),
-        DelegationEventKind::ResumeApproved,
-        payload,
-        Some(approval.approval_id.clone()),
-        None,
-        Some(request_id),
-    );
-    append_execution_ledger_event(execution_key, contract_digest, event, cx).await?;
-    Ok((approval, binding))
-}
-
-/// Renew an expired envelope/assignment approval for the same contract digest.
-/// The renewal is a fresh native decision and records the superseded approval.
-pub async fn renew_approval_with_execution(
-    contract: DelegationContract,
-    execution_key: String,
-    previous: DelegationApproval,
-    stream: ToolCallEventStream,
-    cx: &mut AsyncApp,
-) -> Result<(DelegationApproval, NativeApprovalBinding), String> {
-    let actor = stream.calling_actor().ok_or_else(|| {
-        "Native delegation approval requires a host-authenticated thread".to_string()
-    })?;
-    let session_id = stream
-        .calling_session_id()
-        .ok_or_else(|| "Native delegation approval requires a captured session".to_string())?
-        .to_string();
-    let kind = previous.kind;
-    let kind_name = approval_kind_name(kind);
-    let suffix = format!("renew:{kind_name}:{}", previous.approval_id);
-    let message = format!(
-        "Renew the expired {kind_name} approval for contract {}.",
-        contract.contract_id
-    );
-    let (approval, binding) = request_native_approval(
-        &contract,
-        kind,
-        None,
-        &message,
-        &stream,
-        &actor,
-        &session_id,
-        None,
-        None,
-        Some(previous.approval_id.clone()),
-        Some(suffix),
-        cx,
-    )
-    .await?;
-    let contract_digest = contract.digest().map_err(|error| error.to_string())?;
-    let payload = serde_json::json!({
-        "execution_key": execution_key,
-        "contract_digest": contract_digest,
-        "superseded_approval_id": previous.approval_id,
-        "approval": approval,
-        "native_binding": binding,
-    });
-    let event = DelegationLedgerEvent::new(
-        format!(
-            "ledger:{contract_digest}:{}:{}",
-            "approval_renewed", approval.approval_id
-        ),
-        Utc::now(),
-        human_actor(),
-        DelegationEventKind::ApprovalRenewed,
-        payload,
-        Some(approval.approval_id.clone()),
-        None,
-        None,
-    );
-    append_execution_ledger_event(execution_key, contract_digest, event, cx).await?;
-    Ok((approval, binding))
-}
-
 /// Native, host-only revocation of a previously approved delegation. The
 /// caller must be a native UI path; this is not exposed as a model tool.
 pub async fn revoke_delegation_approval(
@@ -404,6 +284,62 @@ async fn append_execution_ledger_event(
         .await
         .map_err(|error| error.to_string())?;
     Ok(())
+}
+
+/// Issue and record the native approval required to retry a failed durable
+/// execution. Non-terminal resume is covered by the original grant.
+pub async fn approve_resume_with_execution(
+    contract: DelegationContract,
+    execution_key: String,
+    request_id: String,
+    stream: ToolCallEventStream,
+    cx: &mut AsyncApp,
+) -> Result<(DelegationApproval, NativeApprovalBinding), String> {
+    let actor = stream.calling_actor().ok_or_else(|| {
+        "Native delegation approval requires a host-authenticated thread".to_string()
+    })?;
+    let session_id = stream
+        .calling_session_id()
+        .ok_or_else(|| "Native delegation approval requires a captured session".to_string())?
+        .to_string();
+    let (approval, binding) = request_native_approval(
+        &contract,
+        ApprovalKind::Resume,
+        None,
+        "Retry the failed durable delegation under its original contract.",
+        &stream,
+        &actor,
+        &session_id,
+        None,
+        Some(request_id.clone()),
+        None,
+        Some(format!("resume:{request_id}")),
+        cx,
+    )
+    .await?;
+    let contract_digest = contract.digest().map_err(|error| error.to_string())?;
+    let payload = serde_json::json!({
+        "execution_key": execution_key,
+        "contract_digest": contract_digest,
+        "request_id": request_id,
+        "approval": approval,
+        "native_binding": binding,
+    });
+    let event = DelegationLedgerEvent::new(
+        format!(
+            "ledger:{contract_digest}:resume:{request_id}:{}",
+            approval.approval_id
+        ),
+        Utc::now(),
+        human_actor(),
+        DelegationEventKind::ResumeApproved,
+        payload,
+        Some(approval.approval_id.clone()),
+        None,
+        Some(request_id),
+    );
+    append_execution_ledger_event(execution_key, contract_digest, event, cx).await?;
+    Ok((approval, binding))
 }
 
 #[derive(Debug, Clone)]

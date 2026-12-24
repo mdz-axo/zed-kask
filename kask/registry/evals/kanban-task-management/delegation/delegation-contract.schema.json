@@ -178,7 +178,10 @@
         "preserve_evidence"
       ],
       "properties": {
-        "require_explicit_resume_approval": { "const": true },
+        "require_explicit_resume_approval": {
+          "type": "boolean",
+          "description": "When true, a failed execution retry requires fresh native resume approval; non-terminal resume is covered by the original envelope/assignment approval."
+        },
         "requirement_change": { "const": "successor_contract" },
         "preserve_evidence": { "const": true }
       }
