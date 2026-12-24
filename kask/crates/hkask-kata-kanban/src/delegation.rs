@@ -913,10 +913,6 @@ pub struct NativeApprovalBinding {
 }
 
 impl DelegationApproval {
-    pub fn is_expired_at(&self, now: DateTime<Utc>) -> bool {
-        self.expires_at.is_some_and(|expires_at| now >= expires_at)
-    }
-
     pub fn verify(
         &self,
         contract: &DelegationContract,
