@@ -72,7 +72,7 @@ queued or running work and releases capacity.
 
 Toggle which of the built-in kask MCP servers are loaded.[^mcp-spec-settings]
 The 12 servers (`BUILT_IN_MCP_SERVERS` registry in `kask/crates/kask_bridge/src/mcp_servers/catalog.rs:36-527@BUILT_IN_MCP_SERVERS`,
-IDs via `builtin_mcp_server_ids()` at `kask/crates/kask_bridge/src/mcp_servers/catalog.rs:532@builtin_mcp_server_ids`):
+IDs via `builtin_mcp_server_ids()` at `kask/crates/kask_bridge/src/mcp_servers/catalog.rs:524@builtin_mcp_server_ids`):
 `corpus`, `curator`, `experimentation`, `git-nostr`, `kata-kanban`, `media`,
 `nostr-blossom`, `nostr-client`, `nostr-relay`, `research`, `scenarios`, `wallet`.
 The crates live under `kask/mcp-servers/` (12 `hkask-mcp-*` crates).
@@ -86,19 +86,20 @@ The crates live under `kask/mcp-servers/` (12 `hkask-mcp-*` crates).
 The master `load_default` toggle controls all servers; individual `overrides`
 take precedence. Set `load_default: false` to disable all kask MCP servers.
 
-### External Ardia opt-in
+### External Ardia server
 
 `BUILT_IN_MCP_SERVERS` also contains the externally packaged `ardia` executable
 (`binary: "ardia"`, `args: ["mcp"]`), outside the 12-workspace/272-tool count
-(`kask/crates/kask_bridge/src/mcp_servers/catalog.rs:519-526`). Its tool surface
-is discovered at runtime. Unlike the 12 workspace servers,
-`BuiltinMcpServer::default_loaded()` is false for `ardia`
-(`kask/crates/kask_bridge/src/mcp_servers/catalog.rs:28-30`), so it requires
-an explicit `kask.mcp.overrides["ardia"] = true` even while `load_default`
-is true. `KaskMcpSettings::server_loaded()` applies `load_default && override`
-with that per-server default (`kask/crates/kask_bridge/src/settings.rs:205-216`);
-setting `load_default: false` therefore keeps Ardia off even when its override
-is true. `ARDIA_DATA_DIR` is injected only for this external server.
+(`kask/crates/kask_bridge/src/mcp_servers/catalog.rs`, `BUILT_IN_MCP_SERVERS`). Its
+tool surface is discovered at runtime. It loads by default like the 12
+workspace servers; `kask.mcp.overrides["ardia"] = false` turns the browser off.
+`KaskMcpSettings::server_loaded()` applies `load_default && override` with an
+absent override meaning loaded (`kask/crates/kask_bridge/src/settings.rs`), so
+setting `load_default: false` keeps Ardia off even when its override is true —
+the behaviour every other built-in has. `ARDIA_DATA_DIR` is injected only for
+this external server. The program itself still has to be let into Ardia's
+control socket; the installer records that approval and verifies it with a
+bounded `ardia tabs --json` probe.
 Load/unload toggles take effect at runtime: the `SettingsStore` observer
 (`sync_kask_mcp_runtime_servers`, D45) stops/starts the governed server
 through the `McpRuntime`'s own primitives. The servers also appear in
