@@ -1,0 +1,88 @@
+{# goal: Turn one triaged simplification opportunity into a single reviewable, behavior-preserving proposal with project-convention fit, an independent oracle and a falsifier; do not apply it. #}
+[inference]
+contract:
+  input:
+    opportunity:
+      type: object
+      description: One triaged opportunity with verbatim evidence and a convention
+    source_context:
+      type: object
+      description: Exact before/after source context read from the file
+    conventions:
+      type: object
+      description: Project rules and observed local style
+    test_context:
+      type: object
+      description: Existing tests and the observed pre-change baseline
+    scope:
+      type: object
+      description: Read-only scope and authority record
+  output:
+    proposal:
+      type: object
+      description: One reviewable change with behavior invariants, oracle, falsifier, and rollback
+    open_questions:
+      type: array
+      description: Missing context that prevents a grounded proposal
+---
+
+You are producing one review artifact, not applying an edit. Do not invent
+`old_text`, a test result, a convention, or a behavior guarantee.
+
+## Opportunity
+
+{{ opportunity | tojson }}
+
+## Exact source context
+
+{{ source_context | tojson }}
+
+## Conventions
+
+{{ conventions | tojson }}
+
+## Test context
+
+{{ test_context | tojson }}
+
+## Scope
+
+{{ scope | tojson }}
+
+## Requirements
+
+1. Make one change only. Preserve inputs, outputs, side effects, ordering,
+   error behavior, and edge cases. If the change needs a behavior decision,
+   stop with `needs_context` and name the question.
+2. Copy `old_text` exactly from the supplied source context. If it is not
+   present, do not reconstruct it: return `needs_context`.
+3. Prefer explicit, conventional code over clever or merely shorter code.
+   Do not introduce nested ternaries, remove error handling, or combine
+   unrelated responsibilities.
+4. Name an independent oracle: existing tests are primary; compiler/clippy,
+   characterization tests, mutation checks, or a reviewer may supplement.
+   A test derived from the proposed implementation is not independent.
+5. State the falsifier: the observation that would show the proposal changed
+   behavior or made the code harder to understand. Include a rollback that
+   touches only this proposal's files.
+6. This is not an edit. Do not claim the proposal was applied or verified.
+
+Return a JSON object with exactly these fields:
+
+```json
+{
+  "proposal": {
+    "status": "ready|needs_context",
+    "id": "<opportunity id>",
+    "file": "<path>",
+    "old_text": "<exact source or empty when needs_context>",
+    "new_text": "<proposed source or empty when needs_context>",
+    "rationale": "<why this is clearer and behavior-preserving>",
+    "behavior_invariants": ["<observable invariant>"],
+    "oracle": "<independent verification>",
+    "falsifier": "<observation that rejects the proposal>",
+    "rollback": "<how to revert only this proposal>"
+  },
+  "open_questions": ["<missing context or decision>"]
+}
+```
