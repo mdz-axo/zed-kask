@@ -1,8 +1,8 @@
 ---
 title: "hKask Diagram Index — Mermaid Verification Registry"
 audience: [architects, developers, agents]
-last_updated: 2026-12-21
-version: "2.20.0"
+last_updated: 2026-12-23
+version: "2.20.1"
 status: "Active"
 domain: "Cross-cutting"
 mds_categories: [curation, composition]
@@ -210,7 +210,7 @@ vocabulary: `implements`, `constrained-by`, `derived-from`.
 | DIAG-MEDIA-PANEL-001 | panel/viewer/request-lifecycle structure | `crates/media_panel/src/media_panel.rs:97-118` | code-only — no published reference model cited | — |
 | DIAG-MEDIA-PANEL-002 | request epoch state machine | `crates/media_panel/src/media_viewer/gallery.rs:16-120` | code-only — no published reference model cited | — |
 | DIAG-MEM-ARCH | editor/bridge/memory/storage lanes | `kask/crates/kask_bridge/src/memory.rs:86-119` | SQLCIPHER, SQLITE_VEC, DATA_SYSTEMS, WOZNIAK_MEMORY | constrained-by |
-| DIAG-MEM-THERAPY-TOOLS | therapy tools → curator.db | `kask/mcp-servers/hkask-mcp-curator/src/hkask_mcp_curator.rs:924` | PKO | constrained-by |
+| DIAG-MEM-THERAPY-TOOLS | therapy tools → curator.db | `kask/mcp-servers/hkask-mcp-curator/src/hkask_mcp_curator.rs:941` | PKO | constrained-by |
 | DIAG-MEM-WHO | public/private memory access boundaries | `kask/crates/kask_bridge/src/memory/ingest.rs:211-555` | SQLCIPHER | constrained-by |
 | DIAG-NOSTR-GIT-001 | Rust-native nostr:// resolution → verified clone URLs → Git object store | `kask/crates/hkask-git-nostr/src/hkask_git_nostr.rs`; `kask/mcp-servers/hkask-mcp-nostr-client/src/server/repository.rs`; `crates/util/src/command.rs` | code-only — no published reference model cited | — |
 | DIAG-ONT-001 | bridge crate and dependent set | `kask/crates/hkask-bridge-ontology/src/hkask_bridge_ontology.rs:91-110` | DATACUBE, PKO | constrained-by |

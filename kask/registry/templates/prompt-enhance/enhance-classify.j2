@@ -1,4 +1,4 @@
-{# goal: Classify the input prompt against the 7-type taxonomy, surface fragile claims in risks, validate effort and output settings, and resolve unfold_mode and output_shape. #}
+{# goal: Classify the input prompt against the 7-type taxonomy, surface fragile claims in risks, validate effort and output settings, resolve unfold_mode, and carry the caller-resolved output_shape. #}
 [inference]
 contract:
   input:
@@ -107,9 +107,11 @@ contract:
     prompt engineering techniques for large language models." Frontiers of
     Computer Science 20, 2003601 (2026). DOI: 10.1007/s11704-025-50058-z.
     The 4 aspects: (1) profile & instruction, (2) knowledge,
-    (3) reasoning & planning, (4) reliability. The seven prompt types in
-    this template are a local routing adaptation mapped onto those four
-    aspects; Liu does not publish a seven-type taxonomy.
+    (3) reasoning & planning, (4) reliability. Section 3.3 places tools and
+    feedback under reasoning & planning; Section 3.4 defines reliability as
+    content bias and value bias, not generic tool reliability. The seven prompt
+    types and their mapping are local adaptations; Liu does not publish them or
+    this skill's source-intent and verification workflow.
 #}
 
 You are the classification router for `prompt-enhance`. Classify the input prompt, surface fragile claims in `risks`, and resolve `unfold_mode`.

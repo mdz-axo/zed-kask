@@ -183,6 +183,10 @@ impl Session {
     /// Connect to the local relay, if it is announced, and to the first
     /// [`MAX_SEED_RELAYS`] seed relays `policy` admits.
     pub async fn open(config: &Config, policy: AddressPolicy) -> Self {
+        // Acquire the cross-call bulkhead before any outbound socket is
+        // opened. Acquiring it after `join_all` let every concurrent caller
+        // connect first and only then account for the session.
+        let outbound_permit = acquire_session_permit().await;
         let local = read_local_relay(config.local_relay_announcement.as_deref());
         let mut targets: Vec<(Role, RelayUrl)> = Vec::new();
         if let LocalRelay::Announced(url) = &local {
@@ -216,13 +220,16 @@ impl Session {
             refused,
             local,
             seeds_not_read: config.seed_relays.len().saturating_sub(MAX_SEED_RELAYS),
-            _outbound_permit: acquire_session_permit().await,
+            _outbound_permit: outbound_permit,
         }
     }
 
     /// Connect exclusively to caller-specified pre-validated relays without
     /// contacting the local relay or configured seed relays.
     pub async fn open_scoped(urls: &[RelayUrl]) -> Self {
+        // The scoped path is the same bulkhead boundary as `open`: take the
+        // permit before connecting, not after the sockets already exist.
+        let outbound_permit = acquire_session_permit().await;
         let mut unique: Vec<RelayUrl> = Vec::new();
         for url in urls {
             if !unique.iter().any(|seen| seen == url) {
@@ -240,7 +247,7 @@ impl Session {
             refused: Vec::new(),
             local: LocalRelay::NotAnnounced,
             seeds_not_read: 0,
-            _outbound_permit: acquire_session_permit().await,
+            _outbound_permit: outbound_permit,
         }
     }
 
@@ -593,6 +600,60 @@ pub fn wire_event(event: &Event, served_by: &[String]) -> WireEvent {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(feature = "test-fixture")]
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn outbound_session_permit_is_acquired_before_connecting() {
+        use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind fixture");
+        listener
+            .set_nonblocking(true)
+            .expect("nonblocking listener");
+        let address = listener.local_addr().expect("fixture address");
+        let url = RelayUrl::parse(&format!("ws://{address}")).expect("relay URL");
+        let attempts = std::sync::Arc::new(AtomicUsize::new(0));
+        let stop = std::sync::Arc::new(AtomicBool::new(false));
+        let accept_attempts = attempts.clone();
+        let accept_stop = stop.clone();
+        let acceptor = std::thread::spawn(move || {
+            while !accept_stop.load(Ordering::SeqCst) {
+                match listener.accept() {
+                    Ok((_stream, _)) => {
+                        accept_attempts.fetch_add(1, Ordering::SeqCst);
+                    }
+                    Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                        std::thread::sleep(std::time::Duration::from_millis(5));
+                    }
+                    Err(_) => break,
+                }
+            }
+        });
+
+        let tasks: Vec<_> = (0..9)
+            .map(|_| {
+                let url = url.clone();
+                tokio::spawn(async move { Session::open_scoped(&[url]).await })
+            })
+            .collect();
+
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+        while attempts.load(Ordering::SeqCst) < 8 && std::time::Instant::now() < deadline {
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+        assert_eq!(
+            attempts.load(Ordering::SeqCst),
+            8,
+            "the ninth session must wait for a permit before opening its socket"
+        );
+
+        for task in tasks {
+            task.abort();
+        }
+        stop.store(true, Ordering::SeqCst);
+        acceptor.join().expect("accept fixture joins");
+    }
 
     #[test]
     fn client_match_keeps_structural_filters_while_allowing_nip50_tokenized_search() {

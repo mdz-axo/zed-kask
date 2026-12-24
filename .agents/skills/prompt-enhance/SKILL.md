@@ -34,20 +34,27 @@ Classifies a prompt against a 7-type local routing taxonomy (mapped onto Liu et 
 
 ## The 7-Type Taxonomy
 
-The seven types are a **local routing adaptation** mapped onto Liu et al.'s
+The seven types are a **local routing adaptation** informed by Liu et al.'s
 four aspects (profile & instruction, knowledge, reasoning & planning,
-reliability). Liu does not publish a seven-type taxonomy; the seven-value enum
-and its mapping are this skill's own.
+reliability). Liu does not publish a seven-type taxonomy, this mapping, or the
+skill's source-intent and verification workflow.
 
-| Type | Aspect (Liu et al. 2026) | Rewrite Focus | Key Risk |
+| Type | Liu aspect(s) used for routing | Rewrite Focus | Key Risk |
 |---|---|---|---|
 | `coding` | reasoning & planning | contract clarity, I/O spec, error cases, test-first criteria | vague acceptance criteria |
 | `reasoning` | reasoning & planning | decomposition, explicit assumptions, counterfactual check | hidden assumptions |
 | `creative` | profile & instruction | persona/audience depth, constraints as creative tension (prefer removals) | over-constraining |
 | `classification` | profile & instruction | explicit label space, edge cases, tie-breaking, output format | label leakage |
 | `extraction` | knowledge | schema-first output, field definitions, missing-field policy | underspecified schema |
-| `agent-task` | reliability | tool contracts, failure modes, bounded loops, termination criteria | unbounded tool loops |
-| `meta` | reliability | self-reference safety, eval harness, critic decoupling, convergence | self-confirming loop |
+| `agent-task` | reasoning & planning (tools and feedback); reliability only for content bias (including repeated-output stability) or value bias | tool contracts, failure modes, bounded loops, termination criteria | unbounded tool loops |
+| `meta` | reliability as a local adaptation; Liu's reliability means content/value bias, not generic tool reliability or critic decoupling | self-reference safety, eval harness, critic decoupling, convergence | self-confirming loop |
+
+Liu §3.3 places target decomposition, external tools, and internal/external
+feedback under reasoning & planning. Liu §2.2 treats repeated-output stability
+as content bias; §3.4 defines content bias as deviation from task requirements
+and value bias as deviation from human societal values. The source-intent lock,
+`PE-State`/`PE-Intent`, and decoupled critic are zed-kask local controls, not
+Liu requirements.
 
 ## Step types (D/P labelling)
 
@@ -88,7 +95,7 @@ Do **not** burn `render_template` round-trips for `low` or `medium`/`rewrite_onl
 
 1. **Save revision, intent evidence, & hash:** write `enhanced_prompt` to `{run_dir}/revisions/rev-0.txt` (under `~/Documents/zk-data/skills/prompt-enhance/{date}-{run}/`) and compute its 64-char lowercase SHA-256 digest with `sha256sum`. Save the rewrite's `source_delimiters`, `source_references`, `intent_ledger`, `additions`, and `unfolded_plan` (empty for `rewrite_only`, populated for `inquiry`/`task_graph`), plus the caller-resolved `output_shape_resolved`, to `{run_dir}/intent-evidence.json`. Initialize `{run_dir}/review-state.json` with `prompt_revisions: [<digest>]` and `critique_runs: []`.
 2. **Pre-dispatch `admit` (`PE-State`, 1 file-backed repo-engine eval — no `jq`):** extract the `PE-State` form verbatim from this file to `{run_dir}/pe-state.lisp` using the command below, write the `action: "admit"` + `request: {attempt_id, kind, level, reviewed_revision, reviewed_prompt_digest}` environment object to `{run_dir}/pe-state-env.json`, then evaluate it with `MAX_STEPS=4000000`, `MAX_DEPTH=1024`. Require `input_valid: true` AND `admit: true`. Then append the pending record (`status: "pending"`) to `review-state.json` before dispatch.
-3. **Dispatch decoupled critic (`spawn_agent`):** send the critic `enhanced_prompt`, `original_prompt`, `source_delimiters`, `source_references`, `intent_ledger`, `additions`, `reviewed_prompt_digest`, `prompt_type`, `acceptance_criteria`, `output_shape_resolved`, `unfold_mode_resolved`, `reference_models`, `unfolded_plan` (empty when not applicable), and the admitted `round` (using `kask/registry/templates/prompt-enhance/enhance-verify.j2` or its rubric inline). Copyable `prompt-enhance/enhance-verify` context document (every required field): when calling `render_template`, write the following block unchanged to an absolute path as one UTF-8 JSON object document and pass that path as `context_path`; for inline use, serialize the same object as complete JSON text for the tool's `context` string:
+3. **Dispatch decoupled critic (`spawn_agent`):** send every `enhance-verify` contract input shown below, including optional/defaulted fields—`enhanced_prompt`, `original_prompt`, `source_delimiters`, `source_references`, `intent_ledger`, `additions`, `reviewed_prompt_digest`, `prompt_type`, `effort_tier`, `acceptance_criteria`, `checkability_map`, `attempt_id`, `reviewed_revision`, `round`, `unfold_mode_resolved`, `output_shape_resolved`, `reference_models`, and `unfolded_plan` (empty when not applicable)—using `kask/registry/templates/prompt-enhance/enhance-verify.j2` or its rubric inline. Copyable `prompt-enhance/enhance-verify` context document (every contract field, including optional/defaulted fields): when calling `render_template`, write the following block unchanged to an absolute path as one UTF-8 JSON object document and pass that path as `context_path`; for inline use, serialize the same object as complete JSON text for the tool's `context` string:
    ```json
    {"enhanced_prompt": "<rewritten prompt>", "original_prompt": "<original prompt>", "source_delimiters": {"start": "SOURCE REQUEST — AUTHORITATIVE", "end": "END SOURCE REQUEST"}, "source_references": ["https://example.com/source"], "intent_ledger": [{"kind": "goal", "source_excerpt": "exact source text", "enhanced_location": "SOURCE REQUEST", "certainty": "explicit"}], "additions": [{"text": "clarification", "source_basis": "exact source excerpt", "binding": false, "user_authorized": false}], "reviewed_prompt_digest": "<current revision SHA-256>", "prompt_type": "coding", "effort_tier": "medium", "acceptance_criteria": [], "checkability_map": [], "unfold_mode_resolved": "task_graph", "output_shape_resolved": "canonical", "reference_models": [], "unfolded_plan": [{"id": "step-1", "title": "short label", "action": "specific task", "inputs_or_context": ["source prompt"], "d_p_mode": "P", "depends_on": [], "reference_model_id": null, "verification_oracle": "named check", "failure_modes": ["possible failure"], "mitigations": ["paired mitigation"]}], "attempt_id": 1, "reviewed_revision": 0, "round": 1}
    ```
@@ -251,7 +258,7 @@ When `unfold_mode_resolved` is `clarify_first`, deliver only the `clarifying_que
 | `enhance-rewrite.j2` | Optional explicit rewrite render (`high` tier or complex unfolding). |
 | `enhance-verify.j2` | Decoupled `spawn_agent` critic rubric (every tier; intent-focused Round 1 at `low`). |
 
-Copyable `render_template` context documents (required fields from each contract). For each template, write the shown block unchanged to an absolute path as one UTF-8 JSON object document and pass that path as `context_path`; alternatively, serialize the same object as complete JSON text for the tool's `context` string. The nested `context` field in `enhance-classify` is template input, not the tool argument:
+Copyable `render_template` context documents (required and optional/defaulted fields from each contract). For each template, write the shown block unchanged to an absolute path as one UTF-8 JSON object document and pass that path as `context_path`; alternatively, serialize the same object as complete JSON text for the tool's `context` string. The nested `context` field in `enhance-classify` is template input, not the tool argument:
 
 - `prompt-enhance/enhance-classify`:
   ```json

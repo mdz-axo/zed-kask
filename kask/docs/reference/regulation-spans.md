@@ -1,8 +1,8 @@
 ---
 title: "Regulation Span Registry — Reference"
 audience: [developers, operators, agents]
-last_updated: 2026-12-11
-version: "0.42.3"
+last_updated: 2026-12-23
+version: "0.42.4"
 status: "Active"
 domain: "Core"
 mds_categories: [domain, curation]
@@ -95,7 +95,7 @@ The same dispatch then records the result in `CyberneticsLoop::record_outcome` a
 
 ### 3.3 Agent context-server dispatch: outcome forwarding
 
-Agent-initiated context-server tools do not pass through `McpRuntime::invoke`. `ContextServerTool::run` therefore wraps `run_inner`, classifies the result, and calls `agent::record_mcp_tool_outcome(server, tool, success, error_kind)` (`crates/agent/src/tools/context_server_registry.rs:927-955`).
+Agent-initiated context-server tools do not pass through `McpRuntime::invoke`. `ContextServerTool::run` therefore wraps `run_inner`, classifies the result, and calls `agent::record_mcp_tool_outcome(server, tool, success, error_kind)` (`crates/agent/src/tools/context_server_registry.rs:987-1017`; `run_inner` at `:1031-1041`).
 
 The composition root installs the recorder. Its closure logs a trace at `reg.tool.agent`, then asynchronously forwards the outcome and tool-name variety state into the shared Regulation ledger (`crates/zed/src/main.rs:930-953`). This makes agent-path and governed-runtime calls converge on the same per-server reliability domain without relying on a child-process trace.
 

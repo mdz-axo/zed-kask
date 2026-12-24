@@ -1696,8 +1696,9 @@ pub(crate) async fn handle(request: NostrSignRequest, cx: &mut AsyncApp) {
         }
     }
 
-    // D110, NIP-09 & NIP-02 rulings: `autopublish` NEVER applies to zaps,
-    // nutzaps, deletions, or replaceable kind:3 follow list updates.
+    // Autopublish never bypasses native approval for zaps, nutzaps,
+    // deletions, follow lists, articles, profiles, replaceable lists,
+    // public/selected Git operations, Kanban boards, or WoN events.
     let always_prompt_op = matches!(
         &operation,
         NostrSignOperation::Deletion(_)

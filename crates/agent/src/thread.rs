@@ -1663,6 +1663,7 @@ impl ToolPermissionContext {
                 || tool_name == WriteFileTool::NAME
                 || tool_name == DeletePathTool::NAME
                 || tool_name == CreateDirectoryTool::NAME
+                || tool_name == LeanCheckTool::NAME
             {
                 (
                     extract_path_pattern(value),

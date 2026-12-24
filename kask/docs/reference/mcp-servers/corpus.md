@@ -1,8 +1,8 @@
 ---
 title: "Corpus MCP Server — Reference"
 audience: [developers, operators]
-last_updated: 2026-12-16
-version: "0.43.1"
+last_updated: 2026-12-23
+version: "0.43.2"
 status: "Active"
 domain: "MCP Servers"
 mds_categories: [domain, composition, trust, lifecycle]
@@ -99,16 +99,16 @@ the current `ocr_protocol` do not resume; no plain-text compatibility route exis
 
 ## Pipeline parameters
 
-Schema sources: `kask/mcp-servers/hkask-mcp-corpus/src/tools/document.rs:1034-1135`,
-`kask/mcp-servers/hkask-mcp-corpus/src/tools/tagging.rs:538-556`, `kask/mcp-servers/hkask-mcp-corpus/src/tools/corpus.rs:475-545`,
-`kask/mcp-servers/hkask-mcp-corpus/src/tools/compose_tools.rs` (`ComposeRequest`, `RewriteRequest`, `CentroidRequest`), and `kask/mcp-servers/hkask-mcp-corpus/src/tools/storage.rs:516-581`.
+Schema sources: `kask/mcp-servers/hkask-mcp-corpus/src/tools/document.rs:1350-1455`,
+`kask/mcp-servers/hkask-mcp-corpus/src/tools/tagging.rs:568-586`, `kask/mcp-servers/hkask-mcp-corpus/src/tools/corpus.rs:475-545`,
+`kask/mcp-servers/hkask-mcp-corpus/src/tools/compose_tools.rs` (`ComposeRequest`, `RewriteRequest`, `CentroidRequest`), and `kask/mcp-servers/hkask-mcp-corpus/src/tools/storage.rs:453-504`.
 
 | Tool | Inputs and defaults |
 |---|---|
 | `corpus_convert` | `path`; optional `output`, `target_pages`; `force_ocr=false`, `include_structure=false`, `pdf_text_order=layout`. For a single PDF with verified column-order problems, `pdf_text_order=raw` follows the PDF's text-object order; directory, non-PDF and forced-OCR conversions reject `raw`. Reports include the text order only when native extraction contributed text. |
 | `corpus_is_complex` | PDF `path`; optional `target_pages`, `summary=false` |
 | `corpus_ocr` | `path`, optional `model` over the configured OCR model |
-| `corpus_chunk` | `text` or `path`, or `input_dir` with `output`; required `entity_ref_prefix`; optional `max_tokens`, `overlap_tokens`, `strip_gutenberg`, `multi_tier`, tier bounds, `target_pages`; `index=true`. Both passage-returning modes (`multi_tier=true` and `false`) carry `content_trust` (`kask/mcp-servers/hkask-mcp-corpus/src/tools/document.rs:701, 758`). Directory mode reports per-source bounded leading title/publisher/praise pages, contents/index/bibliography/reference sections, newsletter calls to action, distribution watermarks, isolated caption-only pages and inferred-image exclusions in `boilerplate_exclusion_reports`. Directory mode also reads `{stem}.origin.json` provenance sidecars (written by the cache tools' `origin_provider`) and stamps `origin_provider` on that source's chunk rows, surfacing `origin_stamped` in the summary; unstamped files carry no provenance. |
+| `corpus_chunk` | `text` or `path`, or `input_dir` with `output`; required `entity_ref_prefix`; optional `max_tokens`, `overlap_tokens`, `strip_gutenberg`, `multi_tier`, tier bounds, `target_pages`; `index=true`. Both passage-returning modes (`multi_tier=true` and `false`) carry `content_trust` (`kask/mcp-servers/hkask-mcp-corpus/src/tools/document.rs:698, 755`). Directory mode reports per-source bounded leading title/publisher/praise pages, contents/index/bibliography/reference sections, newsletter calls to action, distribution watermarks, isolated caption-only pages and inferred-image exclusions in `boilerplate_exclusion_reports`. Directory mode also reads `{stem}.origin.json` provenance sidecars (written by the cache tools' `origin_provider`) and stamps `origin_provider` on that source's chunk rows, surfacing `origin_stamped` in the summary; unstamped files carry no provenance. |
 | `corpus_build_chunk_representations` | Immutable accepted source identities, output directory, namespace and complete current/fine/parent policies. Applies the canonical furniture filter once before every policy and seals source exclusion reports in a schema-v2 manifest; reconstruction targets the retained view. |
 | `corpus_tag_chunks` | `chunks_jsonl`, `output`; `concurrency` from shared ceiling, `tag_batch_size=10`, `dry_run=false` |
 | `corpus_embed` | `chunks_jsonl`, optional `tagged_jsonl`, `db_path` (created when absent), optional embedding `model`, `batch_size`, `skip_existing=false` (resumable bulk embedding: skips `entity_ref`s already stored under a matching model), `write_hmems=true` (when `false`, writes only `embeddings` + `vec_embeddings` without companion `hmems` rows for read-only retrieval DBs). Prepends `[Source: <stem>]` contextual prefix to embedding input (while storing raw `passage_text`), packs API calls under a 32K char-budget batching cap, and writes via single-transaction `EmbeddingStore::publish_corpus_batch` (`kask/crates/hkask-storage/src/embeddings.rs:555@EmbeddingStore::publish_corpus_batch`) with O(1) `vec0` delete (`3db034ad47`). OpenRouter `qwen/` models pin `provider.only: ["DeepInfra"]` (`fdda01433b`, `kask/crates/hkask-inference/src/openai_compat.rs:445`), both `LanguageModelEmbeddingPort` and `embed_via_reqwest` (`kask/crates/hkask-inference/src/openai_compat.rs:646@embed_via_reqwest`) enforce a 60s HTTP timeout, and `qwen3-embedding*` retrieval queries use asymmetric `Instruct: <task>\nQuery: <query>` formatting (`arXiv:2506.05176`, `kask/crates/hkask-inference/src/openai_compat.rs:594-600`). A run that embeds nothing returns the provider's failure as the tool error, a partial run reports it as `first_error` beside the counts; durable rows retain provider-confirmed actual model identity when available; every batch requests `dimensions = HKASK_EMBEDDING_DIM` (default 1024) so MRL models emit the store's width, and re-embedding replaces prior vectors per `entity_ref` (idempotent); rows with an empty `entity_ref` or `text` are skipped and counted in `skipped_invalid_rows`. Legacy `model` JSONL key, `publish_durable`, `publish_origin_provider`, `tools/corpus/clustering.rs`, and `LanguageModelEmbeddingPort::embed` have been removed (`0eda78e615`, `90a35f9367`) |
@@ -440,7 +440,7 @@ and publishes single-tier JSONL with `entity_ref`, original `source`, `text`,
 punctuation collisions. `zero_chunk_files` surfaces coverage loss. Directory
 multi-tier is rejected; per-file/text tiers default 2048/512/128 and share the
 same engine (`kask/mcp-servers/hkask-mcp-corpus/src/services/convert.rs:929–1104`;
-`kask/mcp-servers/hkask-mcp-corpus/src/text.rs:7-16` and `kask/mcp-servers/hkask-mcp-corpus/src/tools/document.rs:300-346`).
+`kask/mcp-servers/hkask-mcp-corpus/src/text.rs:5-16` and `kask/mcp-servers/hkask-mcp-corpus/src/services/convert.rs:1124-1264`).
 
 ### Classification and prompt context
 

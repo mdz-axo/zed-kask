@@ -64,11 +64,18 @@ refresh_desktop_database() {
     return 0
 }
 
-# Bounded outbound transfer: fail a dead connection in 20s and abort a
-# transfer that delivers under 1 KiB/s for 60s. Large corpus parts resume
-# from the staged bytes on the next run, so a stall is retried rather than
-# hanging the installer forever.
+# Bounded outbound transfer: curl and HTTP git fail a dead connection in
+# 20s and abort a transfer below 1 KiB/s for 60s. wget's read timeout is an
+# idle-peer bound, not a throughput floor. SSH gets connect and dead-peer
+# keepalive bounds. Large corpus parts resume from staged bytes on the next
+# run, so a stalled transfer is retried rather than hanging forever.
 CURL_BOUND_ARGS=(--connect-timeout 20 --speed-time 60 --speed-limit 1024)
+WGET_BOUND_ARGS=(--dns-timeout=20 --connect-timeout=20 --read-timeout=60 --tries=3 --waitretry=2)
+# Consumed by install.sh after sourcing this file.
+# shellcheck disable=SC2034
+GIT_BOUND_ARGS=(-c http.connectTimeout=20 -c http.lowSpeedLimit=1024 -c http.lowSpeedTime=60)
+# SSH keepalive detects a dead peer; it does not enforce a throughput floor.
+export GIT_SSH_COMMAND="${GIT_SSH_COMMAND:-ssh} -o ConnectTimeout=20 -o ServerAliveInterval=20 -o ServerAliveCountMax=3"
 
 CLI_SMOKE_TIMEOUT_SECONDS=15
 
@@ -168,7 +175,7 @@ install_lean_toolchain() {
             curl "${CURL_BOUND_ARGS[@]}" -fsSL --retry 2 -o "$archive" "$url" \
                 || { rm -rf "$scratch"; return 1; }
         elif command -v wget >/dev/null 2>&1; then
-            wget -qO "$archive" "$url" || { rm -rf "$scratch"; return 1; }
+            wget "${WGET_BOUND_ARGS[@]}" -nv -O "$archive" "$url" || { rm -rf "$scratch"; return 1; }
         else
             log_error 'Lean installation requires curl or wget'
             rm -rf "$scratch"

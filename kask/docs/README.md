@@ -1,8 +1,8 @@
 ---
 title: "zed-kask Documentation"
 audience: [developers, architects, agents, operators]
-last_updated: 2026-12-21
-version: "3.1.1"
+last_updated: 2026-12-23
+version: "3.1.2"
 status: "Active"
 domain: "Cross-cutting"
 mds_categories: [domain, composition, trust, lifecycle, curation]
@@ -22,13 +22,13 @@ mds_categories: [domain, composition, trust, lifecycle, curation]
 | --- | ---: | --- |
 | Documentation corpus | **73 files: 72 Markdown + 1 YAML** | `find kask/docs -type f` |
 | MCP fleet | **12 servers / 272 tools** | `kask/scripts/build/mcp-servers.txt`; `BUILT_IN_MCP_SERVERS`; `tool_surface_pin!` |
-| Skills | **69 skills / 10 core** | `.agents/skills/*/SKILL.md`; `crates/agent_skills/build.rs` |
-| Prompt templates | **259 `.j2` / 63 namespaces** | `kask/registry/templates/` |
+| Skills | **70 skills / 9 core** | `.agents/skills/*/SKILL.md`; `crates/agent_skills/build.rs` |
+| Prompt templates | **261 `.j2` / 63 namespaces** | `kask/registry/templates/` |
 | Diataxis sets | **16 artifacts / 8 sets** | [Diataxis map](#diataxis-map) |
 | Diagram records | **81 current records / 81 unique IDs** | [`DIAGRAMS_INDEX.md`](DIAGRAMS_INDEX.md) |
 | Loop register | **21 current records (20 live + L20 retired); 4 historical-only IDs** | [`loop-register.md`](loop-register.md) |
-| Derived ontology registry | **333 derived concepts on `HEAD`** | `kask/crates/hkask-bridge-ontology/src/derived.rs` (333 top-level entries; the `v0.42.3` tag has 326, so the corpus must be re-synced before re-cutting the release) |
-| D-seam register | **D1–D144: 96 active + 14 removal; 34 retired** | [`DIVERGENCE.md`](../../DIVERGENCE.md) |
+| Derived ontology registry | **335 derived concepts on `HEAD`** | `kask/crates/hkask-bridge-ontology/src/derived.rs` (335 top-level entries; the `v0.42.3` tag has 326, so the corpus must be re-synced before re-cutting the release) |
+| D-seam register | **D1–D146: 98 active + 14 removal; 34 retired** | [`DIVERGENCE.md`](../../DIVERGENCE.md); `check-d-seam-audit-ledger.sh` |
 
 **Corpus size (measured 2026-12-21):** 73 files total under `find kask/docs -type f | wc -l` — 72 Markdown documents plus the live `principle-constraints.yaml` inventory, three above the 70-file working target and under the fewer-than-80 cap.
 `principle-constraints.yaml` is a live governance inventory consumed by
@@ -61,7 +61,7 @@ completed or stale plans are removed, with git history as the archive.
 | [`zed-host-architecture-plan.md`](architecture/zed-host-architecture-plan.md) | **Canonical architecture** — composition root, current crate inventory, 13-built-in load set (12 workspace packages plus external Ardia), and §15 private-inference/memory-privacy contract. |
 | [`standardized-artifact-storage.md`](architecture/standardized-artifact-storage.md) | **D28** — canonical path layout for persistent Kask databases (`data_dir`) and visible artifacts (`artifacts_dir`). |
 | [`memory-system-specification.md`](architecture/memory-system-specification.md) | Dual-lane `curator.db` + `curator-private.db`, INT8 vector schema, ingestion, recall, consolidation, decay, hygiene, and sovereignty. |
-| [`skills-and-composition.md`](architecture/skills-and-composition.md) | **Agent system and skill registry** — prompt surfaces, skill anatomy and injection, composition, the 69-skill registry, 259 templates, and compact-Curator verification. |
+| [`skills-and-composition.md`](architecture/skills-and-composition.md) | **Agent system and skill registry** — prompt surfaces, skill anatomy and injection, composition, the 70-skill registry, 261 templates, and compact-Curator verification. |
 | [`functional-interaction-spec.md`](architecture/functional-interaction-spec.md) | Functional interaction design record. The four-moves prompt implementation was retired on 2026-10-31; §9's user–Curator dyad levels remain live. |
 | [`compaction-pipeline-spec.md`](architecture/compaction-pipeline-spec.md) | Three entry points and the always-succeed, deterministic-stage-first compaction contract. |
 | [`longitudinal-agent-harness-bindings.md`](architecture/longitudinal-agent-harness-bindings.md) | Runtime authority, memory legibility, and non-delegable human PI closure mapped to Adoption Bar Conditions 2, 3, and 6. |
@@ -101,7 +101,7 @@ completed or stale plans are removed, with git history as the archive.
 | [`reference/kask-settings.md`](reference/kask-settings.md) | Kask settings and environment reference. |
 | [`reference/lisp-eval-dialect.md`](reference/lisp-eval-dialect.md) | Sandboxed `lisp_eval` dialect and `form`/`env` contract. |
 | [`reference/ontology-bridge.md`](reference/ontology-bridge.md) | Published-vocabulary bridge, exact term resolver, and `onto_anchor` ladder. |
-| [`reference/native-ontologies.md`](reference/native-ontologies.md) | 89 pinned ontology source files, 333 derived concepts on `HEAD` (326 at `v0.42.3`), and ladder tiers. |
+| [`reference/native-ontologies.md`](reference/native-ontologies.md) | 89 pinned ontology source files, 335 derived concepts on `HEAD` (326 at `v0.42.3`), and ladder tiers. |
 | [`reference/upstream-rebase-process.md`](reference/upstream-rebase-process.md) | Upstream rebase process and removal principles for numbered D-seams. |
 
 ## Diagrams
@@ -165,15 +165,19 @@ seam register.
 
 ## Verification gate
 
-**Current pass:** docs gates re-run on the 2026-12-21 tree; peer remediation is validated and the count gate passes. Remaining warnings and citation drift are listed below. Required checks:
+**Current pass:** docs gates re-run on the 2026-12-23 tree; Phase 6 convergence returns true. Remaining warning-tier drift is listed below. Required checks:
 
-- [x] `bash kask/scripts/check-docs-count-gate.sh` — Document count is 73 (72 Markdown + 1 live `principle-constraints.yaml`), three above the 70-file working target and under the fewer-than-80 cap; measured 2026-12-21 with the Option A Ardia plan, both Rattle research reports, and the logging reference model present
-- [x] frontmatter (72 files), citation sweep (1724 resolved, 0 rotted; 2 line-drift and 35 ambiguous-name warnings elsewhere), citation anchors (128 annotated matched; 220 unannotated grandfathered)
-- [x] citation drift — 0 @sym mismatches; 259 shifted-region and 36 ambiguous-name warnings remain (measured 2026-12-21)
+- [x] `bash kask/scripts/check-docs-count-gate.sh` — Document count is 73 (72 Markdown + 1 live `principle-constraints.yaml`), three above the 70-file working target and under the fewer-than-80 cap; measured 2026-12-23
+- [x] frontmatter (72 files), citation sweep (1746 resolved, 0 rotted; 0 line-drift and 35 ambiguous-name warnings), citation anchors (128 annotated matched; 223 unannotated grandfathered)
+- [x] citation drift — 0 @sym mismatches (exit 0); 15 shifted-region and 36 ambiguous-name warnings on the pre-rebaseline audit hash. Re-run `--refresh` after the final release commit to pin the audited point.
+- [x] relative-link sweep — 383 relative links checked, 0 broken
+- [x] no-deleted-surfaces sweep — removed crate/tool identifiers appear only as tombstones or negative registration pins; no live link or current-surface claim
+- [x] Phase 6 convergence — `count_ok`, `links_ok`, `citations_ok`, `frontmatter_ok`, and `no_deleted_ok` all evaluated true in `lisp_eval`
 - [x] `bash kask/scripts/check-diagram-registry-parity.sh` — 81 implementation fences = 81 records = 81 index rows
 - [x] `bash kask/scripts/check-mcp-readme-counts.sh`, `check-mcp-servers.sh`, and `check-mcp-registration.sh` — 12 servers, 0 failed
-- [x] `bash kask/scripts/check-d-seam-audit-ledger.sh` — 110 live seams; 96 active + 14 removal records, 34 retired
-- [ ] per-server `tool_surface_pin!` tests and the canonical validation entry points (Phase 2)
+- [x] `bash kask/scripts/check-d-seam-audit-ledger.sh` — 112 live seams; 98 active + 14 removal records, 34 retired
+- [x] per-server `tool_surface_pin!` tests and MCP registry gates — 12 servers, 0 failed (measured 2026-12-23)
+- [ ] full canonical validation entry points (Phase 2)
 - [ ] manual review of recomposed claims against current code, including release/package behavior (in progress)
 
 The previous `0 rotted`, `0 @sym mismatches`, and green-gate statements were

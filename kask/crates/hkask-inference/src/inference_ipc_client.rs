@@ -230,6 +230,29 @@ fn ipc_read_timeout_for(
     }
 }
 
+/// Deadline for the local IPC connect phase.
+const IPC_CONNECT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
+/// Deadline for writing one request and flushing it to the local IPC socket.
+const IPC_WRITE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// Bound one transport phase with a typed timeout. The read path has its own
+/// server-aligned deadline; this covers the stages before that read starts.
+async fn transport_phase_timeout<F, T>(
+    future: F,
+    timeout: std::time::Duration,
+    phase: &str,
+) -> std::io::Result<T>
+where
+    F: std::future::Future<Output = std::io::Result<T>>,
+{
+    tokio::time::timeout(timeout, future).await.map_err(|_| {
+        std::io::Error::new(
+            std::io::ErrorKind::TimedOut,
+            format!("IPC {phase} timed out after {}s", timeout.as_secs()),
+        )
+    })?
+}
+
 /// Read one newline-delimited response from the socket, capped at
 /// `MAX_IPC_LINE_BYTES`. Returns `None` when the server closed the
 /// connection before sending any bytes; a line without a terminating
@@ -375,9 +398,13 @@ impl InferenceIpcClient {
     /// connections in `ipc_roundtrip`.
     pub async fn connect(socket_path: &Path) -> Result<Self, InferenceError> {
         // Verify the socket is reachable — open a connection and drop it.
-        let _ = UnixStream::connect(socket_path)
-            .await
-            .map_err(|e| InferenceError::Connection(format!("IPC connect failed: {e}")))?;
+        let _ = transport_phase_timeout(
+            UnixStream::connect(socket_path),
+            IPC_CONNECT_TIMEOUT,
+            "connect",
+        )
+        .await
+        .map_err(|e| InferenceError::Connection(format!("IPC connect failed: {e}")))?;
         Ok(Self {
             socket_path: Arc::new(socket_path.to_path_buf()),
             next_id: Arc::new(AtomicU64::new(1)),
@@ -434,23 +461,29 @@ impl InferenceIpcClient {
         // Open a fresh connection for this request. Each connection is
         // handled by its own server-side task, so concurrent callers run
         // in parallel.
-        let mut stream = UnixStream::connect(&*self.socket_path)
-            .await
-            .map_err(|e| IpcTransportError::Connection(format!("IPC connect failed: {e}")))?;
+        let mut stream = transport_phase_timeout(
+            UnixStream::connect(&*self.socket_path),
+            IPC_CONNECT_TIMEOUT,
+            "connect",
+        )
+        .await
+        .map_err(|e| IpcTransportError::Connection(format!("IPC connect failed: {e}")))?;
 
-        // Send the request as a single line.
-        stream
-            .write_all(request_json.as_bytes())
-            .await
-            .map_err(|e| IpcTransportError::Connection(format!("IPC write failed: {e}")))?;
-        stream
-            .write_all(b"\n")
-            .await
-            .map_err(|e| IpcTransportError::Connection(format!("IPC write failed: {e}")))?;
-        stream
-            .flush()
-            .await
-            .map_err(|e| IpcTransportError::Connection(format!("IPC flush failed: {e}")))?;
+        // Send the request as one bounded write phase. A peer that accepts
+        // the connection but never drains the socket must not block the
+        // caller before the server's admission/deadline machinery sees it.
+        let mut request_bytes = request_json.into_bytes();
+        request_bytes.push(b'\n');
+        transport_phase_timeout(
+            async {
+                stream.write_all(&request_bytes).await?;
+                stream.flush().await
+            },
+            IPC_WRITE_TIMEOUT,
+            "write",
+        )
+        .await
+        .map_err(|e| IpcTransportError::Connection(format!("IPC write failed: {e}")))?;
 
         let line = read_response_line(&mut stream, request.params.parameters.timeout_hint_secs)
             .await
@@ -1249,6 +1282,40 @@ impl hkask_types::WorktreeSpawnPort for InferenceIpcClient {
 mod tests {
     use super::*;
     use tokio::net::UnixListener;
+
+    #[tokio::test]
+    async fn ipc_transport_phase_deadline_expires() {
+        let start = std::time::Instant::now();
+        let result: std::io::Result<()> = transport_phase_timeout(
+            std::future::pending(),
+            std::time::Duration::from_millis(50),
+            "test phase",
+        )
+        .await;
+        let error = result.expect_err("a pending transport phase must time out");
+        assert_eq!(error.kind(), std::io::ErrorKind::TimedOut);
+        assert!(
+            start.elapsed() < std::time::Duration::from_secs(5),
+            "the deadline must fire promptly"
+        );
+    }
+
+    #[tokio::test]
+    async fn ipc_write_phase_times_out_on_a_stalled_socket() {
+        let (mut client, _server) = tokio::net::UnixStream::pair().expect("socket pair");
+        let payload = vec![b'x'; 8 * 1024 * 1024];
+        let error = transport_phase_timeout(
+            async {
+                client.write_all(&payload).await?;
+                client.flush().await
+            },
+            std::time::Duration::from_millis(50),
+            "write",
+        )
+        .await
+        .expect_err("a socket peer that never reads must hit the write deadline");
+        assert_eq!(error.kind(), std::io::ErrorKind::TimedOut);
+    }
 
     /// Test harness: binds a Unix listener, returns the socket path and a
     /// handle that accepts one connection and feeds it a canned response.

@@ -40,6 +40,9 @@ tempfile.workspace = true
 ort = "=2.0.0-rc.15"
 kaldi-native-fbank = "=0.1.0"
 
+[target.'cfg(unix)'.dependencies]
+nix = { workspace = true, features = ["signal"] }
+
 [lib]
 name = "hkask_mcp_media"
 path = "src/hkask_mcp_media.rs"

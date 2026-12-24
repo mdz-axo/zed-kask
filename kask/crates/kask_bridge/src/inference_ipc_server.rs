@@ -64,9 +64,97 @@ pub(crate) struct WorktreeSpawnRequest {
 }
 
 const WORKTREE_QUEUE_CAPACITY: usize = 32;
+
+/// Ceiling on concurrently served IPC connections. Each accepted connection
+/// holds a task while it waits up to `IPC_REQUEST_READ_TIMEOUT` for a request,
+/// so without a ceiling a looping or stalled same-user client could pin an
+/// unbounded number of tasks. The socket is `0600` inside a `0700` per-user
+/// directory, so this bounds blast radius rather than authenticating peers;
+/// the refusal is logged so the ceiling stays visible.
+const MAX_CONCURRENT_CONNECTIONS: usize = 64;
 /// The GPUI side creates a worktree and thread; a wedged workspace must not
 /// leave the child's request pending forever after its own IPC deadline.
 const WORKTREE_REPLY_TIMEOUT: Duration = Duration::from_secs(300);
+/// A connected child must send its request line within this window. Without
+/// it, a same-UID peer can hold a server task open without dispatching work.
+const IPC_REQUEST_READ_TIMEOUT: Duration = Duration::from_secs(30);
+/// A peer that stops draining its socket must not hold a handler task open
+/// after the response is ready.
+const IPC_RESPONSE_WRITE_TIMEOUT: Duration = Duration::from_secs(30);
+/// Accept errors are retried with capped exponential backoff instead of
+/// terminating the only listener in the editor.
+const ACCEPT_RETRY_INITIAL: Duration = Duration::from_millis(100);
+const ACCEPT_RETRY_MAX: Duration = Duration::from_secs(5);
+
+fn accept_retry_delay(failures: u32) -> Duration {
+    let shift = failures.min(6);
+    (ACCEPT_RETRY_INITIAL * (1u32 << shift)).min(ACCEPT_RETRY_MAX)
+}
+
+/// Accept one connection, retrying transient accept errors with capped
+/// backoff. The outer listener loop calls this again after each admitted
+/// connection, so a success resets the failure budget naturally.
+async fn accept_one_with_retry<F, Fut>(
+    mut accept: F,
+    mut on_connection: impl FnMut(tokio::net::UnixStream),
+) where
+    F: FnMut() -> Fut,
+    Fut: std::future::Future<Output = std::io::Result<tokio::net::UnixStream>>,
+{
+    let mut accept_failures = 0u32;
+    loop {
+        match accept().await {
+            Ok(stream) => {
+                on_connection(stream);
+                return;
+            }
+            Err(error) => {
+                accept_failures = accept_failures.saturating_add(1);
+                let delay = accept_retry_delay(accept_failures);
+                tracing::warn!(
+                    target: "reg.inference",
+                    %error,
+                    consecutive_failures = accept_failures,
+                    retry_in_ms = delay.as_millis(),
+                    "Inference IPC accept failed — retrying"
+                );
+                tokio::time::sleep(delay).await;
+            }
+        }
+    }
+}
+
+/// Take one connection permit, or `None` when the ceiling is reached. Split
+/// out of the accept loop so the refusal decision is testable without opening
+/// 64 real sockets.
+fn try_take_connection_slot(
+    slots: &std::sync::Arc<tokio::sync::Semaphore>,
+) -> Option<tokio::sync::OwnedSemaphorePermit> {
+    slots.clone().try_acquire_owned().ok()
+}
+
+async fn write_response_frame(
+    writer: &mut tokio::net::unix::OwnedWriteHalf,
+    response_json: &str,
+    timeout: Duration,
+) -> std::io::Result<()> {
+    tokio::time::timeout(timeout, async {
+        writer.write_all(response_json.as_bytes()).await?;
+        writer.write_all(b"\n").await?;
+        writer.flush().await?;
+        Ok::<(), std::io::Error>(())
+    })
+    .await
+    .map_err(|_| {
+        std::io::Error::new(
+            std::io::ErrorKind::TimedOut,
+            format!(
+                "Inference IPC response write timed out after {}s",
+                timeout.as_secs()
+            ),
+        )
+    })?
+}
 
 /// S1 Phase 1: read `kask.security.ifc_enabled` from merged settings.
 /// Missing settings (tests, embedders) read as false — the flag-off path.
@@ -644,9 +732,25 @@ impl InferenceIpcServer {
         let provider_credential_tx = Arc::new(provider_credential_tx);
 
         let task = tokio_handle.spawn(async move {
+            let listener = std::sync::Arc::new(listener);
+            let connection_slots =
+                std::sync::Arc::new(tokio::sync::Semaphore::new(MAX_CONCURRENT_CONNECTIONS));
             loop {
-                match listener.accept().await {
-                    Ok((stream, _)) => {
+                let accept_listener = std::sync::Arc::clone(&listener);
+                accept_one_with_retry(
+                    || {
+                        let listener = std::sync::Arc::clone(&accept_listener);
+                        async move { listener.accept().await.map(|(stream, _address)| stream) }
+                    },
+                    |stream| {
+                        let Some(permit) = try_take_connection_slot(&connection_slots) else {
+                            tracing::warn!(
+                                target: "reg.inference",
+                                limit = MAX_CONCURRENT_CONNECTIONS,
+                                "Inference IPC connection ceiling reached — refusing connection"
+                            );
+                            return;
+                        };
                         let backend_slot = backend_slot.clone();
                         let list_models_tx = list_models_tx.clone();
                         let worktree_spawn_tx = worktree_spawn_tx.clone();
@@ -654,6 +758,7 @@ impl InferenceIpcServer {
                         let nostr_sign_tx = nostr_sign_tx.clone();
                         let wallet_approval_tx = wallet_approval_tx.clone();
                         tokio::spawn(async move {
+                            let _connection_permit = permit;
                             handle_connection(
                                 stream,
                                 backend_slot,
@@ -665,16 +770,9 @@ impl InferenceIpcServer {
                             )
                             .await;
                         });
-                    }
-                    Err(e) => {
-                        tracing::warn!(
-                            target: "reg.inference",
-                            error = %e,
-                            "Inference IPC accept failed — stopping listener"
-                        );
-                        break;
-                    }
-                }
+                    },
+                )
+                .await;
             }
         });
 
@@ -870,20 +968,28 @@ async fn handle_connection(
     let mut reader = CappedReader::new(reader);
 
     loop {
-        let line = match reader.read_line().await {
-            Ok(None) => {
+        let line = match tokio::time::timeout(IPC_REQUEST_READ_TIMEOUT, reader.read_line()).await {
+            Err(_) => {
+                tracing::debug!(
+                    target: "reg.inference",
+                    timeout_secs = IPC_REQUEST_READ_TIMEOUT.as_secs(),
+                    "Inference IPC request-line read timed out — closing connection"
+                );
+                break;
+            }
+            Ok(Ok(None)) => {
                 // Connection closed.
                 break;
             }
-            Ok(Some(line)) => line,
-            Err(e) if e.kind() == std::io::ErrorKind::InvalidData => {
+            Ok(Ok(Some(line))) => line,
+            Ok(Err(e)) if e.kind() == std::io::ErrorKind::InvalidData => {
                 tracing::warn!(
                     target: "reg.inference",
                     "Inference IPC line exceeded {MAX_IPC_LINE_BYTES} bytes — closing connection"
                 );
                 break;
             }
-            Err(e) => {
+            Ok(Err(e)) => {
                 tracing::warn!(
                     target: "reg.inference",
                     error = %e,
@@ -952,13 +1058,8 @@ async fn handle_connection(
         // distinguish "provider slow" from "IPC broken" from it. Peer
         // cancellation is logged at `debug` so it's available for diagnosis
         // without masquerading as a fault.
-        let write_result = async {
-            writer.write_all(response_json.as_bytes()).await?;
-            writer.write_all(b"\n").await?;
-            writer.flush().await?;
-            Ok::<(), std::io::Error>(())
-        }
-        .await;
+        let write_result =
+            write_response_frame(&mut writer, &response_json, IPC_RESPONSE_WRITE_TIMEOUT).await;
         if let Err(e) = write_result {
             let is_peer_cancellation = matches!(
                 e.kind(),
@@ -1648,6 +1749,64 @@ mod tests {
     };
     use std::future::Future;
     use std::pin::Pin;
+
+    #[test]
+    fn accept_retry_backoff_is_bounded() {
+        assert_eq!(accept_retry_delay(0), Duration::from_millis(100));
+        assert_eq!(accept_retry_delay(1), Duration::from_millis(200));
+        assert_eq!(accept_retry_delay(2), Duration::from_millis(400));
+        assert_eq!(
+            accept_retry_delay(100),
+            Duration::from_secs(5),
+            "a persistent accept failure must not spin or overflow"
+        );
+    }
+
+    #[test]
+    fn connection_ceiling_refuses_beyond_the_limit_and_reuses_released_slots() {
+        let slots = std::sync::Arc::new(tokio::sync::Semaphore::new(1));
+        let held = try_take_connection_slot(&slots).expect("the first connection takes the slot");
+        assert!(
+            try_take_connection_slot(&slots).is_none(),
+            "a connection arriving at the ceiling must be refused, not queued"
+        );
+        drop(held);
+        assert!(
+            try_take_connection_slot(&slots).is_some(),
+            "a released slot must admit the next connection"
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn accept_loop_retries_a_transient_error_and_serves_the_next_connection() {
+        let (stream, _peer) = tokio::net::UnixStream::pair().expect("socket pair");
+        let mut results = std::collections::VecDeque::from([
+            Err(std::io::Error::other("transient accept failure")),
+            Ok(stream),
+        ]);
+        let mut accepted = 0usize;
+        accept_one_with_retry(
+            || {
+                let result = results.pop_front().expect("one accept result per call");
+                async move { result }
+            },
+            |_stream| accepted += 1,
+        )
+        .await;
+        assert_eq!(accepted, 1, "the retry must reach the recovered connection");
+    }
+
+    #[tokio::test]
+    async fn response_write_times_out_when_the_peer_stops_reading() {
+        let (client, server) = tokio::net::UnixStream::pair().expect("socket pair");
+        let (_client_reader, _client_writer) = client.into_split();
+        let (_server_reader, mut server_writer) = server.into_split();
+        let response = "x".repeat(8 * 1024 * 1024);
+        let error = write_response_frame(&mut server_writer, &response, Duration::from_millis(50))
+            .await
+            .expect_err("a peer that never drains the socket must hit the write deadline");
+        assert_eq!(error.kind(), std::io::ErrorKind::TimedOut);
+    }
 
     // ── Mock InferencePort ──────────────────────────────────────────
     //

@@ -1,8 +1,8 @@
 ---
 title: "Memory System Specification"
 audience: [developers, architects, agents, operators]
-last_updated: 2026-12-21
-version: "5.4.2"
+last_updated: 2026-12-23
+version: "5.4.3"
 status: "Active"
 domain: "Lifecycle"
 mds_categories: [lifecycle, domain, curation, trust]
@@ -1306,8 +1306,8 @@ graph TD
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-MEM-THERAPY-TOOLS
-verified_against: kask/mcp-servers/hkask-mcp-curator/src/hkask_mcp_curator.rs:924 (curator_semantic_search),971 (curator_federated_search),1188 (curator_memory_recall); kask/mcp-servers/hkask-mcp-curator/src/tools_write.rs:45 (curator_report_skill_use_issue),147 (memory_insert),338 (memory_update),549 (memory_resolve_contradiction),711 (curator_memory_prune),855 (curator_memory_dedup),950 (curator_memory_backfill_embeddings),1002 (curator_memory_extract); kask/registry/templates/therapy/scan.j2; kask/registry/templates/therapy/classify.j2; kask/registry/templates/therapy/report.j2; crates/agent/src/tests/mod.rs
-verified_date: 2026-12-09
+verified_against: kask/mcp-servers/hkask-mcp-curator/src/hkask_mcp_curator.rs:941 (curator_semantic_search),988 (curator_federated_search),1205 (curator_memory_recall); kask/mcp-servers/hkask-mcp-curator/src/tools_write.rs:45 (curator_report_skill_use_issue),153 (memory_insert),357 (memory_update),568 (memory_resolve_contradiction),756 (curator_memory_prune),945 (curator_memory_dedup),1082 (curator_memory_backfill_embeddings),1134 (curator_memory_extract); kask/registry/templates/therapy/scan.j2; kask/registry/templates/therapy/classify.j2; kask/registry/templates/therapy/report.j2; crates/agent/src/tests/mod.rs
+verified_date: 2026-12-23
 status: VERIFIED
 -->
 

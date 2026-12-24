@@ -163,7 +163,7 @@ impl NostrViewer {
                         let bm_event_id = event.id.clone();
                         let archive_event = event.clone();
                         let publish_prompt = format!(
-                            "Use the `speaking` skill to compose a destination-specific publication from this reader item. Source event: {} (kind {}), author: {}, evidence_ref: nostr:event:{}. Show the exact per-destination payload and require native approval per destination. Do not publish without approval.",
+                            "Use the `speaking` skill to compose a destination-specific publication from this reader item. Source event: {} (kind {}), author: {}, evidence_ref: nostr:event:{}. Show the exact per-destination payload and follow the destination tool's approval policy, including autopublish where supported. Do not add a second approval gate or publish after a tool refusal.",
                             event.id, event.kind, event.author, event.id
                         );
                         let mute_event_id = event.id.clone();

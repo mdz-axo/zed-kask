@@ -8458,6 +8458,7 @@ dependencies = [
  "image",
  "kaldi-native-fbank",
  "minijinja",
+ "nix 0.30.1",
  "nom-exif",
  "ort",
  "proptest",
