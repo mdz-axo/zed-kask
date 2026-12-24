@@ -257,6 +257,25 @@ fn idle_key_ttl() -> Duration {
     Duration::from_secs(OBSERVATION_WINDOW_SECS.saturating_mul(u64::from(IDLE_KEY_WINDOWS)))
 }
 
+/// Half-life of the tool-reliability reporting estimate, expressed in
+/// observation windows. Derived from the window rather than invented: 60
+/// windows (one hour) is roughly the scale at which a recorded outcome stops
+/// describing "now" for a review that happens later in the same working
+/// session. Combined with the minimum-domain-samples floor, this is what
+/// retires a stale estimate — no separate staleness constant is introduced.
+const RELIABILITY_ESTIMATE_HALF_LIFE_WINDOWS: u64 = 60;
+
+/// Cap on outcomes folded into the surviving estimate. Without it a
+/// long-lived domain would keep a full-weight estimate forever by brute
+/// accumulation rather than by freshness.
+const RELIABILITY_ESTIMATE_SAMPLE_CAP: u64 = 64;
+
+fn reliability_estimate_half_life() -> Duration {
+    Duration::from_secs(
+        OBSERVATION_WINDOW_SECS.saturating_mul(RELIABILITY_ESTIMATE_HALF_LIFE_WINDOWS),
+    )
+}
+
 /// Variety counter for tracking state diversity in a domain.
 ///
 /// # Epistemic grounding
@@ -364,6 +383,15 @@ pub(crate) struct OutcomeTracker {
     error_kinds: HashMap<String, u64>,
     window_start: Instant,
     window_duration: Duration,
+    /// Success-rate estimate that survives the observation-window reset — the
+    /// same failure mode `VarietyTracker::ema` solves for variety, where the
+    /// hard reset would otherwise erase the signal and a reader could only
+    /// see a reading mid-burst. `None` until the first tool-fault outcome.
+    rel_ema: Option<f64>,
+    /// Outcomes folded into `rel_ema`, before recency decay.
+    rel_samples: u64,
+    /// When `rel_ema` last absorbed an outcome; drives the read-time decay.
+    rel_updated: Option<Instant>,
 }
 
 impl OutcomeTracker {
@@ -375,6 +403,9 @@ impl OutcomeTracker {
             error_kinds: HashMap::new(),
             window_start: Instant::now(),
             window_duration: Duration::from_secs(OBSERVATION_WINDOW_SECS),
+            rel_ema: None,
+            rel_samples: 0,
+            rel_updated: None,
         }
     }
 
@@ -382,6 +413,7 @@ impl OutcomeTracker {
         self.check_window();
         self.total += 1;
         self.successes += 1;
+        self.absorb_into_estimate(1.0);
     }
 
     pub(crate) fn record_failure(&mut self, error_kind: &str) {
@@ -399,6 +431,10 @@ impl OutcomeTracker {
         if !hkask_types::tool_response::is_not_tool_fault_kind(error_kind) {
             self.total += 1;
             self.failures += 1;
+            // The surviving estimate follows the same exclusion as the live
+            // rate: a not-tool-fault kind is not evidence that the tool is
+            // unreliable, so it must not pull the estimate down either.
+            self.absorb_into_estimate(0.0);
         }
         *self.error_kinds.entry(error_kind.to_string()).or_insert(0) += 1;
     }
@@ -428,6 +464,45 @@ impl OutcomeTracker {
     /// never increment it). Same window-expiry caveat as `successes`.
     pub(crate) fn failures(&self) -> u64 {
         self.failures
+    }
+
+    /// Fold one outcome into the estimate that survives window resets.
+    /// α = 0.1 matches `VarietyTracker`'s EMA decay: recent outcomes dominate
+    /// without the estimate ever fully forgetting what came before.
+    fn absorb_into_estimate(&mut self, outcome: f64) {
+        const ALPHA: f64 = 0.1;
+        self.rel_ema = Some(match self.rel_ema {
+            Some(prev) => (1.0 - ALPHA) * prev + ALPHA * outcome,
+            None => outcome,
+        });
+        self.rel_samples = self
+            .rel_samples
+            .saturating_add(1)
+            .min(RELIABILITY_ESTIMATE_SAMPLE_CAP);
+        self.rel_updated = Some(Instant::now());
+    }
+
+    /// The surviving success-rate estimate, or `None` when this domain has
+    /// never recorded a tool-fault outcome.
+    ///
+    /// Deliberately NOT gated on `window_live()` — that is the point. The
+    /// recency gate lives in [`Self::estimate_effective_samples`], so a stale
+    /// estimate loses weight instead of the signal disappearing entirely.
+    pub(crate) fn reliability_estimate(&self) -> Option<f64> {
+        self.rel_ema
+    }
+
+    /// `rel_ema`'s sample count decayed by how long ago it last absorbed an
+    /// outcome. A domain that stops reporting decays below the
+    /// minimum-sample floor and drops out of the aggregate, so the same rule
+    /// that excludes small samples also retires stale ones.
+    pub(crate) fn estimate_effective_samples(&self) -> f64 {
+        let Some(updated) = self.rel_updated else {
+            return 0.0;
+        };
+        let half_lives =
+            updated.elapsed().as_secs_f64() / reliability_estimate_half_life().as_secs_f64();
+        self.rel_samples as f64 * 0.5_f64.powf(half_lives)
     }
 
     /// Per-error-kind counts for diagnosis, most frequent first, then by
@@ -486,11 +561,106 @@ pub(crate) struct DomainOutcomeSnapshot {
     /// kinds — the breakdown is the visibility surface for kinds excluded
     /// from the success-rate math.
     pub error_kinds: Vec<(String, u64)>,
+    /// Success-rate estimate that survives the observation-window reset, with
+    /// `reliability_samples` already decayed by recency. `None` when the
+    /// domain has never recorded a tool-fault outcome. Deliberately separate
+    /// from `success_rate`: the live-window field keeps its tuned alert
+    /// semantics, and only the reporting path falls back to this.
+    pub reliability_estimate: Option<f64>,
+    /// Recency-decayed count of outcomes behind `reliability_estimate`.
+    pub reliability_samples: f64,
 }
 
 impl Default for OutcomeTracker {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+#[cfg(test)]
+mod reliability_estimate_tests {
+    use super::*;
+
+    fn tracker_with(successes: usize, failures: usize) -> OutcomeTracker {
+        let mut tracker = OutcomeTracker::new();
+        for _ in 0..successes {
+            tracker.record_success();
+        }
+        for _ in 0..failures {
+            tracker.record_failure("internal");
+        }
+        tracker
+    }
+
+    fn rewind(tracker: &mut OutcomeTracker, by: Duration) {
+        tracker.window_start = Instant::now()
+            .checked_sub(by)
+            .expect("the test clock is far enough from the epoch");
+    }
+
+    #[test]
+    fn cold_tracker_has_no_estimate_and_never_reads_healthy() {
+        let tracker = OutcomeTracker::new();
+        assert!(
+            tracker.reliability_estimate().is_none(),
+            "a tracker with no recorded outcome must not invent a rate"
+        );
+        assert_eq!(tracker.estimate_effective_samples(), 0.0);
+    }
+
+    #[test]
+    fn estimate_survives_the_window_reset() {
+        let mut tracker = tracker_with(6, 2);
+        rewind(
+            &mut tracker,
+            Duration::from_secs(OBSERVATION_WINDOW_SECS + 1),
+        );
+        assert_eq!(tracker.total_operations(), 0, "the live window expired");
+        assert!(
+            tracker.success_rate().is_none(),
+            "no live window, no live rate"
+        );
+        let estimate = tracker
+            .reliability_estimate()
+            .expect("the surviving estimate outlives the window reset");
+        assert!(
+            (0.0..=1.0).contains(&estimate),
+            "the estimate is a rate, got {estimate}"
+        );
+    }
+
+    #[test]
+    fn effective_samples_decay_by_half_life() {
+        let mut tracker = tracker_with(8, 0);
+        let fresh = tracker.estimate_effective_samples();
+        assert!(
+            fresh >= 7.9,
+            "8 outcomes fold in at full weight, got {fresh}"
+        );
+        tracker.rel_updated = Instant::now().checked_sub(
+            reliability_estimate_half_life()
+                .checked_mul(2)
+                .expect("two half-lives fit in a Duration"),
+        );
+        let decayed = tracker.estimate_effective_samples();
+        assert!(
+            (decayed - fresh / 4.0).abs() < 1e-6,
+            "two half-lives quarter the effective count: fresh {fresh}, decayed {decayed}"
+        );
+    }
+
+    #[test]
+    fn not_tool_fault_kinds_do_not_pull_the_estimate_down() {
+        let mut tracker = OutcomeTracker::new();
+        for _ in 0..5 {
+            tracker.record_success();
+        }
+        tracker.record_failure("invalid_argument");
+        let estimate = tracker.reliability_estimate().expect("successes folded in");
+        assert!(
+            estimate > 0.9,
+            "an invalid_argument rejection is caller-caused, not tool unreliability: {estimate}"
+        );
     }
 }
 
@@ -1064,6 +1234,10 @@ impl RegulationLedger {
                     } else {
                         Vec::new()
                     },
+                    // Not gated on `live`: surviving the window reset is the
+                    // whole purpose of these two fields.
+                    reliability_estimate: tracker.reliability_estimate(),
+                    reliability_samples: tracker.estimate_effective_samples(),
                 }
             })
             .collect();

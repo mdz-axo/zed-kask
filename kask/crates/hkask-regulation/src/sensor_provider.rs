@@ -152,6 +152,14 @@ impl Sensor for VarietySensor {
 /// tracked domain is below `TOOL_RELIABILITY_MIN_DOMAIN_SAMPLES` (the
 /// legitimate "no data" states) — not a signal with value 1.0, which would
 /// mask a broken sensor as "healthy" (the `.rules` `unwrap_or(0)` trap).
+///
+/// Two horizons: the live 60-second window wins whenever it has anything to
+/// say, and an estimate that survives the window reset is the fallback. Before
+/// this, the sensor read "no data" for every interval between call bursts —
+/// the window is 60 seconds while its consumers review at a cadence of hours.
+/// The three-state outcome (`Signal` / `NoData` / `Unavailable`) is anchored on
+/// `qb:Observation` (W3C RDF Data Cube, 2014 Rec.), which allows an observation
+/// with no associated measured value; "no data" is that case, never a value.
 pub(crate) struct ToolReliabilitySensor {
     ledger: Arc<tokio::sync::RwLock<super::runtime::RegulationLedger>>,
     set_point: f64,
@@ -170,18 +178,46 @@ pub(crate) struct ToolReliabilitySensor {
 pub(crate) const TOOL_RELIABILITY_MIN_DOMAIN_SAMPLES: u64 = 5;
 
 /// The equal-weighted aggregate success rate across domains meeting the
-/// minimum-sample floor. Returns `None` when no domain meets the floor (the
-/// no-data state, not 0% — the `.rules` `unwrap_or(0)` trap).
+/// minimum-sample floor. Returns `None` when no domain meets the floor on
+/// either horizon (the no-data state, not 0% — the `.rules` `unwrap_or(0)`
+/// trap).
+///
+/// Live first, surviving estimate second: the live window is what the
+/// small-sample tuning was calibrated against (the 2026-12-22 deviations at
+/// 0.5 / 0.6667 / 0.75 all came from quiet windows), so it must keep winning
+/// whenever it is live. The fallback exists only so a review that happens
+/// after the window expires still has a reading instead of `no data`.
 pub(crate) fn aggregate_tool_reliability(
     breakdown: &[super::runtime::DomainOutcomeSnapshot],
+) -> Option<f64> {
+    if let Some(live) = equal_weighted_rate(breakdown, |snapshot| {
+        if snapshot.total_operations >= TOOL_RELIABILITY_MIN_DOMAIN_SAMPLES {
+            snapshot.success_rate
+        } else {
+            None
+        }
+    }) {
+        return Some(live);
+    }
+    // `reliability_samples` is already decayed by recency, so the same floor
+    // retires both small samples and stale ones.
+    equal_weighted_rate(breakdown, |snapshot| {
+        if snapshot.reliability_samples >= TOOL_RELIABILITY_MIN_DOMAIN_SAMPLES as f64 {
+            snapshot.reliability_estimate
+        } else {
+            None
+        }
+    })
+}
+
+fn equal_weighted_rate(
+    breakdown: &[super::runtime::DomainOutcomeSnapshot],
+    rate_of: impl Fn(&super::runtime::DomainOutcomeSnapshot) -> Option<f64>,
 ) -> Option<f64> {
     let mut sum = 0.0;
     let mut count = 0;
     for snapshot in breakdown {
-        if snapshot.total_operations < TOOL_RELIABILITY_MIN_DOMAIN_SAMPLES {
-            continue;
-        }
-        if let Some(rate) = snapshot.success_rate {
+        if let Some(rate) = rate_of(snapshot) {
             sum += rate;
             count += 1;
         }
