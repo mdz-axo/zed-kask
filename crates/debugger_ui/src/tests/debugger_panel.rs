@@ -2052,7 +2052,11 @@ async fn test_debug_adapters_shutdown_on_app_quit(
         })
         .unwrap();
 
-    cx.update(|_, cx| cx.defer(|cx| { cx.shutdown(); }));
+    cx.update(|_, cx| {
+        cx.defer(|cx| {
+            cx.shutdown();
+        })
+    });
 
     executor.run_until_parked();
 
@@ -2686,7 +2690,11 @@ async fn test_adapter_shutdown_with_child_sessions_on_app_quit(
         assert!(store.session_by_id(child_session_id).is_some());
     });
 
-    cx.update(|_, cx| cx.defer(|cx| { cx.shutdown(); }));
+    cx.update(|_, cx| {
+        cx.defer(|cx| {
+            cx.shutdown();
+        })
+    });
 
     executor.run_until_parked();
 
