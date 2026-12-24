@@ -677,6 +677,9 @@ impl ThreadsDatabase {
         })
     }
 
+    // Test-only state advance without a ledger event. Production transitions
+    // always carry an event through `apply_execution_event`.
+    #[cfg(test)]
     pub(crate) fn update_delegation_execution(
         &self,
         execution: DelegationExecution,
