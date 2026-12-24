@@ -184,11 +184,11 @@ seam register.
 - [x] manual review of recomposed claims against current code, including release/package behavior — Ardia host/menu/catalog and the skill registry re-read; README counts, release-workflow contract, and corpus run re-verified
 
 Warning-tier citation drift (91 shifted regions, 36 ambiguous names) remains
-visible; it is not a gate failure. The duplication ratchet is red on the
-shared tree (4545 clusters against baseline 4487) from concurrent uncommitted
-Rust edits; its scan formats are `rust,typescript,tsx,javascript,jsx,bash`, so
-these Markdown edits cannot change that count. This section is updated only
-from observed command results.
+visible; it is not a gate failure. At the 2026-12-24 check the duplication
+ratchet was red on the shared tree (4545 clusters against baseline 4487) from
+concurrent Rust edits; its scan formats are
+`rust,typescript,tsx,javascript,jsx,bash`, so these Markdown edits cannot
+change that count. This section is updated only from observed command results.
 
 ## See also
 
