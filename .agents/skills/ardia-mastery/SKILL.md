@@ -191,8 +191,9 @@ outcome is observed, call `closeTab(p)` and read back `listTabs()`.
 ## Regression Cases
 
 - No registered MCP tools and no discovered CLI: stop as unverified.
-- Default `allow` plus no user override: no permission prompt.
-- User `confirm` or `deny`: honor it.
+- Global `allow` or `confirm` with no user override: no permission prompt
+  (the no-rule fallback skips the `confirm` prompt for Ardia tools).
+- Global `deny`, or a user per-tool `confirm`/`deny`: honor it.
 - Missing expected rows or cleanup mismatch: not done.
 - Connection loss after submit: outcome unknown; inspect before retry.
 - Simple public read: no run directory or manifest is created.
