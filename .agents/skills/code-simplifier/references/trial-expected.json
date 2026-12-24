@@ -10,7 +10,7 @@
     "used_private": "live through public_entry; not a candidate"
   },
   "gate_expectations": {
-    "semantic_references": "unavailable from the two find_references probes; every candidate remains unverified",
+    "semantic_references": "unavailable in the authoring session; every candidate remains unverified",
     "grep_only": "unverified, never dead",
     "malformed": "invalid",
     "execution": "analyze_only"

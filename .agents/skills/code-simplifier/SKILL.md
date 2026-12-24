@@ -38,6 +38,12 @@ simplification itself.
   less removal when cleanup is not explicitly requested. It is benchmark
   evidence, not a pattern authority; transfer from Python to this Rust tree
   is inferential.
+- `kask/scripts/check-no-new-dead-code-allows.sh` and
+  `kask/scripts/dead-code-allow-baseline.txt` are the repository's
+  `allow(dead_code)`/`expect(dead_code)` ratchet. The gate detects net-new
+  suppressions, not dead code: a clean baseline is not evidence that no dead
+  code exists, and an existing baseline entry is a blind spot to inspect,
+  not a deletion verdict.
 - The Pensero dead-code guide supplies a useful dead-vs-unreachable
   distinction and static/coverage/runtime/manual triangulation. It is vendor
   material; its numerical claims are not independently verified here.
@@ -133,8 +139,10 @@ those records.
 1. Capture the raw checker baseline. For Rust, follow `idiomatic-rust`'s
    preflight and use its compiler-facts path (`./script/clippy -p <crate>
    --message-format=json`, or the appropriate `cargo check`/clippy command).
-   Do not treat a clean result as proof of no dead code: lint suppressions,
-   `pub`, features, macros, and generated code limit what the compiler sees.
+   Also run `bash kask/scripts/check-no-new-dead-code-allows.sh` and record
+   its result. Do not treat a clean result as proof of no dead code: lint
+   suppressions, `pub`, features, macros, and generated code limit what the
+   compiler sees, and the allow-ratchet detects only net-new suppressions.
 2. Use `grep`/`read_file` for candidate generation and for dynamic-surface
    inspection (FFI, `no_mangle`, `export_name`, `macro_export`, serde,
    `include!`, build scripts, `#[used]`, registries, string lookups,
@@ -436,7 +444,8 @@ Render with `render_template` using the template ref
   `bash kask/scripts/audit/skill-corpus-prescreen.sh`,
   `bash kask/scripts/audit/skill-corpus-contract-audit.sh`,
   `bash kask/scripts/audit/skill-corpus-callsite-audit.sh`,
-  `bash kask/scripts/audit/skill-corpus-s9-s10-sweep.sh`, and
+  `bash kask/scripts/audit/skill-corpus-s9-s10-sweep.sh`,
+  `bash kask/scripts/check-no-new-dead-code-allows.sh`, and
   `cargo test -p agent --lib corpus_`.
 
 ## Constraints
@@ -444,9 +453,12 @@ Render with `render_template` using the template ref
 - Read-only: `source_edits` is 0, `execution_authorized` is false, and
   `execution_authorizations` is 0 in every run. This skill never edits code,
   tests, templates, configuration, or documentation.
-- A compiler diagnostic, grep match, coverage hole, or zero-reference result
-  is candidate evidence, not a deletion verdict. Never substitute `grep` for
-  `find_references`; unavailable semantic evidence stays `unverified`.
+- A compiler diagnostic, grep match, coverage hole, allow-baseline entry, or
+  zero-reference result is candidate evidence, not a deletion verdict. Never
+  substitute `grep` for `find_references`; unavailable semantic evidence
+  stays `unverified`. Never add `#[allow(dead_code)]` or
+  `#[expect(dead_code)]` to silence a candidate; baseline changes require
+  their own justification and review.
 - Public API, re-exports, FFI, macros, serde/persisted data, features,
   targets, build scripts, generated code, trait objects, test-only helpers,
   linker/registration attributes, runtime string registries, and `unsafe`
