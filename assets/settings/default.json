@@ -1244,13 +1244,13 @@
       // The per-tool "default" also applies to MCP tools.
       // Each tool can have its own default and regex patterns.
       "tools": {
-        // Ardia browser tools have no per-tool entry here: the built-in
-        // fallback allows them under global "allow" and "confirm", while
-        // global "deny" blocks them. Add an explicit per-tool entry with
-        // "default": "confirm" or "deny" to override that fallback.
-        // Consequential page actions are authorized by the user's
-        // task/action instruction; the Ardia Mastery skill verifies that
-        // authorization.
+        // The browser is a general capability, so Ardia has no entry (and no
+        // special case) here: `mcp:ardia:*` follows this global default and the
+        // per-tool rules exactly as `fetch`, `search_web`, and every MCP tool do.
+        // Under "allow" it runs without a prompt, under "confirm" it asks, under
+        // "deny" it is blocked. Add an explicit per-tool entry to diverge.
+        // Consequential page actions are authorized by the user's task/action
+        // instruction; the Ardia Mastery skill verifies that authorization.
         // "terminal": {
         //   "default": "confirm",
         //   "always_confirm": [
