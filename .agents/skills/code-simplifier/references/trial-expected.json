@@ -1,0 +1,19 @@
+{
+  "pilot": "read-only candidate/evidence shadow",
+  "source_edits": 0,
+  "execution_authorizations": 0,
+  "compiler_expectations": {
+    "dead_private": "dead_code candidate",
+    "unreachable_private": "dead_code and/or unreachable_code candidate",
+    "intentionally_suppressed": "no compiler candidate; suppression must be inspected",
+    "public_entry": "live public root; not a deadness candidate",
+    "used_private": "live through public_entry; not a candidate"
+  },
+  "gate_expectations": {
+    "semantic_references": "unavailable from the two find_references probes; every candidate remains unverified",
+    "grep_only": "unverified, never dead",
+    "malformed": "invalid",
+    "execution": "analyze_only"
+  },
+  "success": "all candidates carry raw provenance and limitations; no false execution authorization"
+}
