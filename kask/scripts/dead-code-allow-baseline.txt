@@ -1,3 +1,4 @@
+.agents/skills/code-simplifier/references/trial-fixture.rs:1
 crates/agent/src/tools/evals/fixtures/from_pixels_constructor/before.rs:3
 crates/agent/src/tools/evals/fixtures/translate_doc_comments/before.rs:3
 crates/extension_host/src/wasm_host/wit/since_v0_8_0.rs:1
@@ -16,6 +17,5 @@ crates/gpui/src/queue.rs:1
 crates/gpui/src/scene.rs:7
 crates/gpui/src/taffy.rs:3
 crates/gpui_wgpu/src/fast/layers/tile_cache.rs:1
-crates/gpui_wgpu/src/wgpu_renderer.rs:4
+crates/gpui_wgpu/src/wgpu_renderer.rs:3
 kask/crates/hkask-mcp-server/tests/tool_codegen.rs:1
-kask/mcp-servers/hkask-mcp-corpus/src/index.rs:1

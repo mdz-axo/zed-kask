@@ -16,6 +16,9 @@ fn unreachable_private() -> i32 {
     0
 }
 
+// Fixture: the attribute is the construct under test, not suppression debt —
+// this file exists so the code-simplifier trial can observe a suppressed dead
+// item. Justification for the baseline entry, per check-no-new-dead-code-allows.
 #[allow(dead_code)]
 fn intentionally_suppressed() -> i32 {
     1

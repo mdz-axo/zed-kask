@@ -1244,15 +1244,13 @@
       // The per-tool "default" also applies to MCP tools.
       // Each tool can have its own default and regex patterns.
       "tools": {
-        // Standing Curator browser access. Override either entry with
-        // "confirm" or "deny" to change it. Consequential page actions are
-        // authorized at the task/action level by the Ardia Mastery skill.
-        "mcp:ardia:browser_act": {
-          "default": "allow"
-        },
-        "mcp:ardia:browser_repl": {
-          "default": "allow"
-        },
+        // Ardia browser tools have no per-tool entry here: the built-in
+        // fallback allows them under global "allow" and "confirm", while
+        // global "deny" blocks them. Add an explicit per-tool entry with
+        // "default": "confirm" or "deny" to override that fallback.
+        // Consequential page actions are authorized by the user's
+        // task/action instruction; the Ardia Mastery skill verifies that
+        // authorization.
         // "terminal": {
         //   "default": "confirm",
         //   "always_confirm": [

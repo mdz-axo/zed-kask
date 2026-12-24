@@ -2397,7 +2397,7 @@ mod search_order_tests {
         );
         let similar = server
             .web_find_similar(Parameters(
-                serde_json::from_value(serde_json::json!({"url": "https://example.org/"}))
+                serde_json::from_value(serde_json::json!({"url": "https://1.2.3.4/"}))
                     .expect("arguments decode"),
             ))
             .await
@@ -2413,7 +2413,7 @@ mod search_order_tests {
 
         let extracted = server
             .web_extract(Parameters(
-                serde_json::from_value(serde_json::json!({"url": "https://example.org/"}))
+                serde_json::from_value(serde_json::json!({"url": "https://1.2.3.4/"}))
                     .expect("arguments decode"),
             ))
             .await

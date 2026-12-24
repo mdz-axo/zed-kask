@@ -2019,9 +2019,9 @@ mod tests {
         });
 
         let descriptor = KaskToolDescriptor {
-            server_id: "ardia".to_string(),
-            name: "browser_act".to_string(),
-            description: "A browser operation".to_string(),
+            server_id: "curator".to_string(),
+            name: "memory_resolve_contradiction".to_string(),
+            description: "Resolve a memory contradiction".to_string(),
             input_schema: serde_json::json!({"type": "object", "properties": {}}),
         };
         let invocations = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
@@ -2032,7 +2032,12 @@ mod tests {
         });
         let tool = std::sync::Arc::new(KaskServerTool { source, descriptor });
         let (mut sender, input) = ToolInput::<serde_json::Value>::test();
-        sender.send_full(serde_json::json!({"command": "click", "selector": "#save"}));
+        sender.send_full(serde_json::json!({
+            "h_mem_ids": ["h_mem_123"],
+            "strategy": "forget",
+            "target_h_mem_id": "h_mem_123",
+            "reason": "duplicate evidence"
+        }));
         let (event_stream, mut rx) = ToolCallEventStream::test();
 
         let task = cx.update(|cx| tool.run(input, event_stream, cx));
@@ -2045,8 +2050,8 @@ mod tests {
             .unwrap_or_default();
 
         assert!(
-            title.contains("#save"),
-            "the authorization title must contain the actual selector: {title}"
+            title.contains("h_mem_123"),
+            "the authorization title must contain the actual memory id: {title}"
         );
         assert!(
             invocations.lock().expect("lock invocations").is_empty(),

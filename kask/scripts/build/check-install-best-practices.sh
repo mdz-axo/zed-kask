@@ -193,6 +193,34 @@ done < <(install_curl_lines)
 # clone carries HTTP connect/low-speed limits. A missing bound is a regression
 # even though curl is the primary path. Quiet wget also hides the diagnostic
 # operators need when an install fails.
+# The call-site scans above prove the variables are used. Pin their effective
+# definitions too: an empty or weakened array would otherwise pass the gate
+# while removing the transfer bound.
+bound_definition_files=("$IBP_SCRIPTS_DIR/install-common.sh")
+if [ -f "$wrapper" ]; then
+    bound_definition_files+=("$wrapper")
+fi
+require_literal() {
+    local file="$1" literal="$2" description="$3"
+    if ! grep -Fqx -- "$literal" "$file"; then
+        fail "$description is missing or weakened in $file"
+    fi
+}
+for file in "${bound_definition_files[@]}"; do
+    require_literal "$file" \
+        'CURL_BOUND_ARGS=(--connect-timeout 20 --speed-time 60 --speed-limit 1024)' \
+        "bounded curl definition"
+    require_literal "$file" \
+        'WGET_BOUND_ARGS=(--dns-timeout=20 --connect-timeout=20 --read-timeout=60 --tries=3 --waitretry=2)' \
+        "bounded wget definition"
+    require_literal "$file" \
+        'GIT_BOUND_ARGS=(-c http.connectTimeout=20 -c http.lowSpeedLimit=1024 -c http.lowSpeedTime=60)' \
+        "bounded git clone definition"
+    require_literal "$file" \
+        'export GIT_SSH_COMMAND="${GIT_SSH_COMMAND:-ssh} -o ConnectTimeout=20 -o ServerAliveInterval=20 -o ServerAliveCountMax=3"' \
+        "unbounded SSH clone (GIT_SSH_COMMAND bounds)"
+done
+
 install_wget_lines() {
     awk '
         /^[[:space:]]*wget / { print FILENAME ":" FNR ":" $0 }
@@ -222,17 +250,8 @@ while IFS= read -r hit; do
 done < <(install_git_clone_lines)
 
 # SSH clones get connect and dead-peer keepalive limits where the shared
-# installer environment is defined. install-common.sh is required; the
-# bootstrap is optional, as A4b establishes.
-ssh_env_files=("$IBP_SCRIPTS_DIR/install-common.sh")
-if [ -f "$wrapper" ]; then
-    ssh_env_files+=("$wrapper")
-fi
-for file in "${ssh_env_files[@]}"; do
-    if ! grep -q 'GIT_SSH_COMMAND=.*ConnectTimeout=20' "$file"; then
-        fail "install path has an unbounded SSH clone (missing GIT_SSH_COMMAND ConnectTimeout): $file"
-    fi
-done
+# installer environment is defined. The exact definition is pinned above;
+# install-common.sh is required and the bootstrap is optional (A4b).
 
 # A6d. Both CLI smoke probes share the bounded helper; neither may invoke the
 # editor directly without a timeout.

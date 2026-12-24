@@ -176,7 +176,7 @@ vocabulary: `implements`, `constrained-by`, `derived-from`.
 
 | Diagram | Segment | Code (`file:line`) | Reference model(s) | Relationship |
 | --- | --- | --- | --- | --- |
-| DIAG-ARCH-COMPACTION-001 | budget → pre-shrink → segment/merge pipeline | `crates/agent/src/thread.rs:3930@Thread::compact` | DEEP_MODULES | constrained-by |
+| DIAG-ARCH-COMPACTION-001 | budget → pre-shrink → segment/merge pipeline | `crates/agent/src/thread.rs:3931@Thread::compact` | DEEP_MODULES | constrained-by |
 | DIAG-ARCH-EUREKA-001 | orient → route → fund → execute → resolve cycle | `kask/mcp-servers/hkask-mcp-experimentation/src/hkask_mcp_experimentation.rs:35` | GOAL_MODELS, SCENARIO_PLANNING | derived-from |
 | DIAG-ARCH-GPUI-ARDIA-001 | Ardia replacement baseline, identity bindings, browser host, and app ABI | `Cargo.toml:1231`; `crates/ardia_browser/src/ardia_browser.rs:20-56`; `crates/zed_ardia_host/src/lib.rs:69-101` | code-only — no published reference model cited | — |
 | DIAG-ARCH-LEARNING-LOOP-001 | observe → review → propose → verify feedback | `crates/agent/src/tools/skill_tool.rs:194` | GOOD_REG, TOYOTA_KATA | derived-from |
@@ -235,7 +235,7 @@ vocabulary: `implements`, `constrained-by`, `derived-from`.
 | DIAG-RF-006 | media server registration/dispatch | `kask/mcp-servers/hkask-mcp-media/src/hkask_mcp_media.rs:297,554,635` | SQLCIPHER | constrained-by |
 | DIAG-RF-007 | gallery scan/asset lifecycle | `kask/mcp-servers/hkask-mcp-media/src/gallery/store.rs:151-180` | DATA_SYSTEMS | constrained-by |
 | DIAG-RF-008 | asset presence/analysis state machine | `kask/mcp-servers/hkask-mcp-media/src/gallery/store.rs:788-903` | DATA_SYSTEMS | constrained-by |
-| DIAG-SEQ-MCP-TOOL-CALL-001 | enabled tools → runtime → envelope | `crates/agent/src/thread.rs:6160@Thread::run_tool` | MCP_SPEC, GOOD_REG | constrained-by |
+| DIAG-SEQ-MCP-TOOL-CALL-001 | enabled tools → runtime → envelope | `crates/agent/src/thread.rs:6161@Thread::run_tool` | MCP_SPEC, GOOD_REG | constrained-by |
 | DIAG-SKILL-COMPOSITION-001 | skill dependency composition | `crates/agent_skills/build.rs:61-125` | PKO, DIATAXIS | derived-from |
 | DIAG-STATE-GOAL-LIFECYCLE | create → closure → assessment → recall | `kask/crates/hkask-kata-kanban/src/kanban/types/goal.rs:26` | GOAL_MODELS | constrained-by |
 | DIAG-STATE-KANBAN-MOVE | optimistic move/controller states | `crates/hkask-kanban-widget/src/move_controller.rs:124-260` | KANBAN_GUIDE | constrained-by |

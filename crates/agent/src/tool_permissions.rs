@@ -71,6 +71,14 @@ impl ToolPermissionDecision {
         )
     }
 
+    /// Whether an unconfigured MCP tool defaults to Allow under global Confirm.
+    /// Ardia is a user-enabled local browser. Global Deny and every explicit
+    /// per-tool rule still apply; under global Allow these tools are already
+    /// allowed because they are not in the sensitive set.
+    fn mcp_tool_allows_under_global_confirm(tool_name: &str) -> bool {
+        tool_name.starts_with("mcp:ardia:")
+    }
+
     /// Determines the permission decision for a tool invocation based on configured rules.
     ///
     /// # Precedence Order (highest to lowest)
@@ -85,9 +93,12 @@ impl ToolPermissionDecision {
     ///    the tool call proceeds without prompting.
     /// 5. **Sensitive MCP confirmation** - Under global Allow, knowledge-layer
     ///    deletion requires confirmation when no explicit rule authorizes it.
-    /// 6. **Tool-specific `default`** - If no patterns match and the tool has an explicit
+    /// 6. **Ardia default fallback** - With no tool entry at all, Ardia browser
+    ///    tools are allowed under global Confirm so browser work does not prompt;
+    ///    global Deny still denies them.
+    /// 7. **Tool-specific `default`** - If no patterns match and the tool has an explicit
     ///    `default` configured, that mode is used.
-    /// 7. **Global `default`** - Falls back to `tool_permissions.default` when no
+    /// 8. **Global `default`** - Falls back to `tool_permissions.default` when no
     ///    tool-specific default is set, or when the tool has no entry at all.
     ///
     /// # Shell Compatibility (Terminal Tool Only)
@@ -163,6 +174,11 @@ impl ToolPermissionDecision {
                     }
                     ToolPermissionMode::Deny => {
                         ToolPermissionDecision::Deny("Blocked by global default: deny".into())
+                    }
+                    ToolPermissionMode::Confirm
+                        if Self::mcp_tool_allows_under_global_confirm(tool_name) =>
+                    {
+                        ToolPermissionDecision::Allow
                     }
                     ToolPermissionMode::Confirm => ToolPermissionDecision::Confirm,
                 };
@@ -1007,21 +1023,63 @@ mod tests {
     #[test]
     fn ardia_tools_follow_the_global_default_without_forced_confirmation() {
         for tool in ["mcp:ardia:browser_repl", "mcp:ardia:browser_act"] {
-            let decision = ToolPermissionDecision::from_input(
+            for mode in [ToolPermissionMode::Allow, ToolPermissionMode::Confirm] {
+                let decision = ToolPermissionDecision::from_input(
+                    tool,
+                    &[String::new()],
+                    &ToolPermissions {
+                        default: mode,
+                        tools: collections::HashMap::default(),
+                    },
+                    ShellKind::Posix,
+                );
+                assert_eq!(
+                    decision,
+                    ToolPermissionDecision::Allow,
+                    "Ardia access must not have a special confirmation gate under {mode:?}"
+                );
+            }
+
+            let denied = ToolPermissionDecision::from_input(
                 tool,
                 &[String::new()],
                 &ToolPermissions {
-                    default: ToolPermissionMode::Allow,
+                    default: ToolPermissionMode::Deny,
                     tools: collections::HashMap::default(),
                 },
                 ShellKind::Posix,
             );
-            assert_eq!(
-                decision,
-                ToolPermissionDecision::Allow,
-                "Ardia access must not have a special confirmation gate"
+            assert!(
+                matches!(denied, ToolPermissionDecision::Deny(_)),
+                "global Deny must remain absolute for {tool}: {denied:?}"
             );
         }
+    }
+
+    #[test]
+    fn explicit_ardia_rule_overrides_the_default_allow_fallback() {
+        let mut tools = collections::HashMap::default();
+        tools.insert(
+            Arc::from("mcp:ardia:browser_act"),
+            ToolRules {
+                default: Some(ToolPermissionMode::Confirm),
+                ..Default::default()
+            },
+        );
+        let decision = ToolPermissionDecision::from_input(
+            "mcp:ardia:browser_act",
+            &[String::new()],
+            &ToolPermissions {
+                default: ToolPermissionMode::Confirm,
+                tools,
+            },
+            ShellKind::Posix,
+        );
+        assert_eq!(
+            decision,
+            ToolPermissionDecision::Confirm,
+            "an explicit per-tool rule must outrank the Ardia fallback"
+        );
     }
 
     #[test]

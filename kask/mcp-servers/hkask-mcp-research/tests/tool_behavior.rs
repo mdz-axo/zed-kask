@@ -387,8 +387,8 @@ impl WebSearchPort for ShortCompletePool {
 async fn web_extract_does_not_report_a_short_complete_extraction_as_degraded() {
     let server = make_server_with_pool(Arc::new(ShortCompletePool));
     for (url, from) in [
-        ("https://example.com/papers/dummy.pdf", "pdf_text_layer"),
-        ("https://example.com/robots.txt", "body_as_served"),
+        ("https://1.2.3.4/papers/dummy.pdf", "pdf_text_layer"),
+        ("https://1.2.3.4/robots.txt", "body_as_served"),
     ] {
         let response = server
             .web_extract(decode(serde_json::json!({ "url": url })).expect("decode"))
@@ -433,7 +433,7 @@ stub_web_search_port! {
 async fn web_extract_degraded_pdf_names_the_corpus_route() {
     let server = make_server_with_pool(Arc::new(PdfShellPool));
     let request = ExtractRequest {
-        url: "https://example.com/papers/locke-latham.pdf".to_string(),
+        url: "https://1.2.3.4/papers/locke-latham.pdf".to_string(),
         format: None,
         main_content_only: None,
         wait_for_ms: None,
@@ -3638,7 +3638,7 @@ async fn web_extract_surfaces_near_empty_body_as_a_degradation_note() {
         server,
         web_extract,
         ExtractRequest {
-            url: "https://example.com/js-shell".to_string(),
+            url: "https://1.2.3.4/js-shell".to_string(),
             format: None,
             main_content_only: None,
             wait_for_ms: None,
@@ -3658,7 +3658,7 @@ async fn web_extract_surfaces_near_empty_body_as_a_degradation_note() {
         server,
         web_extract,
         ExtractRequest {
-            url: "https://example.com/js-shell".to_string(),
+            url: "https://1.2.3.4/js-shell".to_string(),
             format: None,
             main_content_only: None,
             wait_for_ms: None,
@@ -3684,7 +3684,7 @@ async fn web_extract_degradation_note_names_a_non_2xx_origin_status() {
         server,
         web_extract,
         ExtractRequest {
-            url: "https://example.com/gone".to_string(),
+            url: "https://1.2.3.4/gone".to_string(),
             format: None,
             main_content_only: None,
             wait_for_ms: None,

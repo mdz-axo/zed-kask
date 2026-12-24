@@ -177,6 +177,26 @@ run_repo_script_probe "wget-quiet-bootstrap" \
     's/-nv -O/-qO/' \
     "quiet wget"
 
+# M3c. The definitions may not be emptied while call sites retain their names.
+run_static_probe "curl-bounds-common" install-common.sh \
+    's/CURL_BOUND_ARGS=(.*)/CURL_BOUND_ARGS=()/' \
+    "bounded curl definition"
+run_static_probe "wget-bounds-common" install-common.sh \
+    's/WGET_BOUND_ARGS=(.*)/WGET_BOUND_ARGS=()/' \
+    "bounded wget definition"
+run_static_probe "git-bounds-common" install-common.sh \
+    's/GIT_BOUND_ARGS=(.*)/GIT_BOUND_ARGS=()/' \
+    "bounded git clone definition"
+run_repo_script_probe "curl-bounds-bootstrap" \
+    's/CURL_BOUND_ARGS=(.*)/CURL_BOUND_ARGS=()/' \
+    "bounded curl definition"
+run_repo_script_probe "wget-bounds-bootstrap" \
+    's/WGET_BOUND_ARGS=(.*)/WGET_BOUND_ARGS=()/' \
+    "bounded wget definition"
+run_repo_script_probe "git-bounds-bootstrap" \
+    's/GIT_BOUND_ARGS=(.*)/GIT_BOUND_ARGS=()/' \
+    "bounded git clone definition"
+
 # M4. A script loses its fail-fast stance.
 run_static_probe "fail-fast" install.sh \
     's/^set -euo pipefail$/set -u/' \
