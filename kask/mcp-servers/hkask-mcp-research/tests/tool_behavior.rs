@@ -17,6 +17,11 @@
 //! Tools return `Result<String, McpToolError>`: Ok-path tests unwrap the
 //! envelope string; error-path tests assert on the typed `McpToolError`
 //! (`kind` + `message`) instead of parsing an in-band error envelope.
+//!
+//! Hermetic URL fixtures use the public IP literal `https://1.2.3.4/`.
+//! Production URL validation resolves hostnames before connecting and rejects
+//! non-public destinations, so a DNS name would make these tests depend on the
+//! host resolver; RFC 5737 documentation ranges are refused as non-public.
 
 #![forbid(unsafe_code)]
 

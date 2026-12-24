@@ -1,7 +1,7 @@
 ---
 title: "The lisp_eval Dialect"
 audience: [agents, developers]
-last_updated: 2026-12-16
+last_updated: 2026-12-23
 version: "0.43.4"
 status: "Active"
 domain: "Cross-cutting"

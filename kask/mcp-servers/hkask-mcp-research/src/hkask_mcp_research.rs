@@ -2395,6 +2395,9 @@ mod search_order_tests {
             None,
             None,
         );
+        // Public IP literal keeps the live tool path hermetic: URL validation
+        // resolves hostnames and rejects non-public destinations, while RFC
+        // 5737 documentation ranges are refused.
         let similar = server
             .web_find_similar(Parameters(
                 serde_json::from_value(serde_json::json!({"url": "https://1.2.3.4/"}))
