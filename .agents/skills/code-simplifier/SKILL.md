@@ -444,9 +444,9 @@ canonical skill or registry.
      <run>/refresh.json
    jq -n --slurpfile current <run>/current-registry.json \
      --slurpfile refresh <run>/refresh.json \
-     '{registry: ($current[0]
+     '$current[0]
        | .sources += $refresh[0].candidate_sources
-       | .techniques += $refresh[0].candidate_techniques)}' \
+       | .techniques += $refresh[0].candidate_techniques' \
      > <run>/merged-registry.json
    jq -c '{registry: .}' <run>/merged-registry.json > <run>/merged-env.json
    ```
@@ -707,7 +707,7 @@ Render with `render_template` using the template ref
   `handoff: "return_to_caller"`; the `required_fields` contract rejects
   missing `triage`/`csd1` fields before render. `technique-refresh` renders
   with empty and non-empty source batches; candidate-only `jq` and the
-  merged-registry CSD-3 run are the refresh checks. A render is not a
+  CSD-3 run over the merged registry are the refresh checks. A render is not a
   model-conformance run.
 - The predeclared functional trial is `references/trial-fixture.rs` with
   `references/trial-expected.json`: compile the fixture with

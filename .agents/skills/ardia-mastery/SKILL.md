@@ -30,9 +30,10 @@ refused, the program has not been let into Ardia's control socket
 ("ArdiaControlApprovals.json"), and the fix is the installer's verified probe or
 one `Always Allow` in Ardia's window — not a retry loop. `mcp:ardia:browser_act`
 and `mcp:ardia:browser_repl` have no shipped per-tool entry: the no-rule fallback
-allows them under global `allow`/`confirm`, global `deny` blocks them, and an
-explicit per-tool rule wins. Tool permission is access control; it is not a
-per-recipe approval ceremony.
+runs them without a prompt under global `allow`, prompts before dispatch under
+global `confirm` (exactly like every other tool), blocks them under global
+`deny`, and an explicit per-tool rule wins. Tool permission is access control;
+it is not a per-recipe approval ceremony.
 
 **Initial condition:** the user requests browser work and the available
 transport is known or can be discovered.
@@ -202,8 +203,9 @@ outcome is observed, call `closeTab(p)` and read back `listTabs()`.
 ## Regression Cases
 
 - No registered MCP tools and no discovered CLI: stop as unverified.
-- Global `allow` or `confirm` with no user override: no permission prompt
-  (the no-rule fallback skips the `confirm` prompt for Ardia tools).
+- Global `allow` with no user override: no permission prompt. Global `confirm`
+  prompts before dispatch, exactly like every other tool; a declined prompt is
+  the user's decision, not a control-socket failure.
 - Global `deny`, or a user per-tool `confirm`/`deny`: honor it.
 - Missing expected rows or cleanup mismatch: not done.
 - Connection loss after submit: outcome unknown; inspect before retry.
