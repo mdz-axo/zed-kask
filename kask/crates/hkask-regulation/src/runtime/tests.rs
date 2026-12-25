@@ -123,7 +123,7 @@ async fn observations_expire_without_another_write() {
     }
     assert_eq!(success_rate(&ledger, "quiet").await, None);
     assert!(
-        matches!(sensor.observe().await, SensorOutcome::NoData),
+        matches!(sensor.observe().await, SensorOutcome::NoData(_)),
         "idle is no sample, not healthy"
     );
     assert!(ledger.check_outcome("quiet").await.is_none());

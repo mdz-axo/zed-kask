@@ -33,4 +33,4 @@ pub use core::{
 pub(crate) use core::{LoopId, LoopMetrics};
 pub(crate) use signals::Signal;
 pub(crate) use signals::{Deviation, DeviationDirection};
-pub use signals::{SensorCoverage, SignalMetric};
+pub use signals::{NoDataReason, SensorCoverage, SignalMetric, UnobservedMetric};

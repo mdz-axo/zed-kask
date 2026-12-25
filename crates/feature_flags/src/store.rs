@@ -75,6 +75,14 @@ pub struct FeatureFlagStore {
     _settings_subscription: Option<Subscription>,
 }
 
+enum Decision {
+    ForcedOn,
+    Override(&'static str),
+    Staff,
+    Server,
+    Default,
+}
+
 impl FeatureFlagStore {
     pub fn init(cx: &mut App) {
         let subscription = cx.observe_global::<SettingsStore>(|cx| {
@@ -103,7 +111,57 @@ impl FeatureFlagStore {
     /// Debug builds are always treated as staff, and `ZED_DISABLE_STAFF`
     /// forces the user to be treated as non-staff for testing.
     pub fn overrides_enabled(&self) -> bool {
+        self.staff_context()
+    }
+
+    /// Whether the current user is gated behind the staff rules: debug builds,
+    /// a staff login, unless `ZED_DISABLE_STAFF` forces non-staff. This single
+    /// predicate gates both overrides ([`Self::overrides_enabled`]) and the
+    /// staff default, so the two can never disagree.
+    fn staff_context(&self) -> bool {
         (cfg!(debug_assertions) || self.staff) && !*ZED_DISABLE_STAFF
+    }
+
+    /// The requested override key for a flag, if overrides are enabled for the
+    /// current user. Overrides are a staff-only affordance.
+    fn requested_override<'a>(&self, flag_name: &str, cx: &'a App) -> Option<&'a str> {
+        if self.staff_context() {
+            FeatureFlagsSettings::get_global(cx)
+                .overrides
+                .get(flag_name)
+                .map(String::as_str)
+        } else {
+            None
+        }
+    }
+
+    /// The single precedence decision shared by [`Self::try_flag_value`] and
+    /// [`Self::resolved_key`], so the effective value and the settings UI can
+    /// never drift. Order: `enabled_for_all`, a *valid* override, the staff
+    /// default, then a server flag. An override that matches no variant reaches
+    /// here as `None` and is ignored (treated as absent), not forced off.
+    fn decide(
+        &self,
+        enabled_for_all: bool,
+        enabled_for_staff: bool,
+        matched_override_key: Option<&'static str>,
+        server_present: bool,
+    ) -> Decision {
+        if enabled_for_all {
+            return Decision::ForcedOn;
+        }
+        if self.staff_context() {
+            if let Some(key) = matched_override_key {
+                return Decision::Override(key);
+            }
+            if enabled_for_staff {
+                return Decision::Staff;
+            }
+        }
+        if server_present {
+            return Decision::Server;
+        }
+        Decision::Default
     }
 
     pub fn server_flags_received(&self) -> bool {
@@ -158,35 +216,27 @@ impl FeatureFlagStore {
         });
     }
 
-    /// The resolved value of the flag for the current user, taking overrides,
-    /// `enabled_for_all`, staff rules, and server flags into account in that
-    /// order of precedence. Overrides are read directly from
-    /// [`FeatureFlagsSettings`].
+    /// The resolved value of the flag for the current user. The precedence
+    /// order lives once in [`Self::decide`], shared with [`Self::resolved_key`];
+    /// an override that matches no variant is ignored, exactly as the UI shows.
     pub fn try_flag_value<T: FeatureFlag>(&self, cx: &App) -> Option<T::Value> {
-        // `enabled_for_all` always wins, including over user overrides.
-        if T::enabled_for_all() {
-            return Some(T::Value::on_variant());
+        let requested = self.requested_override(T::NAME, cx);
+        let matched =
+            requested.and_then(|key| variant_from_key::<T::Value>(key).map(|v| v.override_key()));
+        match self.decide(
+            T::enabled_for_all(),
+            T::enabled_for_staff(),
+            matched,
+            self.server_flags.contains_key(T::NAME),
+        ) {
+            Decision::ForcedOn | Decision::Staff => Some(T::Value::on_variant()),
+            Decision::Override(key) => variant_from_key::<T::Value>(key),
+            Decision::Server => self
+                .server_flags
+                .get(T::NAME)
+                .and_then(|wire| T::Value::from_wire(wire)),
+            Decision::Default => None,
         }
-
-        // Only apply overrides when they are specifically enabled.
-        if self.overrides_enabled() {
-            if let Some(override_key) = FeatureFlagsSettings::get_global(cx).overrides.get(T::NAME)
-            {
-                return variant_from_key::<T::Value>(override_key);
-            }
-        }
-
-        // Staff default: resolve to the enabled variant.
-        if (cfg!(debug_assertions) || self.staff) && !*ZED_DISABLE_STAFF && T::enabled_for_staff() {
-            return Some(T::Value::on_variant());
-        }
-
-        // Server-delivered flag.
-        if let Some(wire) = self.server_flags.get(T::NAME) {
-            return T::Value::from_wire(wire);
-        }
-
-        None
     }
 
     /// Whether the flag resolves to its "on" value. Best for presence-style
@@ -197,44 +247,30 @@ impl FeatureFlagStore {
             .is_some_and(|v| v == T::Value::on_variant())
     }
 
-    /// Mirrors the resolution order of [`Self::try_flag_value`], but falls
-    /// back to the [`Default`] variant when no rule applies so the UI always
-    /// shows *something* selected — matching what
-    /// [`crate::FeatureFlagAppExt::flag_value`] would return.
+    /// The UI-facing key for a flag. Shares the precedence in [`Self::decide`]
+    /// with [`Self::try_flag_value`], then maps the decision to a display key
+    /// (falling back to the [`Default`] variant so the UI always shows
+    /// *something* selected).
     pub fn resolved_key(&self, descriptor: &FeatureFlagDescriptor, cx: &App) -> &'static str {
-        let on_variant_key = (descriptor.on_variant_key)();
-
-        if (descriptor.enabled_for_all)() {
-            return on_variant_key;
-        }
-
-        // Only apply overrides when they are specifically enabled.
-        if self.overrides_enabled() {
-            if let Some(requested) = FeatureFlagsSettings::get_global(cx)
-                .overrides
-                .get(descriptor.name)
-            {
-                if let Some(variant) = (descriptor.variants)()
-                    .into_iter()
-                    .find(|v| v.override_key == requested.as_str())
-                {
-                    return variant.override_key;
-                }
+        let requested = self.requested_override(descriptor.name, cx);
+        let matched = requested.and_then(|key| {
+            (descriptor.variants)()
+                .into_iter()
+                .find(|v| v.override_key == key)
+                .map(|v| v.override_key)
+        });
+        match self.decide(
+            (descriptor.enabled_for_all)(),
+            (descriptor.enabled_for_staff)(),
+            matched,
+            self.server_flags.contains_key(descriptor.name),
+        ) {
+            Decision::ForcedOn | Decision::Staff | Decision::Server => {
+                (descriptor.on_variant_key)()
             }
+            Decision::Override(key) => key,
+            Decision::Default => (descriptor.default_variant_key)(),
         }
-
-        if (cfg!(debug_assertions) || self.staff)
-            && !*ZED_DISABLE_STAFF
-            && (descriptor.enabled_for_staff)()
-        {
-            return on_variant_key;
-        }
-
-        if self.server_flags.contains_key(descriptor.name) {
-            return on_variant_key;
-        }
-
-        (descriptor.default_variant_key)()
     }
 
     /// Whether this flag is forced on by `enabled_for_all` and therefore not
@@ -361,8 +397,11 @@ mod tests {
         assert_eq!(store.try_flag_value::<EnumDemo>(cx), Some(Intensity::High));
     }
 
+    /// An override key that matches no variant is *ignored*, not treated as a
+    /// hard "off". (It previously returned `None`; the invalid-override-ignored
+    /// semantic makes it fall through to the staff rule, matching the UI.)
     #[gpui::test]
-    fn unknown_variant_key_resolves_to_none(cx: &mut App) {
+    fn unknown_override_key_is_ignored(cx: &mut App) {
         init_settings_store(cx);
         let store = FeatureFlagStore::default();
         set_override("enum-demo", "nonsense", cx);
@@ -373,7 +412,9 @@ mod tests {
             type Value = Intensity;
         }
 
-        assert_eq!(store.try_flag_value::<EnumDemo>(cx), None);
+        // Staff default (true) + debug build => the ignored override falls
+        // through to the staff rule, resolving to the "on" variant (Low).
+        assert_eq!(store.try_flag_value::<EnumDemo>(cx), Some(Intensity::Low));
     }
 
     #[gpui::test]
@@ -421,5 +462,173 @@ mod tests {
         cx.update(|cx| cx.update_flags(true, vec![]));
         cx.run_until_parked();
         assert!(fired.get());
+    }
+
+    // ------------------------------------------------------------------
+    // Resolution-equivalence oracle (Out of the Tar Pit trial).
+    //
+    // `try_flag_value` (typed, used for effective gating) and `resolved_key`
+    // (descriptor, used by the settings UI) are two hand-maintained copies of
+    // the same precedence ladder. These tests pin whether they agree, so a
+    // later unification can be proven behaviour-preserving — or rejected.
+    // ------------------------------------------------------------------
+
+    use std::any::TypeId;
+
+    struct PresNone;
+    impl FeatureFlag for PresNone {
+        const NAME: &'static str = "pres-none";
+        type Value = PresenceFlag;
+        fn enabled_for_staff() -> bool {
+            false
+        }
+    }
+
+    struct PresStaff;
+    impl FeatureFlag for PresStaff {
+        const NAME: &'static str = "pres-staff";
+        type Value = PresenceFlag;
+        fn enabled_for_staff() -> bool {
+            true
+        }
+    }
+
+    struct PresAll;
+    impl FeatureFlag for PresAll {
+        const NAME: &'static str = "pres-all";
+        type Value = PresenceFlag;
+        fn enabled_for_all() -> bool {
+            true
+        }
+    }
+
+    #[derive(Clone, Copy, PartialEq, Eq, Debug, EnumFeatureFlag)]
+    enum Level {
+        #[default]
+        Low,
+        High,
+    }
+
+    struct LvlNone;
+    impl FeatureFlag for LvlNone {
+        const NAME: &'static str = "lvl-none";
+        type Value = Level;
+    }
+
+    fn descriptor_of<T: FeatureFlag + 'static>() -> FeatureFlagDescriptor
+    where
+        T::Value: 'static,
+    {
+        FeatureFlagDescriptor {
+            name: T::NAME,
+            variants: || {
+                T::Value::all_variants()
+                    .iter()
+                    .map(|v| FeatureFlagVariant {
+                        override_key: v.override_key(),
+                        label: v.label(),
+                    })
+                    .collect()
+            },
+            on_variant_key: || T::Value::on_variant().override_key(),
+            default_variant_key: || T::Value::default().override_key(),
+            enabled_for_all: T::enabled_for_all,
+            enabled_for_staff: T::enabled_for_staff,
+            type_id: || TypeId::of::<T>(),
+        }
+    }
+
+    fn effective_key<T: FeatureFlag>(store: &FeatureFlagStore, cx: &App) -> &'static str {
+        match store.try_flag_value::<T>(cx) {
+            Some(v) => v.override_key(),
+            None => T::Value::default().override_key(),
+        }
+    }
+
+    fn assert_paths_agree<T: FeatureFlag + 'static>(store: &FeatureFlagStore, cx: &App, label: &str)
+    where
+        T::Value: 'static,
+    {
+        let d = descriptor_of::<T>();
+        let via_ui = store.resolved_key(&d, cx);
+        let via_value = effective_key::<T>(store, cx);
+        assert_eq!(
+            via_ui, via_value,
+            "{label}: resolved_key={via_ui} != try_flag_value={via_value}"
+        );
+    }
+
+    #[gpui::test]
+    fn resolution_paths_agree_without_override(cx: &mut App) {
+        init_settings_store(cx);
+        for server_present in [false, true] {
+            let mut store = FeatureFlagStore::default();
+            if server_present {
+                store.update_server_flags(
+                    false,
+                    vec![
+                        PresNone::NAME.to_string(),
+                        PresStaff::NAME.to_string(),
+                        PresAll::NAME.to_string(),
+                        LvlNone::NAME.to_string(),
+                    ],
+                );
+            }
+            assert_paths_agree::<PresNone>(&store, cx, "PresNone");
+            assert_paths_agree::<PresStaff>(&store, cx, "PresStaff");
+            assert_paths_agree::<PresAll>(&store, cx, "PresAll");
+            assert_paths_agree::<LvlNone>(&store, cx, "LvlNone");
+        }
+    }
+
+    #[gpui::test]
+    fn resolution_paths_agree_with_valid_override(cx: &mut App) {
+        init_settings_store(cx);
+        set_override(PresNone::NAME, "on", cx);
+        set_override(PresStaff::NAME, "off", cx);
+        set_override(LvlNone::NAME, "high", cx);
+        let store = FeatureFlagStore::default();
+        assert_paths_agree::<PresNone>(&store, cx, "PresNone/on");
+        assert_paths_agree::<PresStaff>(&store, cx, "PresStaff/off");
+        assert_paths_agree::<LvlNone>(&store, cx, "LvlNone/high");
+    }
+
+    /// After the invalid-override-ignored fix, the two resolvers agree on the
+    /// previously divergent state: an unmatched override on a staff-enabled
+    /// flag falls through to the staff rule for *both* paths.
+    #[gpui::test]
+    fn invalid_override_with_enabled_for_staff_agrees(cx: &mut App) {
+        if *ZED_DISABLE_STAFF {
+            // Staff rule and overrides are force-disabled, so the prior
+            // divergence was unreachable in this configuration anyway.
+            return;
+        }
+        init_settings_store(cx);
+        set_override(PresStaff::NAME, "nonsense", cx);
+        let store = FeatureFlagStore::default();
+        assert_eq!(store.resolved_key(&descriptor_of::<PresStaff>(), cx), "on");
+        assert_eq!(
+            store.try_flag_value::<PresStaff>(cx),
+            Some(PresenceFlag::On)
+        );
+        assert_paths_agree::<PresStaff>(&store, cx, "PresStaff/invalid-override");
+    }
+
+    #[gpui::test]
+    fn resolution_paths_agree_with_invalid_override(cx: &mut App) {
+        init_settings_store(cx);
+        for name in [
+            PresNone::NAME,
+            PresStaff::NAME,
+            PresAll::NAME,
+            LvlNone::NAME,
+        ] {
+            set_override(name, "nonsense", cx);
+        }
+        let store = FeatureFlagStore::default();
+        assert_paths_agree::<PresNone>(&store, cx, "PresNone/invalid");
+        assert_paths_agree::<PresStaff>(&store, cx, "PresStaff/invalid");
+        assert_paths_agree::<PresAll>(&store, cx, "PresAll/invalid");
+        assert_paths_agree::<LvlNone>(&store, cx, "LvlNone/invalid");
     }
 }

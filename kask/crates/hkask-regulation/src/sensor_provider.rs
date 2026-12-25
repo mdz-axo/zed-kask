@@ -12,7 +12,7 @@
 //! `CyberneticsLoop` and `SetPoints` in `hkask-regulation`,
 //! the crate responsible for homeostatic self-regulation.
 
-use super::loops::{LoopId, SensorCoverage, Signal, SignalMetric};
+use super::loops::{LoopId, NoDataReason, SensorCoverage, Signal, SignalMetric, UnobservedMetric};
 use parking_lot::Mutex;
 use std::sync::Arc;
 
@@ -21,7 +21,9 @@ use std::sync::Arc;
 #[derive(Debug, Clone)]
 pub(crate) enum SensorOutcome {
     Signal(Signal),
-    NoData,
+    /// Nothing to measure this cycle, carrying the reason the sensor could
+    /// actually determine; see [`NoDataReason`].
+    NoData(NoDataReason),
     Unavailable,
 }
 
@@ -48,7 +50,7 @@ pub(crate) trait Sensor: Send + Sync {
             SensorOutcome::Signal(signal) => {
                 super::loops::Deviation::from_signal(&signal).map(|_| signal)
             }
-            SensorOutcome::NoData | SensorOutcome::Unavailable => None,
+            SensorOutcome::NoData(_) | SensorOutcome::Unavailable => None,
         }
     }
 }
@@ -96,7 +98,10 @@ impl SensorBus {
                     signals.push(signal);
                     coverage.measured.push(*metric);
                 }
-                SensorOutcome::NoData => coverage.no_data.push(*metric),
+                SensorOutcome::NoData(reason) => coverage.no_data.push(UnobservedMetric {
+                    metric: *metric,
+                    reason,
+                }),
                 SensorOutcome::Unavailable => coverage.unavailable.push(*metric),
             }
         }
@@ -210,6 +215,23 @@ pub(crate) fn aggregate_tool_reliability(
     })
 }
 
+/// Why the tool-reliability aggregate is absent. A window that recorded no
+/// operations at all is a different operational fact from one whose operations
+/// all fell below `TOOL_RELIABILITY_MIN_DOMAIN_SAMPLES`; the sensor knows which
+/// case it is, so it says so instead of reporting a bare absence.
+fn tool_reliability_no_data_reason(
+    breakdown: &[super::runtime::DomainOutcomeSnapshot],
+) -> NoDataReason {
+    if breakdown
+        .iter()
+        .all(|snapshot| snapshot.total_operations == 0)
+    {
+        NoDataReason::NoObservationsAvailable
+    } else {
+        NoDataReason::BelowSampleFloor
+    }
+}
+
 fn equal_weighted_rate(
     breakdown: &[super::runtime::DomainOutcomeSnapshot],
     rate_of: impl Fn(&super::runtime::DomainOutcomeSnapshot) -> Option<f64>,
@@ -246,7 +268,7 @@ impl Sensor for ToolReliabilitySensor {
         // zero operations falls out by the same floor (no data, not 0%
         // success).
         let Some(aggregate) = aggregate_tool_reliability(&breakdown) else {
-            return SensorOutcome::NoData;
+            return SensorOutcome::NoData(tool_reliability_no_data_reason(&breakdown));
         };
         SensorOutcome::Signal(Signal::new(
             LoopId::Cybernetics,
@@ -313,7 +335,7 @@ impl Sensor for ContextServerHealthSensor {
         // signal with value 1.0, which would mask a broken source as
         // "healthy" — the `.rules` `unwrap_or(0)` trap).
         if total == 0 {
-            return SensorOutcome::NoData;
+            return SensorOutcome::NoData(NoDataReason::NoObservationsAvailable);
         }
         let healthy = self.source.healthy_count().await;
 

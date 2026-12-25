@@ -1,10 +1,13 @@
-4487
+4526
 # Duplication-cluster ratchet (simplification program, Phase 1.2).
 # Metric: jscpd 5.4.0 --min-tokens 70 statistics.total.clones
 # over kask/ + fork-diverged files vs the scan base pinned in
 # duplication-scan-base.txt. The scan reads the shared working tree.
 # Bump in the same commit as the addition that justifies it; refresh after
 # removals and in the upstream-merge commit (together with the scan-base pin).
-# 2026-12-23: re-scan of the HEAD tree with the release-hardening diff
-# reverse-applied also measured 4487, so the +1 from 4486 is baseline drift /
-# scanner noise, not a cluster introduced by this release change.
+# 2026-12-24: deduplicated crates/debugger_ui/src/tests/debugger_panel.rs
+# (shared fake-DAP builders + a boot helper; that file's clone pairs fell 58 -> 35)
+# and refreshed here to the post-dedupe measurement. The file had entered the scan
+# set when two small debugger_ui fixes made it diverge from the pinned base,
+# pulling in pre-existing test duplication; part of that is now removed and the
+# remainder is tracked at 4526.

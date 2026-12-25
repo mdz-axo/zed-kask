@@ -224,9 +224,21 @@ pub struct SensorCoverageStatus {
     #[serde(default)]
     pub measured: Vec<String>,
     #[serde(default)]
-    pub no_data: Vec<String>,
+    pub no_data: Vec<UnobservedMetricStatus>,
     #[serde(default)]
     pub unavailable: Vec<String>,
+}
+
+/// One quiet metric as it arrives on the snapshot wire, mirroring the
+/// regulation crate's `UnobservedMetric`. `reason` is `None` only for a
+/// snapshot written before reasons were carried; the line then names the metric
+/// without asserting a cause it does not know.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UnobservedMetricStatus {
+    #[serde(default)]
+    pub metric: String,
+    #[serde(default)]
+    pub reason: Option<String>,
 }
 
 impl SensorCoverageStatus {
@@ -248,7 +260,16 @@ impl SensorCoverageStatus {
             parts.push(format!("measured: {}", self.measured.join(", ")));
         }
         if !self.no_data.is_empty() {
-            parts.push(format!("no data: {}", self.no_data.join(", ")));
+            let quiet = self
+                .no_data
+                .iter()
+                .map(|entry| match entry.reason.as_deref() {
+                    Some(reason) => format!("{} ({reason})", entry.metric),
+                    None => entry.metric.clone(),
+                })
+                .collect::<Vec<_>>()
+                .join(", ");
+            parts.push(format!("no data: {quiet}"));
         }
         if !self.unavailable.is_empty() {
             parts.push(format!("unavailable: {}", self.unavailable.join(", ")));
@@ -510,6 +531,13 @@ fn status_line(
 mod status_snapshot_tests {
     use super::*;
 
+    fn unobserved(metric: &str, reason: &str) -> UnobservedMetricStatus {
+        UnobservedMetricStatus {
+            metric: metric.to_string(),
+            reason: Some(reason.to_string()),
+        }
+    }
+
     fn fully_measured_coverage() -> SensorCoverageStatus {
         SensorCoverageStatus {
             measured: vec!["variety_deficit".to_string()],
@@ -521,7 +549,7 @@ mod status_snapshot_tests {
     fn partial_coverage() -> SensorCoverageStatus {
         SensorCoverageStatus {
             measured: vec!["variety_deficit".to_string()],
-            no_data: vec!["tool_reliability".to_string()],
+            no_data: vec![unobserved("tool_reliability", "below_sample_floor")],
             unavailable: Vec::new(),
         }
     }
@@ -623,13 +651,40 @@ mod status_snapshot_tests {
         );
     }
 
+    #[test]
+    fn coverage_line_names_why_a_metric_has_no_data() {
+        let line = partial_coverage().render();
+        assert!(
+            line.contains("no data: tool_reliability (below_sample_floor)"),
+            "the quiet metric must carry the reason its sensor determined: {line}"
+        );
+    }
+
+    #[test]
+    fn a_reasonless_quiet_metric_is_not_given_an_invented_cause() {
+        let coverage = SensorCoverageStatus {
+            measured: Vec::new(),
+            no_data: vec![UnobservedMetricStatus {
+                metric: "tool_reliability".to_string(),
+                reason: None,
+            }],
+            unavailable: Vec::new(),
+        };
+        let line = coverage.render();
+        assert!(line.contains("no data: tool_reliability"), "{line}");
+        assert!(
+            !line.contains('('),
+            "a snapshot without a reason must not be given one: {line}"
+        );
+    }
+
     /// An all-quiet window is an absence of measurements, not an unreadable
     /// sensor; the coverage line names the quiet metric.
     #[test]
     fn status_line_quiet_coverage_is_not_called_unreadable() {
         let coverage = SensorCoverageStatus {
             measured: Vec::new(),
-            no_data: vec!["tool_reliability".to_string()],
+            no_data: vec![unobserved("tool_reliability", "no_observations_available")],
             unavailable: Vec::new(),
         };
         let line = status_line(
@@ -643,7 +698,7 @@ mod status_snapshot_tests {
         assert!(!line.contains("unreadable"), "got: {line}");
         assert_eq!(
             coverage.render(),
-            "no current measurements — no data: tool_reliability"
+            "no current measurements — no data: tool_reliability (no_observations_available)"
         );
     }
 

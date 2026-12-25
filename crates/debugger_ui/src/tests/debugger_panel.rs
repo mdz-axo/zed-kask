@@ -38,6 +38,100 @@ use workspace::item::SaveOptions;
 use workspace::pane_group::SplitDirection;
 use workspace::{Item, dock::Panel, move_active_item};
 
+// Shared builders for the fake-DAP values these panel tests send. They keep
+// the mock protocol payloads identical across tests without pasting the full
+// struct literals at every call site.
+fn stopped_event(
+    reason: dap::StoppedEventReason,
+    thread_id: i64,
+    all_threads_stopped: Option<bool>,
+) -> dap::messages::Events {
+    dap::messages::Events::Stopped(dap::StoppedEvent {
+        reason,
+        description: None,
+        thread_id: Some(thread_id),
+        preserve_focus_hint: None,
+        text: None,
+        all_threads_stopped,
+        hit_breakpoint_ids: None,
+    })
+}
+
+fn error_response() -> ErrorResponse {
+    ErrorResponse {
+        error: Some(dap::Message {
+            id: 1,
+            format: "error".into(),
+            variables: None,
+            send_telemetry: None,
+            show_user: None,
+            url: None,
+            url_label: None,
+        }),
+    }
+}
+
+fn source(name: &str, path: &str) -> dap::Source {
+    dap::Source {
+        name: Some(name.into()),
+        path: Some(path.into()),
+        source_reference: None,
+        presentation_hint: None,
+        origin: None,
+        sources: None,
+        adapter_data: None,
+        checksums: None,
+    }
+}
+
+fn stack_frame(id: u64, name: &str, source: dap::Source, line: u64) -> dap::StackFrame {
+    dap::StackFrame {
+        id,
+        name: name.into(),
+        source: Some(source),
+        line,
+        column: 0,
+        end_line: None,
+        end_column: None,
+        can_restart: None,
+        instruction_pointer_reference: None,
+        module_id: None,
+        presentation_hint: None,
+    }
+}
+
+fn threads_response(id: i64, name: &str) -> dap::ThreadsResponse {
+    dap::ThreadsResponse {
+        threads: vec![dap::Thread {
+            id,
+            name: name.into(),
+        }],
+    }
+}
+
+fn empty_stack_trace() -> dap::StackTraceResponse {
+    dap::StackTraceResponse {
+        stack_frames: Vec::default(),
+        total_frames: None,
+    }
+}
+
+async fn boot_panel(
+    executor: &BackgroundExecutor,
+    cx: &mut TestAppContext,
+    files: serde_json::Value,
+) -> (
+    gpui::Entity<Project>,
+    gpui::WindowHandle<workspace::MultiWorkspace>,
+) {
+    init_test(cx);
+    let fs = FakeFs::new(executor.clone());
+    fs.insert_tree(path!("/project"), files).await;
+    let project = Project::test(fs, [path!("/project").as_ref()], cx).await;
+    let workspace = init_test_workspace(&project, cx).await;
+    (project, workspace)
+}
+
 #[gpui::test]
 async fn test_debug_panel_default_size(cx: &mut TestAppContext) {
     init_test(cx);
@@ -73,40 +167,22 @@ async fn test_debug_panel_default_size(cx: &mut TestAppContext) {
 
 #[gpui::test]
 async fn test_basic_show_debug_panel(executor: BackgroundExecutor, cx: &mut TestAppContext) {
-    init_test(cx);
-
-    let fs = FakeFs::new(executor.clone());
-
-    fs.insert_tree(
-        path!("/project"),
+    let (project, workspace) = boot_panel(
+        &executor,
+        cx,
         json!({
             "main.rs": "First line\nSecond line\nThird line\nFourth line",
         }),
     )
     .await;
-
-    let project = Project::test(fs, [path!("/project").as_ref()], cx).await;
-    let workspace = init_test_workspace(&project, cx).await;
     let cx = &mut VisualTestContext::from_window(*workspace, cx);
 
     let session = start_debug_session(&workspace, cx, |_| {}).unwrap();
     let client = session.update(cx, |session, _| session.adapter_client().unwrap());
 
-    client.on_request::<Threads, _>(move |_, _| {
-        Ok(dap::ThreadsResponse {
-            threads: vec![dap::Thread {
-                id: 1,
-                name: "Thread 1".into(),
-            }],
-        })
-    });
+    client.on_request::<Threads, _>(move |_, _| Ok(threads_response(1, "Thread 1")));
 
-    client.on_request::<StackTrace, _>(move |_, _| {
-        Ok(dap::StackTraceResponse {
-            stack_frames: Vec::default(),
-            total_frames: None,
-        })
-    });
+    client.on_request::<StackTrace, _>(move |_, _| Ok(empty_stack_trace()));
 
     cx.run_until_parked();
 
@@ -129,15 +205,7 @@ async fn test_basic_show_debug_panel(executor: BackgroundExecutor, cx: &mut Test
         .unwrap();
 
     client
-        .fake_event(dap::messages::Events::Stopped(dap::StoppedEvent {
-            reason: dap::StoppedEventReason::Pause,
-            description: None,
-            thread_id: Some(1),
-            preserve_focus_hint: None,
-            text: None,
-            all_threads_stopped: None,
-            hit_breakpoint_ids: None,
-        }))
+        .fake_event(stopped_event(dap::StoppedEventReason::Pause, 1, None))
         .await;
 
     cx.run_until_parked();
@@ -198,40 +266,22 @@ async fn test_we_can_only_have_one_panel_per_debug_session(
     executor: BackgroundExecutor,
     cx: &mut TestAppContext,
 ) {
-    init_test(cx);
-
-    let fs = FakeFs::new(executor.clone());
-
-    fs.insert_tree(
-        path!("/project"),
+    let (project, workspace) = boot_panel(
+        &executor,
+        cx,
         json!({
             "main.rs": "First line\nSecond line\nThird line\nFourth line",
         }),
     )
     .await;
-
-    let project = Project::test(fs, [path!("/project").as_ref()], cx).await;
-    let workspace = init_test_workspace(&project, cx).await;
     let cx = &mut VisualTestContext::from_window(*workspace, cx);
 
     let session = start_debug_session(&workspace, cx, |_| {}).unwrap();
     let client = session.update(cx, |session, _| session.adapter_client().unwrap());
 
-    client.on_request::<Threads, _>(move |_, _| {
-        Ok(dap::ThreadsResponse {
-            threads: vec![dap::Thread {
-                id: 1,
-                name: "Thread 1".into(),
-            }],
-        })
-    });
+    client.on_request::<Threads, _>(move |_, _| Ok(threads_response(1, "Thread 1")));
 
-    client.on_request::<StackTrace, _>(move |_, _| {
-        Ok(dap::StackTraceResponse {
-            stack_frames: Vec::default(),
-            total_frames: None,
-        })
-    });
+    client.on_request::<StackTrace, _>(move |_, _| Ok(empty_stack_trace()));
 
     cx.run_until_parked();
 
@@ -247,15 +297,7 @@ async fn test_we_can_only_have_one_panel_per_debug_session(
         .unwrap();
 
     client
-        .fake_event(dap::messages::Events::Stopped(dap::StoppedEvent {
-            reason: dap::StoppedEventReason::Pause,
-            description: None,
-            thread_id: Some(1),
-            preserve_focus_hint: None,
-            text: None,
-            all_threads_stopped: None,
-            hit_breakpoint_ids: None,
-        }))
+        .fake_event(stopped_event(dap::StoppedEventReason::Pause, 1, None))
         .await;
 
     cx.run_until_parked();
@@ -281,15 +323,7 @@ async fn test_we_can_only_have_one_panel_per_debug_session(
         .unwrap();
 
     client
-        .fake_event(dap::messages::Events::Stopped(dap::StoppedEvent {
-            reason: dap::StoppedEventReason::Pause,
-            description: None,
-            thread_id: Some(2),
-            preserve_focus_hint: None,
-            text: None,
-            all_threads_stopped: None,
-            hit_breakpoint_ids: None,
-        }))
+        .fake_event(stopped_event(dap::StoppedEventReason::Pause, 2, None))
         .await;
 
     cx.run_until_parked();
@@ -424,20 +458,14 @@ async fn test_handle_start_debugging_request(
     executor: BackgroundExecutor,
     cx: &mut TestAppContext,
 ) {
-    init_test(cx);
-
-    let fs = FakeFs::new(executor.clone());
-
-    fs.insert_tree(
-        path!("/project"),
+    let (_project, workspace) = boot_panel(
+        &executor,
+        cx,
         json!({
             "main.rs": "First line\nSecond line\nThird line\nFourth line",
         }),
     )
     .await;
-
-    let project = Project::test(fs, [path!("/project").as_ref()], cx).await;
-    let workspace = init_test_workspace(&project, cx).await;
     let cx = &mut VisualTestContext::from_window(*workspace, cx);
 
     let session = start_debug_session(&workspace, cx, |_| {}).unwrap();
@@ -626,14 +654,7 @@ async fn test_handle_start_debugging_reverse_request(
     let session = start_debug_session(&workspace, cx, |_| {}).unwrap();
     let client = session.update(cx, |session, _| session.adapter_client().unwrap());
 
-    client.on_request::<dap::requests::Threads, _>(move |_, _| {
-        Ok(dap::ThreadsResponse {
-            threads: vec![dap::Thread {
-                id: 1,
-                name: "Thread 1".into(),
-            }],
-        })
-    });
+    client.on_request::<dap::requests::Threads, _>(move |_, _| Ok(threads_response(1, "Thread 1")));
 
     client
         .on_response::<StartDebugging, _>({
@@ -667,27 +688,13 @@ async fn test_handle_start_debugging_reverse_request(
     });
     let child_client = child_session.update(cx, |session, _| session.adapter_client().unwrap());
 
-    child_client.on_request::<dap::requests::Threads, _>(move |_, _| {
-        Ok(dap::ThreadsResponse {
-            threads: vec![dap::Thread {
-                id: 1,
-                name: "Thread 1".into(),
-            }],
-        })
-    });
+    child_client
+        .on_request::<dap::requests::Threads, _>(move |_, _| Ok(threads_response(1, "Thread 1")));
 
     child_client.on_request::<Disconnect, _>(move |_, _| Ok(()));
 
     child_client
-        .fake_event(dap::messages::Events::Stopped(dap::StoppedEvent {
-            reason: dap::StoppedEventReason::Pause,
-            description: None,
-            thread_id: Some(2),
-            preserve_focus_hint: None,
-            text: None,
-            all_threads_stopped: None,
-            hit_breakpoint_ids: None,
-        }))
+        .fake_event(stopped_event(dap::StoppedEventReason::Pause, 2, None))
         .await;
 
     cx.run_until_parked();
@@ -723,14 +730,7 @@ async fn test_shutdown_children_when_parent_session_shutdown(
     let parent_session = start_debug_session(&workspace, cx, |_| {}).unwrap();
     let client = parent_session.update(cx, |session, _| session.adapter_client().unwrap());
 
-    client.on_request::<dap::requests::Threads, _>(move |_, _| {
-        Ok(dap::ThreadsResponse {
-            threads: vec![dap::Thread {
-                id: 1,
-                name: "Thread 1".into(),
-            }],
-        })
-    });
+    client.on_request::<dap::requests::Threads, _>(move |_, _| Ok(threads_response(1, "Thread 1")));
 
     client.on_response::<StartDebugging, _>(move |_| {}).await;
     // Set up handlers for sessions spawned with reverse request too.
@@ -1028,15 +1028,11 @@ async fn test_continue_response_updates_thread_statuses(
     let client = session.update(cx, |session, _| session.adapter_client().unwrap());
 
     client
-        .fake_event(dap::messages::Events::Stopped(dap::StoppedEvent {
-            reason: dap::StoppedEventReason::Breakpoint,
-            description: None,
-            thread_id: Some(1),
-            preserve_focus_hint: None,
-            text: None,
-            all_threads_stopped: Some(true),
-            hit_breakpoint_ids: None,
-        }))
+        .fake_event(stopped_event(
+            dap::StoppedEventReason::Breakpoint,
+            1,
+            Some(true),
+        ))
         .await;
     cx.run_until_parked();
 
@@ -1053,15 +1049,11 @@ async fn test_continue_response_updates_thread_statuses(
     });
 
     client
-        .fake_event(dap::messages::Events::Stopped(dap::StoppedEvent {
-            reason: dap::StoppedEventReason::Breakpoint,
-            description: None,
-            thread_id: Some(1),
-            preserve_focus_hint: None,
-            text: None,
-            all_threads_stopped: Some(true),
-            hit_breakpoint_ids: None,
-        }))
+        .fake_event(stopped_event(
+            dap::StoppedEventReason::Breakpoint,
+            1,
+            Some(true),
+        ))
         .await;
     cx.run_until_parked();
 
@@ -1115,15 +1107,11 @@ async fn test_continue_thread_action_only_resumes_selected_thread(
     let client = session.update(cx, |session, _| session.adapter_client().unwrap());
 
     client
-        .fake_event(dap::messages::Events::Stopped(dap::StoppedEvent {
-            reason: dap::StoppedEventReason::Breakpoint,
-            description: None,
-            thread_id: Some(1),
-            preserve_focus_hint: None,
-            text: None,
-            all_threads_stopped: Some(true),
-            hit_breakpoint_ids: None,
-        }))
+        .fake_event(stopped_event(
+            dap::StoppedEventReason::Breakpoint,
+            1,
+            Some(true),
+        ))
         .await;
     cx.run_until_parked();
 
@@ -1142,20 +1130,14 @@ async fn test_debug_panel_item_thread_status_reset_on_failure(
     executor: BackgroundExecutor,
     cx: &mut TestAppContext,
 ) {
-    init_test(cx);
-
-    let fs = FakeFs::new(executor.clone());
-
-    fs.insert_tree(
-        path!("/project"),
+    let (_project, workspace) = boot_panel(
+        &executor,
+        cx,
         json!({
             "main.rs": "First line\nSecond line\nThird line\nFourth line",
         }),
     )
     .await;
-
-    let project = Project::test(fs, [path!("/project").as_ref()], cx).await;
-    let workspace = init_test_workspace(&project, cx).await;
     let cx = &mut VisualTestContext::from_window(*workspace, cx);
 
     let session = start_debug_session(&workspace, cx, |client| {
@@ -1172,103 +1154,25 @@ async fn test_debug_panel_item_thread_status_reset_on_failure(
     const THREAD_ID_NUM: i64 = 1;
 
     client.on_request::<dap::requests::Threads, _>(move |_, _| {
-        Ok(dap::ThreadsResponse {
-            threads: vec![dap::Thread {
-                id: THREAD_ID_NUM,
-                name: "Thread 1".into(),
-            }],
-        })
+        Ok(threads_response(THREAD_ID_NUM, "Thread 1"))
     });
 
     client.on_request::<Launch, _>(move |_, _| Ok(()));
 
-    client.on_request::<StackTrace, _>(move |_, _| {
-        Ok(dap::StackTraceResponse {
-            stack_frames: Vec::default(),
-            total_frames: None,
-        })
-    });
+    client.on_request::<StackTrace, _>(move |_, _| Ok(empty_stack_trace()));
 
-    client.on_request::<Next, _>(move |_, _| {
-        Err(ErrorResponse {
-            error: Some(dap::Message {
-                id: 1,
-                format: "error".into(),
-                variables: None,
-                send_telemetry: None,
-                show_user: None,
-                url: None,
-                url_label: None,
-            }),
-        })
-    });
+    client.on_request::<Next, _>(move |_, _| Err(error_response()));
 
-    client.on_request::<StepOut, _>(move |_, _| {
-        Err(ErrorResponse {
-            error: Some(dap::Message {
-                id: 1,
-                format: "error".into(),
-                variables: None,
-                send_telemetry: None,
-                show_user: None,
-                url: None,
-                url_label: None,
-            }),
-        })
-    });
+    client.on_request::<StepOut, _>(move |_, _| Err(error_response()));
 
-    client.on_request::<StepIn, _>(move |_, _| {
-        Err(ErrorResponse {
-            error: Some(dap::Message {
-                id: 1,
-                format: "error".into(),
-                variables: None,
-                send_telemetry: None,
-                show_user: None,
-                url: None,
-                url_label: None,
-            }),
-        })
-    });
+    client.on_request::<StepIn, _>(move |_, _| Err(error_response()));
 
-    client.on_request::<StepBack, _>(move |_, _| {
-        Err(ErrorResponse {
-            error: Some(dap::Message {
-                id: 1,
-                format: "error".into(),
-                variables: None,
-                send_telemetry: None,
-                show_user: None,
-                url: None,
-                url_label: None,
-            }),
-        })
-    });
+    client.on_request::<StepBack, _>(move |_, _| Err(error_response()));
 
-    client.on_request::<Continue, _>(move |_, _| {
-        Err(ErrorResponse {
-            error: Some(dap::Message {
-                id: 1,
-                format: "error".into(),
-                variables: None,
-                send_telemetry: None,
-                show_user: None,
-                url: None,
-                url_label: None,
-            }),
-        })
-    });
+    client.on_request::<Continue, _>(move |_, _| Err(error_response()));
 
     client
-        .fake_event(dap::messages::Events::Stopped(dap::StoppedEvent {
-            reason: dap::StoppedEventReason::Pause,
-            description: None,
-            thread_id: Some(1),
-            preserve_focus_hint: None,
-            text: None,
-            all_threads_stopped: None,
-            hit_breakpoint_ids: None,
-        }))
+        .fake_event(stopped_event(dap::StoppedEventReason::Pause, 1, None))
         .await;
 
     cx.run_until_parked();
@@ -1335,20 +1239,14 @@ async fn test_send_breakpoints_when_editor_has_been_saved(
     executor: BackgroundExecutor,
     cx: &mut TestAppContext,
 ) {
-    init_test(cx);
-
-    let fs = FakeFs::new(executor.clone());
-
-    fs.insert_tree(
-        path!("/project"),
+    let (project, workspace) = boot_panel(
+        &executor,
+        cx,
         json!({
             "main.rs": "First line\nSecond line\nThird line\nFourth line",
         }),
     )
     .await;
-
-    let project = Project::test(fs, [path!("/project").as_ref()], cx).await;
-    let workspace = init_test_workspace(&project, cx).await;
     let cx = &mut VisualTestContext::from_window(*workspace, cx);
     let project_path = Path::new(path!("/project"));
     let worktree = project
@@ -1382,23 +1280,10 @@ async fn test_send_breakpoints_when_editor_has_been_saved(
 
     client.on_request::<Launch, _>(move |_, _| Ok(()));
 
-    client.on_request::<StackTrace, _>(move |_, _| {
-        Ok(dap::StackTraceResponse {
-            stack_frames: Vec::default(),
-            total_frames: None,
-        })
-    });
+    client.on_request::<StackTrace, _>(move |_, _| Ok(empty_stack_trace()));
 
     client
-        .fake_event(dap::messages::Events::Stopped(dap::StoppedEvent {
-            reason: dap::StoppedEventReason::Pause,
-            description: None,
-            thread_id: Some(1),
-            preserve_focus_hint: None,
-            text: None,
-            all_threads_stopped: None,
-            hit_breakpoint_ids: None,
-        }))
+        .fake_event(stopped_event(dap::StoppedEventReason::Pause, 1, None))
         .await;
 
     let called_set_breakpoints = Arc::new(AtomicBool::new(false));
@@ -1617,20 +1502,14 @@ async fn test_debug_session_is_shutdown_when_attach_and_launch_request_fails(
     executor: BackgroundExecutor,
     cx: &mut TestAppContext,
 ) {
-    init_test(cx);
-
-    let fs = FakeFs::new(executor.clone());
-
-    fs.insert_tree(
-        path!("/project"),
+    let (project, workspace) = boot_panel(
+        &executor,
+        cx,
         json!({
             "main.rs": "First line\nSecond line\nThird line\nFourth line",
         }),
     )
     .await;
-
-    let project = Project::test(fs, [path!("/project").as_ref()], cx).await;
-    let workspace = init_test_workspace(&project, cx).await;
     let cx = &mut VisualTestContext::from_window(*workspace, cx);
 
     start_debug_session(&workspace, cx, |client| {
@@ -1665,20 +1544,14 @@ async fn test_we_send_arguments_from_user_config(
     executor: BackgroundExecutor,
     cx: &mut TestAppContext,
 ) {
-    init_test(cx);
-
-    let fs = FakeFs::new(executor.clone());
-
-    fs.insert_tree(
-        path!("/project"),
+    let (_project, workspace) = boot_panel(
+        &executor,
+        cx,
         json!({
             "main.rs": "First line\nSecond line\nThird line\nFourth line",
         }),
     )
     .await;
-
-    let project = Project::test(fs, [path!("/project").as_ref()], cx).await;
-    let workspace = init_test_workspace(&project, cx).await;
     let cx = &mut VisualTestContext::from_window(*workspace, cx);
     let debug_definition = DebugTaskDefinition {
         adapter: "fake-adapter".into(),
@@ -1786,14 +1659,7 @@ async fn test_active_debug_line_setting(executor: BackgroundExecutor, cx: &mut T
     let session = start_debug_session(&workspace, cx, |_| {}).unwrap();
     let client = session.update(cx, |session, _| session.adapter_client().unwrap());
 
-    client.on_request::<dap::requests::Threads, _>(move |_, _| {
-        Ok(dap::ThreadsResponse {
-            threads: vec![dap::Thread {
-                id: 1,
-                name: "Thread 1".into(),
-            }],
-        })
-    });
+    client.on_request::<dap::requests::Threads, _>(move |_, _| Ok(threads_response(1, "Thread 1")));
 
     client.on_request::<dap::requests::Scopes, _>(move |_, _| {
         Ok(dap::ScopesResponse {
@@ -1805,42 +1671,18 @@ async fn test_active_debug_line_setting(executor: BackgroundExecutor, cx: &mut T
         assert_eq!(args.thread_id, 1);
 
         Ok(dap::StackTraceResponse {
-            stack_frames: vec![dap::StackFrame {
-                id: 1,
-                name: "frame 1".into(),
-                source: Some(dap::Source {
-                    name: Some("main.rs".into()),
-                    path: Some(path!("/project/main.rs").into()),
-                    source_reference: None,
-                    presentation_hint: None,
-                    origin: None,
-                    sources: None,
-                    adapter_data: None,
-                    checksums: None,
-                }),
-                line: 2,
-                column: 0,
-                end_line: None,
-                end_column: None,
-                can_restart: None,
-                instruction_pointer_reference: None,
-                module_id: None,
-                presentation_hint: None,
-            }],
+            stack_frames: vec![stack_frame(
+                1,
+                "frame 1",
+                source("main.rs", path!("/project/main.rs")),
+                2,
+            )],
             total_frames: None,
         })
     });
 
     client
-        .fake_event(dap::messages::Events::Stopped(dap::StoppedEvent {
-            reason: dap::StoppedEventReason::Breakpoint,
-            description: None,
-            thread_id: Some(1),
-            preserve_focus_hint: None,
-            text: None,
-            all_threads_stopped: None,
-            hit_breakpoint_ids: None,
-        }))
+        .fake_event(stopped_event(dap::StoppedEventReason::Breakpoint, 1, None))
         .await;
 
     cx.run_until_parked();
@@ -1879,43 +1721,19 @@ async fn test_active_debug_line_setting(executor: BackgroundExecutor, cx: &mut T
             assert_eq!(args.thread_id, 1);
 
             Ok(dap::StackTraceResponse {
-                stack_frames: vec![dap::StackFrame {
-                    id: 2,
-                    name: "frame 2".into(),
-                    source: Some(dap::Source {
-                        name: Some("second.rs".into()),
-                        path: Some(path!("/project/second.rs").into()),
-                        source_reference: None,
-                        presentation_hint: None,
-                        origin: None,
-                        sources: None,
-                        adapter_data: None,
-                        checksums: None,
-                    }),
-                    line: 3,
-                    column: 0,
-                    end_line: None,
-                    end_column: None,
-                    can_restart: None,
-                    instruction_pointer_reference: None,
-                    module_id: None,
-                    presentation_hint: None,
-                }],
+                stack_frames: vec![stack_frame(
+                    2,
+                    "frame 2",
+                    source("second.rs", path!("/project/second.rs")),
+                    3,
+                )],
                 total_frames: None,
             })
         }
     });
 
     client
-        .fake_event(dap::messages::Events::Stopped(dap::StoppedEvent {
-            reason: dap::StoppedEventReason::Breakpoint,
-            description: None,
-            thread_id: Some(1),
-            preserve_focus_hint: None,
-            text: None,
-            all_threads_stopped: None,
-            hit_breakpoint_ids: None,
-        }))
+        .fake_event(stopped_event(dap::StoppedEventReason::Breakpoint, 1, None))
         .await;
 
     cx.run_until_parked();
@@ -2011,20 +1829,14 @@ async fn test_debug_adapters_shutdown_on_app_quit(
     executor: BackgroundExecutor,
     cx: &mut TestAppContext,
 ) {
-    init_test(cx);
-
-    let fs = FakeFs::new(executor.clone());
-
-    fs.insert_tree(
-        path!("/project"),
+    let (_project, workspace) = boot_panel(
+        &executor,
+        cx,
         json!({
             "main.rs": "First line\nSecond line\nThird line\nFourth line",
         }),
     )
     .await;
-
-    let project = Project::test(fs, [path!("/project").as_ref()], cx).await;
-    let workspace = init_test_workspace(&project, cx).await;
     let cx = &mut VisualTestContext::from_window(*workspace, cx);
 
     let session = start_debug_session(&workspace, cx, |_| {}).unwrap();
@@ -2239,14 +2051,7 @@ async fn test_breakpoint_jumps_only_in_proper_split_view(
     let session = start_debug_session(&workspace, cx, |_| {}).unwrap();
     let client = session.update(cx, |session, _| session.adapter_client().unwrap());
 
-    client.on_request::<Threads, _>(move |_, _| {
-        Ok(dap::ThreadsResponse {
-            threads: vec![dap::Thread {
-                id: 1,
-                name: "Thread 1".into(),
-            }],
-        })
-    });
+    client.on_request::<Threads, _>(move |_, _| Ok(threads_response(1, "Thread 1")));
 
     client.on_request::<dap::requests::Scopes, _>(move |_, _| {
         Ok(dap::ScopesResponse {
@@ -2258,42 +2063,18 @@ async fn test_breakpoint_jumps_only_in_proper_split_view(
         assert_eq!(args.thread_id, 1);
 
         Ok(dap::StackTraceResponse {
-            stack_frames: vec![dap::StackFrame {
-                id: 1,
-                name: "frame 1".into(),
-                source: Some(dap::Source {
-                    name: Some("main.rs".into()),
-                    path: Some(path!("/project/main.rs").into()),
-                    source_reference: None,
-                    presentation_hint: None,
-                    origin: None,
-                    sources: None,
-                    adapter_data: None,
-                    checksums: None,
-                }),
-                line: 2,
-                column: 0,
-                end_line: None,
-                end_column: None,
-                can_restart: None,
-                instruction_pointer_reference: None,
-                module_id: None,
-                presentation_hint: None,
-            }],
+            stack_frames: vec![stack_frame(
+                1,
+                "frame 1",
+                source("main.rs", path!("/project/main.rs")),
+                2,
+            )],
             total_frames: None,
         })
     });
 
     client
-        .fake_event(dap::messages::Events::Stopped(dap::StoppedEvent {
-            reason: dap::StoppedEventReason::Breakpoint,
-            description: None,
-            thread_id: Some(1),
-            preserve_focus_hint: None,
-            text: None,
-            all_threads_stopped: None,
-            hit_breakpoint_ids: None,
-        }))
+        .fake_event(stopped_event(dap::StoppedEventReason::Breakpoint, 1, None))
         .await;
 
     cx.run_until_parked();
@@ -2365,42 +2146,18 @@ async fn test_breakpoint_jumps_only_in_proper_split_view(
         assert_eq!(args.thread_id, 1);
 
         Ok(dap::StackTraceResponse {
-            stack_frames: vec![dap::StackFrame {
-                id: 2,
-                name: "frame 2".into(),
-                source: Some(dap::Source {
-                    name: Some("second.rs".into()),
-                    path: Some(path!("/project/second.rs").into()),
-                    source_reference: None,
-                    presentation_hint: None,
-                    origin: None,
-                    sources: None,
-                    adapter_data: None,
-                    checksums: None,
-                }),
-                line: 3,
-                column: 0,
-                end_line: None,
-                end_column: None,
-                can_restart: None,
-                instruction_pointer_reference: None,
-                module_id: None,
-                presentation_hint: None,
-            }],
+            stack_frames: vec![stack_frame(
+                2,
+                "frame 2",
+                source("second.rs", path!("/project/second.rs")),
+                3,
+            )],
             total_frames: None,
         })
     });
 
     client
-        .fake_event(dap::messages::Events::Stopped(dap::StoppedEvent {
-            reason: dap::StoppedEventReason::Breakpoint,
-            description: None,
-            thread_id: Some(1),
-            preserve_focus_hint: None,
-            text: None,
-            all_threads_stopped: None,
-            hit_breakpoint_ids: None,
-        }))
+        .fake_event(stopped_event(dap::StoppedEventReason::Breakpoint, 1, None))
         .await;
 
     cx.run_until_parked();
@@ -2498,42 +2255,18 @@ async fn test_breakpoint_jumps_only_in_proper_split_view(
         assert_eq!(args.thread_id, 1);
 
         Ok(dap::StackTraceResponse {
-            stack_frames: vec![dap::StackFrame {
-                id: 3,
-                name: "frame 3".into(),
-                source: Some(dap::Source {
-                    name: Some("main.rs".into()),
-                    path: Some(path!("/project/main.rs").into()),
-                    source_reference: None,
-                    presentation_hint: None,
-                    origin: None,
-                    sources: None,
-                    adapter_data: None,
-                    checksums: None,
-                }),
-                line: 2,
-                column: 0,
-                end_line: None,
-                end_column: None,
-                can_restart: None,
-                instruction_pointer_reference: None,
-                module_id: None,
-                presentation_hint: None,
-            }],
+            stack_frames: vec![stack_frame(
+                3,
+                "frame 3",
+                source("main.rs", path!("/project/main.rs")),
+                2,
+            )],
             total_frames: None,
         })
     });
 
     client
-        .fake_event(dap::messages::Events::Stopped(dap::StoppedEvent {
-            reason: dap::StoppedEventReason::Breakpoint,
-            description: None,
-            thread_id: Some(1),
-            preserve_focus_hint: None,
-            text: None,
-            all_threads_stopped: None,
-            hit_breakpoint_ids: None,
-        }))
+        .fake_event(stopped_event(dap::StoppedEventReason::Breakpoint, 1, None))
         .await;
 
     cx.run_until_parked();
@@ -2601,20 +2334,14 @@ async fn test_adapter_shutdown_with_child_sessions_on_app_quit(
     executor: BackgroundExecutor,
     cx: &mut TestAppContext,
 ) {
-    init_test(cx);
-
-    let fs = FakeFs::new(executor.clone());
-
-    fs.insert_tree(
-        path!("/project"),
+    let (project, workspace) = boot_panel(
+        &executor,
+        cx,
         json!({
             "main.rs": "First line\nSecond line\nThird line\nFourth line",
         }),
     )
     .await;
-
-    let project = Project::test(fs, [path!("/project").as_ref()], cx).await;
-    let workspace = init_test_workspace(&project, cx).await;
     let cx = &mut VisualTestContext::from_window(*workspace, cx);
 
     let parent_session = start_debug_session(&workspace, cx, |_| {}).unwrap();
@@ -2743,20 +2470,14 @@ async fn test_restart_request_is_not_sent_more_than_once_until_response(
     executor: BackgroundExecutor,
     cx: &mut TestAppContext,
 ) {
-    init_test(cx);
-
-    let fs = FakeFs::new(executor.clone());
-
-    fs.insert_tree(
-        path!("/project"),
+    let (_project, workspace) = boot_panel(
+        &executor,
+        cx,
         json!({
             "main.rs": "First line\nSecond line\nThird line\nFourth line",
         }),
     )
     .await;
-
-    let project = Project::test(fs, [path!("/project").as_ref()], cx).await;
-    let workspace = init_test_workspace(&project, cx).await;
     let cx = &mut VisualTestContext::from_window(*workspace, cx);
 
     let session = start_debug_session(&workspace, cx, move |client| {
@@ -2839,31 +2560,11 @@ async fn test_debugger_terminal_pane_has_search_bar(
     let session = start_debug_session(&workspace, cx, |_| {}).unwrap();
     let client = session.update(cx, |session, _| session.adapter_client().unwrap());
 
-    client.on_request::<Threads, _>(move |_, _| {
-        Ok(dap::ThreadsResponse {
-            threads: vec![dap::Thread {
-                id: 1,
-                name: "main".into(),
-            }],
-        })
-    });
-    client.on_request::<StackTrace, _>(move |_, _| {
-        Ok(dap::StackTraceResponse {
-            stack_frames: vec![],
-            total_frames: None,
-        })
-    });
+    client.on_request::<Threads, _>(move |_, _| Ok(threads_response(1, "main")));
+    client.on_request::<StackTrace, _>(move |_, _| Ok(empty_stack_trace()));
 
     client
-        .fake_event(dap::messages::Events::Stopped(dap::StoppedEvent {
-            reason: dap::StoppedEventReason::Breakpoint,
-            description: None,
-            thread_id: Some(1),
-            preserve_focus_hint: None,
-            text: None,
-            all_threads_stopped: None,
-            hit_breakpoint_ids: None,
-        }))
+        .fake_event(stopped_event(dap::StoppedEventReason::Breakpoint, 1, None))
         .await;
     cx.run_until_parked();
 

@@ -101,6 +101,25 @@ fn decayed_sample_count_below_the_floor_is_no_data() {
 }
 
 #[test]
+fn no_data_reason_separates_a_cold_window_from_a_thin_one() {
+    let cold = vec![snapshot("curator", 0, None, None, 0.0)];
+    assert!(aggregate_tool_reliability(&cold).is_none());
+    assert_eq!(
+        tool_reliability_no_data_reason(&cold),
+        crate::loops::NoDataReason::NoObservationsAvailable,
+        "a window that saw no operations is not the same fact as a thin one"
+    );
+
+    let thin = vec![snapshot("curator", 2, None, None, 0.0)];
+    assert!(aggregate_tool_reliability(&thin).is_none());
+    assert_eq!(
+        tool_reliability_no_data_reason(&thin),
+        crate::loops::NoDataReason::BelowSampleFloor,
+        "operations existed but none cleared the floor"
+    );
+}
+
+#[test]
 fn a_small_live_sample_does_not_suppress_a_sufficient_estimate() {
     let breakdown = vec![snapshot("media", 3, Some(0.0), Some(0.9), 30.0)];
     let aggregate = aggregate_tool_reliability(&breakdown).expect("the estimate clears the floor");
@@ -151,7 +170,7 @@ struct NoDataSensor;
 #[async_trait::async_trait]
 impl Sensor for NoDataSensor {
     async fn observe(&self) -> SensorOutcome {
-        SensorOutcome::NoData
+        SensorOutcome::NoData(crate::loops::NoDataReason::NoObservationsAvailable)
     }
 }
 
@@ -203,7 +222,13 @@ async fn sensor_bus_keeps_no_data_distinct_from_unavailable() {
     );
     assert_eq!(report.signals.len(), 1, "the real measurement is retained");
     assert_eq!(report.coverage.measured, vec![SignalMetric::VarietyDeficit]);
-    assert_eq!(report.coverage.no_data, vec![SignalMetric::ToolReliability]);
+    assert_eq!(
+        report.coverage.no_data,
+        vec![crate::loops::UnobservedMetric {
+            metric: SignalMetric::ToolReliability,
+            reason: crate::loops::NoDataReason::NoObservationsAvailable,
+        }]
+    );
 }
 
 /// The variety feed is the tool-dispatch twin of the outcome feed: one

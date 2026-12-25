@@ -1026,8 +1026,9 @@ Options:
                         installation). Restart the editor after staging. The ardia launcher
                         must be on PATH. Canonical activation and program linking are
                         Ardia's at editor startup; the installer records the program's
-                        control approval when it is already current and verifies it with a
-                        bounded `ardia tabs` probe. The MCP handshake itself is NOT RUN.
+                        control approval when it is already current and probes the answer
+                        only with HKASK_ARDIA_CONTROL_PROBE=true. The MCP handshake itself
+                        is NOT RUN.
     --ardia-data-dir DIR Embedded Ardia profile directory (default: \$XDG_DATA_HOME/zed-kask/ardia-browser
                         or \$HOME/.local/share/zed-kask/ardia-browser). Relative values always resolve
                         under the default data root; with --user-data-dir, use an absolute profile here.
