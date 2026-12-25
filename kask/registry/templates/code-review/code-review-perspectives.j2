@@ -11,6 +11,7 @@ contract:
     machine_checks: object
     delegate_bug_hunt: boolean
     delegate_architecture: boolean
+    delegate_simplification: boolean|null
     predictions: object
   output:
     raw_findings: array
@@ -51,6 +52,7 @@ the adjudicate phase (detection/collection separation, Sauer).
 ## Delegate Flags
 - delegate_bug_hunt: {{ delegate_bug_hunt | default(false) }}
 - delegate_architecture: {{ delegate_architecture | default(false) }}
+- delegate_simplification: {{ delegate_simplification | default(false) }}
 
 ## Machine Checks (from scope)
 {{ machine_checks | default({}) | tojson }}
@@ -202,6 +204,26 @@ Machine findings enter at direct_measurement provenance; external forwarded
 rows enter at assessment provenance. Never copy a provider severity or
 verdict into a raw finding.
 
+## Step 1c — Normalize code-simplifier candidates and opportunities
+
+For each row returned by the caller-owned `code-simplifier` handoff, read the
+cited source location first. A row whose file/line cannot be read or whose
+source does not support the observation is dropped. Map the surviving rows
+into the same raw-finding shape:
+
+| Raw field | Candidate (`dead_code`, `unreachable_code`, `unused_import`, `commented_out`, `suppressed_dead_code`) | Opportunity (`complexity`, `naming`, `duplication`, `abstraction`) |
+|---|---|---|
+| `id` | `RAW-CS-<candidate id>` | `RAW-CS-<opportunity id>` |
+| `axis` | `F/architecture` for dead/unreachable/unused/commented-out; `E/evidence` for suppressed | `C/readability` for naming; `F/architecture` for the others |
+| `location` | `{file, line_approx: line}` from the candidate | `{file, line_approx: line}` from the opportunity |
+| `evidence` | up to 5 verbatim source lines read at the cited location; the compiler/reference message may be named in `observation` but is not a substitute for source evidence | up to 5 verbatim source lines read at the cited location |
+| `observation` | `code-simplifier candidate: <kind>; <short factual note, no deadness verdict>` | `code-simplifier opportunity: <kind>; <short factual note, no verdict>` |
+| `source` | `code-simplifier` | `code-simplifier` |
+
+Deduplicate by file:line + claim against inline, machine, and other delegate
+findings, keeping the highest-provenance row and recording corroboration.
+The handoff assigns no severity, confidence, or verdict; CR-1 adjudicates.
+
 ## Step 3 — No-fiction for every raw finding
 
 Each raw finding MUST carry:
@@ -240,6 +262,16 @@ skill, the inputs it needs, and the axes it deepens:
   <changed module>`. essentialist runs in advisory mode (recommends, human
   decides). Fold returned findings with source="refactor-architecture".
 {% endif %}
+{% if delegate_simplification %}
+- **code-simplifier** (delegate_simplification, caller-owned handoff): run
+  read-only simplification triage over the changed paths. The agent passes
+  `caller: "code-review"`, the scope/snapshot, raw observations, and the
+  review spec as `authority_context`. It returns candidates and
+  opportunities only; it must not route, invoke code-review, or assign a
+  verdict/severity. Fold each cited row into raw_findings with
+  source="code-simplifier"; drop uncited rows and deduplicate by
+  file:line + claim against inline, machine, and other delegate findings.
+{% endif %}
 
 ## Output
 
@@ -254,7 +286,7 @@ Respond with a JSON object:
       "location": {"file": "...", "line_approx": "..."},
       "evidence": "verbatim ≤5 lines from the cited location",
       "observation": "one line — what was observed (no verdict)",
-      "source": "inline | machine | bug-hunt | refactor-architecture | deep-module | essentialist | external:<provider>"
+      "source": "inline | machine | bug-hunt | refactor-architecture | deep-module | essentialist | code-simplifier | external:<provider>"
     }
   ],
   "delegate_instructions": [

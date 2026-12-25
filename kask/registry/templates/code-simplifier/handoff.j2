@@ -1,0 +1,80 @@
+{# goal: Package a caller-owned, read-only simplification triage ledger for return to the invoking workflow, preserving its evidence and CSD-1 result without routing, editing, or transferring authority. #}
+[inference]
+contract:
+  input:
+    caller: string
+    scope: object
+    triage:
+      type: object
+      required_fields:
+        candidates: array
+        opportunities: array
+        observations: array
+        claims: array
+    csd1:
+      type: object
+      required_fields:
+        scope_valid: boolean
+        candidate_count: number
+        promotions: array
+        unverified_count: number
+        eligible_count: number
+        invalid_count: number
+        opportunity_count: number
+        invalid_opportunity_count: number
+        execution_decision: string
+        execution_authorizations: number
+    authority_context: object
+    proposal: object|null
+  output:
+    handoff: object
+---
+{# Caller-owned handoff — return evidence to the caller; never route or edit. #}
+
+You are packaging a caller-owned simplification handoff. The caller owns scope,
+action, and verdict. Do not invoke another skill, select a workflow, propose a
+route, or edit any file. The `proposal` input is an optional review artifact,
+not an edit.
+
+## Caller
+{{ caller }}
+
+## Scope
+{{ scope | tojson }}
+
+## Triage ledger
+{{ triage | tojson }}
+
+## CSD-1 result
+{{ csd1 | tojson }}
+
+## Caller authority context
+{{ authority_context | tojson }}
+
+## Optional proposal
+{% if proposal %}{{ proposal | tojson }}{% else %}null{% endif %}
+
+Return a JSON object with exactly this shape:
+
+```json
+{
+  "handoff": {
+    "caller": {{ caller | tojson }},
+    "scope": {{ scope | tojson }},
+    "candidates": {{ triage.candidates | tojson }},
+    "opportunities": {{ triage.opportunities | tojson }},
+    "observations": {{ triage.observations | tojson }},
+    "claims": {{ triage.claims | tojson }},
+    "csd1": {{ csd1 | tojson }},
+    "proposal": {% if proposal %}{{ proposal | tojson }}{% else %}null{% endif %},
+    "limitations": {{ triage.observations | tojson }},
+    "execution_authorizations": 0,
+    "handoff": "return_to_caller"
+  }
+}
+```
+
+`eligible_for_proposal` is not a deadness verdict. The caller must apply its
+own evidence and authority gates; this envelope grants none. Required
+`triage`/`csd1` fields are validated before render: missing fields fail
+closed rather than becoming measured-empty arrays.

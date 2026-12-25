@@ -2,7 +2,7 @@
 name: production-readiness
 description: "audit and harden a service for real production — integration-point timeouts, bounded retries/backoff, circuit breakers, bulkheads, health checks, observability, honest capacity estimates, deploy/rollback verification."
 audience: user
-dependencies: [code-review, tdd, grounding-verify]
+dependencies: [code-review, tdd, grounding-verify, code-simplifier]
 ---
 
 # Production Readiness
@@ -95,9 +95,9 @@ check signals are D and never the model's self-score.
 |------|------|-----------------|
 | 1 Intake | P | Operator confirms scope, SLOs, and explicit unknowns; the `intake` render is D feeding P. |
 | 2 Audit | P | Operator critique plus file:line evidence for every finding; the `audit` render is D feeding P. |
-| 3 Harden | P + D | `tdd` drives red→green at confirmed seams; the pre-edit `cargo test` baseline record and the post-change run are the D oracle. The `harden` render is D feeding P. |
+| 3 Harden | P + D | `tdd` drives red→green at confirmed seams; the pre-edit `cargo test` baseline record and the post-change run are the D oracle. The `harden` render is D feeding P. `code-simplifier` caller-owned triage supplies candidate evidence, never deletion authority. |
 | 4 Capacity/release | P + D | Human gates on SLOs, thresholds, capacity assumptions, and rollback; PR-2 recomputes the arithmetic in step 5. The `capacity` render is D feeding P. |
-| 5 Verify | D | `cargo test`, `cargo clippy`, and `lisp_eval` gates PR-1/PR-2/PR-3/PR-4. The `verify` render is D feeding P; it computes counts from the supplied arrays and does not branch the loop. |
+| 5 Verify | D | `cargo test`, `cargo clippy`, and `lisp_eval` gates PR-1/PR-2/PR-3/PR-4. The `verify` render is D feeding P; it computes counts from the supplied arrays and does not branch the loop. A caller-owned `code-simplifier` handoff supplies residual-candidate evidence. |
 | 6 Act | D | PR-3 branches `done` / `iterate` / `stop-and-report`; maximum 3 iterations. |
 
 ## Instructions
@@ -182,6 +182,16 @@ abort and do not silently skip the failed check.
    replaces an existing mechanism, run the `program-manager` **Removal
    evidence contract** (`.agents/skills/program-manager/SKILL.md`,
    *Implement and remove*) before and after deletion:
+   - Run a `code-simplifier` **caller-owned handoff** over the affected
+     paths **before deletion**, with `caller: "production-readiness"`,
+     the frozen scope, raw compiler/reference/lexical observations, and
+     the confirmed audit rows as `authority_context`. Use its candidates
+     to complete the removal census and its opportunities to inform the
+     hardening change. Cite the handoff snapshot and candidate
+     dispositions in the removal record's `pre_deletion.decision_evidence`
+     and `post_deletion.verification_evidence`. `eligible_for_proposal`
+     is not a deletion verdict; PR-4 remains the removal-evidence gate.
+     Do not run the simplifier's route step.
    - Census the old mechanism's consumers, migrate each to the
      replacement, and record the pre-deletion oracle.
      `zero_references` requires `find_references`; grep is not a
@@ -249,7 +259,16 @@ abort and do not silently skip the failed check.
    in the report as pre-existing, never silently absorbed.
 2. Read the diff or touched files for every change that named
    `replaces`; passing tests do not establish removal. This read is
-   context for the evidence check, not the check itself.
+   context for the evidence check, not the check itself. Run a
+   caller-owned `code-simplifier` handoff over the changed paths to catch
+   residual dead or malformed code. Triage every residual candidate:
+   reject it with code evidence, accept it as an open finding, or defer it
+   for a user decision. Accepted and deferred candidates are open
+   findings unless PR-4 independently reports them as removal defects;
+   rejected candidates carry their evidence and do not block the loop.
+   Never copy simplifier candidates into `removal_defects` and never
+   treat them as PR-4 output. PR-3 counts only the adjudicated open
+   findings, so a candidate cannot block `done` without caller review.
 3. Call `lisp_eval` for **PR-4** (removal-evidence gate). It compares
    `changes` to `removals` and returns a defect list; an empty list is
    required before the loop can finish:
@@ -405,14 +424,19 @@ abort and do not silently skip the failed check.
      "changes": [<step 3 changes>],
      "removals": [<step 3 removals>],
      "removal_defects": <PR-4 defect array from step 5.3>,
-     "open_findings": [<findings still open after hardening>],
+     "open_findings": [<adjudicated findings still open after hardening>],
+     "simplification_candidates": [<residual candidates from the step 5.2 caller-owned handoff>],
      "iteration": <current 1-based iteration>
    }
    ```
 
-   It emits `verification` and `open_findings`; PR-4 defects stay only in
+   It emits `verification` and `open_findings`. PR-4 defects stay only in
    `removal_defects`, and `open_findings` excludes them, so the next
-   iteration does not count them twice. PR-1 is evaluated over
+   iteration does not count them twice. `verification` carries one
+   `residual_candidate_dispositions` row per simplification candidate
+   (accepted, rejected, or deferred, with evidence); only accepted and
+   deferred candidates enter `open_findings`, and rejected candidates do
+   not block PR-3. PR-1 is evaluated over
    `integration_points` and `audit_rows` plus the recorded
    `baseline_failures`/`final_failures` and `clippy_exit`; PR-2 over the
    capacity inputs and the mapped `reported_*` values. PR-3 is
@@ -455,6 +479,10 @@ abort and do not silently skip the failed check.
 - **program-manager**: owns the canonical removal-evidence contract used
   by harden and PR-4; production-readiness supplies the service-scoped
   decisions and observations.
+- **code-simplifier**: supplies caller-owned candidate and opportunity
+  ledgers for hardening and residual cleanup. It never routes back into
+  production-readiness during a handoff and never grants deletion or edit
+  authority; PR-4 remains the removal gate.
 
 ## Registry Templates
 
@@ -496,6 +524,9 @@ that uses it.
 - When a decision supersedes existing code, the superseded code is
   deleted in the same change and PR-4's `removal_defects` must be the
   actual empty array; passing tests or a diff read alone do not establish
-  removal.
+  removal. A `code-simplifier` handoff is candidate evidence only and is
+  never copied into `removal_defects` as though it were PR-4 output.
+  Residual candidates require a caller disposition (accepted, rejected,
+  or deferred) with evidence; an unreviewed candidate blocks `done`.
 - At most 3 iterations; `stop-and-report` is a valid terminal state and
   must list every open item.

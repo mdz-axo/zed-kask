@@ -49,21 +49,32 @@ before the fix and passes after.
      dependency state.
 3. When a confirmed decision replaces an existing mechanism, run the
    `program-manager` removal-evidence contract before deleting it:
-   a. Census every known consumer of the old mechanism and record the
+   a. Run a `code-simplifier` caller-owned handoff over the affected
+      paths **before deletion**, with `caller: "production-readiness"`,
+      the frozen scope, raw compiler/reference/lexical observations, and
+      the confirmed audit rows as `authority_context`. Use its candidates
+      to complete the removal census and its opportunities to inform the
+      hardening change. Cite the handoff snapshot and candidate
+      dispositions in the removal record's `pre_deletion.decision_evidence`
+      and `post_deletion.verification_evidence`. Do not run its route
+      step. `eligible_for_proposal` is not a deletion verdict, and
+      simplifier candidates are never copied into `removal_defects` as
+      though they were PR-4 output.
+   b. Census every known consumer of the old mechanism and record the
       `consumer_oracle` (`compiler`, `find_references`, or `domain_owner`).
-   b. Migrate every consumer to the replacement.
-   c. Run the pre-deletion checkpoint. `zero_references` requires
+   c. Migrate every consumer to the replacement.
+   d. Run the pre-deletion checkpoint. `zero_references` requires
       `find_references`; do not substitute grep for that checkpoint.
       `obsolete_by_intent` requires the user's or domain owner's explicit
       decision. `external_consumer_status: "unknown"` blocks automatic
       deletion.
-   d. Delete the old path, its imports, references, helpers, tests of
+   e. Delete the old path, its imports, references, helpers, tests of
       removed behavior, settings, and guidance in the same change. Name
       the mechanism in the change record (`replaces`) and give the change
       a `removal_id`.
-   e. Sweep the removed identifiers across code, tests, settings,
+   f. Sweep the removed identifiers across code, tests, settings,
       skills, templates, and documentation; run `cargo check` and clippy.
-   f. Emit one `removals` row with the observed pre- and post-deletion
+   g. Emit one `removals` row with the observed pre- and post-deletion
       evidence. A change with `"replaces": "none"` carries
       `"removal_id": null` and needs no removal row.
 4. Add observability only where the audit row named it: latency, errors,

@@ -2,7 +2,7 @@
 name: code-simplifier
 description: "Read-only, behavior-preserving simplification triage: translate Anthropic's code-simplifier agent into evidence-bounded scope, candidate and proposal ledgers, with deterministic lisp gates and explicit routing to user-authorized cleanup workflows. Never edits code."
 audience: user
-dependencies: [essentialist, refactor-architecture, idiomatic-rust, code-review, production-readiness, verification-compression, logic, falsifiability]
+dependencies: [essentialist, idiomatic-rust, logic, falsifiability, listening, skill-maintenance]
 ---
 
 # Code Simplifier
@@ -47,6 +47,12 @@ simplification itself.
 - The Pensero dead-code guide supplies a useful dead-vs-unreachable
   distinction and static/coverage/runtime/manual triangulation. It is vendor
   material; its numerical claims are not independently verified here.
+- `references/techniques.json` is the versioned technique registry: each
+  source has provenance/version/license metadata, and each technique records
+  its claim, applicability, oracle, limitations, status, review dates, and
+  evidence. `CSD-3` checks registry integrity, not source truth. New sources
+  enter as `candidate`; adoption requires local evidence and an
+  operator-accepted `skill-maintenance` proposal.
 
 ## Initial and target condition
 
@@ -60,7 +66,10 @@ simplification itself.
   limitations, `execution_decision` is `analyze_only`, and `CSD-2` returns
   `analyze_only`, `await_human`, `route`, or `stop_and_report`. A `route` is
   not an edit authorization; the selected workflow establishes its own
-  authority. The run writes no source file.
+  authority. A caller-owned handoff instead returns the ledger to its named
+  caller with `execution_authorizations: 0`; it never routes. A technique
+  refresh emits candidates only and leaves canonical files unchanged. The
+  run writes no source file.
 
 ## Step types (D/P labelling)
 
@@ -75,6 +84,7 @@ those records.
 | D2 Evidence/reachability | D when `find_references` or another named oracle ran; P for dynamic-surface assessment | `CSD-1`; missing semantic evidence stays `unverified` | No promotion to deadness by assertion |
 | D3 Simplification proposal | D render feeding P judgment | `code-simplifier/proposal` contract, independent test/review oracle, `logic` claim labels | Suggest one change; never apply |
 | D4 Route/authority | D | `CSD-2`, human route selection, downstream workflow's own gates | Route only; `execution_authorizations` is 0 |
+| D5 Caller handoff / technique refresh | D render feeding P judgment | `code-simplifier/handoff` and `technique-refresh` contracts; `CSD-3`; research ledger; `skill-maintenance` proposal | Return to caller; emit candidates only; never adopt or edit |
 
 ## When to Use
 
@@ -87,6 +97,11 @@ those records.
   workflow instead of running a fan-out of overlapping skills.
 - You need deterministic, receipt-checked ledgers for scope, evidence,
   malformed records, and routing.
+- A caller workflow (`production-readiness`, `refactor-architecture`, or
+  `code-review`) needs a read-only simplification ledger without surrendering
+  its own decision gate.
+- A technique source needs to be evaluated for the registry; the refresh run
+  emits candidates and a proposal, never a canonical edit.
 
 ## When NOT to Use
 
@@ -307,7 +322,11 @@ they route to a workflow that can establish behavior and authority.
 Call `lisp_eval` with **CSD-2**. `selected_workflow` is the user's explicit
 choice from `essentialist`, `refactor-architecture`, `code-review`,
 `production-readiness`, `verification-compression`, or `analyze_only`;
-`user_authorized` records only that explicit route choice.
+`user_authorized` records only that explicit route choice. Before routing,
+confirm the selected workflow is installed; a missing target returns
+`await_human` with the named gap. Route targets are runtime integrations,
+not hard dependencies, so caller-owned consumers can depend on this skill
+without a dependency cycle. A caller-owned handoff skips this step entirely.
 
 - form:
 
@@ -355,6 +374,219 @@ reference evidence, lexical observations, model judgments, and unverified
 unknowns. A candidate with no references is not thereby dead; a green test
 suite is not thereby behavior preservation.
 
+### 7. Caller-owned handoff (Act)
+
+When `production-readiness`, `refactor-architecture`, or `code-review`
+invokes this skill with `caller-owned handoff for <caller>`:
+
+1. Accept the caller's `scope`, raw compiler/reference/lexical observations,
+   `authority_context`, and optional request for one proposal. The caller
+   supplies the paths and authority; this skill does not widen scope.
+2. Run steps 1–3 (scope, discovery, CSD-1) and, only when requested, step 4
+   for one opportunity. Do **not** run step 5 or CSD-2. Do not invoke the
+   caller or any other skill.
+3. Render `code-simplifier/handoff` with `caller`, `scope`, the triage
+   ledger, the CSD-1 result, `authority_context`, and the optional proposal:
+
+   ```json
+   {
+     "caller": "production-readiness | refactor-architecture | code-review",
+     "scope": {"snapshot": "<observed snapshot>", "source_edits": 0, "execution_authorized": false, "semantic_reference_status": "<status>", "semantic_reference_basis": "<observed basis>"},
+     "triage": {"candidates": [], "opportunities": [], "observations": [], "claims": []},
+     "csd1": {},
+     "authority_context": {"caller_gate": "<the caller's decision rule>"},
+     "proposal": null
+   }
+   ```
+
+4. Return the handoff envelope and stop. `execution_authorizations` is 0
+   and the handoff field is `return_to_caller`. The caller owns
+   interpretation, action, and verdict. `eligible_for_proposal` is not a
+   deadness verdict; a caller may not copy a candidate into its own gate
+   without that gate's required evidence.
+
+### 8. Refresh the technique registry (proposal-only)
+
+Run this loop only on operator request, at gemba-walk cadence, or when a
+registered source changes. It has no background scheduler and never edits a
+canonical skill or registry.
+
+1. Read `references/techniques.json`. Select at most five sources that are
+   due for review, newly registered by the operator, or named by a
+   `listening` session. A source's age alone is not evidence that it is
+   stale or current.
+2. Gather evidence with `listening` over operator-authorized posts, or open
+   a research run and use `web_search`, `web_extract`, and `resolve_paper`.
+   Record the run ID, source URL, version/commit, retrieval date, and
+   license. Annotate the run's source verification states; do not treat a
+   search snippet as a verified claim.
+3. Render `code-simplifier/technique-refresh` with the source batch, current
+   registry, repository context, fixed-task evidence, and review dates:
+
+   ```json
+   {
+     "source_batch": [{"id": "<id>", "title": "<title>", "url": "<url>", "version": "<version>", "license": "<license or unknown>", "excerpt": "<relevant excerpt>", "retrieved_at": "<date>"}],
+     "current_registry": {},
+     "repo_context": {"languages": ["Rust"], "conventions": ["<observed convention>"]},
+     "task_evidence": [{"task": "<fixed task>", "observation": "<observed result>", "oracle": "<oracle>"}],
+     "review_dates": {"last_reviewed": "<date>", "review_after": "<date>"}
+   }
+   ```
+
+4. Validate candidate records before filing. Write the refresh output to
+   `<run>/refresh.json` and the current registry to
+   `<run>/current-registry.json`, then run:
+
+   ```bash
+   jq -e 'all(.candidate_techniques[]; .status == "candidate") and
+     all(.candidate_techniques[];
+       (.applicability | length > 0) and (.evidence | length > 0))' \
+     <run>/refresh.json
+   jq -n --slurpfile current <run>/current-registry.json \
+     --slurpfile refresh <run>/refresh.json \
+     '{registry: ($current[0]
+       | .sources += $refresh[0].candidate_sources
+       | .techniques += $refresh[0].candidate_techniques)}' \
+     > <run>/merged-registry.json
+   jq -c '{registry: .}' <run>/merged-registry.json > <run>/merged-env.json
+   ```
+
+   The first `jq` fails if a candidate is not `candidate`, has empty
+   applicability, or has empty evidence. The merge fails later under
+   **CSD-3** on duplicate source IDs, unknown source references, or a
+   candidate source with missing metadata. `rejected_techniques` and
+   `refresh_report.rejected_sources` preserve the rejection reasons.
+   Anchor load-bearing domain terms with `onto_anchor`; a null resolution
+   stays untagged. Missing version, license, or provenance blocks
+   adoption, not candidacy.
+5. Trial a candidate on fixed tasks before proposing adoption. Structural
+   checks and fixtures are regression evidence, not efficacy evidence. Any
+   variant/efficacy comparison uses `experimental-design`,
+   `hypothesis-testing`, and the experimentation MCP lifecycle.
+6. File a `skill-maintenance` proposal with the exact registry/skill diff,
+   evidence, limits, and open falsifiers. The operator accepts or rejects it
+   in the gemba walk; an accepted diff is applied and verified separately.
+   Retire or supersede a technique in that same accepted change when it is
+   replaced, with its evidence and guidance removed.
+
+Bound: one source batch (at most five sources) and at most one proposal per
+run. Stop on missing provenance, an unavailable oracle, or a source whose
+claims cannot be checked.
+
+**CSD-3 — technique registry integrity** (D; checks shape and references,
+not source truth):
+
+- form:
+
+  ```lisp
+  (begin
+    (define nonblank (lambda (s) (and (stringp s) (not (string= s "")))))
+    (define id-of (lambda (r) (if (listp r) (assoc "id" r) "")))
+    (define ids-of (lambda (xs) (if (is_null xs) (list) (cons (id-of (car xs)) (ids-of (cdr xs))))))
+    (define unique (lambda (xs) (if (is_null xs) true (and (not (member (car xs) (cdr xs))) (unique (cdr xs))))))
+    (define strings (lambda (xs) (if (is_null xs) true (and (nonblank (car xs)) (strings (cdr xs))))))
+    (define local-reference (lambda (s) (and (nonblank s) (not (starts-with "http://" s)) (not (starts-with "https://" s)) (not (starts-with "source-only:" s)))))
+    (define local-references (lambda (xs) (if (is_null xs) true (and (local-reference (car xs)) (local-references (cdr xs))))))
+    (define sources (if (and (listp registry) (listp (assoc "sources" registry))) (assoc "sources" registry) (list)))
+    (define techniques (if (and (listp registry) (listp (assoc "techniques" registry))) (assoc "techniques" registry) (list)))
+    (define source-ids (ids-of sources))
+    (define technique-ids (ids-of techniques))
+    (define known-source (lambda (id) (member id source-ids)))
+    (define sources-known (lambda (xs) (if (is_null xs) true (and (known-source (car xs)) (sources-known (cdr xs))))))
+    (define unknown-text (lambda (s) (or (not (nonblank s)) (starts-with "unknown" s) (starts-with "Unknown" s))))
+    (define collect-unknown-metadata (lambda (ss) (if (is_null ss) (list) (let ((s (car ss))) (if (or (unknown-text (assoc "version" s)) (unknown-text (assoc "license" s))) (cons (id-of s) (collect-unknown-metadata (cdr ss))) (collect-unknown-metadata (cdr ss)))))))
+    (define unknown-metadata-ids (collect-unknown-metadata sources))
+    (define source-metadata-known (lambda (id) (not (member id unknown-metadata-ids))))
+    (define sources-metadata-known (lambda (xs) (if (is_null xs) true (and (source-metadata-known (car xs)) (sources-metadata-known (cdr xs))))))
+    (define valid-source (lambda (s)
+      (if (not (listp s)) false
+        (let ((id (id-of s))
+              (title (assoc "title" s))
+              (url (assoc "url" s))
+              (version (assoc "version" s))
+              (license (assoc "license" s)))
+          (and (nonblank id) (nonblank title) (nonblank url)
+               (nonblank version) (nonblank license))))))
+    (define sources-ok (lambda (ss) (if (is_null ss) true (and (valid-source (car ss)) (sources-ok (cdr ss))))))
+    (define valid-technique (lambda (t)
+      (if (not (listp t)) false
+        (let ((id (id-of t))
+              (name (assoc "name" t))
+              (sids (assoc "source_ids" t))
+              (claim (assoc "claim" t))
+              (applicability (assoc "applicability" t))
+              (oracle (assoc "oracle" t))
+              (limitations (assoc "limitations" t))
+              (status (assoc "status" t))
+              (reviewed (assoc "last_reviewed" t))
+              (review-after (assoc "review_after" t))
+              (evidence (assoc "evidence" t)))
+          (and (nonblank id) (nonblank name)
+               (listp sids) (not (is_null sids)) (strings sids)
+               (sources-known sids)
+               (nonblank claim)
+               (listp applicability) (not (is_null applicability)) (strings applicability)
+               (listp oracle) (not (is_null oracle)) (strings oracle)
+               (listp limitations) (not (is_null limitations)) (strings limitations)
+               (member status (list "candidate" "adopted" "retired"))
+               (nonblank reviewed) (nonblank review-after)
+               (listp evidence) (not (is_null evidence)) (strings evidence)
+               (if (string= status "adopted")
+                   (and (not (is_null evidence))
+                        (local-references evidence)
+                        (sources-metadata-known sids))
+                   true))))))
+    (define techniques-ok (lambda (ts) (if (is_null ts) true (and (valid-technique (car ts)) (techniques-ok (cdr ts))))))
+    (define policy-ok (lambda ()
+      (if (and (listp registry) (listp (assoc "review_policy" registry)))
+          (let ((p (assoc "review_policy" registry)))
+            (and (numberp (assoc "default_review_after_days" p))
+                 (>= (assoc "default_review_after_days" p) 1)
+                 (nonblank (assoc "adoption" p))
+                 (nonblank (assoc "efficacy" p))))
+          false)))
+    (and (listp registry)
+         (numberp (assoc "schema_version" registry))
+         (= (assoc "schema_version" registry) 1)
+         (policy-ok)
+         (listp (assoc "sources" registry))
+         (not (is_null (assoc "sources" registry)))
+         (sources-ok sources)
+         (unique source-ids)
+         (listp (assoc "techniques" registry))
+         (not (is_null (assoc "techniques" registry)))
+         (techniques-ok techniques)
+         (unique technique-ids)))
+  ```
+
+- env: `{ "registry": <parsed references/techniques.json> }`. Call
+  `lisp_eval` with `max_steps: 150000`: the full 16-technique registry passes
+  at 120k, so 150k leaves headroom; re-measure as the registry grows.
+  `true` means `schema_version: 1`, a complete `review_policy`, unique
+  source/technique ids, required source metadata, known source references,
+  non-empty `applicability`, `oracle`, `limitations`, and `evidence` for
+  every technique, valid status, and — for `adopted` — known version and
+  license plus non-empty local evidence. Candidate evidence may be a
+  `source-only:` locator; external URLs do not satisfy adoption evidence.
+  It does not authenticate a source, prove a claim, or establish that a
+  technique is effective.
+- receipts:
+
+  ```lisp-receipts
+  {"gate":"CSD-3","case":"valid-candidate","env":{"registry":{"schema_version":1,"review_policy":{"default_review_after_days":90,"adoption":"operator-accepted proposal","efficacy":"experimentation MCP"},"sources":[{"id":"s1","title":"T","url":"u","version":"v","license":"l"}],"techniques":[{"id":"t1","name":"N","source_ids":["s1"],"claim":"C","applicability":["a"],"oracle":["o"],"limitations":["l"],"status":"candidate","last_reviewed":"d","review_after":"r","evidence":["source-only: u"]}]}},"expected":true}
+  {"gate":"CSD-3","case":"duplicate-technique-id-fails","env":{"registry":{"schema_version":1,"review_policy":{"default_review_after_days":90,"adoption":"operator-accepted proposal","efficacy":"experimentation MCP"},"sources":[{"id":"s1","title":"T","url":"u","version":"v","license":"l"}],"techniques":[{"id":"t1","name":"N","source_ids":["s1"],"claim":"C","applicability":["a"],"oracle":["o"],"limitations":["l"],"status":"candidate","last_reviewed":"d","review_after":"r","evidence":["source-only: u"]},{"id":"dup","name":"N","source_ids":["s1"],"claim":"C","applicability":["a"],"oracle":["o"],"limitations":["l"],"status":"candidate","last_reviewed":"d","review_after":"r","evidence":["source-only: u"]},{"id":"dup","name":"N","source_ids":["s1"],"claim":"C","applicability":["a"],"oracle":["o"],"limitations":["l"],"status":"candidate","last_reviewed":"d","review_after":"r"}]}},"expected":false}
+  {"gate":"CSD-3","case":"missing-oracle-fails","env":{"registry":{"schema_version":1,"review_policy":{"default_review_after_days":90,"adoption":"operator-accepted proposal","efficacy":"experimentation MCP"},"sources":[{"id":"s1","title":"T","url":"u","version":"v","license":"l"}],"techniques":[{"id":"t1","name":"N","source_ids":["s1"],"claim":"C","applicability":["a"],"oracle":[],"limitations":["l"],"status":"candidate","last_reviewed":"d","review_after":"r","evidence":["source-only: u"]}]}},"expected":false}
+  {"gate":"CSD-3","case":"adopted-without-evidence-fails","env":{"registry":{"schema_version":1,"review_policy":{"default_review_after_days":90,"adoption":"operator-accepted proposal","efficacy":"experimentation MCP"},"sources":[{"id":"s1","title":"T","url":"u","version":"v","license":"l"}],"techniques":[{"id":"t1","name":"N","source_ids":["s1"],"claim":"C","applicability":["a"],"oracle":["o"],"limitations":["l"],"status":"adopted","last_reviewed":"d","review_after":"r","evidence":[]}]}},"expected":false}
+  {"gate":"CSD-3","case":"unknown-source-fails","env":{"registry":{"schema_version":1,"review_policy":{"default_review_after_days":90,"adoption":"operator-accepted proposal","efficacy":"experimentation MCP"},"sources":[{"id":"s1","title":"T","url":"u","version":"v","license":"l"}],"techniques":[{"id":"t1","name":"N","source_ids":["missing"],"claim":"C","applicability":["a"],"oracle":["o"],"limitations":["l"],"status":"candidate","last_reviewed":"d","review_after":"r","evidence":["source-only: u"]}]}},"expected":false}
+  {"gate":"CSD-3","case":"null-registry-fails","env":{"registry":null},"expected":false}
+  {"gate":"CSD-3","case":"missing-applicability-fails","env":{"registry":{"schema_version":1,"review_policy":{"default_review_after_days":90,"adoption":"operator-accepted proposal","efficacy":"experimentation MCP"},"sources":[{"id":"s1","title":"T","url":"u","version":"v","license":"l"}],"techniques":[{"id":"t1","name":"N","source_ids":["s1"],"claim":"C","oracle":["o"],"limitations":["l"],"status":"candidate","last_reviewed":"d","review_after":"r","evidence":["source-only: u"]}]}},"expected":false}
+  {"gate":"CSD-3","case":"candidate-empty-evidence-fails","env":{"registry":{"schema_version":1,"review_policy":{"default_review_after_days":90,"adoption":"operator-accepted proposal","efficacy":"experimentation MCP"},"sources":[{"id":"s1","title":"T","url":"u","version":"v","license":"l"}],"techniques":[{"id":"t1","name":"N","source_ids":["s1"],"claim":"C","applicability":["a"],"oracle":["o"],"limitations":["l"],"status":"candidate","last_reviewed":"d","review_after":"r","evidence":[]}]}},"expected":false}
+  {"gate":"CSD-3","case":"adopted-unknown-license-fails","env":{"registry":{"schema_version":1,"review_policy":{"default_review_after_days":90,"adoption":"a","efficacy":"e"},"sources":[{"id":"s1","title":"T","url":"u","version":"v","license":"unknown (citation only)"}],"techniques":[{"id":"t1","name":"N","source_ids":["s1"],"claim":"C","applicability":["a"],"oracle":["o"],"limitations":["l"],"status":"adopted","last_reviewed":"d","review_after":"r","evidence":["local/path"]}]}},"expected":false}
+  {"gate":"CSD-3","case":"adopted-external-evidence-fails","env":{"registry":{"schema_version":1,"review_policy":{"default_review_after_days":90,"adoption":"operator-accepted proposal","efficacy":"experimentation MCP"},"sources":[{"id":"s1","title":"T","url":"u","version":"v","license":"l"}],"techniques":[{"id":"t1","name":"N","source_ids":["s1"],"claim":"C","applicability":["a"],"oracle":["o"],"limitations":["l"],"status":"adopted","last_reviewed":"d","review_after":"r","evidence":["https://example.com/evidence"]}]}},"expected":false}
+  {"gate":"CSD-3","case":"adopted-source-only-external-fails","env":{"registry":{"schema_version":1,"review_policy":{"default_review_after_days":90,"adoption":"operator-accepted proposal","efficacy":"experimentation MCP"},"sources":[{"id":"s1","title":"T","url":"u","version":"v","license":"l"}],"techniques":[{"id":"t1","name":"N","source_ids":["s1"],"claim":"C","applicability":["a"],"oracle":["o"],"limitations":["l"],"status":"adopted","last_reviewed":"d","review_after":"r","evidence":["source-only:https://example.com/evidence"]}]}},"expected":false}
+  {"gate":"CSD-3","case":"adopted-local-evidence-passes","env":{"registry":{"schema_version":1,"review_policy":{"default_review_after_days":90,"adoption":"operator-accepted proposal","efficacy":"experimentation MCP"},"sources":[{"id":"s1","title":"T","url":"u","version":"v","license":"l"}],"techniques":[{"id":"t1","name":"N","source_ids":["s1"],"claim":"C","applicability":["a"],"oracle":["o"],"limitations":["l"],"status":"adopted","last_reviewed":"d","review_after":"r","evidence":["local/path"]}]}},"expected":true}
+  ```
+
 ## Source-step translation ledger
 
 The six source process steps are mapped in source order; unresolved concepts
@@ -399,7 +631,11 @@ authorization.
 - **Task breakdown / kata / skill maintenance:** authoring and later
   improvement use vertical slices, predeclared checks, and measured PDCA
   cycles. A structural or functional check is not an efficacy experiment;
-  variant comparisons use the experimentation MCP lifecycle.
+  variant comparisons use the experimentation MCP lifecycle. Technique
+  refresh files a `skill-maintenance` proposal; it never self-adopts.
+- **Listening:** operator-authorized source rotation supplies candidate
+  material for the technique registry. Listening is read-only evidence
+  gathering, not adoption or publication.
 
 ## Run-output contract
 
@@ -407,8 +643,11 @@ Write run output to the effective
 `{artifacts_dir}/skills/code-simplifier/{date}-{run}/` with a
 `manifest.json` containing the scope, raw tool provenance, candidate and
 opportunity ledgers, CSD-1/CSD-2 results, proposal (if any), route, and
-limitations. Keep transient captures there and remove them when the report
-is complete; retain only evidence the report references. Follow
+limitations. A caller-owned run records the handoff envelope instead of a
+route. A technique-refresh run records the research run ID, source ledger,
+candidate records, CSD-3 result, and proposal reference. Keep transient
+captures there and remove them when the report is complete; retain only
+evidence the report references. Follow
 `kask/docs/architecture/standardized-artifact-storage.md`; never write run
 output into `.agents/skills/` or `kask/registry/templates/`.
 
@@ -419,17 +658,57 @@ output into `.agents/skills/` or `kask/registry/templates/`.
 | `scope.j2` | Plan one read-only simplification scope: identify recently modified or explicitly selected code, freeze the snapshot and conventions, record the build/API/authority matrix and unknowns, and emit the scope-plan inputs for the ledger gate. |
 | `triage.j2` | Classify raw compiler, reference, lexical and source observations into candidate and simplification-opportunity records with provenance, dynamic-surface assessment and claim labels; never emit a deadness verdict or execution authorization. |
 | `proposal.j2` | Turn one triaged simplification opportunity into a single reviewable, behavior-preserving proposal with project-convention fit, an independent oracle and a falsifier; do not apply it. |
+| `handoff.j2` | Package a caller-owned triage ledger and CSD-1 result for return to the invoking workflow, with no route, edit, or authority transfer. |
+| `technique-refresh.j2` | Extract provenance-bearing candidate techniques from a bounded source batch into registry-shaped records and a refresh report; never adopt or edit. |
+
+Copyable `render_template` context blocks (field names from each template's
+`[inference]` contract):
+
+`code-simplifier/scope`:
+```json
+{"task": "<request>", "repository_context": {"root": "<repo>", "base": "<verified base or null>", "paths": ["<path>"]}, "conventions": {"rules": [], "style": []}, "recent_changes": ["<path>"]}
+```
+
+`code-simplifier/triage`:
+```json
+{"scope": {}, "compiler_observations": [], "reference_observations": [], "lexical_observations": [], "source_context": {"files": [], "dynamic_surfaces": []}, "conventions": {"rules": [], "style": []}}
+```
+
+`code-simplifier/proposal`:
+```json
+{"opportunity": {}, "source_context": {"before": "<exact text>", "after": "<exact text>"}, "conventions": {"rules": [], "style": []}, "test_context": {"existing_tests": [], "baseline": "<observed baseline>"}, "scope": {}}
+```
+
+`code-simplifier/handoff`:
+```json
+{"caller": "production-readiness | refactor-architecture | code-review", "scope": {}, "triage": {"candidates": [], "opportunities": [], "observations": [], "claims": []}, "csd1": {}, "authority_context": {}, "proposal": null}
+```
+
+`code-simplifier/technique-refresh`:
+```json
+{"source_batch": [{"id": "<id>", "title": "<title>", "url": "<url>", "version": "<version>", "license": "<license or unknown>", "excerpt": "<relevant excerpt>", "retrieved_at": "<date>"}], "current_registry": {}, "repo_context": {"languages": ["Rust"], "conventions": []}, "task_evidence": [{"task": "<fixed task>", "observation": "<observed result>", "oracle": "<oracle>"}], "review_dates": {"last_reviewed": "<date>", "review_after": "<date>"}}
+```
 
 Render with `render_template` using the template ref
 `code-simplifier/<name>` and the complete context block at the call point.
 
 ## Regression case
 
-- `bash kask/scripts/check-skill-lisp-forms.sh` evaluates the CSD-1 and
-  CSD-2 receipts above. The cases cover unavailable semantic references,
+- `bash kask/scripts/check-skill-lisp-forms.sh` evaluates the CSD-1, CSD-2,
+  and CSD-3 receipts above. The cases cover unavailable semantic references,
   complete private evidence, public API, dynamic surfaces, grep-only
   evidence, malformed candidates/opportunities, read-only scope, route
-  authorization, and the two-re-entry bound.
+  authorization, the two-re-entry bound, and registry integrity.
+- `jq -e . .agents/skills/code-simplifier/references/techniques.json` parses
+  the registry; CSD-3 runs over the parsed object with `max_steps: 150000`
+  and over the malformed, unknown-license, and external-evidence controls.
+  `render_template` `code-simplifier/handoff` with a complete caller-owned
+  context returns `execution_authorizations: 0` and
+  `handoff: "return_to_caller"`; the `required_fields` contract rejects
+  missing `triage`/`csd1` fields before render. `technique-refresh` renders
+  with empty and non-empty source batches; candidate-only `jq` and the
+  merged-registry CSD-3 run are the refresh checks. A render is not a
+  model-conformance run.
 - The predeclared functional trial is `references/trial-fixture.rs` with
   `references/trial-expected.json`: compile the fixture with
   `rustc --edition=2021 --crate-type=lib --emit=metadata -D warnings`, then
@@ -466,7 +745,12 @@ Render with `render_template` using the template ref
   unverified.
 - One primary downstream workflow per run. Never fan out delegates, merge
   their verdicts, or override a delegate's `blocked`, `unverified`, or
-  `stop_bound` result.
+  `stop_bound` result. A caller-owned handoff does not route and does not
+  invoke another skill.
+- Technique refresh is proposal-only. It never edits the canonical registry
+  or a skill, marks a candidate adopted, or claims efficacy without the
+  experimentation MCP lifecycle. Missing provenance, license, or oracle
+  blocks adoption, not candidacy.
 - A proposal is not an edit. At most one simplification opportunity is
   elaborated per run, and removal candidates route without a direct-edit
   proposal.
@@ -474,6 +758,10 @@ Render with `render_template` using the template ref
   though it were a malformed record.
 - Lean is not a code-equivalence oracle; do not add a proof obligation just
   because the tool is available.
-- No bug-hunt, production-readiness, or verification-compression surface is
-  removed by this skill. If a later version truly supersedes one, remove it
-  in that change with its tests and documentation, per `.rules` P5.5.
+- No bug-hunt, production-readiness, verification-compression, or other
+  route-target surface is removed by this skill. Route targets are runtime
+  integrations, not hard dependencies, so caller-owned consumers can depend
+  on this skill without a dependency cycle; a missing route target is
+  reported, never silently skipped. If a later version truly supersedes a
+  surface, remove it in that change with its tests and documentation, per
+  `.rules` P5.5.

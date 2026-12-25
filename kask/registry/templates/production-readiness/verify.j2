@@ -10,6 +10,7 @@ contract:
     removals: array
     removal_defects: array
     open_findings: array
+    simplification_candidates: array
     iteration: number
   output:
     verification: object
@@ -46,6 +47,9 @@ typed by the model.
 
 ## Open findings entering this check
 {{ open_findings | tojson }}
+
+## Residual simplification candidates
+{{ simplification_candidates | tojson }}
 
 {% set deps_total = integration_points | length %}
 {% set names = namespace(valid=true, unique=true, seen=[]) %}
@@ -99,6 +103,18 @@ typed by the model.
    `removal_id` matching exactly one complete removal row. Missing,
    malformed, residual-reference, unknown-external-consumer, and
    post-deletion defects all keep the loop open in `removal_defects`.
+   Run a caller-owned `code-simplifier` handoff over the changed paths to
+   catch residual dead or malformed code. Triage every residual
+   candidate: reject it with code evidence, accept it as an open
+   finding, or defer it for a user decision. Accepted and deferred
+   candidates are open findings unless PR-4 independently reports them
+   as removal defects; rejected candidates carry their evidence and do
+   not block the loop. Record one
+   `residual_candidate_dispositions` row per candidate in `verification`.
+   Never copy simplifier candidates into `removal_defects` and never
+   treat them as PR-4 output. PR-3 counts only the adjudicated open
+   findings, so an unreviewed candidate blocks `done` while a rejected
+   one does not.
 2. Confirm the capacity model carries the inputs and the rendered
    average QPS, peak QPS, and storage, and that PR-2 returned true. A
    capacity model with nulls is incomplete and belongs in the open
@@ -138,6 +154,13 @@ Emit `verification` and `open_findings`:
     "clippy_exit": {{ clippy_exit }},
     "capacity_model": {{ capacity_model | tojson }},
     "removal_defects": {{ removal_defects | tojson }},
+    "residual_candidate_dispositions": [
+      {
+        "candidate_id": "<candidate id from simplification_candidates>",
+        "disposition": "accepted | rejected | deferred",
+        "evidence": "<file:line or run evidence>"
+      }
+    ],
     "iteration": {{ iteration }},
     "pr_1": {{ test_results.pr_1 | default(false) | tojson }},
     "pr_2": {{ test_results.pr_2 | default(false) | tojson }},
@@ -154,4 +177,8 @@ Emit `verification` and `open_findings`:
 - Never mark a finding closed without code and test evidence.
 - PR-4 defects are deterministic gate output. Missing PR-4 output is
   unknown, never a pass.
+- Every residual simplification candidate has exactly one disposition
+  row: accepted, rejected, or deferred, with evidence. Accepted and
+  deferred candidates are open findings; rejected candidates do not
+  block PR-3. Unreviewed candidates block `done`.
 - `stop-and-report` lists every open item; it is not a pass.
