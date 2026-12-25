@@ -179,7 +179,10 @@ mod tests {
         let coverage_handle = cybernetics.sensor_coverage_handle();
         *coverage_handle.write() = hkask_regulation::SensorCoverage {
             measured: vec![hkask_regulation::SignalMetric::VarietyDeficit],
-            no_data: vec![hkask_regulation::SignalMetric::ToolReliability],
+            no_data: vec![hkask_regulation::UnobservedMetric {
+                metric: hkask_regulation::SignalMetric::ToolReliability,
+                reason: hkask_regulation::NoDataReason::BelowSampleFloor,
+            }],
             unavailable: Vec::new(),
         };
         let loop_ =
@@ -198,7 +201,10 @@ mod tests {
         );
         assert_eq!(
             snapshot["sensor_coverage"]["no_data"],
-            json!(["tool_reliability"])
+            json!([{
+                "metric": "tool_reliability",
+                "reason": "below_sample_floor",
+            }])
         );
         assert_eq!(snapshot["sensor_coverage"]["unavailable"], json!([]));
         assert_eq!(snapshot["delivery_coverage"], json!(null));
@@ -395,30 +401,12 @@ impl agent::MetacognitionProvider for BridgeMetacognitionProvider {
                 "outcome_trust": format!("{:?}", s.loop_view.outcome_trust).to_lowercase(),
                 "liveness_trust": format!("{:?}", s.loop_view.liveness_trust).to_lowercase(),
                 // Per-metric sense coverage. `measured` includes healthy
-                // zeros; `no_data` is a quiet window; `unavailable` is a
-                // configured source that could not be read. Keeping the
-                // identities lets status say "partly observed" without
-                // letting quiet channels mask a measured defect.
-                "sensor_coverage": {
-                    "measured": s
-                        .sensor_coverage
-                        .measured
-                        .iter()
-                        .map(|metric| metric.as_str())
-                        .collect::<Vec<_>>(),
-                    "no_data": s
-                        .sensor_coverage
-                        .no_data
-                        .iter()
-                        .map(|metric| metric.as_str())
-                        .collect::<Vec<_>>(),
-                    "unavailable": s
-                        .sensor_coverage
-                        .unavailable
-                        .iter()
-                        .map(|metric| metric.as_str())
-                        .collect::<Vec<_>>(),
-                },
+                // zeros; `no_data` is a quiet window with the reason each
+                // sensor determined; `unavailable` is a configured source that
+                // could not be read. Keeping the identities lets status say
+                // "partly observed" without letting quiet channels mask a
+                // measured defect.
+                "sensor_coverage": s.sensor_coverage,
             });
             // Merge the editor-process memory-health section. The
             // `editor_store` scope distinguishes it from the Curator MCP

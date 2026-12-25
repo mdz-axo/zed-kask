@@ -52,8 +52,8 @@ pub use metacognition::{AlertEvent, AlertSink, HealthSnapshot, MetacognitionLoop
 
 pub use loops::signals::Signal;
 pub use loops::{
-    LivenessTrust, LoopModel, LoopView, OutcomeTrust, Reading, SenseReading, SensorCoverage,
-    SignalMetric, StageActions, TriggerOrigin,
+    LivenessTrust, LoopModel, LoopView, NoDataReason, OutcomeTrust, Reading, SenseReading,
+    SensorCoverage, SignalMetric, StageActions, TriggerOrigin, UnobservedMetric,
 };
 pub use regulation_policy::alert_condition;
 pub use runtime::NoopEventSink;
