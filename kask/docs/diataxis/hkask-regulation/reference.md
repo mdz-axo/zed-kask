@@ -1,8 +1,8 @@
 ---
 title: "hkask-regulation — Reference"
 audience: [developers, architects, agents]
-last_updated: 2026-12-16
-version: "2.6.0"
+last_updated: 2026-12-24
+version: "2.6.1"
 status: "Active"
 domain: "Regulation"
 mds_categories: [domain, trust]
@@ -235,7 +235,7 @@ extractor separation associated here with Fermi's measurement practice.[^fermi]
 | `Sensor` trait | `kask/crates/hkask-regulation/src/sensor_provider.rs:51-59` |
 | `SensorBus` registry | `kask/crates/hkask-regulation/src/sensor_provider.rs:72-114` |
 | `SignalMetric` declaration table | `kask/crates/hkask-regulation/src/loops/signals.rs:11-127@signal_metric` |
-| `Signal` and `Deviation` | `kask/crates/hkask-regulation/src/loops/signals.rs:197-310@Signal` |
+| `Signal` and `Deviation` | `kask/crates/hkask-regulation/src/loops/signals.rs:212-270@Signal` |
 | `RegulationPolicy` | `kask/crates/hkask-regulation/src/regulation_policy.rs:145-380@RegulationPolicy::default` |
 | `SetPoints` | `kask/crates/hkask-regulation/src/set_points.rs:135-401@SetPoints` |
 | Sensor wiring | `kask/crates/hkask-regulation/src/cybernetics_loop.rs:222-224@CyberneticsLoop::with_set_points` |

@@ -1,8 +1,8 @@
 ---
 title: "Memory System Specification"
 audience: [developers, architects, agents, operators]
-last_updated: 2026-12-23
-version: "5.4.3"
+last_updated: 2026-12-24
+version: "5.4.4"
 status: "Active"
 domain: "Lifecycle"
 mds_categories: [lifecycle, domain, curation, trust]
@@ -131,7 +131,7 @@ narrative generation loop.
   (`kask/crates/kask_bridge/src/memory.rs::RealMemoryPort::recall_from`)
 - Curator-scoped public recall + private-thread preference/context recall (D6 + D100 + D107):
   `BridgeContextInjector::inject_context` returns empty for public non-Curator
-  threads, recalls from `curator.db` for public Curator threads, and recalls standing private preferences and private context from `agents/curator/curator-private.db` on privacy-marked (locked) threads (`kask/crates/kask_bridge/src/context_injector.rs:452-574@BridgeContextInjector::inject_context`; `kask/crates/kask_bridge/src/memory.rs:893@RealMemoryPort::recall_context_curator`).
+  threads, recalls from `curator.db` for public Curator threads, and recalls standing private preferences and private context from `agents/curator/curator-private.db` on privacy-marked (locked) threads (`kask/crates/kask_bridge/src/context_injector.rs:452-574@BridgeContextInjector::inject_context`; `kask/crates/kask_bridge/src/memory.rs:913@RealMemoryPort::recall_context_curator`).
   The `MemoryPort` trait's `recall_context` / `recall_thread` keep their
   default no-op implementations (`kask/crates/hkask-types/src/ports/memory_port.rs:106,136`), while `store_private_memory` (`kask/crates/hkask-types/src/ports/memory_port.rs:113-123`) persists explicit locked-thread preferences synchronously to `curator-private.db`.
 - External-evidence injection is opt-in for Curator chat and off by default.
@@ -211,7 +211,7 @@ status: VERIFIED
 | ---------------------------- | --------------- | ----------------------------------------------------------------------------------------- |
 | `Thread` turn loop           | `agent`         | Calls `ingest_turn` on turn completion; calls `inject_context` per prompt                   |
 | `BridgeMemoryPort`           | `kask_bridge`   | Adapts `agent::ThreadMemoryPort` (`crates/agent/src/agent.rs:3029`) → `RealMemoryPort`     |
-| `RealMemoryPort`             | `kask_bridge`   | Ingestion, public/private curator recall, explicit private-memory saves, consolidation timer; receives the shared public handle and builds the private store (`kask/crates/kask_bridge/src/memory.rs:231@RealMemoryPort::new`) |
+| `RealMemoryPort`             | `kask_bridge`   | Ingestion, public/private curator recall, explicit private-memory saves, consolidation timer; receives the shared public handle and builds the private store (`kask/crates/kask_bridge/src/memory.rs:247@RealMemoryPort::new`) |
 | `BridgeContextInjector`      | `kask_bridge`   | Implements `agent::ContextInjector`; recalls public Curator memory and locked-thread private preferences/context (`kask/crates/kask_bridge/src/context_injector.rs:373@BridgeContextInjector::new_curator`, `kask/crates/kask_bridge/src/context_injector.rs:452-574@BridgeContextInjector::inject_context`) |
 | `CuratorStoreHandle`         | `kask_bridge`   | Clone-shared public handle over one `CuratorStoreSet` (memory + regulation archive) and one self-healing state (`kask/crates/kask_bridge/src/memory/curator_stores.rs:28-69`) |
 | `CuratorStore`               | `kask_bridge`   | Bridge adapter over `hkask_memory::SelfHealingStore<CuratorStoreSet>`; public handle and private sibling each own one store set (`kask/crates/kask_bridge/src/memory/curator_stores.rs:174-275`; `kask/crates/hkask-memory/src/curator_store.rs:347@SelfHealingStore`) |
@@ -515,7 +515,7 @@ changes memory confidence. Human judgment requires no scoring administration.
 
 A `tokio::sync::Semaphore` (default 1 permit, configurable via
 `HKASK_MEMORY_INGEST_CONCURRENCY`, malformed values warn and fall back —
-`kask/crates/kask_bridge/src/memory.rs:231@RealMemoryPort::new`, `kask/crates/kask_bridge/src/memory.rs:400-417@parse_ingest_concurrency`) serializes concurrent ingestions so they don't contend
+`kask/crates/kask_bridge/src/memory.rs:247@RealMemoryPort::new`, `kask/crates/kask_bridge/src/memory.rs:415-438@parse_ingest_concurrency`) serializes concurrent ingestions so they don't contend
 with the recall path for the SQLite pool. Pinned by
 `ingestion_semaphore_serializes_concurrent_ingestions`
 (`kask/crates/kask_bridge/src/memory/tests.rs:2409@ingestion_semaphore_serializes_concurrent_ingestions`).
@@ -586,7 +586,7 @@ status: VERIFIED
    wiring) and the private `CuratorStore`. Each handle is one store set over one
    registry pool per canonical path, so public memory and the regulation archive
    are not separate pools or separate store-set objects
-   (`kask/crates/kask_bridge/src/memory.rs:231-275@RealMemoryPort::new`;
+   (`kask/crates/kask_bridge/src/memory.rs:247-328@RealMemoryPort::new`;
    `kask/crates/kask_bridge/src/memory/curator_stores.rs:28-69`). Goal recall
    replaces one current row under `curator:goal:{id}`; whole-list copies are excluded.
 3. **Turn-chunk embedding and tagging failures are non-fatal.** Chunk h_mems
@@ -624,7 +624,7 @@ status: VERIFIED
 
 ## 5. Recall
 
-**Source:** `kask/crates/kask_bridge/src/memory.rs:1197@RealMemoryPort::recall_from` (`RealMemoryPort::recall_from`,
+**Source:** `kask/crates/kask_bridge/src/memory.rs:1217@RealMemoryPort::recall_from` (`RealMemoryPort::recall_from`,
 `RealMemoryPort::recall_thread_from`), and
 `kask/crates/kask_bridge/src/context_injector.rs:452-574@BridgeContextInjector::inject_context`
 (`inject_context`). Each recall function embeds on the async side and hands
@@ -1403,7 +1403,7 @@ knowledge or consent.
 | Priority | Change | Status |
 |---|---|---|
 | Episodic/semantic removal | Complete elimination of the type distinction | ✅ Done |
-| User memory store removal & private store split | `RealMemoryPort` holds `curator.db` + `curator-private.db` through the shared public `CuratorStoreHandle` and private `CuratorStore` (`kask/crates/kask_bridge/src/memory.rs:86-119@RealMemoryPort`) — no per-user store | ✅ Done |
+| User memory store removal & private store split | `RealMemoryPort` holds `curator.db` + `curator-private.db` through the shared public `CuratorStoreHandle` and private `CuratorStore` (`kask/crates/kask_bridge/src/memory.rs:99-231@RealMemoryPort`) — no per-user store | ✅ Done |
 | 1 | Relevance-only recall ranking | ✅ Done — both recall surfaces order through `hkask_memory::rank_by_relevance`; confidence is an injector threshold, not an ordering term (§5, §8) |
 | 2 | Absence signaling (hypocognition guard) | ✅ Done (`kask/crates/kask_bridge/src/context_injector.rs:494-510@BridgeContextInjector::inject_context`) |
 | 3 | Co-occurrence tracking (memory_links) | Removed 2026-12-17 — the table, `record_co_occurrence`, `connectedness`, and the ranking bonus are deleted with the relevance-only ranking decision |
@@ -1500,7 +1500,7 @@ already exposes this field; no UI omission is intended.
 
 | Variable                          | Default                               | Description                            |
 | --------------------------------- | ------------------------------------- | -------------------------------------- |
-| `HKASK_MEMORY_INGEST_CONCURRENCY`  | 1                                     | Ingestion semaphore permits (`kask/crates/kask_bridge/src/memory.rs:400-417@parse_ingest_concurrency`) |
+| `HKASK_MEMORY_INGEST_CONCURRENCY`  | 1                                     | Ingestion semaphore permits (`kask/crates/kask_bridge/src/memory.rs:415-438@parse_ingest_concurrency`) |
 | `HKASK_EMBEDDING_MODEL`            | `OpenRouter/qwen/qwen3-embedding-8b` | Effective embedding model, resolved from `kask.models.embedding_model` → `kask.corpus.embedding_model` → `DEFAULT_EMBEDDING_MODEL` (`kask/crates/kask_bridge/src/settings.rs:367-380`; `kask/crates/hkask-inference/src/model_constants.rs:435`). An explicitly empty models-layer value does not shadow the corpus default |
 | `HKASK_PRIVATE_EMBEDDING_MODEL`    | `ollama/qwen3-embedding:0.6b`         | Private-lane local Ollama embedding model (`kask.private_inference.embedding_model`, `kask/crates/kask_bridge/src/settings.rs:988-1013@KaskPrivateInferenceSettings`) |
 | `HKASK_EMBEDDING_DIM`             | 1024                                  | Embedding vector dimension — the width embed requests ask MRL models for (`kask/crates/hkask-storage/src/core/connection.rs:105-116`) |
