@@ -221,20 +221,23 @@ impl FeatureFlagStore {
     /// an override that matches no variant is ignored, exactly as the UI shows.
     pub fn try_flag_value<T: FeatureFlag>(&self, cx: &App) -> Option<T::Value> {
         let requested = self.requested_override(T::NAME, cx);
-        let matched =
-            requested.and_then(|key| variant_from_key::<T::Value>(key).map(|v| v.override_key()));
+        let matched_variant = requested.and_then(variant_from_key::<T::Value>);
+        let matched_key = matched_variant.as_ref().map(|v| v.override_key());
         match self.decide(
             T::enabled_for_all(),
             T::enabled_for_staff(),
-            matched,
+            matched_key,
             self.server_flags.contains_key(T::NAME),
         ) {
             Decision::ForcedOn | Decision::Staff => Some(T::Value::on_variant()),
-            Decision::Override(key) => variant_from_key::<T::Value>(key),
-            Decision::Server => self
-                .server_flags
-                .get(T::NAME)
-                .and_then(|wire| T::Value::from_wire(wire)),
+            // `matched_variant` is `Some` here: `decide` returns `Override`
+            // only when `matched_key` was `Some`, which requires a match.
+            Decision::Override(_) => matched_variant,
+            // Server flags carry presence only, so they resolve to the "on"
+            // variant — the same mapping `resolved_key` applies. (`from_wire`
+            // parses a variant the server never sends, so using it here was the
+            // latent divergence CR-002 flagged.)
+            Decision::Server => Some(T::Value::on_variant()),
             Decision::Default => None,
         }
     }
@@ -515,6 +518,15 @@ mod tests {
         type Value = Level;
     }
 
+    struct LvlNonStaff;
+    impl FeatureFlag for LvlNonStaff {
+        const NAME: &'static str = "lvl-nonstaff";
+        type Value = Level;
+        fn enabled_for_staff() -> bool {
+            false
+        }
+    }
+
     fn descriptor_of<T: FeatureFlag + 'static>() -> FeatureFlagDescriptor
     where
         T::Value: 'static,
@@ -630,5 +642,30 @@ mod tests {
         assert_paths_agree::<PresStaff>(&store, cx, "PresStaff/invalid");
         assert_paths_agree::<PresAll>(&store, cx, "PresAll/invalid");
         assert_paths_agree::<LvlNone>(&store, cx, "LvlNone/invalid");
+    }
+
+    /// CR-002 pin: a server-delivered flag resolves to the "on" variant for
+    /// *both* paths (previously the typed path went through `from_wire`, a
+    /// mapping that happened to coincide but could drift). A non-staff flag is
+    /// used so the server branch is actually reached.
+    #[gpui::test]
+    fn server_flag_resolves_to_on_variant_for_both_paths(cx: &mut App) {
+        init_settings_store(cx);
+        let mut store = FeatureFlagStore::default();
+        store.update_server_flags(
+            false,
+            vec![PresNone::NAME.to_string(), LvlNonStaff::NAME.to_string()],
+        );
+        // PresenceFlag: on_variant == On.
+        assert_eq!(store.try_flag_value::<PresNone>(cx), Some(PresenceFlag::On));
+        assert_eq!(store.resolved_key(&descriptor_of::<PresNone>(), cx), "on");
+        // Enum: on_variant == default (Low).
+        assert_eq!(store.try_flag_value::<LvlNonStaff>(cx), Some(Level::Low));
+        assert_eq!(
+            store.resolved_key(&descriptor_of::<LvlNonStaff>(), cx),
+            "low"
+        );
+        assert_paths_agree::<PresNone>(&store, cx, "PresNone/server");
+        assert_paths_agree::<LvlNonStaff>(&store, cx, "LvlNonStaff/server");
     }
 }
