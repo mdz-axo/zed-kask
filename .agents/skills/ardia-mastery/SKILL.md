@@ -16,7 +16,14 @@ the installed surface.
 
 The canonical CLI is
 `$ARDIA_DATA_DIR/ProgramsV3/cli/current/bin/ardia`; resolve the effective data
-directory before using it. The built-in `ardia` MCP server loads by default;
+directory before using it. In embedded zed-kask, open the **Browser** panel
+first (the status-bar Browser button or `OpenArdiaBrowser`). The native engine
+surface attaches only when `ArdiaBrowserView` exists
+(`crates/ardia_browser/src/ardia_browser.rs`); until then `status` reports
+`liveTabs: 0`, `windows` reports `targetId: null`, and `devtools.attach` /
+`tabs.snapshot` fail with "no page open". That is a missing panel prerequisite,
+not a permission failure or a reason to retry. The built-in `ardia` MCP server
+loads by default;
 `kask.mcp.overrides.ardia = false` turns it off. Both the CLI and the MCP server
 are the same program, so Ardia's control doorbell answers for both: if a call is
 refused, the program has not been let into Ardia's control socket
