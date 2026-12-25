@@ -119,3 +119,7 @@ theorem valid_step_preserves_open_ids
   exact ⟨r, h_in, h_eq, h_wf r h_in⟩
 
 end TdGovernance
+
+#print axioms TdGovernance.prohibition_always_p0
+#print axioms TdGovernance.low_or_unmeasured_non_prohibition_capped
+#print axioms TdGovernance.valid_step_preserves_open_ids
