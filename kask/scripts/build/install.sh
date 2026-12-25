@@ -1024,8 +1024,10 @@ Options:
                         plugin and its default-enable request in the embedded profile for
                         canonical activation at editor startup (also provisioned by normal
                         installation). Restart the editor after staging. The ardia launcher
-                        must be on PATH. Canonical activation, program linking, and the MCP
-                        handshake are NOT RUN by the installer.
+                        must be on PATH. Canonical activation and program linking are
+                        Ardia's at editor startup; the installer records the program's
+                        control approval when it is already current and verifies it with a
+                        bounded `ardia tabs` probe. The MCP handshake itself is NOT RUN.
     --ardia-data-dir DIR Embedded Ardia profile directory (default: \$XDG_DATA_HOME/zed-kask/ardia-browser
                         or \$HOME/.local/share/zed-kask/ardia-browser). Relative values always resolve
                         under the default data root; with --user-data-dir, use an absolute profile here.
@@ -1063,6 +1065,16 @@ Environment Variables:
                           (default: the pinned GitHub release; file:// is supported; bytes must
                           match the bundled catalog SHA-256; custom version/SHA overrides are refused)
     HKASK_ARDIA_CLI_LOCK_TIMEOUT Seconds to wait for another CLI installer (default: 120)
+    HKASK_ARDIA_CONTROL_REQUIRE_APPROVAL
+                          Fail the install when Ardia has not approved the ardia program
+                          (default: false — the state is reported without failing; true makes it fatal)
+    HKASK_ARDIA_CONTROL_PROBE
+                          Probe Ardia's answer during the install and report
+                          approved/waiting/denied (default: false — an install does not ring
+                          the doorbell; the recorded entry is verified at first use)
+    HKASK_ARDIA_CONTROL_PROBE_TIMEOUT
+                          Seconds the control-approval probe may wait for Ardia's answer
+                          (default: 15)
 
 Runtime tools for full media/PDF functionality (not installed automatically):
     ffmpeg ffprobe pdftotext pdftoppm pdfimages
@@ -1088,6 +1100,7 @@ Examples:
     HKASK_REMOVE_CONFIG=true bash install.sh --uninstall
 
     # Stage only Ardia's official Command Line plugin and its default-enable request;
+    # when the program is already current the control approval is recorded and verified;
     # restart the editor for canonical activation and program link; MCP handshake NOT RUN
     bash kask/scripts/build/install.sh --ardia-cli
 

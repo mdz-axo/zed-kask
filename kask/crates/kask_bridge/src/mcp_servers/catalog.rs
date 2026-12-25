@@ -22,14 +22,6 @@ pub struct BuiltinMcpServer {
     pub config_env: &'static [&'static str],
 }
 
-impl BuiltinMcpServer {
-    /// Whether this server loads when the operator has no explicit override.
-    #[must_use]
-    pub fn default_loaded(&self) -> bool {
-        self.id != "ardia"
-    }
-}
-
 /// The canonical list of built-in kask MCP servers.
 ///
 /// Order is stable and meaningful — the kask panel uses index-based selection.

@@ -15,7 +15,7 @@ mds_categories: [domain, composition, trust, lifecycle, curation]
 > in-process. The agent runtime, skills, Regulation nervous system, and
 > sovereign memory are native editor surfaces. Twelve managed workspace MCP
 > servers run as child processes over stdio under the governed `McpRuntime`
-> (D3), alongside the default-off external Ardia browser built-in.
+> (D3), alongside the external Ardia browser built-in.
 
 ## Current state
 
@@ -23,7 +23,7 @@ mds_categories: [domain, composition, trust, lifecycle, curation]
 | --- | ---: | --- |
 | Documentation corpus | **73 files: 72 Markdown + 1 YAML** | `find kask/docs -type f` |
 | MCP fleet | **12 workspace servers / 272 tools + external Ardia** | `kask/scripts/build/mcp-servers.txt`; `BUILT_IN_MCP_SERVERS`; `mcp-servers-external.txt`; `tool_surface_pin!` |
-| Embedded browser | **Ardia host + external `ardia mcp` (default-off)** | `crates/zed_ardia_host/src/lib.rs`; `crates/zed/src/zed/app_menus.rs:61`; `crates/zed/src/zed.rs:418-423,618-636`; `kask/crates/kask_bridge/src/mcp_servers/catalog.rs:28-30,519-526` |
+| Embedded browser | **Ardia host + external `ardia mcp`** | `crates/zed_ardia_host/src/lib.rs`; `crates/zed/src/zed/app_menus.rs:61`; `crates/zed/src/zed.rs:418-423,618-636`; `kask/crates/kask_bridge/src/settings.rs:205-213` |
 | Skills | **71 skills / 9 core** | `.agents/skills/*/SKILL.md`; `crates/agent_skills/build.rs` |
 | Prompt templates | **264 `.j2` / 64 namespaces** | `kask/registry/templates/` |
 | Diataxis sets | **16 artifacts / 8 sets** | [Diataxis map](#diataxis-map) |
@@ -170,7 +170,7 @@ seam register.
 **Current pass:** docs gates re-run on the 2026-12-24 tree; Phase 6 convergence returns true. Remaining warning-tier drift is listed below. Required checks:
 
 - [x] `bash kask/scripts/check-docs-count-gate.sh` — Document count is 73 (72 Markdown + 1 live `principle-constraints.yaml`), three above the 70-file working target and under the fewer-than-80 cap; measured 2026-12-24
-- [x] frontmatter (72 files), citation sweep (1750 resolved, 0 rotted; 0 line-drift and 35 ambiguous-name warnings), citation anchors (128 annotated matched; 223 unannotated grandfathered)
+- [x] frontmatter (72 files), citation sweep (1746 resolved, 0 rotted; 0 line-drift and 35 ambiguous-name warnings), citation anchors (128 annotated matched; 223 unannotated grandfathered)
 - [x] citation drift — 0 @sym mismatches (exit 0); 91 shifted-region and 36 ambiguous-name warnings on the current audit hash
 - [x] relative-link sweep — 415 repo-relative links checked, 0 broken (`file://` artifact references excluded as external local evidence)
 - [x] no-deleted-surfaces sweep — exact deleted-path and retired-run-ID probes returned zero hits; surviving removed-mechanism names are explicit tombstones or historical audit records, and the remaining `curator_static_context` hits are live test/function names

@@ -206,13 +206,11 @@ impl KaskMcpSettings {
     /// Whether the named server is loaded under the effective settings.
     #[must_use]
     pub fn server_loaded(&self, server_id: &str) -> bool {
-        let default_loaded = crate::mcp_servers::find_server(server_id)
-            .map_or(true, |server| server.default_loaded());
-        self.load_default
-            && self
-                .overrides
-                .get(server_id)
-                .map_or(default_loaded, |loaded| *loaded)
+        // Every built-in loads by default, including Ardia's browser tools:
+        // agents and skills reach `browser_repl`/`browser_act` without the
+        // operator first discovering an override. A per-server override still
+        // turns one off, and `load_default = false` turns them all off.
+        self.load_default && self.overrides.get(server_id).copied().unwrap_or(true)
     }
 }
 

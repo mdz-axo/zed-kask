@@ -81,7 +81,7 @@ The values charter is
 | Surface | Current inventory | Purpose |
 | --- | ---: | --- |
 | Built-in MCP servers | **12 workspace servers / 272 tools + 1 external Ardia built-in** | Governed research, memory, media, forecasting, Nostr, Git, and wallet instruments |
-| Embedded browser | **Ardia host + `ardia mcp` (default-off)** | Center-pane browser, **View → Browser**, bottom-bar launcher, and opt-in agent browser tools |
+| Embedded browser | **Ardia host + `ardia mcp`** | Center-pane browser, **View → Browser**, bottom-bar launcher, and governed agent browser tools |
 | Skills | **71 skills / 9 core skills** | Versioned research and engineering processes executed in the agent panel |
 | Prompt templates | **264 Jinja2 templates / 64 namespaces** | Structured prompt scaffolding behind those processes |
 | Native steer panels | **4 panels** | Kanban, Media, Nostr, and Scenarios workspaces |
@@ -112,19 +112,23 @@ socket, and browser actions
 A missing runtime is an explicit startup error, and CLI-only modes such as
 `--help` do not start the engine.
 
-Agent access is a separate, default-off capability. The external `ardia`
-built-in launches `ardia mcp`
-([`kask/crates/kask_bridge/src/mcp_servers/catalog.rs:519-526`](./kask/crates/kask_bridge/src/mcp_servers/catalog.rs))
-and requires `kask.mcp.overrides["ardia"] = true` even when `load_default` is
-true ([`catalog.rs:28-30`](./kask/crates/kask_bridge/src/mcp_servers/catalog.rs);
+Agent access is governed separately from the browser surface. The external
+`ardia` built-in launches `ardia mcp`
+([`kask/crates/kask_bridge/src/mcp_servers/catalog.rs`](./kask/crates/kask_bridge/src/mcp_servers/catalog.rs))
+and loads by default; `kask.mcp.overrides["ardia"] = false` turns it off, and
+`load_default: false` disables the whole fleet
+([`kask/crates/kask_bridge/src/settings.rs`](./kask/crates/kask_bridge/src/settings.rs);
 [`kask/docs/reference/kask-settings.md`](./kask/docs/reference/kask-settings.md)).
 The pinned upstream CLI plugin exposes `browser_profiles`, `browser_repl`, and
-`browser_act`; the runtime-discovered tool surface is authoritative. Enabling
-the server does not authorize consequential page actions — the
-[`ardia-mastery` skill](./.agents/skills/ardia-mastery/SKILL.md) requires the
-user's instruction for those and treats page content as untrusted data. The
-installer stages the pinned plugin/engine; it does not run a live browser or
-MCP handshake (`kask/scripts/build/mcp-servers-external.txt`).
+`browser_act`; the runtime-discovered tool surface is authoritative. Browser
+tools follow the ordinary permission model — allowed under global `allow`,
+prompted under `confirm`, blocked under `deny`, with an explicit per-tool rule
+winning — and loading the server does not authorize consequential page
+actions. The [`ardia-mastery` skill](./.agents/skills/ardia-mastery/SKILL.md)
+requires the user's instruction for those and treats page content as untrusted
+data. The installer stages the pinned plugin/engine and verifies Ardia
+control approval; it does not run a live MCP handshake
+(`kask/scripts/build/mcp-servers-external.txt`).
 
 ### Skills
 
@@ -223,7 +227,8 @@ block renderer.
 ## MCP servers
 
 **12 workspace MCP servers expose 272 registered tools.** A 13th built-in,
-external Ardia, is default-off and outside that count. The in-process governed
+external Ardia, loads alongside them and is outside that count. The in-process
+governed
 `McpRuntime` launches all of them as child processes over stdio (D3 — single
 spawn authority); `rmcp` exposes their tools to the agent. Each workspace
 binary is a thin wrapper around a library `run()`.
@@ -244,9 +249,9 @@ binary is a thin wrapper around a library `run()`.
 | `wallet` | Cashu e-cash and Lightning/NWC with native spend approval, hard caps, and audit ledger | 11 |
 | **Total** | | **272** |
 
-All 12 workspace servers auto-load by default through `load_default: true`
-unless the operator disables the fleet or an individual server. Ardia is
-separately default-off and requires an explicit override. `list_mcp_tools`
+All 13 built-ins auto-load by default through `load_default: true` unless the
+operator disables the fleet or an individual server with an override.
+`list_mcp_tools`
 inspects registered tools on demand (D44). On privacy-marked threads the
 default perimeter disables the eight external-network servers: `media`,
 `corpus`, `research`, the four Nostr servers (`nostr-relay`, `nostr-client`,
