@@ -90,7 +90,9 @@ impl std::fmt::Display for LoopId {
 ///
 /// Adapted from the trigger-reason pattern — recording provenance
 /// enables Regulation to correlate trigger type with regulatory effectiveness.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize,
+)]
 #[serde(rename_all = "snake_case")]
 pub enum TriggerOrigin {
     /// Regular scheduled tick (timer-driven).
@@ -110,6 +112,30 @@ pub enum TriggerOrigin {
     /// The `skill_id` is tracked in the skill execution context, not here
     /// (keeping this enum `Copy` for `LoopMetrics`).
     Prompted,
+}
+
+impl TriggerOrigin {
+    /// Every trigger origin in declaration order, for exhaustive tests.
+    #[cfg(test)]
+    pub const ALL: &'static [Self] = &[
+        Self::Scheduled,
+        Self::AlertDriven,
+        Self::Manual,
+        Self::EventDriven,
+        Self::Prompted,
+    ];
+
+    /// Returns the snake_case wire name for this trigger origin.
+    #[must_use]
+    pub const fn as_str(&self) -> &'static str {
+        match self {
+            Self::Scheduled => "scheduled",
+            Self::AlertDriven => "alert_driven",
+            Self::Manual => "manual",
+            Self::EventDriven => "event_driven",
+            Self::Prompted => "prompted",
+        }
+    }
 }
 
 /// Loop-quality telemetry — measures the loop's own performance.
@@ -576,7 +602,7 @@ impl LoopView {
 /// observation as verification evidence on the board.
 #[derive(Debug, Clone, Default)]
 pub struct StageActions {
-    doors: std::collections::HashMap<(TriggerOrigin, String), Vec<String>>,
+    doors: std::collections::BTreeMap<(TriggerOrigin, String), Vec<String>>,
 }
 
 impl StageActions {

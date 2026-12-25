@@ -457,7 +457,7 @@ impl TurnHook for RegulationStateHook {
             *ctx.state_block = Some(String::new());
             return Ok(HookOutcome::Continue);
         };
-        let snapshot = provider.health_snapshot_json().await;
+        let snapshot = provider.health_snapshot().await;
         *ctx.state_block = Some(
             snapshot
                 .as_ref()

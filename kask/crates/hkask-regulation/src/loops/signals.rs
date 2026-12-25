@@ -167,6 +167,21 @@ pub enum NoDataReason {
     BelowSampleFloor,
 }
 
+impl NoDataReason {
+    /// Every reason in declaration order, for exhaustive tests.
+    #[cfg(test)]
+    pub const ALL: &'static [Self] = &[Self::NoObservationsAvailable, Self::BelowSampleFloor];
+
+    /// Returns the snake_case wire name for this reason.
+    #[must_use]
+    pub const fn as_str(&self) -> &'static str {
+        match self {
+            Self::NoObservationsAvailable => "no_observations_available",
+            Self::BelowSampleFloor => "below_sample_floor",
+        }
+    }
+}
+
 /// One metric with no current measurement, and the reason that held.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct UnobservedMetric {

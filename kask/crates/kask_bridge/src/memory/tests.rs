@@ -2824,23 +2824,23 @@ async fn private_forgetting_leg_prunes_aged_turn_storage_only() {
 }
 
 #[tokio::test]
-async fn memory_health_json_reports_degraded_without_healing() {
+async fn memory_health_reports_degraded_without_healing() {
     let port = in_memory_port();
 
-    let healthy = port.memory_health_json();
-    assert_eq!(healthy["curator_store"], true);
-    // `degraded` follows the curator store alone — the bridge-side
+    let healthy = port.memory_health();
+    assert!(healthy.is_up());
+    // `is_degraded` follows the curator store alone — the bridge-side
     // swarm store was removed with the swarm capability (2026-10-28);
     // there is no second managed memory DB.
-    assert_eq!(healthy["degraded"], false);
+    assert!(!healthy.is_degraded());
 
     // Simulate a curator outage. Healing is disabled in test handles, so
     // if the probe attempted a heal it would fail — the point is it must
     // not attempt one at all.
     port.curator_store.set_for_tests(None);
-    let degraded = port.memory_health_json();
-    assert_eq!(degraded["curator_store"], false);
-    assert_eq!(degraded["degraded"], true);
+    let degraded = port.memory_health();
+    assert!(!degraded.is_up());
+    assert!(degraded.is_degraded());
 
     // Store still down after the probe — the probe didn't heal.
     assert!(port.curator_store.get().is_none());
@@ -2851,7 +2851,7 @@ async fn memory_health_json_reports_degraded_without_healing() {
 /// availability probe only checked that the handle was `Some`, so it
 /// reported healthy while every recall failed.
 #[tokio::test]
-async fn memory_health_json_reports_degraded_when_open_store_reads_fail() {
+async fn memory_health_reports_degraded_when_open_store_reads_fail() {
     let dir = tempfile::tempdir().expect("tempdir");
     let path = dir.path().join("curator.db");
     let path_str = path.to_string_lossy().into_owned();
@@ -2866,9 +2866,8 @@ async fn memory_health_json_reports_degraded_when_open_store_reads_fail() {
     );
     let port = in_memory_port();
     port.curator_store.set_for_tests(Some(store));
-    assert_eq!(
-        port.memory_health_json()["degraded"],
-        false,
+    assert!(
+        !port.memory_health().is_degraded(),
         "a freshly opened store is healthy"
     );
 
@@ -2882,17 +2881,14 @@ async fn memory_health_json_reports_degraded_when_open_store_reads_fail() {
     )
     .expect("drop hmems behind the open store");
 
-    let health = port.memory_health_json();
-    assert_eq!(
-        health["curator_store_handle"], true,
+    let health = port.memory_health();
+    assert!(
+        health.curator_store_handle,
         "the handle is still present — this is the open-but-unreadable case"
     );
-    assert_eq!(
-        health["curator_store"], false,
-        "an unreadable store must not report up"
-    );
-    assert_eq!(
-        health["degraded"], true,
+    assert!(!health.is_up(), "an unreadable store must not report up");
+    assert!(
+        health.is_degraded(),
         "an unreadable store must report degraded"
     );
 }
@@ -2903,7 +2899,7 @@ async fn memory_health_json_reports_degraded_when_open_store_reads_fail() {
 /// column) can leave the old two-count probe healthy while
 /// `low_confidence_count` fails.
 #[tokio::test]
-async fn memory_health_json_reports_degraded_when_confidence_filtered_read_fails() {
+async fn memory_health_reports_degraded_when_confidence_filtered_read_fails() {
     let dir = tempfile::tempdir().expect("tempdir");
     let path = dir.path().join("curator-confidence-read.db");
     let path_str = path.to_string_lossy().into_owned();
@@ -2918,9 +2914,8 @@ async fn memory_health_json_reports_degraded_when_confidence_filtered_read_fails
     );
     let port = in_memory_port();
     port.curator_store.set_for_tests(Some(store));
-    assert_eq!(
-        port.memory_health_json()["degraded"],
-        false,
+    assert!(
+        !port.memory_health().is_degraded(),
         "a freshly opened store is healthy"
     );
 
@@ -2934,22 +2929,22 @@ async fn memory_health_json_reports_degraded_when_confidence_filtered_read_fails
     )
     .expect("drop confidence behind the open store");
 
-    let health = port.memory_health_json();
-    assert_eq!(
-        health["curator_store_handle"], true,
+    let health = port.memory_health();
+    assert!(
+        health.curator_store_handle,
         "the handle is still present — this is the open-but-degraded case"
     );
-    assert_eq!(
-        health["curator_readable"], false,
+    assert!(
+        !health.curator_readable,
         "a failing confidence-filtered read must fail the readability probe"
     );
-    assert_eq!(health["degraded"], true);
+    assert!(health.is_degraded());
 }
 
 /// A store opened read-only can serve reads but cannot accept the
 /// rollback-only write probe, so it must report degraded.
 #[tokio::test]
-async fn memory_health_json_reports_degraded_when_store_is_read_only() {
+async fn memory_health_reports_degraded_when_store_is_read_only() {
     let dir = tempfile::tempdir().expect("tempdir");
     let path = dir.path().join("curator-read-only.db");
     let path_str = path.to_string_lossy().into_owned();
@@ -2970,13 +2965,13 @@ async fn memory_health_json_reports_degraded_when_store_is_read_only() {
     let port = in_memory_port();
     port.curator_store.set_for_tests(Some(store));
 
-    let health = port.memory_health_json();
-    assert_eq!(health["curator_readable"], true, "reads still work");
-    assert_eq!(
-        health["curator_writable"], false,
+    let health = port.memory_health();
+    assert!(health.curator_readable, "reads still work");
+    assert!(
+        !health.curator_writable,
         "a read-only store must fail the write probe"
     );
-    assert_eq!(health["degraded"], true);
+    assert!(health.is_degraded());
 }
 
 /// Structural-integrity fixture: create the real curator schema plus a
@@ -3039,7 +3034,7 @@ fn corrupt_decoy_root_page(path: &std::path::Path) {
 /// and the rollback-only write probe succeeds. This is the live-incident
 /// shape: bad pages coexisting with healthy-looking counts and writes.
 #[tokio::test]
-async fn memory_health_json_reports_degraded_when_store_has_structural_corruption() {
+async fn memory_health_reports_degraded_when_store_has_structural_corruption() {
     let dir = tempfile::tempdir().expect("tempdir");
     let path = dir.path().join("curator-structural.db");
     let path_str = path.to_string_lossy().into_owned();
@@ -3066,35 +3061,35 @@ async fn memory_health_json_reports_degraded_when_store_has_structural_corruptio
     let port = in_memory_port();
     port.curator_store.set_for_tests(Some(store));
 
-    let health = port.memory_health_json();
-    assert_eq!(health["curator_store_handle"], true, "handle survives");
-    assert_eq!(
-        health["curator_readable"], true,
+    let health = port.memory_health();
+    assert!(health.curator_store_handle, "handle survives");
+    assert!(
+        health.curator_readable,
         "hmems/embeddings counts still answer"
     );
-    assert_eq!(
-        health["curator_writable"], true,
+    assert!(
+        health.curator_writable,
         "rollback-only scratch write still succeeds"
     );
-    assert_eq!(
-        health["curator_structural_integrity"], false,
+    assert!(
+        !health.curator_structural_integrity,
         "the structural probe must see the damaged page"
     );
-    assert_eq!(
-        health["degraded"], true,
+    assert!(
+        health.is_degraded(),
         "structural damage must mark the store degraded"
     );
 }
 
 /// A healthy store must stay healthy under the structural probe.
 #[tokio::test]
-async fn memory_health_json_reports_structural_integrity_for_healthy_store() {
+async fn memory_health_reports_structural_integrity_for_healthy_store() {
     let port = in_memory_port();
-    let health = port.memory_health_json();
-    assert_eq!(health["curator_readable"], true);
-    assert_eq!(health["curator_writable"], true);
-    assert_eq!(health["curator_structural_integrity"], true);
-    assert_eq!(health["degraded"], false);
+    let health = port.memory_health();
+    assert!(health.curator_readable);
+    assert!(health.curator_writable);
+    assert!(health.curator_structural_integrity);
+    assert!(!health.is_degraded());
 }
 
 /// Health polling must be observation only: no heal/replacement, no logical
@@ -3130,8 +3125,8 @@ async fn memory_health_polling_does_not_heal_or_mutate_the_store() {
     let wal_len_before = std::fs::metadata(&wal_path).ok().map(|meta| meta.len());
 
     for _ in 0..3 {
-        let health = port.memory_health_json();
-        assert_eq!(health["degraded"], false);
+        let health = port.memory_health();
+        assert!(!health.is_degraded());
     }
 
     let after_store = port.curator_store.get().expect("store handle");

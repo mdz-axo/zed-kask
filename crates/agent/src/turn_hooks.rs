@@ -398,11 +398,12 @@ mod tests {
     struct TestProvider;
 
     impl MetacognitionProvider for TestProvider {
-        fn health_snapshot_json(&self) -> Task<Option<serde_json::Value>> {
-            Task::ready(Some(serde_json::json!({
-                "escalation_count": 1,
-                "critical_alerts": 0,
-            })))
+        fn health_snapshot(&self) -> Task<Option<crate::MetacognitionSnapshot>> {
+            Task::ready(Some(crate::MetacognitionSnapshot {
+                escalation_count: Some(1),
+                critical_alerts: Some(0),
+                ..Default::default()
+            }))
         }
     }
 
