@@ -139,6 +139,10 @@ addyosmani five-axis where relevant.
 - Cross-layer consistency: the same flag/default/env var consistent across
   layers (client and server defaults match; referenced env vars defined;
   feature gating enforced beyond the UI).
+- AI-code check — error-masking constructs: flag silent error suppression in
+  production paths (`let _ = <fallible>`, empty `Err(_) => {}`, `.ok()`
+  discarding actionable errors, broad catch-and-default) that hide failures
+  to make a happy path pass.
 
 ### F — Form (architecture axis)
 - Cohesion / coupling. Does the change fit existing patterns or introduce a
@@ -153,6 +157,10 @@ addyosmani five-axis where relevant.
 - AI-code check — edits outside the spec's intended files (flag for the
   Purpose axis); the same operation written two ways across files this
   change touches.
+- AI-code check — duplicative reinvention & pure-additive bloat: flag newly
+  authored self-contained helpers that duplicate existing codebase functions
+  instead of reusing/extending them, and large additive diffs that leave
+  superseded paths unremoved (P5.5).
 - Type boundaries: gratuitous `any`/`unknown`/casts/silent fallbacks?
 - (Architecture depth via refactor-architecture/deep-module/essentialist when
   delegate_architecture.)

@@ -74,6 +74,16 @@ candidate, establish deadness, or authorize an edit. `eligible_for_proposal`
 is not a verdict. Do not invoke the simplifier's route step. If the ledger
 is absent, record the gap rather than implying that triage ran.
 
+## Hotspot telemetry (when provided)
+
+When `code_context.hotspots` is present (e.g., git churn × complexity from
+`hkask-td-probe` or a `git log` churn pre-pass), inspect the highest-churn
+complex files first. Low-churn / untouched modules carry low Interest
+Probability: do not rank them `Strong` unless a safety/correctness hazard
+justifies it. If neither `code_context.hotspots` nor a `git log` churn check
+was run, set `interest_probability` to `"unmeasured"` rather than guessing
+from static complexity alone.
+
 ## Deepening Candidates
 
 From the observed friction points and shallow modules, propose deepening candidates — refactors that turn shallow modules into deep ones. For each candidate specify:
@@ -81,8 +91,9 @@ From the observed friction points and shallow modules, propose deepening candida
 2. **Problem** — why the current architecture is causing friction
 3. **Solution** — plain English description of what would change
 4. **Benefits** — explained in terms of **locality**, **leverage**, and **testability**
-5. **Recommendation strength** — one of `Strong`, `Worth exploring`, `Speculative`
-6. **ADR conflict** — surface an existing ADR conflict only when the friction is severe enough to warrant revisiting
+5. **Debt economics** — `principal` (`S|M|L` remediation size), `interest` (recurring friction engineers pay today), and `interest_probability` (`high|medium|low|unmeasured` — MUST be `"unmeasured"` unless churn was actually observed via `code_context.hotspots` or a `git log` check)
+6. **Recommendation strength** — one of `Strong`, `Worth exploring`, `Speculative` (prefer scoped structural moves over rewrites; low-churn debt without a safety hazard is at most `Worth exploring`)
+7. **ADR conflict** — surface an existing ADR conflict only when the friction is severe enough to warrant revisiting
 
 ## Output Requirements
 
@@ -124,6 +135,11 @@ Respond with a JSON object:
         "locality": "How this concentrates change, bugs, and knowledge",
         "leverage": "How callers benefit from the deeper interface",
         "testability": "How tests would improve"
+      },
+      "debt_economics": {
+        "principal": "S|M|L",
+        "interest": "Recurring friction paid on changes here",
+        "interest_probability": "high|medium|low|unmeasured"
       },
       "recommendation": "Strong|Worth exploring|Speculative",
       "adr_conflict": "null|ADR description of conflict"

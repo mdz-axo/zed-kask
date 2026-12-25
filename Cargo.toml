@@ -288,6 +288,7 @@ members = [
     "kask/crates/hkask-kata-kanban",
     "kask/crates/hkask-media",
     "kask/crates/wa-read",
+    "kask/crates/hkask-td-probe",
 
     "crates/hkask-tool-invoker",
     "crates/hkask-viz-core",
