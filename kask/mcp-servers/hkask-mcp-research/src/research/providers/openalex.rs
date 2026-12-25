@@ -107,7 +107,7 @@ impl OpenAlexProvider {
                 )),
             });
         }
-        Ok(parse_openalex_work(&body))
+        parse_openalex_work(&body)
     }
 }
 
@@ -148,16 +148,29 @@ fn arxiv_id_without_version(arxiv_id: &str) -> &str {
     }
 }
 
-/// Parse an OpenAlex work record into `PaperMetadata`. None when the record
-/// lacks an id or title, or the body is not JSON — a record without those is
-/// not a work.
-fn parse_openalex_work(body: &str) -> Option<PaperMetadata> {
-    let value: serde_json::Value = serde_json::from_str(body).ok()?;
-    let openalex_id = value["id"].as_str()?.rsplit('/').next()?.to_string();
-    let title = value["title"]
+/// Parse an OpenAlex work record into `PaperMetadata`.
+///
+/// Returns `Err(WebError::ProviderError)` if the body is not valid JSON (so a
+/// broken upstream response or HTML error page is surfaced rather than masked
+/// as "not found"), and `Ok(None)` when valid JSON lacks an id or title.
+fn parse_openalex_work(body: &str) -> Result<Option<PaperMetadata>, WebError> {
+    let value: serde_json::Value = serde_json::from_str(body).map_err(|err| {
+        WebError::ProviderError(format!("OpenAlex work JSON parse failed: {err}"))
+    })?;
+    let Some(openalex_id) = value["id"]
         .as_str()
-        .or_else(|| value["display_name"].as_str())?
-        .to_string();
+        .and_then(|id| id.rsplit('/').next())
+        .map(str::to_string)
+    else {
+        return Ok(None);
+    };
+    let Some(title) = value["title"]
+        .as_str()
+        .or_else(|| value["display_name"].as_str())
+        .map(str::to_string)
+    else {
+        return Ok(None);
+    };
     let doi = value["doi"]
         .as_str()
         .map(|doi| doi.trim_start_matches("https://doi.org/").to_lowercase());
@@ -179,7 +192,7 @@ fn parse_openalex_work(body: &str) -> Option<PaperMetadata> {
         .as_str()
         .map(str::to_string);
     let oa_pdf_url = work_oa_pdf_url(&value);
-    Some(PaperMetadata {
+    Ok(Some(PaperMetadata {
         openalex_id,
         doi,
         title,
@@ -187,20 +200,24 @@ fn parse_openalex_work(body: &str) -> Option<PaperMetadata> {
         authors,
         venue,
         oa_pdf_url,
-    })
+    }))
 }
 
-/// Parse an OpenAlex works-search response into search results. Entries
-/// missing a title are filtered; a missing or malformed results array is an
-/// empty result, never an error.
-fn parse_openalex_works(body: &str) -> Vec<SearchResult> {
-    let Ok(value) = serde_json::from_str::<serde_json::Value>(body) else {
-        return Vec::new();
-    };
+/// Parse an OpenAlex works-search response into search results.
+///
+/// Entries missing a title or id are filtered; malformed JSON or a missing
+/// `results` array surfaces as `WebError::ProviderError` instead of an empty
+/// result set.
+fn parse_openalex_works(body: &str) -> Result<Vec<SearchResult>, WebError> {
+    let value: serde_json::Value = serde_json::from_str(body).map_err(|err| {
+        WebError::ProviderError(format!("OpenAlex search JSON parse failed: {err}"))
+    })?;
     let Some(works) = value["results"].as_array() else {
-        return Vec::new();
+        return Err(WebError::ProviderError(
+            "OpenAlex search response missing `results` array".to_string(),
+        ));
     };
-    works
+    Ok(works
         .iter()
         .filter_map(|work| {
             let title = work["title"].as_str()?.to_string();
@@ -244,7 +261,7 @@ fn parse_openalex_works(body: &str) -> Vec<SearchResult> {
                 oa_pdf_url: work_oa_pdf_url(work),
             })
         })
-        .collect()
+        .collect())
 }
 
 /// Candidate open-access copy URL from an OpenAlex work record:
@@ -297,7 +314,7 @@ impl WebSearchProvider for OpenAlexProvider {
             });
         }
         Ok(ProviderSearchOutput {
-            results: parse_openalex_works(&body),
+            results: parse_openalex_works(&body)?,
             ..Default::default()
         })
     }
@@ -339,7 +356,9 @@ mod openalex_tests {
 
     #[test]
     fn parse_work_reads_metadata() {
-        let work = parse_openalex_work(WORK_FIXTURE).expect("work parses");
+        let work = parse_openalex_work(WORK_FIXTURE)
+            .expect("valid json")
+            .expect("work parses");
         assert_eq!(work.openalex_id, "W2741809807");
         assert_eq!(work.doi.as_deref(), Some("10.1038/s41586-024-00000-x"));
         assert_eq!(work.title, "A typed identity for papers");
@@ -350,14 +369,26 @@ mod openalex_tests {
 
     #[test]
     fn parse_work_requires_id_and_title() {
-        // No id → None (a work record without an OpenAlex ID is not a work).
-        assert!(parse_openalex_work(r#"{"title": "No id"}"#).is_none());
-        // No title → None.
-        assert!(parse_openalex_work(r#"{"id": "https://openalex.org/W1"}"#).is_none());
-        // Malformed JSON → None.
-        assert!(parse_openalex_work("not json").is_none());
+        // No id → Ok(None) (a work record without an OpenAlex ID is not a work).
+        assert!(
+            parse_openalex_work(r#"{"title": "No id"}"#)
+                .expect("valid json")
+                .is_none()
+        );
+        // No title → Ok(None).
+        assert!(
+            parse_openalex_work(r#"{"id": "https://openalex.org/W1"}"#)
+                .expect("valid json")
+                .is_none()
+        );
+        // Malformed JSON → Err(WebError::ProviderError) (never silently None).
+        assert!(matches!(
+            parse_openalex_work("not json"),
+            Err(WebError::ProviderError(_))
+        ));
         // Missing optional fields default, not fail.
         let work = parse_openalex_work(r#"{"id": "https://openalex.org/W2", "title": "T"}"#)
+            .expect("valid json")
             .expect("minimal work parses");
         assert_eq!(work.doi, None);
         assert_eq!(work.publication_year, None);
@@ -367,7 +398,7 @@ mod openalex_tests {
 
     #[test]
     fn parse_works_maps_search_results() {
-        let results = parse_openalex_works(SEARCH_FIXTURE);
+        let results = parse_openalex_works(SEARCH_FIXTURE).expect("valid search json");
         assert_eq!(results.len(), 2);
         assert_eq!(results[0].title, "First paper");
         assert_eq!(results[0].url, "https://doi.org/10.1/first");
@@ -375,6 +406,15 @@ mod openalex_tests {
         assert_eq!(results[0].published.as_deref(), Some("2023"));
         // A work without a DOI falls back to its OpenAlex landing page.
         assert_eq!(results[1].url, "https://openalex.org/W2");
+        // Malformed JSON and missing results array surface as ProviderError.
+        assert!(matches!(
+            parse_openalex_works("<html>error</html>"),
+            Err(WebError::ProviderError(_))
+        ));
+        assert!(matches!(
+            parse_openalex_works(r#"{"meta": {"count": 0}}"#),
+            Err(WebError::ProviderError(_))
+        ));
     }
 
     #[test]
@@ -389,6 +429,7 @@ mod openalex_tests {
             r#"{"id": "https://openalex.org/W1", "title": "T",
                  "best_oa_location": {"pdf_url": "https://repo.example.org/paper.pdf"}}"#,
         )
+        .expect("valid json")
         .expect("work with best_oa_location parses");
         assert_eq!(
             work.oa_pdf_url.as_deref(),
@@ -399,13 +440,16 @@ mod openalex_tests {
             r#"{"id": "https://openalex.org/W1", "title": "T",
                  "open_access": {"oa_url": "https://repo.example.org/landing"}}"#,
         )
+        .expect("valid json")
         .expect("work with open_access fallback parses");
         assert_eq!(
             work.oa_pdf_url.as_deref(),
             Some("https://repo.example.org/landing")
         );
 
-        let work = parse_openalex_work(WORK_FIXTURE).expect("fixture work parses");
+        let work = parse_openalex_work(WORK_FIXTURE)
+            .expect("valid json")
+            .expect("fixture work parses");
         assert_eq!(work.oa_pdf_url, None, "no OA fields → no candidate URL");
     }
 
@@ -420,7 +464,8 @@ mod openalex_tests {
             }, {
                 "id": "https://openalex.org/W2", "title": "Second paper"
             }]}"#,
-        );
+        )
+        .expect("valid search json");
         assert_eq!(
             results[0].oa_pdf_url.as_deref(),
             Some("https://repo.example.org/first.pdf")
@@ -472,13 +517,20 @@ mod openalex_tests {
     }
 
     #[test]
-    fn parse_works_tolerates_missing_and_malformed_arrays() {
-        assert!(parse_openalex_works(r#"{"meta": {"count": 0}}"#).is_empty());
-        assert!(parse_openalex_works("not json").is_empty());
-        // Entries missing a title are filtered, not fatal.
+    fn parse_works_surfaces_malformed_and_filters_incomplete_entries() {
+        assert!(matches!(
+            parse_openalex_works(r#"{"meta": {"count": 0}}"#),
+            Err(WebError::ProviderError(_))
+        ));
+        assert!(matches!(
+            parse_openalex_works("not json"),
+            Err(WebError::ProviderError(_))
+        ));
+        // Entries missing a title inside a valid results array are filtered, not fatal.
         let results = parse_openalex_works(
             r#"{"results": [{"id": "https://openalex.org/W1"}, {"id": "https://openalex.org/W2", "title": "Ok"}]}"#,
-        );
+        )
+        .expect("valid search json");
         assert_eq!(results.len(), 1);
         assert_eq!(results[0].title, "Ok");
     }
