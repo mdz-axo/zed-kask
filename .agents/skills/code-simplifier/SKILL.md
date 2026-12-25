@@ -64,7 +64,8 @@ simplification itself.
 - **Target condition:** `CSD-1` reports `scope_valid: true`, zero malformed
   candidates and opportunities, every candidate has raw evidence and named
   limitations, `execution_decision` is `analyze_only`, and `CSD-2` returns
-  `analyze_only`, `await_human`, `route`, or `stop_and_report`. A `route` is
+  `analyze_only`, `await_human`, `route`, or `stop_and_report` (a fifth
+  `fix_inputs` loops back to repair inputs). A `route` is
   not an edit authorization; the selected workflow establishes its own
   authority. A caller-owned handoff instead returns the ledger to its named
   caller with `execution_authorizations: 0`; it never routes. A technique
@@ -323,8 +324,9 @@ Call `lisp_eval` with **CSD-2**. `selected_workflow` is the user's explicit
 choice from `essentialist`, `refactor-architecture`, `code-review`,
 `production-readiness`, `verification-compression`, or `analyze_only`;
 `user_authorized` records only that explicit route choice. Before routing,
-confirm the selected workflow is installed; a missing target returns
-`await_human` with the named gap. Route targets are runtime integrations,
+confirm the selected workflow is installed; if a target is missing, report the
+named gap and stop for the human (CSD-2 performs no installation check). Route
+targets are runtime integrations,
 not hard dependencies, so caller-owned consumers can depend on this skill
 without a dependency cycle. A caller-owned handoff skips this step entirely.
 
@@ -718,7 +720,10 @@ Render with `render_template` using the template ref
   `unreachable_code`), both candidates `unverified` while `find_references`
   is unavailable, no source-file change, and `analyze_only` with zero
   execution authorizations. This is a functional check of fail-closed
-  behavior, not a cleanup efficacy claim.
+  behavior, not a cleanup efficacy claim. The fixture's own `#[allow(dead_code)]`
+  (on `intentionally_suppressed`) is the construct under test and the justified
+  allow-baseline entry under this skill's directory
+  (`kask/scripts/dead-code-allow-baseline.txt`).
 - Structural checks: `bash kask/scripts/check-skill-artifact-hygiene.sh`,
   `bash kask/scripts/audit/skill-corpus-prescreen.sh`,
   `bash kask/scripts/audit/skill-corpus-contract-audit.sh`,

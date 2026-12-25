@@ -93,8 +93,9 @@ action has an unknown outcome: inspect before any retry; never replay it blind.
   `ardia browse read`, `ardia browse script --close`, or `ardia repl`. Review
   arguments and stdin as potentially mutating. Use `--close` for
   session-owned tabs and `ardia tabs --json` for read-back.
-- **MCP:** use `browser_act` for one structured command and `browser_repl` for
-  persistent or multi-step work. Top-level bindings and Page handles persist
+- **MCP:** use `browser_profiles` to list profiles/containers (then pass one to
+  `browser_repl`), `browser_act` for one structured command, and `browser_repl`
+  for persistent or multi-step work. Top-level bindings and Page handles persist
   only in the same REPL scope; `reset: true` starts a fresh scope. Batch
   related reads rather than making many tiny calls.
 - Prefer target-bound `withTab`, `withTabs`, or a labeled `openTab` handle.
