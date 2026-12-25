@@ -8964,6 +8964,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "hkask-td-probe"
+version = "0.42.3"
+dependencies = [
+ "clap",
+ "serde",
+ "serde_json",
+ "smol",
+ "syn 2.0.117",
+ "tempfile",
+ "thiserror 2.0.21",
+ "walkdir",
+]
+
+[[package]]
 name = "hkask-tool-invoker"
 version = "0.42.3"
 dependencies = [
