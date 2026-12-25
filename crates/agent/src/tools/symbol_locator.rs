@@ -3,7 +3,10 @@ use std::fmt;
 
 use gpui::{App, AsyncApp, Entity};
 use language::{Buffer, Location};
-use project::{CodeAction, Project, ProjectPath, lsp_store::SymbolLocation};
+use project::{
+    CodeAction, Project, ProjectPath,
+    lsp_store::{OpenLspBufferHandle, SymbolLocation},
+};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use text::ToPoint as _;
@@ -35,6 +38,20 @@ pub struct ResolvedSymbol {
     pub symbol_name: String,
     pub buffer: Entity<Buffer>,
     pub position: Anchor,
+    /// Keeps the buffer registered with its language servers for the lifetime
+    /// of the LSP request. Dropping this early makes the buffer ineligible for
+    /// `Project::references`, `Project::definitions`, and related requests.
+    pub _lsp_handle: OpenLspBufferHandle,
+}
+
+fn register_buffer_with_language_servers(
+    project: &Entity<Project>,
+    buffer: &Entity<Buffer>,
+    cx: &mut AsyncApp,
+) -> OpenLspBufferHandle {
+    project.update(cx, |project, cx| {
+        project.register_buffer_with_language_servers(buffer, cx)
+    })
 }
 
 pub struct SymbolCandidate {
@@ -69,6 +86,7 @@ impl SymbolCandidate {
             .update(cx, |project, cx| project.open_buffer(project_path, cx))
             .await
             .map_err(|error| format!("Failed to open '{}': {error}", self.display_path))?;
+        let lsp_handle = register_buffer_with_language_servers(project, &buffer, cx);
 
         let is_current = buffer.read_with(cx, |buffer, _cx| {
             let snapshot = buffer.snapshot();
@@ -98,6 +116,7 @@ impl SymbolCandidate {
             symbol_name: self.name.clone(),
             buffer,
             position,
+            _lsp_handle: lsp_handle,
         })
     }
 }
@@ -164,13 +183,8 @@ pub async fn resolve_symbol_input(
     cx: &mut AsyncApp,
 ) -> Result<SymbolResolution, String> {
     if let Some(symbol) = symbol {
-        let symbol_name = symbol.symbol_name.clone();
         let resolved = symbol.resolve(project, cx).await?;
-        return Ok(SymbolResolution::Resolved(ResolvedSymbol {
-            symbol_name,
-            buffer: resolved.buffer,
-            position: resolved.position,
-        }));
+        return Ok(SymbolResolution::Resolved(resolved));
     }
 
     let Some(symbol_name) = symbol_name else {
@@ -341,6 +355,7 @@ impl SymbolLocator {
         let buffer = open_buffer_task
             .await
             .map_err(|e| format!("Failed to open '{}': {e}", self.file_path))?;
+        let lsp_handle = register_buffer_with_language_servers(project, &buffer, cx);
 
         let position = buffer.read_with(cx, |buffer, _cx| {
             let snapshot = buffer.snapshot();
@@ -381,6 +396,7 @@ impl SymbolLocator {
             symbol_name: self.symbol_name.clone(),
             buffer,
             position,
+            _lsp_handle: lsp_handle,
         })
     }
 }

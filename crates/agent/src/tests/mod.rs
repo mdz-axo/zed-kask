@@ -15867,6 +15867,44 @@ async fn test_find_references_true_empty_stays_clean(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+async fn test_find_references_registers_buffer_opened_by_tool(cx: &mut TestAppContext) {
+    init_test(cx);
+    let (project, fake_server, lsp_handle) = setup_lsp_tool_project(
+        cx,
+        "fn main() {}\n",
+        Some(lsp::ServerCapabilities {
+            references_provider: Some(lsp::OneOf::Left(true)),
+            ..Default::default()
+        }),
+    )
+    .await;
+    let fake_server = fake_server.unwrap();
+    fake_server.set_request_handler::<lsp::request::References, _, _>(|_, _| async move {
+        Ok(Some(Vec::new()))
+    });
+
+    // Release the test fixture's registration so the tool must establish its
+    // own buffer-to-language-server attachment before requesting references.
+    drop(lsp_handle);
+    cx.run_until_parked();
+
+    let tool = Arc::new(crate::FindReferencesTool::new(project));
+    let (event_stream, _rx) = ToolCallEventStream::test();
+    let result = cx
+        .update(|cx| {
+            tool.run(
+                ToolInput::resolved(find_references_input("main", 1)),
+                event_stream,
+                cx,
+            )
+        })
+        .await
+        .unwrap();
+
+    assert_eq!(result, "No references found for 'main'.");
+}
+
+#[gpui::test]
 async fn test_find_references_unavailable_server_is_not_empty(cx: &mut TestAppContext) {
     init_test(cx);
     let (project, _fake_server, _lsp_handle) = setup_lsp_tool_project(
@@ -15894,6 +15932,41 @@ async fn test_find_references_unavailable_server_is_not_empty(cx: &mut TestAppCo
         "expected an unavailable-server message, got: {result}"
     );
     assert_ne!(result, "No references found for 'main'.");
+}
+
+#[gpui::test]
+async fn test_go_to_definition_registers_buffer_opened_by_tool(cx: &mut TestAppContext) {
+    init_test(cx);
+    let (project, fake_server, lsp_handle) = setup_lsp_tool_project(
+        cx,
+        "fn main() {}\n",
+        Some(lsp::ServerCapabilities {
+            definition_provider: Some(lsp::OneOf::Left(true)),
+            ..Default::default()
+        }),
+    )
+    .await;
+    let fake_server = fake_server.unwrap();
+    fake_server
+        .set_request_handler::<lsp::request::GotoDefinition, _, _>(|_, _| async move { Ok(None) });
+
+    drop(lsp_handle);
+    cx.run_until_parked();
+
+    let tool = Arc::new(crate::GoToDefinitionTool::new(project));
+    let (event_stream, _rx) = ToolCallEventStream::test();
+    let result = cx
+        .update(|cx| {
+            tool.run(
+                ToolInput::resolved(go_to_definition_input("main", 1)),
+                event_stream,
+                cx,
+            )
+        })
+        .await
+        .unwrap();
+
+    assert_eq!(result, "No definition found for 'main'.");
 }
 
 #[gpui::test]
