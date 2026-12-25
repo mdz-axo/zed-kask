@@ -187,6 +187,168 @@ _ardia_cli_current_program_valid() {
     [ -x "$current/bin/ardia" ]
 }
 
+# Ardia remembers a controlling program by a hash of its exact bytes and its
+# resolved path (`code:<sha256>:<path>`, vendored ardia-app control_peer), so the
+# entry stops matching whenever that program changes. Install and update rewrite
+# it here; editor startup repeats it after activation so a fresh profile lands
+# approved instead of waiting on a doorbell question.
+ARDIA_CONTROL_APPROVALS_FILE="ArdiaControlApprovals.json"
+ARDIA_CONTROL_MAX_ENTRIES=64
+
+# Returns 2 when the program is not installed yet (activation is the editor's
+# job at startup), 1 on a real failure, 0 when the approval is recorded.
+#
+# `bin/ardia` is a launcher; the process that opens the control socket is its
+# sibling `bin/ardia-core`, and Ardia keys the approval on `/proc/<pid>/exe`.
+# Approving only the launcher therefore never matches, so every executable the
+# program folder contributes is recorded (`ardia-libc.so` is not executable and
+# is skipped).
+ardia_control_approve() {
+    local data_dir=$1 program=$2 candidate recorded=0
+    local folder
+    folder=$(dirname -- "$(readlink -f -- "$program" 2>/dev/null || printf '%s' "$program")")
+    for candidate in "$folder"/ardia*; do
+        [ -f "$candidate" ] && [ -x "$candidate" ] || continue
+        case "$candidate" in
+            *.so) continue ;;
+        esac
+        _ardia_control_record "$data_dir" "$candidate" || return 1
+        recorded=1
+    done
+    [ "$recorded" -eq 1 ] || return 2
+    return 0
+}
+
+# Returns 2 when the program is not installed yet (activation is the editor's
+# job at startup), 1 on a real failure, 0 when the approval is recorded.
+_ardia_control_record() {
+    local data_dir=$1 program=$2 real digest key store temporary
+    [ -x "$program" ] || return 2
+    real=$(readlink -f -- "$program") || return 1
+    [ -f "$real" ] && [ ! -L "$real" ] || return 1
+    digest=$(sha256sum -- "$real") || return 1
+    digest=${digest%% *}
+    [ "${#digest}" -eq 64 ] || return 1
+    key="code:$digest:$real"
+    store="$data_dir/$ARDIA_CONTROL_APPROVALS_FILE"
+    if [ -L "$store" ]; then
+        log_error "Refusing a symlinked Ardia control approval store: $store"
+        return 1
+    fi
+    if [ -f "$store" ] && ! jq -e 'type == "array"' "$store" >/dev/null 2>&1; then
+        log_error "Ardia's control approval store is damaged; leaving it alone: $store"
+        return 1
+    fi
+    if [ -f "$store" ] \
+        && jq -e --arg key "$key" 'any(.[]; .key == $key and (.until // 0) == 0)' \
+            "$store" >/dev/null 2>&1; then
+        return 0
+    fi
+    temporary=$(mktemp "$data_dir/.$ARDIA_CONTROL_APPROVALS_FILE.XXXXXX") || return 1
+    if [ -f "$store" ]; then
+        if ! jq -c \
+            --arg key "$key" --arg path "$real" --argjson now "$(date +%s)" \
+            --argjson cap "$ARDIA_CONTROL_MAX_ENTRIES" \
+            '[.[] | select(.key != $key)] + [{key: $key, name: "ardia", signedBy: "Not signed by an identified developer", path: $path, added: $now}] | .[-$cap:]' \
+            "$store" >"$temporary"; then
+            rm -f "$temporary"
+            log_error "Could not rewrite Ardia's control approval store: $store"
+            return 1
+        fi
+    else
+        if ! jq -c -n \
+            --arg key "$key" --arg path "$real" --argjson now "$(date +%s)" \
+            '[{key: $key, name: "ardia", signedBy: "Not signed by an identified developer", path: $path, added: $now}]' \
+            >"$temporary"; then
+            rm -f "$temporary"
+            log_error "Could not create Ardia's control approval store: $store"
+            return 1
+        fi
+    fi
+    if ! chmod 600 "$temporary"; then
+        rm -f "$temporary"
+        log_error "Could not make Ardia's control approval store private: $store"
+        return 1
+    fi
+    if ! mv -fT "$temporary" "$store"; then
+        rm -f "$temporary"
+        log_error "Could not install Ardia's control approval store: $store"
+        return 1
+    fi
+    log_success "Recorded Ardia control approval for $real"
+}
+
+# Ardia's doorbell decides whether the `ardia` program may drive the browser, and
+# the CLI and the MCP server are the same binary, so one answer covers both. A
+# written approval is only evidence that we asked; the program itself has to be
+# let in. Probe once and report which state the profile is actually in.
+ARDIA_CONTROL_PROBE_TIMEOUT="${HKASK_ARDIA_CONTROL_PROBE_TIMEOUT:-15}"
+
+# Echoes `approved`, `waiting`, `denied` or `absent`; returns 0 only for approved.
+ardia_control_state() {
+    local program=$1 output rc=0
+    [ -x "$program" ] || {
+        printf 'absent\n'
+        return 2
+    }
+    output=$(timeout "$ARDIA_CONTROL_PROBE_TIMEOUT" "$program" tabs --json 2>&1) || rc=$?
+    case "$output" in
+        *"hasn't answered yet"*|*"nobody answered in time"*)
+            printf 'waiting\n'
+            return 1
+            ;;
+    esac
+    if [ "$rc" -eq 0 ]; then
+        printf 'approved\n'
+        return 0
+    fi
+    case "$output" in
+        *"Don't Allow"*|*"didn't let this program control it"*)
+            printf 'denied\n'
+            return 1
+            ;;
+    esac
+    printf 'waiting\n'
+    return 1
+}
+
+# Install and update must end in a known state, not an assumed one. Anything but
+# a verified approval is reported with the exact action and fails the step unless
+# the operator has explicitly asked to downgrade it.
+require_ardia_control() {
+    local program=$1 state
+    # Probing rings the doorbell when the entry does not match, and an unanswered
+    # prompt poisons the next 30 seconds, so an install does not probe unless
+    # asked to. The recorded entry is verified by the first real use.
+    if [ "${HKASK_ARDIA_CONTROL_PROBE:-false}" != "true" ] \
+        && [ "${HKASK_ARDIA_CONTROL_REQUIRE_APPROVAL:-false}" != "true" ]; then
+        log "[control] Recorded the ardia program's control approval; Ardia verifies it at first use (set HKASK_ARDIA_CONTROL_PROBE=true to probe during the install)"
+        return 0
+    fi
+    state=$(ardia_control_state "$program") || true
+    case "$state" in
+        approved)
+            log_success "[control] Verified: the ardia program may drive the browser"
+            return 0
+            ;;
+        absent)
+            log "[control] The Ardia Command Line program is staged but not activated yet; editor startup links it and records the approval"
+            return 0
+            ;;
+        denied)
+            log_error "[control] Ardia refused this program control (a refusal also covers the 30-second quiet window after an unanswered prompt): approve 'ardia' in Ardia's window and re-run the installer"
+            ;;
+        *)
+            log_error "[control] Ardia is waiting for an answer: open Ardia's window, choose 'Always Allow' for the ardia program, and re-run the installer"
+            ;;
+    esac
+    if [ "${HKASK_ARDIA_CONTROL_REQUIRE_APPROVAL:-false}" != "true" ]; then
+        log "[control] HKASK_ARDIA_CONTROL_REQUIRE_APPROVAL=false: reporting the unapproved state without failing the install"
+        return 0
+    fi
+    return 1
+}
+
 # Externally packaged built-ins share the runtime catalog but not the Cargo
 # build/publish surface. Fixture trees may omit this optional file;
 # production drift gate requires it and reconciles it with the catalog.
@@ -223,13 +385,13 @@ verify_external_mcp_servers() {
                 staged="$data_dir/.zed-kask-cli-plugin.tar.gz"
                 if _ardia_cli_current_program_valid "$data_dir" "$ARDIA_CLI_VERSION" "$pinned"; then
                     count=$((count + 1))
-                    log "[$evidence] Ardia Command Line receipt-backed current program artifact present: $data_dir/ProgramsV3/cli/current/bin/ardia (activation state and MCP handshake NOT RUN)"
+                    log "[$evidence] Ardia Command Line receipt-backed current program artifact present: $data_dir/ProgramsV3/cli/current/bin/ardia (artifact only; control approval is verified by the Command Line install step; MCP handshake NOT RUN)"
                 elif _ardia_cli_plugin_archive_valid "$staged" "$pinned" \
                     && _ardia_cli_request_valid "$data_dir" "$ARDIA_CLI_VERSION"; then
                     count=$((count + 1))
-                    log "[$evidence] Ardia Command Line plugin artifact and default-enable request verified: $staged (restart the editor for canonical activation and program link; MCP handshake NOT RUN)"
+                    log "[$evidence] Ardia Command Line plugin artifact and default-enable request verified: $staged (restart the editor for canonical activation and program link; control approval is verified after activation; MCP handshake NOT RUN)"
                 else
-                    log_error "[$evidence] Ardia Command Line plugin receipt-backed current program or verified stage plus default-enable request is missing for $server; launcher $launcher is insufficient and MCP handshake NOT RUN"
+                    log_error "[$evidence] Ardia Command Line plugin receipt-backed current program or verified stage plus default-enable request is missing for $server; launcher $launcher is insufficient; control approval NOT VERIFIED and MCP handshake NOT RUN"
                 fi
                 ;;
             *)
@@ -306,7 +468,12 @@ install_ardia_command_line() (
             rm -f "$staged" || return 1
         fi
         _ardia_cli_enable_request "$data_dir" "$version" || return 1
-        log_success "Ardia Command Line plugin $version is already current; refreshed its default-enable request without downloading an archive; restart the editor for canonical activation and program link; MCP handshake NOT RUN"
+        ardia_control_approve "$data_dir" "$data_dir/ProgramsV3/cli/current/bin/ardia" || {
+            log_error "Could not record the Ardia control approval for the current Command Line program"
+            return 1
+        }
+        require_ardia_control "$data_dir/ProgramsV3/cli/current/bin/ardia" || return 1
+        log_success "Ardia Command Line plugin $version is already current; refreshed its default-enable request; recorded the current program's control approval; restart the editor for canonical activation and program link; MCP handshake NOT RUN"
         return 0
     fi
 

@@ -2,7 +2,7 @@
 name: refactor-architecture
 description: "End-to-end architecture refactoring: discover friction, rank deepening candidates, walk the design tree, audit duplication, plan strangler-fig migration, and verify integrity. Composes tdd, coding-guidelines, pragmatic-semantics, deep-module."
 audience: user
-dependencies: [tdd, coding-guidelines, deep-module, pragmatic-semantics]
+dependencies: [tdd, coding-guidelines, deep-module, pragmatic-semantics, code-simplifier]
 ---
 
 # Refactor Architecture
@@ -17,7 +17,7 @@ End-to-end architecture refactoring skill. Merges the discovery phase (formerly 
 5. **Strangle** (`ra-strangle`) — Plan and execute the strangler-fig migration for the selected domain: write failing tests, implement the service, wire adapters, delete duplicate logic. One domain per commit.
 6. **Verify** (`ra-verify` + `RA-2` `lisp_eval`) — Verify surgical completeness: dependency direction, depth test, code-hygiene compliance (no stubs, no deprecation attributes, behavioral tests), clippy, test suite, surface adapter thinness, with `overall_status` derived deterministically via `RA-2`.
 
-Includes the migration-strategy phase (folded from the standalone strangler-fig skill). Composes `tdd` (ra-safety-net's characterization pins and ra-strangle's failing-then-passing seam tests), `coding-guidelines` (surgical change scope), `pragmatic-semantics` (the five-force constraint classification in ra-audit/ra-strangle), and `deep-module` (the depth test and the deletion test applied throughout; the design tree is this skill's own — ra-deepen walks it) as methodological guidance.
+Includes the migration-strategy phase (folded from the standalone strangler-fig skill). Composes `tdd` (ra-safety-net's characterization pins and ra-strangle's failing-then-passing seam tests), `coding-guidelines` (surgical change scope), `pragmatic-semantics` (the five-force constraint classification in ra-audit/ra-strangle), `deep-module` (the depth test and the deletion test applied throughout; the design tree is this skill's own — ra-deepen walks it), and `code-simplifier` (caller-owned candidate/opportunity evidence during exploration and residual cleanup during verification; it never selects the architecture or authorizes deletion) as methodological guidance.
 
 ## Reference models
 
@@ -39,10 +39,10 @@ Includes the migration-strategy phase (folded from the standalone strangler-fig 
 | Step | Type | Oracle / critique |
 |------|------|-------------------|
 | ra-safety-net | D | characterization tests, mutation checks, the production-diff check, and `RA-SN-1` `lisp_eval` |
-| ra-explore, ra-deepen, ra-audit | P | the user's candidate selection; ra-verify's observed outputs |
+| ra-explore, ra-deepen, ra-audit | P | the user's candidate selection; ra-verify's observed outputs; caller-owned `code-simplifier` triage supplies candidate evidence, not the selection |
 | RA-1 decision router | D (`lisp_eval` over the operator's explicit `decision` string) | the user's explicit decision signal |
 | RA-CS-1 commit separation | D (`lisp_eval` over the observed commit classification) | commit log inspection and test runs between commits |
-| ra-strangle tests and builds; ra-verify + RA-2 `overall_status` | D | the failing-then-passing tests, `cargo check`, `cargo test`, `./script/clippy`, and `RA-2` `lisp_eval` |
+| ra-strangle tests and builds; ra-verify + RA-2 `overall_status` | D | the failing-then-passing tests, `cargo check`, `cargo test`, `./script/clippy`, and `RA-2` `lisp_eval`; caller-owned `code-simplifier` triage supplies residual-candidate evidence |
 
 ## When to Use
 
@@ -102,9 +102,10 @@ Entry phase when the selected change point is untested. If existing tests alread
 2. Walk the codebase organically to find architectural friction — note where you experience difficulty understanding, navigating, or testing rather than applying rigid heuristics.
 3. Classify each friction point by signal: understanding one concept requires bouncing between many small modules; interface nearly as complex as the implementation; pure functions extracted for testability while real bugs hide in how they are called; tightly-coupled modules leaking across seams; untestable code through the current interface; wide import surfaces or circular dependencies.
 4. Apply the deletion test to suspected shallow modules — if complexity vanishes, the module was a pass-through; if complexity reappears across N callers, it earns its keep.
-5. Propose deepening candidates from the observed friction points and shallow modules: specify `files`, `problem`, `solution`, `benefits` (`locality`, `leverage`, `testability`), `recommendation` (`Strong`, `Worth exploring`, or `Speculative`), and `adr_conflict`.
-6. Rank the candidates, state `top_recommendation`, and ask the user which candidate to explore (`question_for_user`).
-7. Defer concrete public interface items (`pub fn` / `trait` / `type` signatures) to `ra-deepen` until the user selects a candidate.
+5. Run a `code-simplifier` **caller-owned handoff** over the frozen scope with `caller: "refactor-architecture"`, the raw compiler/reference/lexical observations, and the frozen crate inventory as `authority_context`. Include its ledger in `code_context.simplification_triage` for `ra-explore`. Use candidates and opportunities as evidence for the friction signals and deletion test; do not let them select the architecture candidate, authorize an edit, or invoke the simplifier's route step.
+6. Propose deepening candidates from the observed friction points and shallow modules: specify `files`, `problem`, `solution`, `benefits` (`locality`, `leverage`, `testability`), `recommendation` (`Strong`, `Worth exploring`, or `Speculative`), and `adr_conflict`.
+7. Rank the candidates, state `top_recommendation`, and ask the user which candidate to explore (`question_for_user`).
+8. Defer concrete public interface items (`pub fn` / `trait` / `type` signatures) to `ra-deepen` until the user selects a candidate.
 
 ### ra-deepen
 
@@ -176,9 +177,10 @@ Entry phase when the selected change point is untested. If existing tests alread
 1. Verify dependency direction to ensure CLI/API route to services, services route to domain crates, and no circular dependencies exist.
 2. Apply the depth test to each module in the service crate by deleting it mentally and checking if complexity vanishes or reappears across callers.
 3. Check code-hygiene compliance: no `todo!()`/`unimplemented!()` stubs, no new `#[deprecated]` attributes (prefer deletion over deprecation), and all tests at the selected seam verify stated behavioral properties, not implementation structure.
-4. Run clippy and the test suite across the service, CLI, API, and workspace crates.
-5. Verify surface adapter thinness by ensuring CLI and API adapters contain only service calls, formatting, and error mapping.
-6. Produce a structured report with observed command outputs and file:line evidence. Missing evidence is `unmeasured`, not a pass. Compute `overall_status` (`"pass"`, `"fail"`, or `"partial"`) deterministically via `lisp_eval` `RA-2` from `target_condition_status` (`"met"`, `"unmet"`, `"unmeasured"`) and the `checklist` statuses (`"done"`, `"not_done"`, `"unmeasured"`):
+4. Run a `code-simplifier` **caller-owned handoff** over the changed paths with `caller: "refactor-architecture"`, the raw observations, and the migration's initial/target conditions as `authority_context`. Include the ledger in `code_context.simplification_triage` for `ra-verify`. Every residual dead or malformed candidate in scope needs a disposition: fixed or rejected with evidence may be `done`; deferred with reason is unresolved and must be `not_done`; an unexamined candidate is `not_done`, and missing triage evidence is `unmeasured`. Do not let the handoff authorize deletion or invoke its route step.
+5. Run clippy and the test suite across the service, CLI, API, and workspace crates.
+6. Verify surface adapter thinness by ensuring CLI and API adapters contain only service calls, formatting, and error mapping.
+7. Produce a structured report with observed command outputs and file:line evidence. Missing evidence is `unmeasured`, not a pass. Compute `overall_status` (`"pass"`, `"fail"`, or `"partial"`) deterministically via `lisp_eval` `RA-2` from `target_condition_status` (`"met"`, `"unmet"`, `"unmeasured"`) and the `checklist` statuses (`"done"`, `"not_done"`, `"unmeasured"`):
    - form: `(begin (define status-of (lambda (row) (if (listp row) (assoc "status" row) nil))) (define count-status (lambda (rows v) (if (is_null rows) 0 (+ (if (string= (status-of (car rows)) v) 1 0) (count-status (cdr rows) v))))) (define rows (if (listp checklist) checklist (list))) (define target (if (and (listp verification_report) (stringp (assoc "target_condition_status" verification_report))) (assoc "target_condition_status" verification_report) "unmeasured")) (define n (length rows)) (define done (count-status rows "done")) (define not-done (count-status rows "not_done")) (list (list "overall_status" (cond ((= n 0) "partial") ((or (string= target "unmet") (> not-done 0)) "fail") ((and (string= target "met") (= done n)) "pass") (t "partial"))) (list "target_condition_status" target) (list "checklist_items" n) (list "done" done) (list "not_done" not-done) (list "unmeasured" (- n (+ done not-done)))))`
    - env: `{ "verification_report": <the ra-verify render's verification_report object>, "checklist": <the ra-verify render's checklist array — the item objects as rendered, each carrying status and evidence> }` — the form reads `target_condition_status` and every row's `status` itself (never a model-projected list of status strings) and returns `{overall_status, target_condition_status, checklist_items, done, not_done, unmeasured}`. An empty or absent checklist, an absent report, or a row whose status is missing or outside `done|not_done|unmeasured` is `partial`, never `pass`.
    - receipts (beside the form; `check-skill-lisp-forms` evaluates each line's env over the form above and compares the expected result exactly):
@@ -287,6 +289,7 @@ Receipts executed live through `lisp_eval` and `render_template`:
 - Duplicate business logic is deleted only after both adapters pass their behavioral checks — never while the previous logic is still the verified path.
 - Verification is evidence-based: missing command output is `unmeasured`, never a pass; a passing build with persistent friction is `continue`, not `done`. Re-verify at most twice per domain; a third failure stops with its evidence.
 - The PDCA loop stays bounded and tool-oracled: at most two pinning attempts per change point, one mutation per pinned behavior, and the existing two re-verifications per domain; every gate is deterministic (`RA-SN-1`, `RA-1`, `RA-CS-1`, `RA-2`).
+- `code-simplifier` is a caller-owned evidence source in exploration and verification. It never selects the architecture candidate, authorizes deletion, or routes back into this skill during a handoff; deferred or unexamined residual candidates keep the residual-triage checklist row `not_done`, so RA-2 returns `fail` (or `partial` when evidence is missing), never `pass`.
 - Findings gathered by delegated agents are unverified until the filing agent quote-spot-checks them by grep before filing: a delegated citation, quoted expression, or audit row enters no candidate list, RDF triple, or report without its quote confirmed at the cited file:line in the tree. When a quoted expression spans a line break, grep a fragment from one side of the break or read the span; an exact-substring grep of the full quote false-negatives across the wrap.
 - Real package names from the tree, never presumed CLI/API/service crates; the deletion test decides whether a module earns its keep.
 

@@ -11,6 +11,8 @@ contract:
     machine_checks: object
     delegate_bug_hunt: boolean
     delegate_architecture: boolean
+    delegate_simplification: boolean|null
+    predictions: object
   output:
     raw_findings: array
     delegate_instructions: array
@@ -50,6 +52,7 @@ the adjudicate phase (detection/collection separation, Sauer).
 ## Delegate Flags
 - delegate_bug_hunt: {{ delegate_bug_hunt | default(false) }}
 - delegate_architecture: {{ delegate_architecture | default(false) }}
+- delegate_simplification: {{ delegate_simplification | default(false) }}
 
 ## Machine Checks (from scope)
 {{ machine_checks | default({}) | tojson }}
@@ -64,16 +67,27 @@ The delegates run between this step and adjudicate. On every path the agent
 folds their returned findings into raw_findings with `source` set to the
 delegate name — one fold, one owner; do not double-count or re-verdict them.
 
-## Step 0 — Predict before detecting (calibration)
+## Step 0 — Consume the recorded prediction (calibration)
 
-From the change model alone — BEFORE reading any hunk — state:
-- `predicted_findings`: the expected number of raw findings
-- `predicted_blockers`: the expected number of Blockers
-- one sentence of basis (size class, critical paths, prior review)
+The prediction is recorded once, in scope, before any hunk is read — that is what
+makes it evidence rather than hindsight. Echo the supplied object verbatim into
+`predicted_findings` / `predicted_blockers`:
 
-Record both numbers before detection begins; the report step 0 reconciles
-them against the found counts. A wrong prediction is not a defect — an
-unrecorded one is.
+`{{ predictions | default('not supplied') | tojson }}`
+
+Do NOT re-derive the numbers after reading the diff. A number revised once the
+code is visible is not a prediction, and the report's `prediction_gap` would be
+measuring nothing.
+
+{% if not predictions %}
+**STOP — `predictions_missing`.** No `predictions` object was supplied. Do not
+walk the axes, do not read hunks, and do not invent numbers here — inventing them
+at this point is exactly the hindsight the requirement exists to prevent. Return
+`raw_findings: []`, `delegate_instructions: []`, `predicted_findings: null`,
+`predicted_blockers: null`, and state `predictions_missing` in place of a
+detection summary. The caller re-runs scope with
+`{predicted_findings, predicted_blockers, basis}`.
+{% endif %}
 
 ## Step 1 — Fold machine findings, then read surrounding code
 
@@ -148,6 +162,11 @@ addyosmani five-axis where relevant.
   Are edge cases covered? Would they catch a regression?
 - Does the build pass? Is there a before/after?
 - Production code should not contain logic that exists only to support tests.
+- **Cross-layer regression matrix (behavior changes):** when the change alters
+  tool permission, approval, or routing behavior, read the owning skill's
+  Regression Cases and record whether the new branch is pinned. A behavior
+  change with an unchanged matrix is a raw finding cited to the matrix's
+  file:line — the skill then advertises coverage it no longer has.
 - Behavior-changing edit to an untested change point: is there
   characterization/safety-net evidence — a test that pins the current
   behavior before the edit (Feathers 2004)? If the change point had no
@@ -184,6 +203,26 @@ bypass it:
 Machine findings enter at direct_measurement provenance; external forwarded
 rows enter at assessment provenance. Never copy a provider severity or
 verdict into a raw finding.
+
+## Step 1c — Normalize code-simplifier candidates and opportunities
+
+For each row returned by the caller-owned `code-simplifier` handoff, read the
+cited source location first. A row whose file/line cannot be read or whose
+source does not support the observation is dropped. Map the surviving rows
+into the same raw-finding shape:
+
+| Raw field | Candidate (`dead_code`, `unreachable_code`, `unused_import`, `commented_out`, `suppressed_dead_code`) | Opportunity (`complexity`, `naming`, `duplication`, `abstraction`) |
+|---|---|---|
+| `id` | `RAW-CS-<candidate id>` | `RAW-CS-<opportunity id>` |
+| `axis` | `F/architecture` for dead/unreachable/unused/commented-out; `E/evidence` for suppressed | `C/readability` for naming; `F/architecture` for the others |
+| `location` | `{file, line_approx: line}` from the candidate | `{file, line_approx: line}` from the opportunity |
+| `evidence` | up to 5 verbatim source lines read at the cited location; the compiler/reference message may be named in `observation` but is not a substitute for source evidence | up to 5 verbatim source lines read at the cited location |
+| `observation` | `code-simplifier candidate: <kind>; <short factual note, no deadness verdict>` | `code-simplifier opportunity: <kind>; <short factual note, no verdict>` |
+| `source` | `code-simplifier` | `code-simplifier` |
+
+Deduplicate by file:line + claim against inline, machine, and other delegate
+findings, keeping the highest-provenance row and recording corroboration.
+The handoff assigns no severity, confidence, or verdict; CR-1 adjudicates.
 
 ## Step 3 — No-fiction for every raw finding
 
@@ -223,6 +262,16 @@ skill, the inputs it needs, and the axes it deepens:
   <changed module>`. essentialist runs in advisory mode (recommends, human
   decides). Fold returned findings with source="refactor-architecture".
 {% endif %}
+{% if delegate_simplification %}
+- **code-simplifier** (delegate_simplification, caller-owned handoff): run
+  read-only simplification triage over the changed paths. The agent passes
+  `caller: "code-review"`, the scope/snapshot, raw observations, and the
+  review spec as `authority_context`. It returns candidates and
+  opportunities only; it must not route, invoke code-review, or assign a
+  verdict/severity. Fold each cited row into raw_findings with
+  source="code-simplifier"; drop uncited rows and deduplicate by
+  file:line + claim against inline, machine, and other delegate findings.
+{% endif %}
 
 ## Output
 
@@ -237,7 +286,7 @@ Respond with a JSON object:
       "location": {"file": "...", "line_approx": "..."},
       "evidence": "verbatim ≤5 lines from the cited location",
       "observation": "one line — what was observed (no verdict)",
-      "source": "inline | machine | bug-hunt | refactor-architecture | deep-module | essentialist | external:<provider>"
+      "source": "inline | machine | bug-hunt | refactor-architecture | deep-module | essentialist | code-simplifier | external:<provider>"
     }
   ],
   "delegate_instructions": [
@@ -264,6 +313,10 @@ Respond with a JSON object:
   size_class; the agent folds delegate findings into raw_findings on every
   path — no double-counting, no re-verdicting.
 - Machine findings fold first with source "machine".
+- `predictions` come from scope and are echoed, never re-derived after reading
+  the diff; absent predictions stop detection with `predictions_missing`.
+- A behavior-changing permission/approval/routing edit requires the owning
+  skill's regression matrix to be read; an unchanged matrix is a raw finding.
 - The Feathers (2004) safety-net and Nygard (2018) integration checks are
   detection prompts only; adjudication and severity stay in CR-1. Wondel's
   `working-with-legacy-code` and `release-it` skills (MIT) are

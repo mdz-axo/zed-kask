@@ -1,0 +1,332 @@
+{
+  "schema_version": 1,
+  "review_policy": {
+    "default_review_after_days": 90,
+    "adoption": "operator-accepted skill-maintenance proposal",
+    "efficacy": "experimentation MCP required for variant or efficacy claims"
+  },
+  "sources": [
+    {
+      "id": "rustc-lints",
+      "title": "Warn-by-default Lints — The rustc book",
+      "url": "https://doc.rust-lang.org/stable/rustc/lints/listing/warn-by-default.html",
+      "version": "stable (accessed 2026-12-24)",
+      "license": "MIT OR Apache-2.0"
+    },
+    {
+      "id": "clippy-lints",
+      "title": "Clippy's Lints — Clippy Documentation",
+      "url": "https://doc.rust-lang.org/stable/clippy/lints.html",
+      "version": "stable (accessed 2026-12-24)",
+      "license": "MIT OR Apache-2.0"
+    },
+    {
+      "id": "rust-api-guidelines",
+      "title": "Rust API Guidelines",
+      "url": "https://rust-lang.github.io/api-guidelines/about.html",
+      "version": "master (accessed 2026-12-24)",
+      "license": "MIT OR Apache-2.0"
+    },
+    {
+      "id": "lsp-find-references",
+      "title": "Language Server Protocol — textDocument/references",
+      "url": "https://microsoft.github.io/language-server-protocol/specifications/lsp/3.17/specification/#textDocument_references",
+      "version": "LSP 3.17",
+      "license": "unknown (citation only)"
+    },
+    {
+      "id": "cargo-public-api",
+      "title": "cargo-public-api",
+      "url": "https://github.com/cargo-public-api/cargo-public-api",
+      "version": "main (accessed 2026-12-24)",
+      "license": "MIT"
+    },
+    {
+      "id": "cargo-expand",
+      "title": "cargo-expand",
+      "url": "https://github.com/dtolnay/cargo-expand",
+      "version": "master (accessed 2026-12-24)",
+      "license": "MIT OR Apache-2.0"
+    },
+    {
+      "id": "fowler-refactoring",
+      "title": "Refactoring: Improving the Design of Existing Code, 2nd ed.",
+      "url": "https://martinfowler.com/books/refactoring.html",
+      "version": "2nd ed. (2018)",
+      "license": "citation-only"
+    },
+    {
+      "id": "ousterhout-posd",
+      "title": "A Philosophy of Software Design",
+      "url": "https://web.stanford.edu/~ouster/cgi-bin/book.php",
+      "version": "2nd ed.",
+      "license": "citation-only"
+    },
+    {
+      "id": "feathers-welc",
+      "title": "Working Effectively with Legacy Code",
+      "url": "https://www.informit.com/store/working-effectively-with-legacy-code-9780131177055",
+      "version": "2004",
+      "license": "citation-only"
+    },
+    {
+      "id": "repo-clean",
+      "title": "RepoClean: Evaluating Coding Agents on Repository-Level Obsolete Code Cleanup",
+      "url": "https://arxiv.org/abs/2611.30350",
+      "version": "v1 (2026-11-23)",
+      "license": "arXiv nonexclusive-distribution (citation-only)"
+    },
+    {
+      "id": "out-of-the-tar-pit",
+      "title": "Out of the Tar Pit",
+      "url": "https://curtclifton.net/papers/MoseleyMarks06a.pdf",
+      "version": "2006-02-06",
+      "license": "unknown (citation-only)"
+    },
+    {
+      "id": "anthropic-code-simplifier",
+      "title": "Anthropic code-simplifier plugin",
+      "url": "https://raw.githubusercontent.com/anthropics/claude-plugins-official/main/plugins/code-simplifier/agents/code-simplifier.md",
+      "version": "ceb9b72b4c4c20ad39efce780edd0aabe80ebce3",
+      "license": "Apache-2.0"
+    },
+    {
+      "id": "osmani-code-simplification",
+      "title": "Addy Osmani code-simplification skill",
+      "url": "https://raw.githubusercontent.com/addyosmani/agent-skills/main/skills/code-simplification/SKILL.md",
+      "version": "main (accessed 2026-12-24)",
+      "license": "MIT"
+    },
+    {
+      "id": "pensero-dead-code",
+      "title": "Dead Code: How to Find and Remove It (2026 Guide)",
+      "url": "https://pensero.ai/blog/dead-code",
+      "version": "2026 guide (accessed 2026-12-24)",
+      "license": "vendor material; citation-only"
+    },
+    {
+      "id": "program-manager-removal-contract",
+      "title": "Removal evidence contract — program-manager",
+      "url": ".agents/skills/program-manager/SKILL.md",
+      "version": "repository HEAD",
+      "license": "project-internal"
+    },
+    {
+      "id": "pragmatic-programmer",
+      "title": "The Pragmatic Programmer, 20th Anniversary Edition",
+      "url": "https://pragprog.com/titles/tpp20/the-pragmatic-programmer-20th-anniversary-edition/",
+      "version": "20th Anniversary Edition (2019)",
+      "license": "citation-only"
+    }
+  ],
+  "techniques": [
+    {
+      "id": "rustc-dead-code-lint",
+      "name": "Compiler dead-code diagnostics",
+      "source_ids": ["rustc-lints"],
+      "claim": "rustc's dead_code lint detects unused, unexported items; its documentation warns that removing fields can change drop side effects or auto-trait behavior.",
+      "applicability": ["Rust candidate discovery", "dead/unreachable code triage"],
+      "oracle": ["rustc or cargo check diagnostics", "consumer and dynamic-surface assessment"],
+      "limitations": ["Configured/unexported view only", "Field drop side effects and auto-trait effects can change behavior", "Not proof of external deadness"],
+      "status": "adopted",
+      "last_reviewed": "2026-12-24",
+      "review_after": "2027-03-24",
+      "evidence": [".agents/skills/code-simplifier/references/trial-fixture.rs", "kask/scripts/check-no-new-dead-code-allows.sh"]
+    },
+    {
+      "id": "clippy-complexity-style-perf",
+      "name": "Clippy lint categories as candidate evidence",
+      "source_ids": ["clippy-lints"],
+      "claim": "Clippy complexity lints suggest semantics-preserving simplifications; style lints are opinionated idiomatic suggestions and perf lints suggest optimizer-friendly rewrites.",
+      "applicability": ["Rust simplification opportunities", "idiomatic Rust review"],
+      "oracle": ["clippy --message-format=json", "tests for behavior preservation"],
+      "limitations": ["Style is subjective", "Nursery and restriction groups are not default-on", "A lint is not a deletion verdict"],
+      "status": "adopted",
+      "last_reviewed": "2026-12-24",
+      "review_after": "2027-03-24",
+      "evidence": [".agents/skills/idiomatic-rust/SKILL.md"]
+    },
+    {
+      "id": "rust-api-checklist",
+      "name": "Rust API Guidelines checklist",
+      "source_ids": ["rust-api-guidelines"],
+      "claim": "The Rust library team publishes API design recommendations with a concise review checklist; the guidelines are not a mandate.",
+      "applicability": ["public Rust API review", "library interface simplification"],
+      "oracle": ["API Guidelines checklist review", "public API diff when the tool is available"],
+      "limitations": ["Guideline firmness varies", "API compatibility is not deadness", "No automatic refactor authority"],
+      "status": "adopted",
+      "last_reviewed": "2026-12-24",
+      "review_after": "2027-03-24",
+      "evidence": [".agents/skills/idiomatic-rust/SKILL.md"]
+    },
+    {
+      "id": "lsp-find-references",
+      "name": "Semantic reference census",
+      "source_ids": ["lsp-find-references"],
+      "claim": "LSP textDocument/references returns locations that refer to the symbol at a position, providing semantic reference evidence distinct from lexical search.",
+      "applicability": ["Rust reference census", "removal evidence"],
+      "oracle": ["find_references result with symbol and locations"],
+      "limitations": ["Workspace/configuration dependent", "Dynamic and external consumers need separate assessment", "Unavailable references stay unverified"],
+      "status": "candidate",
+      "last_reviewed": "2026-12-24",
+      "review_after": "2027-03-24",
+      "evidence": [".agents/skills/code-simplifier/SKILL.md"]
+    },
+    {
+      "id": "cargo-public-api-diff",
+      "name": "Public API diffing",
+      "source_ids": ["cargo-public-api"],
+      "claim": "cargo-public-api lists and diffs a Rust library crate's public API between releases and commits.",
+      "applicability": ["public API compatibility assessment", "external-consumer evidence"],
+      "oracle": ["cargo public-api diff output"],
+      "limitations": ["Requires the tool and its rustdoc/nightly prerequisites", "Public API only", "Not yet locally trialed in this registry"],
+      "status": "candidate",
+      "last_reviewed": "2026-12-24",
+      "review_after": "2027-03-24",
+      "evidence": ["https://github.com/cargo-public-api/cargo-public-api"]
+    },
+    {
+      "id": "cargo-expand-macro-surface",
+      "name": "Macro/derive expansion inspection",
+      "source_ids": ["cargo-expand"],
+      "claim": "cargo-expand displays macro and derive expansion, making generated surfaces available for inspection.",
+      "applicability": ["macro and generated-code surface assessment", "cfg/feature blind-spot analysis"],
+      "oracle": ["cargo expand output for the selected target and features"],
+      "limitations": ["Requires the tool and its toolchain prerequisites", "Expansion is not a deadness verdict", "Not yet locally trialed in this registry"],
+      "status": "candidate",
+      "last_reviewed": "2026-12-24",
+      "review_after": "2027-03-24",
+      "evidence": ["https://github.com/dtolnay/cargo-expand"]
+    },
+    {
+      "id": "fowler-named-refactoring",
+      "name": "Named, behavior-preserving refactorings",
+      "source_ids": ["fowler-refactoring"],
+      "claim": "Fowler's catalog pairs named refactorings with mechanics for behavior-preserving structural change.",
+      "applicability": ["structure-only simplification", "refactor planning"],
+      "oracle": ["characterization or behavioral tests", "structure/behavior commit separation"],
+      "limitations": ["Tests bound the behavior checked", "A catalog entry is not evidence that a specific edit is safe"],
+      "status": "adopted",
+      "last_reviewed": "2026-12-24",
+      "review_after": "2027-12-24",
+      "evidence": [".agents/skills/refactor-architecture/SKILL.md"]
+    },
+    {
+      "id": "ousterhout-deletion-test",
+      "name": "Deletion test and deep-module review",
+      "source_ids": ["ousterhout-posd"],
+      "claim": "A module earns its keep when deleting it would move complexity into callers rather than make complexity vanish.",
+      "applicability": ["pass-through module review", "abstraction simplification"],
+      "oracle": ["caller complexity analysis", "module depth and interface review"],
+      "limitations": ["Design judgment, not a deadness proof", "Requires actual callers and behavior context"],
+      "status": "adopted",
+      "last_reviewed": "2026-12-24",
+      "review_after": "2027-12-24",
+      "evidence": [".agents/skills/deep-module/SKILL.md"]
+    },
+    {
+      "id": "feathers-characterization-tests",
+      "name": "Characterization tests and seams",
+      "source_ids": ["feathers-welc"],
+      "claim": "Characterization tests pin observed behavior at seams before changing legacy code; quirks are recorded rather than silently fixed.",
+      "applicability": ["untested refactoring", "behavior-preservation oracle"],
+      "oracle": ["characterization tests", "mutation checks against the pins"],
+      "limitations": ["Pins observed behavior, not intended behavior", "Coverage gaps remain unverified"],
+      "status": "adopted",
+      "last_reviewed": "2026-12-24",
+      "review_after": "2027-12-24",
+      "evidence": [".agents/skills/refactor-architecture/SKILL.md"]
+    },
+    {
+      "id": "removal-evidence-contract",
+      "name": "Structured removal evidence",
+      "source_ids": ["program-manager-removal-contract"],
+      "claim": "Removal requires a kind-specific oracle, consumer migration, external-consumer assessment, and observed post-deletion checks; missing evidence stays unmeasured.",
+      "applicability": ["code and configuration removal", "PR-4 evidence"],
+      "oracle": ["find_references or compiler evidence", "identifier sweep", "PR-4 receipts"],
+      "limitations": ["Checks evidence shape and consistency, not the truth of caller-supplied claims", "Domain-owner intent is still required for obsolete_by_intent"],
+      "status": "adopted",
+      "last_reviewed": "2026-12-24",
+      "review_after": "2027-03-24",
+      "evidence": [".agents/skills/production-readiness/SKILL.md"]
+    },
+    {
+      "id": "repo-clean-cleanup-caution",
+      "name": "Repository-cleanup benchmark caution",
+      "source_ids": ["repo-clean"],
+      "claim": "RepoClean reports less obsolete-code removal when cleanup is not explicitly requested and shows repair coexisting with regression in 72 of 115 regressing runs.",
+      "applicability": ["cleanup task design", "regression-oracle caution"],
+      "oracle": ["the paper's reported ablation and regression analysis"],
+      "limitations": ["Python repository benchmark", "Transfer to this Rust tree is inferential", "Not a simplification technique or efficacy result for this skill"],
+      "status": "adopted",
+      "last_reviewed": "2026-12-24",
+      "review_after": "2027-12-24",
+      "evidence": [".agents/skills/production-readiness/SKILL.md"]
+    },
+    {
+      "id": "out-of-the-tar-pit-state-control",
+      "name": "Essential versus accidental complexity",
+      "source_ids": ["out-of-the-tar-pit"],
+      "claim": "Moseley and Marks distinguish essential from accidental difficulty and emphasize state and control complexity as design concerns.",
+      "applicability": ["state/control simplification review", "abstraction opportunity triage"],
+      "oracle": ["design review against the stated complexity model"],
+      "limitations": ["No mechanical deletion oracle", "Candidate until trialed on this repository"],
+      "status": "candidate",
+      "last_reviewed": "2026-12-24",
+      "review_after": "2027-03-24",
+      "evidence": ["https://curtclifton.net/papers/MoseleyMarks06a.pdf"]
+    },
+    {
+      "id": "anthropic-convention-simplification",
+      "name": "Convention-aware simplification",
+      "source_ids": ["anthropic-code-simplifier"],
+      "claim": "The upstream agent identifies recently modified code and applies project-specific standards while preserving functionality.",
+      "applicability": ["scope selection", "convention-based clarity opportunities"],
+      "oracle": ["observed project conventions", "independent behavior checks"],
+      "limitations": ["Upstream proactive edit authority is not translated", "Recently modified is a scope default, not a safety argument"],
+      "status": "adopted",
+      "last_reviewed": "2026-12-24",
+      "review_after": "2027-03-24",
+      "evidence": [".agents/skills/code-simplifier/references/UPSTREAM.md"]
+    },
+    {
+      "id": "osmani-chestertons-fence",
+      "name": "Chesterton's Fence and incremental verification",
+      "source_ids": ["osmani-code-simplification"],
+      "claim": "The secondary process source emphasizes understanding why code exists before removing it and verifying one change at a time.",
+      "applicability": ["removal candidate investigation", "one-change-at-a-time simplification"],
+      "oracle": ["source history and ownership evidence", "per-change verification"],
+      "limitations": ["Process heuristic, not a deadness or behavior-equivalence proof"],
+      "status": "adopted",
+      "last_reviewed": "2026-12-24",
+      "review_after": "2027-12-24",
+      "evidence": [".agents/skills/code-simplifier/references/UPSTREAM.md"]
+    },
+    {
+      "id": "pensero-triangulation",
+      "name": "Static, coverage, runtime, and manual triangulation",
+      "source_ids": ["pensero-dead-code"],
+      "claim": "The vendor guide distinguishes dead from unreachable code and recommends triangulating static, coverage, runtime, and manual signals.",
+      "applicability": ["candidate evidence planning", "dynamic-surface investigation"],
+      "oracle": ["independent signals from the named channels"],
+      "limitations": ["Vendor material", "Numerical claims are not independently verified", "Triangulation is not deletion authority"],
+      "status": "adopted",
+      "last_reviewed": "2026-12-24",
+      "review_after": "2027-03-24",
+      "evidence": [".agents/skills/code-simplifier/SKILL.md"]
+    },
+    {
+      "id": "pragmatic-programmer-orthogonality",
+      "name": "Orthogonality, DRY of knowledge, and broken-window triage",
+      "source_ids": ["pragmatic-programmer"],
+      "claim": "The Pragmatic Programmer supplies orthogonality, DRY-of-knowledge, and broken-window checks for change scope and duplication judgment.",
+      "applicability": ["duplication review", "scope control", "maintainability opportunities"],
+      "oracle": ["change-amplification and dependency inspection", "convention review"],
+      "limitations": ["Guideline-level judgment, not a mechanical simplification verdict"],
+      "status": "adopted",
+      "last_reviewed": "2026-12-24",
+      "review_after": "2027-12-24",
+      "evidence": [".agents/skills/coding-guidelines/SKILL.md"]
+    }
+  ]
+}

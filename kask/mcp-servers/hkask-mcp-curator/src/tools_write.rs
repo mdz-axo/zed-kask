@@ -485,75 +485,213 @@ impl CuratorServer {
             if let Some(note) = req.note.as_deref() {
                 require_text("note", note)?;
             }
-            let (source_memory, h_mem_id, existing_h_mem) = fetch_existing_h_mem_routed(
-                &self.db,
-                "h_mem_id",
-                &req.h_mem_id,
-                format!("h_mem '{}' not found", req.h_mem_id),
-                "Failed to fetch h_mem for resolution",
-            )?;
-            if !existing_h_mem.entity.starts_with("skill_use_issue:") {
-                return Err(McpToolError::invalid_argument(format!(
-                    "h_mem '{}' is not a skill-use incident (entity '{}' does not start with 'skill_use_issue:')",
-                    req.h_mem_id, existing_h_mem.entity
-                )));
-            }
-            if existing_h_mem.value.get("resolution").is_some() {
-                return Err(McpToolError::failed_precondition(format!(
-                    "incident '{}' is already resolved; resolution is recorded once — file a successor incident if the situation changed",
-                    req.h_mem_id
-                )));
-            }
-            let mut value = existing_h_mem.value.clone();
-            let resolved_at = chrono::Utc::now().to_rfc3339();
-            let mut resolution = json!({
-                "outcome": req.outcome.as_str(),
-                "resolved_by": req.resolved_by,
-                "resolved_at": resolved_at,
-            });
-            if let Some(note) = req.note {
-                resolution["note"] = json!(note);
-            }
-            value["resolution"] = resolution.clone();
-
-            let effective_provenance = join_provenance(
-                hkask_mcp_server::current_call_provenance(),
-                existing_h_mem.inference_provenance,
-            );
-            let target_memory = self.db.write_memory_for_provenance(effective_provenance)?;
-            let written_id = if effective_provenance == existing_h_mem.inference_provenance
-                && Arc::ptr_eq(&source_memory, &target_memory)
-            {
-                let write = source_memory
-                    .prepare_semantic_revision(
-                        &h_mem_id,
-                        value,
-                        existing_h_mem.confidence,
-                    )
-                    .map_err(|e| map_memory_store_error(e, "Failed to prepare incident resolution"))?;
-                publish_semantic_write(self.inference_port.as_ref(), write).await?
-            } else {
-                publish_provenance_upgraded_revision(
-                    self.inference_port.as_ref(),
-                    &source_memory,
-                    &target_memory,
-                    &h_mem_id,
-                    &existing_h_mem,
-                    value,
-                    existing_h_mem.confidence,
-                    effective_provenance,
+            let (written_id, entity, resolution) = self
+                .resolve_incident_row(
+                    &req.h_mem_id,
+                    req.outcome,
+                    &req.resolved_by,
+                    req.note.as_deref(),
                 )
-                .await?
-            };
+                .await?;
 
             RegulationSpan::Curation.emit("skill_use_issue_resolved");
 
             Ok(json!({
                 "resolved": true,
-                "h_mem_id": written_id.to_string(),
-                "entity": existing_h_mem.entity,
+                "h_mem_id": written_id,
+                "entity": entity,
                 "resolution": resolution,
                 "guidance": "The incident is closed. curator_list_skill_use_issues with status=open no longer returns it; status=resolved does."
+            }))
+        })
+        .await
+    }
+
+    /// Resolve one incident row: fetch it, refuse non-incidents and
+    /// already-resolved rows, record the resolution once, and return
+    /// `(new h_mem_id, entity, resolution)`. Shared by the single-row tool and
+    /// the class-scoped bulk tool so resolution-once and provenance handling
+    /// have exactly one implementation.
+    async fn resolve_incident_row(
+        &self,
+        h_mem_id: &str,
+        outcome: IssueResolutionOutcome,
+        resolved_by: &str,
+        note: Option<&str>,
+    ) -> Result<(String, String, serde_json::Value), McpToolError> {
+        let (source_memory, fetched_id, existing_h_mem) = fetch_existing_h_mem_routed(
+            &self.db,
+            "h_mem_id",
+            h_mem_id,
+            format!("h_mem '{h_mem_id}' not found"),
+            "Failed to fetch h_mem for resolution",
+        )?;
+        if !existing_h_mem.entity.starts_with("skill_use_issue:") {
+            return Err(McpToolError::invalid_argument(format!(
+                "h_mem '{h_mem_id}' is not a skill-use incident (entity '{}' does not start with 'skill_use_issue:')",
+                existing_h_mem.entity
+            )));
+        }
+        if existing_h_mem.value.get("resolution").is_some() {
+            return Err(McpToolError::failed_precondition(format!(
+                "incident '{h_mem_id}' is already resolved; resolution is recorded once — file a successor incident if the situation changed"
+            )));
+        }
+        let mut value = existing_h_mem.value.clone();
+        let resolved_at = chrono::Utc::now().to_rfc3339();
+        let mut resolution = json!({
+            "outcome": outcome.as_str(),
+            "resolved_by": resolved_by,
+            "resolved_at": resolved_at,
+        });
+        if let Some(note) = note {
+            resolution["note"] = json!(note);
+        }
+        value["resolution"] = resolution.clone();
+
+        let effective_provenance = join_provenance(
+            hkask_mcp_server::current_call_provenance(),
+            existing_h_mem.inference_provenance,
+        );
+        let target_memory = self.db.write_memory_for_provenance(effective_provenance)?;
+        let written_id = if effective_provenance == existing_h_mem.inference_provenance
+            && Arc::ptr_eq(&source_memory, &target_memory)
+        {
+            let write = source_memory
+                .prepare_semantic_revision(&fetched_id, value, existing_h_mem.confidence)
+                .map_err(|e| map_memory_store_error(e, "Failed to prepare incident resolution"))?;
+            publish_semantic_write(self.inference_port.as_ref(), write).await?
+        } else {
+            publish_provenance_upgraded_revision(
+                self.inference_port.as_ref(),
+                &source_memory,
+                &target_memory,
+                &fetched_id,
+                &existing_h_mem,
+                value,
+                existing_h_mem.confidence,
+                effective_provenance,
+            )
+            .await?
+        };
+
+        Ok((
+            written_id.to_string(),
+            existing_h_mem.entity.to_string(),
+            resolution,
+        ))
+    }
+
+    /// Apply one resolution to every open incident of one ownership class.
+    #[tool(
+        description = "Resolve many skill-use incidents of one class in one actuation. Filters: failure_origin (required, closed vocabulary), optional failure_type, skill, since. Only open rows are candidates; rows already resolved are counted and skipped, never re-resolved. Refuses zero matches, a blank resolved_by, and a match count that differs from confirm_count. Run with dry_run=true first: it returns the matched ids and count and writes nothing. The note must name the class rule and the fix commit, so the record does not present rows as individually investigated."
+    )]
+    pub async fn curator_resolve_skill_use_issues_bulk(
+        &self,
+        Parameters(req): Parameters<ResolveSkillUseIssuesBulkRequest>,
+    ) -> Result<String, McpToolError> {
+        execute_tool(self, "curator_resolve_skill_use_issues_bulk", async {
+            require_text("resolved_by", &req.resolved_by)?;
+            if let Some(note) = req.note.as_deref() {
+                require_text("note", note)?;
+            }
+            if let Some(skill) = req.skill.as_deref() {
+                let valid = !skill.is_empty()
+                    && skill.chars().all(|c| {
+                        c.is_ascii_lowercase()
+                            || c.is_ascii_digit()
+                            || matches!(c, ':' | '.' | '_' | '-')
+                    });
+                if !valid {
+                    return Err(McpToolError::invalid_argument(
+                        "skill must be a lowercase [a-z0-9:._-] manifest ID",
+                    ));
+                }
+            }
+            let since = match req.since.as_deref() {
+                None => None,
+                Some(raw) => Some(parse_since(raw)?),
+            };
+            let want_origin = req.failure_origin.as_str();
+            let memories = read_memories_for_call(&self.db)?;
+            let mut open = Vec::new();
+            let mut already_resolved = 0usize;
+            for memory in &memories {
+                let fetched = match req.skill.as_deref() {
+                    Some(skill) => memory.h_mems_by_entity(&format!("skill_use_issue:{skill}")),
+                    None => memory.h_mems_by_entity_prefix("skill_use_issue:"),
+                }
+                .map_err(|e| map_memory_store_error(e, "Listing skill-use issues failed"))?;
+                for row in fetched {
+                    if row.value.get("failure_origin").and_then(|v| v.as_str()) != Some(want_origin)
+                    {
+                        continue;
+                    }
+                    if let Some(want_type) = req.failure_type.as_deref() {
+                        if row.value.get("failure_type").and_then(|v| v.as_str())
+                            != Some(want_type)
+                        {
+                            continue;
+                        }
+                    }
+                    if let Some(since) = since {
+                        if row.observed_at < since {
+                            continue;
+                        }
+                    }
+                    if row.value.get("resolution").is_some() {
+                        already_resolved += 1;
+                        continue;
+                    }
+                    open.push(row.id.to_string());
+                }
+            }
+            open.sort();
+            open.dedup();
+            if open.is_empty() {
+                return Err(McpToolError::failed_precondition(format!(
+                    "no open '{want_origin}' incidents match the filter ({already_resolved} already resolved)"
+                )));
+            }
+            let matched = open.len();
+            if req.dry_run {
+                return Ok(json!({
+                    "dry_run": true,
+                    "matched": matched,
+                    "already_resolved_skipped": already_resolved,
+                    "ids": open,
+                    "guidance": "Re-run with dry_run=false and confirm_count set to matched to resolve these rows."
+                }));
+            }
+            let confirm = req.confirm_count.ok_or_else(|| {
+                McpToolError::invalid_argument(
+                    "confirm_count is required when dry_run is false; run a dry run first",
+                )
+            })?;
+            if confirm as usize != matched {
+                return Err(McpToolError::failed_precondition(format!(
+                    "confirm_count {confirm} does not match {matched} matched open incidents; run a dry run and pass that count"
+                )));
+            }
+            let mut resolved = 0usize;
+            for id in &open {
+                self.resolve_incident_row(id, req.outcome, &req.resolved_by, req.note.as_deref())
+                    .await
+                    .map_err(|error| {
+                        McpToolError::failed_precondition(format!(
+                            "batch stopped after {resolved} of {matched} rows; row {id} failed: {error}"
+                        ))
+                    })?;
+                resolved += 1;
+            }
+            RegulationSpan::Curation.emit("skill_use_issues_resolved_bulk");
+
+            Ok(json!({
+                "resolved": resolved,
+                "already_resolved_skipped": already_resolved,
+                "outcome": req.outcome.as_str(),
+                "resolved_by": req.resolved_by,
+                "guidance": "Each row now carries the same resolution. A row is never presented as individually investigated; the note records the class rule."
             }))
         })
         .await

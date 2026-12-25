@@ -59,25 +59,24 @@ fn reserved_server_ids_cover_the_canonical_catalog() {
 }
 
 #[test]
-fn ardia_is_default_off_but_explicitly_opt_inable() {
+fn ardia_loads_by_default_and_an_override_still_turns_it_off() {
     let mut settings = crate::KaskMcpSettings::default();
-    assert!(!settings.server_loaded("ardia"));
+    assert!(settings.server_loaded("ardia"));
     assert!(settings.server_loaded("research"));
     assert!(settings.server_loaded("unknown-server"));
 
-    settings.overrides.insert("ardia".to_string(), true);
-    assert!(settings.server_loaded("ardia"));
     settings.overrides.insert("ardia".to_string(), false);
     assert!(!settings.server_loaded("ardia"));
+    assert!(settings.server_loaded("research"));
 
-    settings.overrides.insert("research".to_string(), true);
+    settings.overrides.clear();
     settings.load_default = false;
     assert!(!settings.server_loaded("research"));
     assert!(!settings.server_loaded("ardia"));
 }
 
 #[tokio::test]
-async fn default_off_ardia_receives_no_delegated_tool_grant() {
+async fn unloaded_ardia_receives_no_delegated_tool_grant() {
     let _guard = ENV_TEST_LOCK.lock().await;
     crate::revoke_delegation_grant("ardia");
     let mut settings = crate::KaskSettings::default();
@@ -88,7 +87,7 @@ async fn default_off_ardia_receives_no_delegated_tool_grant() {
     let provider = FakeCredentialsProvider::default();
     let cx = gpui::TestAppContext::single().to_async();
 
-    let default_env = build_mcp_server_env_with_sweep(
+    let loaded_env = build_mcp_server_env_with_sweep(
         "ardia",
         &settings,
         &provider,
@@ -99,14 +98,17 @@ async fn default_off_ardia_receives_no_delegated_tool_grant() {
         &cx,
     )
     .await;
-    let default_grant = default_env
+    let loaded_grant = loaded_env
         .get(hkask_ipc_wire::inference_ipc::TOOL_GRANT_ENV)
         .map(str::to_owned);
     crate::revoke_delegation_grant("ardia");
-    assert!(default_grant.is_none());
+    assert!(
+        loaded_grant.is_some(),
+        "a loaded server receives the grant its delegated_tools entry asks for"
+    );
 
-    settings.mcp.overrides.insert("ardia".to_string(), true);
-    let opted_in_env = build_mcp_server_env_with_sweep(
+    settings.mcp.overrides.insert("ardia".to_string(), false);
+    let unloaded_env = build_mcp_server_env_with_sweep(
         "ardia",
         &settings,
         &provider,
@@ -117,11 +119,14 @@ async fn default_off_ardia_receives_no_delegated_tool_grant() {
         &cx,
     )
     .await;
-    let opted_in_grant = opted_in_env
+    let unloaded_grant = unloaded_env
         .get(hkask_ipc_wire::inference_ipc::TOOL_GRANT_ENV)
         .map(str::to_owned);
     crate::revoke_delegation_grant("ardia");
-    assert!(opted_in_grant.is_some());
+    assert!(
+        unloaded_grant.is_none(),
+        "an unloaded server must not receive a delegated tool grant"
+    );
 }
 
 #[tokio::test]

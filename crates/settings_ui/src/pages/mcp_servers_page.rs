@@ -1650,11 +1650,11 @@ mod tests {
         let mut mcp = kask_bridge::KaskMcpSettings::default();
         mcp.load_default = true;
         assert!(kask_server_loaded(&mcp, "research"));
-        assert!(!kask_server_loaded(&mcp, "ardia"));
-        mcp.overrides.insert("ardia".to_string(), true);
         assert!(kask_server_loaded(&mcp, "ardia"));
         mcp.overrides.insert("ardia".to_string(), false);
         assert!(!kask_server_loaded(&mcp, "ardia"));
+        mcp.overrides.insert("ardia".to_string(), true);
+        assert!(kask_server_loaded(&mcp, "ardia"));
 
         mcp.overrides.insert("research".to_string(), false);
         assert!(!kask_server_loaded(&mcp, "research"));
@@ -1679,7 +1679,7 @@ mod tests {
                     .mcp
                     .get_or_insert_default()
                     .overrides
-                    .insert("ardia".to_string(), true);
+                    .insert("ardia".to_string(), false);
             });
             store
                 .set_user_settings("{}", cx)
@@ -1687,12 +1687,14 @@ mod tests {
             cx.set_global(store);
 
             let effective = crate::pages::kask_page::effective_kask_mcp_settings(cx);
-            assert!(kask_server_loaded(&effective, "ardia"));
+            assert!(!kask_server_loaded(&effective, "ardia"));
             let raw: kask_bridge::KaskMcpSettings = crate::pages::kask_page::raw_kask_settings(cx)
                 .and_then(|content| content.mcp)
                 .map(Into::into)
                 .unwrap_or_default();
-            assert!(!kask_server_loaded(&raw, "ardia"));
+            // The default settings carry the off-switch; raw user settings carry no
+            // override, so the built-in default (loaded) stands there.
+            assert!(kask_server_loaded(&raw, "ardia"));
         });
     }
 

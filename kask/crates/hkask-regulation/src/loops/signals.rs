@@ -138,10 +138,40 @@ impl std::fmt::Display for SignalMetric {
 pub struct SensorCoverage {
     /// Providers that returned a real measurement, including a healthy zero.
     pub measured: Vec<SignalMetric>,
-    /// Providers that legitimately had nothing to report in this window.
-    pub no_data: Vec<SignalMetric>,
+    /// Providers that legitimately had nothing to report in this window,
+    /// each carrying the one reason its sensor could actually determine.
+    pub no_data: Vec<UnobservedMetric>,
     /// Configured providers whose source could not be read.
     pub unavailable: Vec<SignalMetric>,
+}
+
+/// Why one metric appears in [`SensorCoverage::no_data`].
+///
+/// The vocabulary is limited to what a sensor can distinguish where it reports.
+/// `NoData` is emitted in three places: the tool-reliability aggregate, the
+/// context-server health sensor with no registered servers, and the
+/// inference-health forecaster before it has `min_samples` (which also covers an
+/// ignored out-of-order snapshot). All three can say that no observation was
+/// available; only the tool-reliability aggregate can also say that
+/// observations existed and fell below the sample floor. A sensor must not claim
+/// a cause it did not determine — in particular "the sensor is not wired" is
+/// not observable here: an unregistered metric is absent from every coverage
+/// list rather than present as `NoData`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NoDataReason {
+    /// No observation was available this cycle: zero operations, no registered
+    /// subjects, insufficient history, or an ignored out-of-order snapshot.
+    NoObservationsAvailable,
+    /// Observations exist, but none met the required minimum-sample floor.
+    BelowSampleFloor,
+}
+
+/// One metric with no current measurement, and the reason that held.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct UnobservedMetric {
+    pub metric: SignalMetric,
+    pub reason: NoDataReason,
 }
 
 impl SensorCoverage {

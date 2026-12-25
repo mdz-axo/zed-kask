@@ -15,7 +15,7 @@ use parking_lot::{Mutex, RwLock};
 use serde::{Deserialize, Serialize};
 
 use crate::inference_resilience::{InferenceObservationError, InferenceSnapshot};
-use crate::loops::{LoopId, Signal, SignalMetric};
+use crate::loops::{LoopId, NoDataReason, Signal, SignalMetric};
 use crate::sensor_provider::{Sensor, SensorOutcome};
 
 /// Provisional forecaster defaults. They are configuration choices, not
@@ -259,7 +259,10 @@ impl Sensor for InferenceForecastSensor {
             }
         };
         let Some(forecast) = self.forecaster.lock().observe(&snapshot) else {
-            return SensorOutcome::NoData;
+            // `observe` returns `None` before `min_samples` and for an ignored
+            // out-of-order snapshot; it cannot separate the two, so the reason
+            // states only that no observation was available.
+            return SensorOutcome::NoData(NoDataReason::NoObservationsAvailable);
         };
         let value = forecast
             .timeout_probability

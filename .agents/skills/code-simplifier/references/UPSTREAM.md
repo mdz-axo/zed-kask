@@ -34,9 +34,10 @@ the clarity-versus-cleverness balance), not a claim of independent authority.
 
 - Converted an autonomous, proactive edit agent into a **read-only** triage
   process. No upstream permission to edit is inherited or implied.
-- Replaced the single instruction surface with a SKILL.md process, three
-  Jinja2 prompt leaves, deterministic `lisp_eval` scope/evidence/routing
-  gates, and receipt-checked regression cases.
+- Replaced the single instruction surface with a SKILL.md process, five
+  Jinja2 prompt leaves (scope, triage, proposal, caller-owned handoff, and
+  technique refresh), deterministic `lisp_eval` scope/evidence/routing/
+  registry gates, and receipt-checked regression cases.
 - Replaced `CLAUDE.md`-only convention discovery with `.rules`, `AGENTS.md`,
   and observed local conventions.
 - Retained the "recently modified" default only as a scope choice.

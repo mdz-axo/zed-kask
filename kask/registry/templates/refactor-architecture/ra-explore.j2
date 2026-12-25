@@ -65,6 +65,15 @@ Use these terms exactly:
 
 For anything you suspect is shallow: imagine deleting it. If complexity **vanishes**, it was a pass-through. If complexity **reappears across N callers**, it was earning its keep.
 
+## Caller-owned simplification triage
+
+When `code_context.simplification_triage` is present, use its candidates and
+opportunities as evidence for the friction signals and deletion test. The
+ledger is read-only candidate evidence: it does not select an architecture
+candidate, establish deadness, or authorize an edit. `eligible_for_proposal`
+is not a verdict. Do not invoke the simplifier's route step. If the ledger
+is absent, record the gap rather than implying that triage ran.
+
 ## Deepening Candidates
 
 From the observed friction points and shallow modules, propose deepening candidates — refactors that turn shallow modules into deep ones. For each candidate specify:

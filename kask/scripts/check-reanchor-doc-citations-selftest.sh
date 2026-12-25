@@ -28,6 +28,11 @@
 #       drift baseline is pinned to the fixture HEAD.
 #  11.  resolve-citation-anchor.sh --extent (START<TAB>END, END inclusive):
 #       plain, impl-qualified, and impl-block names; --find unchanged.
+#  12.  In-flight cited file (uncommitted shift): the note is printed and
+#       the re-anchor targets the tree state, then verifies green.
+#  13.  Same-line combined anchor `file:L@A,L@B`: the prefixless second
+#       anchor (`L@B`) IS re-anchored, not missed by a file:line-only
+#       substitution — the class this tool was built to repair mechanically.
 #
 # Exit codes: 0 = every case behaved as expected, 1 = a case misbehaved.
 set -uo pipefail
@@ -276,6 +281,15 @@ echo 'Drifted against in-flight code: `src/widget.rs:1@beta`.' > "$WORK/$DOC"
 run_tool "in-flight repair verifies green against the tree" 0
 expect_in_log "in-flight note printed" 'note: src/widget.rs has uncommitted changes'
 expect_in_doc "re-anchored to the tree state (beta now 7)" 'src/widget.rs:7@beta'
+
+# ── 13. Same-line combined anchor `file:L@A,L@B`: the prefixless second
+#      anchor IS re-anchored — a naive file:line substitution would miss it. ─
+git -C "$WORK" checkout -q -- src/widget.rs   # undo case 12's in-flight edit
+reset_docs
+echo 'Combined: `src/widget.rs:1@alpha,1@beta` cites two anchors on one line.' > "$WORK/$DOC"
+run_tool "same-line combined anchor repaired" 0
+expect_in_doc "combined second anchor re-anchored to 5" 'src/widget.rs:1@alpha,5@beta'
+expect_not_in_doc "stale prefixless anchor gone" ',1@beta'
 
 echo ""
 if [ "$FAILURES" -eq 0 ]; then
