@@ -126,6 +126,7 @@ Curator/regulation: `pragmatic-cybernetics`, `pragmatic-semantics`, `metacogniti
 
 ## Build & Test
 
+- Pre-flight & local CI guidance: `bash kask/scripts/check-ci-static.sh --plan` (prints the exact local commands covering every affected `.github/workflows/kask-invariants.yml` job for your diff; `--run-plan` executes them; `--fast` runs the ~25s static/hygiene/citation/duplication battery; `--full` matches the CI `check` job 1:1).
 - Build: `cargo build`.
 - Kask tests: `bash kask/scripts/test` (nextest, `[profile.kask]`; `--cargo` is the serial cargo fallback). The default package set is `hkask-*`, `kask_bridge`, `dme-harness`, and every server in `kask/scripts/build/mcp-servers.txt`.
 - Scoped iteration: run the touched crate's tests; before finishing, run the validation appropriate to the change and report the actual command and result.

@@ -62,9 +62,12 @@ if [ "$rc3" -eq 0 ]; then
 fi
 
 # Case for --run-checks: a fixture whose check.command passes must exit 0,
-# and one whose check.command fails must exit non-zero.
+# and one whose check.command fails must exit non-zero. Pass a synthetic
+# --composition fixture as well so --run-checks tests the runner mechanics
+# without executing live cargo test commands from kask/registry/composition.yaml.
 PASS_REG="$TMPDIR/pass.yaml"
 FAIL_REG="$TMPDIR/fail.yaml"
+PASS_COMP="$TMPDIR/pass-composition.yaml"
 cat > "$PASS_REG" <<'EOF'
 schema: primitives/1
 primitives:
@@ -95,10 +98,27 @@ primitives:
       path: kask/crates/hkask-regulation/Cargo.toml
       command: exit 3
 EOF
+cat > "$PASS_COMP" <<'EOF'
+schema: composition/1
+edges:
+  - id: demo-comp-pass
+    from: a
+    to: b
+    via: demo
+    pre: p
+    post: q
+    failure: f
+    status: runtime_enforced
+    owner: demo
+    enforced_at: kask/crates/hkask-regulation/Cargo.toml
+    check:
+      path: kask/crates/hkask-regulation/Cargo.toml
+      command: exit 0
+EOF
 set +e
-bash "$GATE" "$PASS_REG" --run-checks >/dev/null 2>&1
+bash "$GATE" "$PASS_REG" --composition "$PASS_COMP" --run-checks >/dev/null 2>&1
 rc5=$?
-bash "$GATE" "$FAIL_REG" --run-checks >/dev/null 2>&1
+bash "$GATE" "$FAIL_REG" --composition "$PASS_COMP" --run-checks >/dev/null 2>&1
 rc6=$?
 set -e
 if [ "$rc5" -ne 0 ]; then
