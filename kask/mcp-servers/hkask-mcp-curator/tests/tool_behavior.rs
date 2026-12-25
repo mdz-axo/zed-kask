@@ -18,7 +18,7 @@
 
 // expectation-contract: curator-tool-behavior
 // contract-source: kask/mcp-servers/hkask-mcp-curator/src/hkask_mcp_curator.rs
-// contract-sha256: 9baf5c4520b10b553b5a0c4be2824bfc996720ca4249cced1c2dbada17f53d1a
+// contract-sha256: 0794a6d2e8f1ed8519ac8d21c976a2f5741796faf13834a306a314a4baeaa497
 // expectation: Curator MCP tools preserve their public JSON envelopes, error kinds, and durable memory/regulation semantics through the Parameters<T> seam.
 // falsifier: A tool response, error kind, persisted memory row, or regulation record changes without an authorized contract update.
 // oracle: Real in-memory SqliteDriver and RegulationArchive state plus parsed tool envelopes, independent of handler internals.
@@ -7509,6 +7509,190 @@ async fn list_skill_use_issues_filters_orders_and_excludes_private() {
     assert!(
         matches!(error.kind, hkask_types::McpErrorKind::InvalidArgument),
         "since must be invalid_argument — got: {error:?}",
+    );
+}
+
+/// `curator_resolve_skill_use_issues_bulk` disposes one ownership class in a
+/// single actuation, refuses to write without a matching confirm_count, and
+/// never touches another class.
+#[tokio::test]
+async fn bulk_resolve_disposes_one_class_and_guards_the_batch() {
+    let (server, _memory) = make_server_with_embeddings();
+
+    let mut open_ids = Vec::new();
+    for step in 0..3u32 {
+        let report = invoke_tool!(
+            server,
+            curator_report_skill_use_issue,
+            ReportSkillUseIssueRequest {
+                skill_name: "code-review".to_string(),
+                tool_name: "render_template".to_string(),
+                step_ordinal: step,
+                error: format!("malformed context {step}"),
+                tool_input: None,
+                failure_type: None,
+                failure_origin: SkillUseFailureOrigin::AgentExecution,
+            }
+        );
+        open_ids.push(report["h_mem_id"].as_str().expect("h_mem_id").to_string());
+    }
+    open_ids.sort();
+
+    // A different ownership class must be untouched by the batch.
+    let _other = invoke_tool!(
+        server,
+        curator_report_skill_use_issue,
+        ReportSkillUseIssueRequest {
+            skill_name: "code-review".to_string(),
+            tool_name: "render_template".to_string(),
+            step_ordinal: 9,
+            error: "tool bug".to_string(),
+            tool_input: None,
+            failure_type: None,
+            failure_origin: SkillUseFailureOrigin::ToolImplementation,
+        }
+    );
+
+    // Dry run: names exactly the matched ids and writes nothing.
+    let dry = invoke_tool!(
+        server,
+        curator_resolve_skill_use_issues_bulk,
+        ResolveSkillUseIssuesBulkRequest {
+            failure_origin: SkillUseFailureOrigin::AgentExecution,
+            failure_type: None,
+            skill: None,
+            since: None,
+            outcome: IssueResolutionOutcome::NotADefect,
+            resolved_by: "9a81d709".to_string(),
+            note: Some("class rule: the tool correctly refused malformed input".to_string()),
+            dry_run: true,
+            confirm_count: None,
+        }
+    );
+    assert_eq!(dry["matched"], serde_json::json!(3), "{dry}");
+    let mut dry_ids: Vec<String> = dry["ids"]
+        .as_array()
+        .expect("ids")
+        .iter()
+        .map(|value| value.as_str().expect("id").to_string())
+        .collect();
+    dry_ids.sort();
+    assert_eq!(
+        dry_ids, open_ids,
+        "the dry run must name exactly the matched rows"
+    );
+    let still_open = invoke_tool!(
+        server,
+        curator_list_skill_use_issues,
+        ListSkillUseIssuesRequest {
+            skill: None,
+            failure_origin: Some(SkillUseFailureOrigin::AgentExecution),
+            since: None,
+            limit: None,
+            status: Some(IssueListStatus::Open),
+        }
+    );
+    assert_eq!(
+        still_open["total"],
+        serde_json::json!(3),
+        "a dry run must write nothing: {still_open}"
+    );
+
+    // A confirm_count that does not match the match set refuses.
+    let error = server
+        .curator_resolve_skill_use_issues_bulk(Parameters(ResolveSkillUseIssuesBulkRequest {
+            failure_origin: SkillUseFailureOrigin::AgentExecution,
+            failure_type: None,
+            skill: None,
+            since: None,
+            outcome: IssueResolutionOutcome::NotADefect,
+            resolved_by: "9a81d709".to_string(),
+            note: None,
+            dry_run: false,
+            confirm_count: Some(2),
+        }))
+        .await
+        .expect_err("a confirm_count mismatch must refuse");
+    assert!(
+        matches!(error.kind, McpErrorKind::FailedPrecondition),
+        "a mismatch must be failed_precondition — got: {error:?}",
+    );
+
+    // The real actuation: one call resolves the three rows of the class.
+    let applied = invoke_tool!(
+        server,
+        curator_resolve_skill_use_issues_bulk,
+        ResolveSkillUseIssuesBulkRequest {
+            failure_origin: SkillUseFailureOrigin::AgentExecution,
+            failure_type: None,
+            skill: None,
+            since: None,
+            outcome: IssueResolutionOutcome::NotADefect,
+            resolved_by: "9a81d709".to_string(),
+            note: Some("class rule: the tool correctly refused malformed input".to_string()),
+            dry_run: false,
+            confirm_count: Some(3),
+        }
+    );
+    assert_eq!(applied["resolved"], serde_json::json!(3), "{applied}");
+    assert_eq!(
+        applied["already_resolved_skipped"],
+        serde_json::json!(0),
+        "{applied}"
+    );
+
+    let resolved_list = invoke_tool!(
+        server,
+        curator_list_skill_use_issues,
+        ListSkillUseIssuesRequest {
+            skill: None,
+            failure_origin: Some(SkillUseFailureOrigin::AgentExecution),
+            since: None,
+            limit: None,
+            status: Some(IssueListStatus::Resolved),
+        }
+    );
+    assert_eq!(
+        resolved_list["total"],
+        serde_json::json!(3),
+        "{resolved_list}"
+    );
+    let other_open = invoke_tool!(
+        server,
+        curator_list_skill_use_issues,
+        ListSkillUseIssuesRequest {
+            skill: None,
+            failure_origin: Some(SkillUseFailureOrigin::ToolImplementation),
+            since: None,
+            limit: None,
+            status: Some(IssueListStatus::Open),
+        }
+    );
+    assert_eq!(
+        other_open["total"],
+        serde_json::json!(1),
+        "another ownership class must not be caught in the batch: {other_open}"
+    );
+
+    // Re-running refuses: nothing open matches, and resolved rows are counted
+    // and skipped rather than re-resolved.
+    let error = server
+        .curator_resolve_skill_use_issues_bulk(Parameters(ResolveSkillUseIssuesBulkRequest {
+            failure_origin: SkillUseFailureOrigin::AgentExecution,
+            failure_type: None,
+            skill: None,
+            since: None,
+            outcome: IssueResolutionOutcome::NotADefect,
+            resolved_by: "9a81d709".to_string(),
+            note: None,
+            dry_run: true,
+            confirm_count: None,
+        }))
+        .await
+        .expect_err("zero open matches must refuse rather than no-op");
+    assert!(
+        matches!(error.kind, McpErrorKind::FailedPrecondition),
+        "zero matches must be failed_precondition — got: {error:?}",
     );
 }
 

@@ -250,6 +250,37 @@ pub struct ResolveSkillUseIssueRequest {
     pub note: Option<String>,
 }
 
+/// Apply one resolution to every open incident of one ownership class.
+///
+/// `failure_origin` is required and not optional: a bulk resolution may span
+/// many rows but never two ownership classes, so the filter can never be the
+/// whole log. `confirm_count` is the guard against a wider filter than the
+/// operator previewed.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ResolveSkillUseIssuesBulkRequest {
+    /// The ownership class to dispose of (closed vocabulary).
+    pub failure_origin: SkillUseFailureOrigin,
+    /// Only rows whose granular `failure_type` equals this value.
+    pub failure_type: Option<String>,
+    /// Only rows for this skill manifest ID (lowercase [a-z0-9:._-]).
+    pub skill: Option<String>,
+    /// Only rows observed at or after this instant: RFC 3339, or a bare
+    /// `YYYY-MM-DD` (read as 00:00:00 UTC).
+    pub since: Option<String>,
+    /// How the class was resolved.
+    pub outcome: IssueResolutionOutcome,
+    /// What resolved the class — a commit, card id, or path. Never blank.
+    pub resolved_by: String,
+    /// Note for the reviewer. Should name the class rule and the fix commit.
+    pub note: Option<String>,
+    /// Preview only: return the matched ids and count, write nothing.
+    #[serde(default)]
+    pub dry_run: bool,
+    /// Must equal the matched open count; required when `dry_run` is false.
+    pub confirm_count: Option<u64>,
+}
+
 /// Resolution-state filter for listing the incident log.
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, JsonSchema, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]

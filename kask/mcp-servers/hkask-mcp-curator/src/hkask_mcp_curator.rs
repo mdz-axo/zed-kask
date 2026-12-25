@@ -2238,8 +2238,8 @@ mod tool_surface_tests {
     hkask_mcp_server::tool_surface_pin!(
         CuratorServer::tool_router(),
         "tool_router",
-        18,
-        tool_surface_is_exactly_18_registered_tools,
+        19,
+        tool_surface_is_exactly_19_registered_tools,
     );
 
     /// mcp-tool-review CU-02 pin: every registered tool's live input schema
@@ -2267,7 +2267,7 @@ mod tool_surface_tests {
     #[test]
     fn every_tool_schema_is_closed_to_unknown_arguments() {
         let tools = CuratorServer::tool_router().list_all();
-        assert_eq!(tools.len(), 18);
+        assert_eq!(tools.len(), 19);
         hkask_mcp_test_support::schema::assert_closed_schemas(&tools, &[]);
     }
 

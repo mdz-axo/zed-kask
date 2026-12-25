@@ -19,7 +19,9 @@
 #      (pinned equal by the selftest) and mirrors the gate's continuation
 #      state machine (full-path forms set the inherited path; `:LINE@sym`
 #      / `,LINE@sym` continuations inherit it; a token-free line between
-#      cited lines ends inheritance).
+#      cited lines ends inheritance — so a same-line combined anchor
+#      `FILE:L@A,L@B` is one full-path token plus one `,L@sym`
+#      continuation, both re-anchored; selftest case 13 pins it).
 #   2. For each unique finding, resolves the symbol's current location
 #      with resolve-citation-anchor.sh --extent (START<TAB>END).
 #   3. Rewrites the citation in the citing doc:
