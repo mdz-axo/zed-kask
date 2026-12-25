@@ -1,8 +1,8 @@
 ---
 title: "Kask Settings Reference"
 audience: [developers, operators, agents]
-last_updated: 2026-12-23
-version: "0.43.0"
+last_updated: 2026-12-24
+version: "0.43.1"
 status: "Active"
 domain: "Composition"
 mds_categories: [composition, domain]
@@ -86,19 +86,18 @@ The crates live under `kask/mcp-servers/` (12 `hkask-mcp-*` crates).
 The master `load_default` toggle controls all servers; individual `overrides`
 take precedence. Set `load_default: false` to disable all kask MCP servers.
 
-### External Ardia opt-in
+### External Ardia server
 
 `BUILT_IN_MCP_SERVERS` also contains the externally packaged `ardia` executable
-(`binary: "ardia"`, `args: ["mcp"]`), outside the 12-workspace/272-tool count
-(`kask/crates/kask_bridge/src/mcp_servers/catalog.rs:519-526`). Its tool surface
-is discovered at runtime. Unlike the 12 workspace servers,
-`BuiltinMcpServer::default_loaded()` is false for `ardia`
-(`kask/crates/kask_bridge/src/mcp_servers/catalog.rs:28-30`), so it requires
-an explicit `kask.mcp.overrides["ardia"] = true` even while `load_default`
-is true. `KaskMcpSettings::server_loaded()` applies `load_default && override`
-with that per-server default (`kask/crates/kask_bridge/src/settings.rs:205-216`);
-setting `load_default: false` therefore keeps Ardia off even when its override
-is true. `ARDIA_DATA_DIR` is injected only for this external server.
+(`binary: "ardia"`, `args: ["mcp"]`), outside the 12-workspace/273-tool count
+(`kask/crates/kask_bridge/src/mcp_servers/catalog.rs:512-518`). Its tool surface
+is discovered at runtime. It loads by default like the 12 workspace servers:
+`KaskMcpSettings::server_loaded()` applies `load_default && override` with an
+implicit per-server default of true
+(`kask/crates/kask_bridge/src/settings.rs:205-213`). Set
+`kask.mcp.overrides["ardia"] = false` to turn the browser off, or
+`load_default: false` to disable the whole fleet. `ARDIA_DATA_DIR` is injected
+only for this external server.
 Load/unload toggles take effect at runtime: the `SettingsStore` observer
 (`sync_kask_mcp_runtime_servers`, D45) stops/starts the governed server
 through the `McpRuntime`'s own primitives. The servers also appear in

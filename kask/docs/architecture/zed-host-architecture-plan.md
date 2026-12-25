@@ -41,7 +41,7 @@ mds_categories: [composition, trust, lifecycle]
 
 ---
 
-> **Current state (2026-12-21):** `kask/crates/` contains 29 top-level entries (`26 hkask-*` + `dme-harness` + `kask_bridge` + `wa-read`) and `kask/mcp-servers/` contains 12 server packages (272 registered tools), plus the externally packaged `ardia` built-in. The editor-side integration includes the Kanban, Media, Nostr, and Scenarios Steer panels plus inline viz widgets. [`DIVERGENCE.md`](../../../DIVERGENCE.md) is the authoritative Zed-side seam table; retired numbers are not active seams.
+> **Current state (2026-12-21):** `kask/crates/` contains 29 top-level entries (`26 hkask-*` + `dme-harness` + `kask_bridge` + `wa-read`) and `kask/mcp-servers/` contains 12 server packages (273 registered tools), plus the externally packaged `ardia` built-in. The editor-side integration includes the Kanban, Media, Nostr, and Scenarios Steer panels plus inline viz widgets. [`DIVERGENCE.md`](../../../DIVERGENCE.md) is the authoritative Zed-side seam table; retired numbers are not active seams.
 
 ---
 
@@ -88,7 +88,7 @@ Inference routing (`crates/language_model`, `language_model_core`, `language_mod
 
 ### 2.2 hKask keeps (unique: curator + sovereignty + tools) — compiled into zed-kask
 
-> **Status (re-verified 2026-12-21):** **29 top-level kask crate entries** under `kask/crates/` (`26 hkask-*` + `dme-harness` + `kask_bridge` + `wa-read`; the corpus settings reader resides in `kask/mcp-servers/hkask-mcp-corpus/src/settings.rs`) plus **12 MCP server crates** under `kask/mcp-servers/` (272 tools), the external `ardia` executable, and zed-side crates (`kanban_panel`, `media_panel`, `nostr_panel`, `scenarios_panel`, `hkask-steer`, `hkask-viz-core`, `hkask-*-widget`, `hkask-tool-invoker`, `hkask-panel-ui`). Thirteen built-ins are registered: twelve on disk plus external Ardia (`curator` and `ardia` may be unloaded via `kask.mcp.overrides`).
+> **Status (re-verified 2026-12-21):** **29 top-level kask crate entries** under `kask/crates/` (`26 hkask-*` + `dme-harness` + `kask_bridge` + `wa-read`; the corpus settings reader resides in `kask/mcp-servers/hkask-mcp-corpus/src/settings.rs`) plus **12 MCP server crates** under `kask/mcp-servers/` (273 tools), the external `ardia` executable, and zed-side crates (`kanban_panel`, `media_panel`, `nostr_panel`, `scenarios_panel`, `hkask-steer`, `hkask-viz-core`, `hkask-*-widget`, `hkask-tool-invoker`, `hkask-panel-ui`). Thirteen built-ins are registered: twelve on disk plus external Ardia (`curator` and `ardia` may be unloaded via `kask.mcp.overrides`).
 
 | Crate | Why irreducible |
 | --- | --- |
@@ -108,11 +108,11 @@ Inference routing (`crates/language_model`, `language_model_core`, `language_mod
 | `hkask-mcp` | Child-process lifecycle, MCP dispatch (`McpRuntime::invoke`), and metering (`kask/crates/hkask-mcp/src/runtime.rs`). |
 | `hkask-condenser` | Tool-result ingestion compression only (`kask/crates/kask_bridge/src/condenser_bridge.rs:7-10`); thread compaction planning no longer routes through `BridgeThreadCondenser`. |
 | `kask_bridge` | Single bidirectional adapter seam between Zed host crates and hKask port traits (D8). |
-| 13 built-in MCP servers (12 on-disk + external Ardia) | **The tools** — child processes over stdio (D3), governed by the in-process `McpRuntime` (272 workspace-pinned tools plus Ardia's runtime-discovered surface). |
+| 13 built-in MCP servers (12 on-disk + external Ardia) | **The tools** — child processes over stdio (D3), governed by the in-process `McpRuntime` (273 workspace-pinned tools plus Ardia's runtime-discovered surface). |
 
 ### 2.3 MCP load set (13 built-ins)
 
-**12 workspace servers on disk** (272 registered tools): `corpus`, `curator`, `experimentation`, `git-nostr`, `kata-kanban`, `media`, `nostr-blossom`, `nostr-client`, `nostr-relay`, `research`, `scenarios`, `wallet`; **one external built-in**: `ardia` (`ardia mcp`, with its tool surface discovered at runtime). The `BUILT_IN_MCP_SERVERS` constant in `kask/crates/kask_bridge/src/mcp_servers/catalog.rs` is authoritative; `builtin_mcp_server_ids()` derives the ID list.[^anthropic-mcp]
+**12 workspace servers on disk** (273 registered tools): `corpus`, `curator`, `experimentation`, `git-nostr`, `kata-kanban`, `media`, `nostr-blossom`, `nostr-client`, `nostr-relay`, `research`, `scenarios`, `wallet`; **one external built-in**: `ardia` (`ardia mcp`, with its tool surface discovered at runtime). The `BUILT_IN_MCP_SERVERS` constant in `kask/crates/kask_bridge/src/mcp_servers/catalog.rs` is authoritative; `builtin_mcp_server_ids()` derives the ID list.[^anthropic-mcp]
 
 | Workspace packages (12) | External executables (1) |
 | --- | --- |
@@ -419,8 +419,8 @@ zed-kask/
 ├── extensions/        # upstream
 └── kask/              # ── OURS (additive; upstream never touches here) ──
     ├── crates/        # 29 top-level entries (26 hkask-* + dme-harness + kask_bridge + wa-read)
-    ├── mcp-servers/   # the 12 on-disk servers (272 tools; curator may be unloaded via override)
-    ├── registry/      # 64 prompt-template directories (264 .j2 templates) under registry/templates/
+    ├── mcp-servers/   # the 12 on-disk servers (273 tools; curator may be unloaded via override)
+    ├── registry/      # 64 prompt-template directories (266 .j2 templates) under registry/templates/
     ├── scripts/       # check-hkask-no-zed-deps.sh + hKask admin/build scripts
     └── docs/          # ← documentation home (see 14.3)
 ```

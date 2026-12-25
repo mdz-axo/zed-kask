@@ -80,10 +80,10 @@ The values charter is
 
 | Surface | Current inventory | Purpose |
 | --- | ---: | --- |
-| Built-in MCP servers | **12 workspace servers / 272 tools + 1 external Ardia built-in** | Governed research, memory, media, forecasting, Nostr, Git, and wallet instruments |
+| Built-in MCP servers | **12 workspace servers / 273 tools + 1 external Ardia built-in** | Governed research, memory, media, forecasting, Nostr, Git, and wallet instruments |
 | Embedded browser | **Ardia host + `ardia mcp`** | Center-pane browser, **View → Browser**, bottom-bar launcher, and governed agent browser tools |
 | Skills | **71 skills / 9 core skills** | Versioned research and engineering processes executed in the agent panel |
-| Prompt templates | **264 Jinja2 templates / 64 namespaces** | Structured prompt scaffolding behind those processes |
+| Prompt templates | **266 Jinja2 templates / 64 namespaces** | Structured prompt scaffolding behind those processes |
 | Native steer panels | **4 panels** | Kanban, Media, Nostr, and Scenarios workspaces |
 | Native agents | **2** | The Z-K coding agent and the Curator |
 
@@ -92,7 +92,7 @@ The counts above have mechanical sources: the workspace server inventory is
 and `BUILT_IN_MCP_SERVERS`; tool totals come from the per-server
 `tool_surface_pin!` tests. The external Ardia executable is inventoried in
 [`kask/scripts/build/mcp-servers-external.txt`](./kask/scripts/build/mcp-servers-external.txt)
-and is outside the 272-tool workspace count. Skill and template counts come
+and is outside the 273-tool workspace count. Skill and template counts come
 from the files under `.agents/skills/` and `kask/registry/templates/`.
 
 ### Embedded Ardia browser
@@ -109,6 +109,9 @@ ABI ([`crates/zed_ardia_host/src/lib.rs:140-151`](./crates/zed_ardia_host/src/li
 `ardia_browser` supplies the center-pane browser view, shared profile/control
 socket, and browser actions
 ([`crates/ardia_browser/src/ardia_browser.rs:83-123,471-490`](./crates/ardia_browser/src/ardia_browser.rs)).
+For MCP tab operations, open the Browser panel first: the native engine surface
+attaches only when `ArdiaBrowserView` exists
+([`crates/ardia_browser/src/ardia_browser.rs`](./crates/ardia_browser/src/ardia_browser.rs)).
 A missing runtime is an explicit startup error, and CLI-only modes such as
 `--help` do not start the engine.
 
@@ -140,7 +143,7 @@ instruments:
 
 - `lisp_eval` — sandboxed deterministic checks and arithmetic, with no I/O,
   no network, and bounded steps and depth.
-- `render_template` — renders the **264 templates across 64 namespaces**
+- `render_template` — renders the **266 templates across 64 namespaces**
   under [`kask/registry/templates/`](./kask/registry/templates/). `context`
   is complete JSON text; `context_path` carries a JSON object document for
   large payloads.
@@ -177,10 +180,10 @@ approval ceremony. `prompt-enhance`, `region-routing`, `self-improvement`,
 through `context_path` (or JSON text through `context`) instead of wire-format
 objects.
 
-Twenty-five skills declare explicit `dependencies:` edges. Sixty-six skills
-carry 223 `lisp-receipts` fences in `SKILL.md`; the `listening` offline profile
-adds five more. `kask/scripts/check-skill-lisp-forms.sh` scans 340 files and
-350 Lisp candidates with zero defects.
+Twenty-six skills declare explicit `dependencies:` edges. Sixty-six skills
+carry 224 `lisp-receipts` fences in `SKILL.md`; the `listening` offline profile
+adds five more. `kask/scripts/check-skill-lisp-forms.sh` scans 342 files and
+351 Lisp candidates with zero defects.
 
 ### The Curator
 
@@ -226,7 +229,7 @@ block renderer.
 
 ## MCP servers
 
-**12 workspace MCP servers expose 272 registered tools.** A 13th built-in,
+**12 workspace MCP servers expose 273 registered tools.** A 13th built-in,
 external Ardia, loads alongside them and is outside that count. The in-process
 governed
 `McpRuntime` launches all of them as child processes over stdio (D3 — single
@@ -236,7 +239,7 @@ binary is a thin wrapper around a library `run()`.
 | Server | Surface | Tools |
 | --- | --- | ---: |
 | `corpus` | Document conversion, chunking, ontology-anchored tagging/embedding, grounded QA, style replicas, bundle export | 20 |
-| `curator` | Curator memory, federated corpus search, regulation query, algedonic signals, skill-use issue reporting | 18 |
+| `curator` | Curator memory, federated corpus search, regulation query, algedonic signals, skill-use issue reporting | 19 |
 | `experimentation` | Pre-registered experiments, variants, measurement stages, fitness records, held-out evaluations, selection, review snapshot | 10 |
 | `kata-kanban` | Toyota Kata boards, NIP-100 import/export, Improvement/Coaching Kata, canonical functional goals | 29 |
 | `media` | Research media, transcription, transcript layers, media layers, reels, redactions, galleries | 81 |
@@ -247,7 +250,7 @@ binary is a thin wrapper around a library `run()`.
 | `research` | Web search/extraction, evidence evaluation, APA citation, research-run ledgers, paper resolution | 11 |
 | `scenarios` | Event-tree forecasting, prospective declaration, posterior recomputation, equity forecasts, EQM and MCDA | 28 |
 | `wallet` | Cashu e-cash and Lightning/NWC with native spend approval, hard caps, and audit ledger | 11 |
-| **Total** | | **272** |
+| **Total** | | **273** |
 
 All 13 built-ins auto-load by default through `load_default: true` unless the
 operator disables the fleet or an individual server with an override.
