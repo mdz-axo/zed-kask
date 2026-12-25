@@ -283,7 +283,16 @@ fn existing_execution_output(
     let delegation = execution
         .approved_delegation_json
         .as_deref()
-        .and_then(|json| serde_json::from_str(json).ok());
+        .and_then(|json| match serde_json::from_str(json) {
+            Ok(summary) => Some(summary),
+            Err(error) => {
+                log::warn!(
+                    "failed to deserialize approved_delegation_json for execution '{}': {error}",
+                    execution.execution_key
+                );
+                None
+            }
+        });
     if let Some(child) = execution.child_thread_id.clone() {
         let output = execution.terminal_receipt_json.unwrap_or_else(|| {
             "Durable delegation is already executing under this session.".into()

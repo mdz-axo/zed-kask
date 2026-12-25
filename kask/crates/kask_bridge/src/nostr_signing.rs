@@ -2299,13 +2299,43 @@ fn read_local_relay_url() -> Option<String> {
     let path = hkask_types::agent_paths::resolve_under_data_dir(
         &hkask_ipc_wire::nostr_wire::local_relay_announcement_path(),
     );
-    let raw = std::fs::read_to_string(path).ok()?;
-    let doc: serde_json::Value = serde_json::from_str(&raw).ok()?;
-    doc.get("address")
-        .and_then(|v| v.as_str())
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(str::to_string)
+    read_local_relay_url_at(&path)
+}
+
+fn read_local_relay_url_at(path: &std::path::Path) -> Option<String> {
+    let raw = match std::fs::read_to_string(path) {
+        Ok(raw) => raw,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return None,
+        Err(err) => {
+            tracing::warn!(
+                %err,
+                path = %path.display(),
+                "local Nostr relay announcement unreadable; skipping local relay"
+            );
+            return None;
+        }
+    };
+    let announcement: hkask_ipc_wire::nostr_wire::LocalRelayAnnouncement =
+        match serde_json::from_str(&raw) {
+            Ok(announcement) => announcement,
+            Err(err) => {
+                tracing::warn!(
+                    %err,
+                    path = %path.display(),
+                    "malformed local Nostr relay announcement; skipping local relay"
+                );
+                return None;
+            }
+        };
+    let address = announcement.address.trim();
+    if address.is_empty() {
+        tracing::warn!(
+            path = %path.display(),
+            "local Nostr relay announcement has blank address; skipping local relay"
+        );
+        return None;
+    }
+    Some(address.to_string())
 }
 
 /// Structured evidence for one post-push NIP-34 publication attempt.
