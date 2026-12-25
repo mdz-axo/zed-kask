@@ -170,7 +170,7 @@ seam register.
 **Current pass:** docs gates re-run on the 2026-12-24 tree; Phase 6 convergence returns true. Remaining warning-tier drift is listed below. Required checks:
 
 - [x] `bash kask/scripts/check-docs-count-gate.sh` — Document count is 73 (72 Markdown + 1 live `principle-constraints.yaml`), three above the 70-file working target and under the fewer-than-80 cap; measured 2026-12-24
-- [x] frontmatter (72 files), citation sweep (1748 resolved, 0 rotted; 0 line-drift and 35 ambiguous-name warnings), citation anchors (128 annotated matched; 225 unannotated grandfathered)
+- [x] frontmatter (72 files), citation sweep (1749 resolved, 0 rotted; 0 line-drift and 35 ambiguous-name warnings), citation anchors (128 annotated matched; 225 unannotated grandfathered)
 - [x] citation drift — 0 @sym mismatches (exit 0); 91 shifted-region and 36 ambiguous-name warnings on the current audit hash
 - [x] relative-link sweep — 415 repo-relative links checked, 0 broken (`file://` artifact references excluded as external local evidence)
 - [x] no-deleted-surfaces sweep — exact deleted-path and retired-run-ID probes returned zero hits; surviving removed-mechanism names are explicit tombstones or historical audit records, and the remaining `curator_static_context` hits are live test/function names
@@ -180,7 +180,7 @@ seam register.
 - [x] `bash kask/scripts/check-d-seam-audit-ledger.sh` — 112 live seams; 98 active + 14 removal records, 34 retired
 - [x] `bash kask/scripts/check-template-contracts.sh` — 266 templates checked, 0 flagged, 7 skipped (no contract)
 - [x] per-server `tool_surface_pin!` tests and MCP registry gates — 12 servers / 273 tools, 0 failed (measured 2026-12-24)
-- [x] full canonical validation entry points (Phase 2) — `bash kask/scripts/test` 4946/4946 passed (1 leaky, 5 skipped), `bash kask/scripts/check-clippy.sh` rc 0, `cargo check -p zed` rc 0 (2026-12-24)
+- [x] full canonical validation entry points (Phase 2) — `bash kask/scripts/test` 4952/4952 passed (1 leaky, 5 skipped), `bash kask/scripts/check-clippy.sh` rc 0, `cargo check -p zed` rc 0 (2026-12-24)
 - [x] manual review of recomposed claims against current code, including release/package behavior — Ardia host/menu/catalog and the skill registry re-read; README counts, release-workflow contract, and corpus run re-verified
 
 Warning-tier citation drift (91 shifted regions, 36 ambiguous names) remains
