@@ -114,13 +114,14 @@ const ALLOWED_LITERALS: &[(&str, &str)] = &[
     // https://w3id.org/pko#InProgress, :1644 — both owl:NamedIndividual),
     // and the description also states the null boundary (PKO publishes no
     // status for backlog, ready, review). Introduced with the KK-22
-    // execution-status remediation (a0d43258c4).
+    // execution-status remediation (a0d43258c4); moved to tools_tasks.rs
+    // when hkask_mcp_kata_kanban.rs split into tools_tasks/tools_boards.
     (
-        "kask/mcp-servers/hkask-mcp-kata-kanban/src/hkask_mcp_kata_kanban.rs",
+        "kask/mcp-servers/hkask-mcp-kata-kanban/src/tools_tasks.rs",
         "pko:Completed",
     ),
     (
-        "kask/mcp-servers/hkask-mcp-kata-kanban/src/hkask_mcp_kata_kanban.rs",
+        "kask/mcp-servers/hkask-mcp-kata-kanban/src/tools_tasks.rs",
         "pko:InProgress",
     ),
 ];
