@@ -910,7 +910,6 @@ docx-rs = "0.4"
 zip = { version = "8.6", default-features = false, features = ["deflate"] }
 calamine = "0.39"
 pptx-to-md = "0.1"
-pdf-extract = "0.12"
 # hkask-bridge-ontology build.rs: reads the vendored RDF ontology sources.
 oxrdf = "0.3"
 oxrdfio = "0.2"

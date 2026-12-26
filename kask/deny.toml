@@ -33,7 +33,7 @@ ignore = [
     # chain it cited no longer pulls it. This was also the line whose doubled quote
     # made the whole config unparsable, so the dead entry was load-bearing for a
     # total policy outage. Re-add only if the advisory is actually detected again.
-    { id = "RUSTSEC-2026-0192", reason = "ttf-parser is unmaintained but has no safe upgrade; required transitively by current lopdf and imageproc for PDF/font processing. Reviewed 2026-12-17 — re-review 2027-03-17." },
+    { id = "RUSTSEC-2026-0192", reason = "ttf-parser is unmaintained but has no safe upgrade; required transitively by upstream gpui and fontdb/cosmic-text (lopdf/pdf-extract removed in Wave 2). Reviewed 2026-12-26 — re-review 2027-03-17." },
     # Upstream-Zed transitive advisories (verified 2026-08-04: every reverse-dep
     # chain terminates in an upstream Zed crate — rpc, language_models, gpui, agent,
     # xtask, xcb/zed-scap — none introduced by kask crates). Track upstream for

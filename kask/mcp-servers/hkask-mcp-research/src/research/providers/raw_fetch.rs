@@ -223,18 +223,156 @@ fn body_kind(media_type: Option<&str>, body: &str) -> BodyKind {
     }
 }
 
-/// Extract a PDF's text layer with `pdf-extract` (text layer only, no OCR).
-/// This replaces the former refusal "RawFetch cannot extract PDF content;
-/// use a PDF extraction provider" — that message advertised a PDF
-/// extraction provider that did not exist; this is it (2026-11-01: a Locke
-/// & Latham PDF produced a 153-char scraper shell and a typed refusal from
-/// this leg — the chain had no working PDF route at all).
-fn extract_pdf_content(
+/// Wall-clock bound for one `pdftotext` subprocess invocation, matching
+/// `hkask-mcp-corpus`'s `PDF_TOOL_TIMEOUT`.
+const PDF_TOOL_TIMEOUT: Duration = Duration::from_secs(120);
+
+/// Maximum UTF-8 stdout bytes accepted from `pdftotext - -` before truncating.
+const PDF_MAX_STDOUT_BYTES: usize = 16 * 1024 * 1024;
+
+/// Maximum stderr bytes retained for diagnostics on a `pdftotext` failure.
+const PDF_MAX_STDERR_BYTES: usize = 16 * 1024;
+
+/// Run `pdftotext - -` on in-memory PDF bytes under a wall-clock timeout and
+/// stdout byte cap.
+async fn run_pdftotext_bytes(
+    binary: &str,
+    bytes: &[u8],
+    timeout: Duration,
+    max_output_bytes: usize,
+) -> Result<(String, bool), WebError> {
+    run_pdf_command_bytes(binary, &["-", "-"], bytes, timeout, max_output_bytes).await
+}
+
+/// Inner bounded subprocess runner used by [`run_pdftotext_bytes`].
+///
+/// Uses `kill_on_drop(true)` so a timeout reaps the child rather than leaking
+/// it, and pumps stdin/stdout/stderr concurrently to avoid pipe deadlocks on
+/// multi-megabyte PDFs. Returns `(text, truncated)`.
+async fn run_pdf_command_bytes(
+    binary: &str,
+    args: &[&str],
+    bytes: &[u8],
+    timeout: Duration,
+    max_output_bytes: usize,
+) -> Result<(String, bool), WebError> {
+    use std::process::Stdio;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    let mut command = tokio::process::Command::new(binary);
+    command
+        .args(args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true);
+
+    let mut child = command.spawn().map_err(|e| {
+        WebError::ProviderUnavailable(format!(
+            "PDF text extraction unavailable ({binary} failed to spawn; install poppler-utils): {e}"
+        ))
+    })?;
+
+    let mut stdin = child.stdin.take().ok_or_else(|| {
+        WebError::ProviderError(format!(
+            "PDF text extraction failed: {binary} stdin unavailable"
+        ))
+    })?;
+    let stdout = child.stdout.take().ok_or_else(|| {
+        WebError::ProviderError(format!(
+            "PDF text extraction failed: {binary} stdout unavailable"
+        ))
+    })?;
+    let stderr = child.stderr.take().ok_or_else(|| {
+        WebError::ProviderError(format!(
+            "PDF text extraction failed: {binary} stderr unavailable"
+        ))
+    })?;
+
+    let run = async {
+        let write_stdin = async move {
+            let result = stdin.write_all(bytes).await;
+            let _ = stdin.shutdown().await;
+            drop(stdin);
+            match result {
+                Ok(()) => Ok(()),
+                // pdftotext can exit early on malformed input before draining stdin.
+                Err(e) if e.kind() == std::io::ErrorKind::BrokenPipe => Ok(()),
+                Err(e) => Err(e),
+            }
+        };
+        let read_stdout = async move {
+            let mut out = Vec::new();
+            stdout
+                .take(max_output_bytes.saturating_add(1) as u64)
+                .read_to_end(&mut out)
+                .await?;
+            Ok::<Vec<u8>, std::io::Error>(out)
+        };
+        let read_stderr = async move {
+            let mut err = Vec::new();
+            stderr
+                .take(PDF_MAX_STDERR_BYTES as u64)
+                .read_to_end(&mut err)
+                .await?;
+            Ok::<Vec<u8>, std::io::Error>(err)
+        };
+
+        let (stdin_res, stdout_res, stderr_res) =
+            tokio::join!(write_stdin, read_stdout, read_stderr);
+        let status = child.wait().await?;
+        Ok::<_, std::io::Error>((stdin_res, stdout_res?, stderr_res?, status))
+    };
+
+    let (stdin_res, mut stdout_bytes, stderr_bytes, status) =
+        match tokio::time::timeout(timeout, run).await {
+            Ok(Ok(outcome)) => outcome,
+            Ok(Err(e)) => {
+                return Err(WebError::ProviderError(format!(
+                    "PDF text extraction failed: {e}"
+                )));
+            }
+            Err(_) => {
+                return Err(WebError::ProviderUnavailable(format!(
+                    "PDF text extraction timed out after {}s",
+                    timeout.as_secs()
+                )));
+            }
+        };
+
+    if !status.success() {
+        let stderr_text = String::from_utf8_lossy(&stderr_bytes).trim().to_string();
+        let detail = if stderr_text.is_empty() {
+            format!("exited with {status}")
+        } else {
+            stderr_text
+        };
+        return Err(WebError::ProviderError(format!(
+            "PDF text extraction failed: {detail}"
+        )));
+    }
+    if let Err(e) = stdin_res {
+        return Err(WebError::ProviderError(format!(
+            "PDF text extraction failed writing stdin: {e}"
+        )));
+    }
+
+    let truncated = stdout_bytes.len() > max_output_bytes;
+    if truncated {
+        stdout_bytes.truncate(max_output_bytes);
+    }
+    let text = String::from_utf8_lossy(&stdout_bytes).into_owned();
+    Ok((text, truncated))
+}
+
+/// Extract a PDF's text layer with bounded `pdftotext - -` (Poppler; text layer
+/// only, no OCR), matching `hkask-mcp-corpus`'s subprocess contract.
+async fn extract_pdf_content(
     final_url: &reqwest::Url,
     bytes: &[u8],
 ) -> Result<ExtractedContent, WebError> {
-    let text = pdf_extract::extract_text_from_mem(bytes)
-        .map_err(|e| WebError::ProviderError(format!("PDF text extraction failed: {e}")))?;
+    let (text, truncated) =
+        run_pdftotext_bytes("pdftotext", bytes, PDF_TOOL_TIMEOUT, PDF_MAX_STDOUT_BYTES).await?;
     // No text layer: a scanned PDF. OCR lives in the corpus server
     // (`corpus_ocr`) — name the route instead of returning an empty
     // "success" (the empty-success defect class this server forbids).
@@ -246,11 +384,15 @@ fn extract_pdf_content(
                 .to_string(),
         ));
     }
+    let mut metadata = serde_json::json!({ EXTRACTED_FROM: FROM_PDF_TEXT_LAYER });
+    if truncated {
+        metadata["truncated"] = serde_json::json!(true);
+    }
     Ok(ExtractedContent {
         url: final_url.to_string(),
         content: text,
         format: "markdown".to_string(),
-        metadata: Some(serde_json::json!({ EXTRACTED_FROM: FROM_PDF_TEXT_LAYER })),
+        metadata: Some(metadata),
     })
 }
 
@@ -302,14 +444,7 @@ impl WebExtractProvider for RawFetchProvider {
         // served it under another type. The bytes are the ones received:
         // before, the second case went through a text decode first.
         if media_type.as_deref() == Some("application/pdf") || bytes.starts_with(b"%PDF-") {
-            let final_url_for_pdf = final_url.clone();
-            return tokio::task::spawn_blocking(move || {
-                extract_pdf_content(&final_url_for_pdf, &bytes)
-            })
-            .await
-            .map_err(|e| {
-                WebError::ProviderError(format!("RawFetch PDF extraction task failed: {e}"))
-            })?;
+            return extract_pdf_content(&final_url, &bytes).await;
         }
         let body = decode_body(&bytes, content_type.as_deref());
         match body_kind(media_type.as_deref(), &body) {
@@ -788,6 +923,49 @@ mod tests {
             matches!(err, WebError::ProviderError(_)),
             "expected ProviderError, got {err:?}"
         );
+    }
+
+    #[tokio::test]
+    async fn run_pdftotext_bytes_handles_missing_binary_timeout_and_stdout_cap() {
+        // Missing binary surfaces ProviderUnavailable (never empty success).
+        let err = run_pdftotext_bytes(
+            "nonexistent-pdftotext-binary-kask-test",
+            b"%PDF-1.4\n",
+            Duration::from_secs(5),
+            1024,
+        )
+        .await
+        .expect_err("missing binary must fail");
+        assert!(
+            matches!(err, WebError::ProviderUnavailable(_)),
+            "expected ProviderUnavailable, got {err:?}"
+        );
+
+        // Stalled child times out promptly and is reaped via kill_on_drop.
+        let started = std::time::Instant::now();
+        let err = run_pdf_command_bytes("sleep", &["30"], b"", Duration::from_millis(100), 1024)
+            .await
+            .expect_err("stalled child must time out");
+        assert!(
+            matches!(err, WebError::ProviderUnavailable(ref msg) if msg.contains("timed out")),
+            "expected ProviderUnavailable timeout, got {err:?}"
+        );
+        assert!(
+            started.elapsed() < Duration::from_secs(5),
+            "timeout did not fire promptly: {:?}",
+            started.elapsed()
+        );
+
+        // Stdout byte cap truncates cleanly and reports truncated=true.
+        let pdf = minimal_pdf("BT /F1 12 Tf 72 720 Td (ABCDEFGHIJKLMNOPQRSTUVWXYZ) Tj ET\n");
+        let (text, truncated) = run_pdftotext_bytes("pdftotext", &pdf, Duration::from_secs(10), 8)
+            .await
+            .expect("capped extraction succeeds");
+        assert!(
+            truncated,
+            "output exceeding 8 bytes must be flagged truncated"
+        );
+        assert!(text.len() <= 8, "text len {} exceeded cap 8", text.len());
     }
 
     /// expect: "A redirect must not carry my fetch into loopback services." [P4]

@@ -44,7 +44,6 @@ thiserror.workspace = true
 async-trait.workspace = true
 blake3.workspace = true
 futures.workspace = true
-pdf-extract.workspace = true
 # HTML parsing for the keyless extractor's page text (research/page_text.rs).
 html5ever.workspace = true
 # Charset decoding of a fetched body (raw_fetch.rs reads the body itself to
