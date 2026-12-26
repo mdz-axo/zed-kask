@@ -134,7 +134,7 @@ pub struct LispEvalToolInput {
 // anatomy: 5 identical malformed-env emissions hard-refused by the per-input
 // retry tracker.
 
-fn deserialize_form_field<'de, D>(deserializer: D) -> Result<String, D::Error>
+fn deserialize_form_field_opt<'de, D>(deserializer: D) -> Result<Option<String>, D::Error>
 where
     D: serde::Deserializer<'de>,
 {
@@ -144,13 +144,6 @@ where
         "a string containing the Lisp form, e.g. \"(+ 1 2)\"",
         false,
     )
-}
-
-fn deserialize_form_field_opt<'de, D>(deserializer: D) -> Result<Option<String>, D::Error>
-where
-    D: serde::Deserializer<'de>,
-{
-    deserialize_form_field(deserializer).map(Some)
 }
 
 fn deserialize_env_field<'de, D>(
@@ -991,6 +984,15 @@ mod tests {
         let input: LispEvalToolInput =
             serde_json::from_str(r#"{"form": "(+ 1 2)"}"#).expect("deserializes");
         assert_eq!(input.max_depth, 1024);
+    }
+
+    #[test]
+    fn explicit_null_form_deserializes_to_none_when_form_path_supplied() {
+        let input: LispEvalToolInput =
+            serde_json::from_str(r#"{"form": null, "form_path": "/tmp/gate.lisp"}"#)
+                .expect("explicit null form must deserialize to None");
+        assert_eq!(input.form, None);
+        assert_eq!(input.form_path.as_deref(), Some("/tmp/gate.lisp"));
     }
 
     #[test]

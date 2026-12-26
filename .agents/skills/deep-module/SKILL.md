@@ -127,7 +127,7 @@ Copyable `render_template` contexts:
 
 - `deep-module/deep-module-assess`: `"{\"module_path\": \"src/client.rs\", \"module_source\": \"pub fn fetch() {}\", \"caller_paths\": [\"src/main.rs\"], \"codebase_context\": {\"callers\": {}, \"dependencies\": {}, \"structure\": []}}"`
 - `deep-module/deep-module-delete`: `"{\"module_assessment\": {\"interface_inventory\": [], \"behavior_estimate\": {}, \"depth_ratio\": \"120\"}, \"caller_code\": {}, \"dependency_code\": {}, \"codebase_context\": {\"callers\": {}, \"dependencies\": {}, \"structure\": []}}"`
-- `deep-module/deep-module-design`: `"{\"deletion_test_result\": {\"recommendation\": \"DEEPEN\", \"rationale\": \"Callers duplicate retry logic\"}, \"domain_requirements\": \"Reliable HTTP fetch with bounded retries\", \"dependency_interfaces\": [\"HttpClient\"], \"constraint_classification\": \"guideline\"}"`
+- `deep-module/deep-module-design`: `"{\"deletion_test_result\": {\"recommendation\": \"DEEPEN\", \"rationale\": \"Callers duplicate retry logic\"}, \"domain_requirements\": {\"summary\": \"Reliable HTTP fetch with bounded retries\"}, \"dependency_interfaces\": {\"http\": \"HttpClient\"}, \"constraint_classification\": {\"force\": \"guideline\"}}"`
 
 
 ## Constraints

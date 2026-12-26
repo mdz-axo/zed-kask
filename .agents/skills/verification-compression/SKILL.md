@@ -303,8 +303,8 @@ verification code.
    subset of retained signal and its discriminating faults are still detected.
    A tombstone fails EXIST because no current behavior is lost; its historical
    rationale must already survive in the named decision record.
-7. Call `read_file` for
-   `kask/registry/templates/verification-compression/elimination.j2` and produce
+7. Call `render_template` with
+   `template_ref: "verification-compression/elimination"` and produce
    a candidate graph plus an explicit removed→retained signal mapping.
    No mapping means retain the artifact. The candidate graph must enumerate
    every retained artifact's full five-field signal rows, not just totals.
@@ -364,8 +364,8 @@ verification code.
    (`failed_harmful_cases`, `allowed_change_control_failures`) and are gated
    there in step 10 — there is no separate count to type here, and speed is
    never a preservation condition.
-10. Call `read_file` for
-    `kask/registry/templates/verification-compression/experiment.j2` and produce
+10. Call `render_template` with
+    `template_ref: "verification-compression/experiment"` and produce
     the result. Capture the exact graph, all before/after source snapshots,
     contract, oracle, compiled proof source, and raw logs in a tab-delimited
     receipt: `role<TAB>phase<TAB>id<TAB>sha256<TAB>absolute_canonical_path`.

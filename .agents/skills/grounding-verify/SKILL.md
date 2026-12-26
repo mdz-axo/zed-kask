@@ -850,12 +850,14 @@ floor.
    the numbered log for the reconciliation gates and Step 7. Verify that
    `totals` reconcile with class E/W/N counts and all `why` justifications
    are at least 40 characters via `lisp_eval` (`GV-1`):
-   - form: `(and (= corrected_count e_count) (= warnings_count w_count) (= data_notes_count n_count) (or (and (= (+ e_count w_count n_count) 0) (is_null min_why_len)) (and (numberp min_why_len) (>= min_why_len 40))))`
+   - form: `(and (= corrected_count e_count) (= warnings_count n_count) (= data_notes_count w_count) (or (and (= (+ e_count w_count n_count) 0) (is_null min_why_len)) (and (numberp min_why_len) (>= min_why_len 40))))`
    - env: `{ "corrected_count": <the numbered log's totals.corrected — class E>, "warnings_count": <the numbered log's totals.warnings — class N>, "data_notes_count": <the numbered log's totals.data_notes — class W>, "e_count": <class E entries actually in error_log>, "w_count": <class W entries in error_log>, "n_count": <class N entries in error_log>, "min_why_len": <integer length of the shortest why string in error_log, or null when error_log is empty> }`. The three totals fields come from the numbered log; the three class counts and `min_why_len` are computed by `lisp_eval` gate **`GV-3b`** over `error_log` — never tallied by hand:
    - receipts (beside the form; `check-skill-lisp-forms` evaluates each line's env over the form above and compares the expected result exactly):
      ```lisp-receipts
 {"gate":"GV-1","case":"empty-error-log-passes","env":{"corrected_count":0,"warnings_count":0,"data_notes_count":0,"e_count":0,"w_count":0,"n_count":0,"min_why_len":null},"expected":true}
-{"gate":"GV-1","case":"populated-valid-why-passes","env":{"corrected_count":1,"warnings_count":1,"data_notes_count":0,"e_count":1,"w_count":1,"n_count":0,"min_why_len":48},"expected":true}
+{"gate":"GV-1","case":"populated-valid-why-passes","env":{"corrected_count":1,"warnings_count":1,"data_notes_count":0,"e_count":1,"w_count":0,"n_count":1,"min_why_len":48},"expected":true}
+{"gate":"GV-1","case":"asymmetric-w-n-passes","env":{"corrected_count":1,"warnings_count":1,"data_notes_count":2,"e_count":1,"w_count":2,"n_count":1,"min_why_len":45},"expected":true}
+{"gate":"GV-1","case":"swapped-w-n-fails","env":{"corrected_count":1,"warnings_count":2,"data_notes_count":1,"e_count":1,"w_count":2,"n_count":1,"min_why_len":45},"expected":false}
 {"gate":"GV-1","case":"short-why-fails","env":{"corrected_count":1,"warnings_count":0,"data_notes_count":0,"e_count":1,"w_count":0,"n_count":0,"min_why_len":5},"expected":false}
 {"gate":"GV-1","case":"totals-mismatch-fails","env":{"corrected_count":2,"warnings_count":0,"data_notes_count":0,"e_count":1,"w_count":0,"n_count":0,"min_why_len":55},"expected":false}
      ```

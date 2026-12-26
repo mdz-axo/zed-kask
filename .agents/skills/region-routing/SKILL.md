@@ -228,7 +228,7 @@ Repeat until termination (max `max_iterations` rounds):
    }
    ```
 
-8. **Health check**: Run `RR-4` (D — `lisp_eval` below) over `{ "decomp_state": <updated state>, "config": <from decomp-config.json> }`. If `health` is `"unhealthy"`, stop and surface the `errors`.
+8. **Health check**: Run `RR-4` (D — `lisp_eval` below) over `{ "decomp_state": <updated state>, "config": <from decomp-config.json> }`. If `health` is `"unhealthy"` or `"degraded"`, stop and surface the `errors`.
 
 9. Increment `iteration` in `decomp-state.json`, persist, loop to step 1.
 

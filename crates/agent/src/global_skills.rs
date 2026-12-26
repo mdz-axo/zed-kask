@@ -333,12 +333,13 @@ impl GlobalSkillFiles {
 }
 
 /// Whether `path` could be under a skills directory. Mirrors the project-
-/// local matcher ([`agent_skills::is_agents_skills_path`]) but accepts both
-/// the upstream `.agents/skills` and the zed-kask data-dir `agents/skills`
-/// component pair, resolution of `.` and `..` segments included — the same
-/// lexical resolution the downstream RPC applies. Case-insensitive on all
-/// platforms. False positives cost one RPC round trip; false negatives
-/// silently skip the remote skills gate, so this errs toward matching.
+/// local matcher ([`agent_skills::is_agents_skills_path`]) and accepts the
+/// upstream `.agents/skills`, legacy `agents/skills`, and zed-kask D28
+/// `zed-kask/skills` component pairs, resolution of `.` and `..` segments
+/// included — the same lexical resolution the downstream RPC applies.
+/// Case-insensitive on all platforms. False positives cost one RPC round trip;
+/// false negatives silently skip the remote skills gate, so this errs toward
+/// matching.
 fn mentions_skills_dir(path: &Path) -> bool {
     use std::path::Component;
 
@@ -358,7 +359,8 @@ fn mentions_skills_dir(path: &Path) -> bool {
     }
     normalized.windows(2).any(|pair| {
         let parent_ok = component_eq(pair[0].as_os_str(), agent_skills::AGENTS_DIR_NAME)
-            || component_eq(pair[0].as_os_str(), "agents");
+            || component_eq(pair[0].as_os_str(), "agents")
+            || component_eq(pair[0].as_os_str(), "zed-kask");
         parent_ok && component_eq(pair[1].as_os_str(), agent_skills::SKILLS_DIR_NAME)
     })
 }
@@ -376,7 +378,14 @@ mod tests {
 
     #[test]
     fn mentions_skills_dir_matches_both_layouts() {
-        // zed-kask data-dir layout (D28)
+        // zed-kask D28 data-dir layout (`{kask_data_dir}/skills`)
+        assert!(mentions_skills_dir(Path::new(
+            "/home/u/.local/share/zed-kask/skills"
+        )));
+        assert!(mentions_skills_dir(Path::new(
+            "/home/u/.local/share/zed-kask/skills/new-skill/SKILL.md"
+        )));
+        // legacy zed-kask data-dir layout (`agents/skills`)
         assert!(mentions_skills_dir(Path::new(
             "/home/u/.local/share/zed-kask/agents/skills"
         )));

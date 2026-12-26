@@ -109,7 +109,7 @@ contributes to reaching the overall target condition. Each task has:
 - **verification** — tests pass: <command>; build succeeds: <command>; manual check
 - **dependencies** — task ids this depends on, or "None"
 - **files_likely_touched** — concrete paths
-- **estimated_scope** — XS/S/M/L/XL
+- **estimated_scope** — XS/S/M/L (no XL — break down any task that would be L or larger into M or smaller)
 
 ## Task Sizing Guidelines
 

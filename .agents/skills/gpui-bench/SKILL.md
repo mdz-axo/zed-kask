@@ -46,7 +46,7 @@ Ask only for inputs that cannot be derived from the repository, issue, trace, or
 | Step | Type | Oracle / critique |
 |------|------|-------------------|
 | Plan | P | the predeclared target and falsifier, set before any candidate run |
-| Do, Check | D | Criterion output, `BenchReport` frame data, the fixture's completion and work-count assertions |
+| Do, Check | D | Criterion output, `BenchReport` frame data, the fixture's completion and work-count assertions, and `lisp_eval` gates `GPB-1` (feature isolation & timeout) and `GPB-2` (work conservation & frame budget) |
 | Act | P | bounded to one fixture correction; the implementation owner decides the next experiment |
 
 No template: the arithmetic is Criterion's and the work is benchmark code.
@@ -55,7 +55,7 @@ No template: the arithmetic is Criterion's and the work is benchmark code.
 
 1. **Plan:** state which target above applies, the expected observation and falsifier, the baseline and candidate identities (when applicable), workload, competing-frame signal, correctness invariant, and a predeclared target. The target may be a directional improvement with uncertainty rather than an arbitrary fixed millisecond cutoff.
 2. **Do:** use the production-shaped setup below; run bounded smoke before measured runs, then follow the identical before-and-after method. Keep receipts and traces under `~/Documents/zk-data/skills/gpui-bench/{date}-{run}/`. Never run measured variants concurrently.
-3. **Check:** compare actual baseline/candidate readings with the predeclared target, including frame responsiveness, total completion, correctness/work counts, sample variation and fixture fidelity. A compiler pass, empty trace, timeout, unsupported platform or missing baseline is `unverified`, not a performance pass. A faster median with worse frames or lost work fails the target.
+3. **Check:** run `lisp_eval` gates `GPB-1` and `GPB-2` (defined in `## Regression case` below) over the measured run facts, and compare actual baseline/candidate readings with the predeclared target, including frame responsiveness, total completion, correctness/work counts, sample variation and fixture fidelity. A compiler pass, empty trace, timeout, unsupported platform or missing baseline is `unverified`, not a performance pass. A faster median with worse frames or lost work fails the target.
 4. **Act (bounded):** if the *measurement fixture* is invalid or noisy, correct one specified fixture/measurement defect and repeat the same smoke and comparison once, with the original target unchanged. If a valid measurement shows a real regression or no supported improvement, report that result and hand the next experiment to the implementation owner; do not tune the benchmark to make it pass. Stop after the first valid passing Check or this one correction, and report any remaining gap. The operator's outcome judgment remains separate from this run.
 
 ## Constraints
@@ -79,7 +79,7 @@ Inspect the complete feature graph for the actual benchmark package:
 
 ```sh
 feature_tree="$(cargo tree -p <benchmark-package> -e normal,build,dev,features)"
-if grep -F 'feature "test-support"' <<<"${feature_tree}"; then
+if printf '%s\n' "${feature_tree}" | grep -F 'feature "test-support"'; then
   echo 'benchmark graph contains test-support' >&2
   exit 1
 fi

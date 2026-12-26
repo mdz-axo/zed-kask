@@ -1821,6 +1821,20 @@ fn contract_validation_names_missing_nested_required_fields() {
     let optional_parent = "[inference]\ncontract:\n  input:\n    surface_map:\n      type: object\n      required: false\n      required_fields:\n        target: string\n---\nbody";
     validate_contract_inputs(optional_parent, &std::collections::HashMap::new())
         .expect("an absent optional parent skips its nested fields");
+
+    let non_object = std::collections::HashMap::from([(
+        "surface_map".to_string(),
+        serde_json::json!("not-an-object"),
+    )]);
+    let err = validate_contract_inputs(input, &non_object)
+        .expect_err("non-object value must not bypass required_fields");
+    assert!(err.contains("surface_map"), "got: {err}");
+
+    let nullable_parent = "[inference]\ncontract:\n  input:\n    surface_map:\n      type: object|null\n      required_fields:\n        target: string\n---\nbody";
+    let null_value =
+        std::collections::HashMap::from([("surface_map".to_string(), serde_json::Value::Null)]);
+    validate_contract_inputs(nullable_parent, &null_value)
+        .expect("nullable object accepts explicit null");
 }
 
 #[test]

@@ -95,7 +95,7 @@ def file: split("\t") | if length == 3 then .[2] else error("not a git --numstat
 
 ## Gates
 
-Both gates take the templates' outputs as returned. Type no count, mean or selection into an env.
+Evaluate both gates via `lisp_eval`; both take the templates' outputs as returned. Type no count, mean or selection into an env.
 
 ### CG-1 — the plan is bounded and every step answers the task
 

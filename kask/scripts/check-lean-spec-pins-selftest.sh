@@ -78,6 +78,10 @@ if grep -q GATE_FIXTURE_FORBIDDEN_AXIOM "$file"; then
     printf '%s\n' "'t' depends on axioms: [Lean.ofReduceBool]"
     exit 0
 fi
+if grep -q GATE_FIXTURE_NATIVE_DECIDE "$file"; then
+    printf '%s\n' "'t' depends on axioms: [compiled._native.native_decide.ax_1_1]"
+    exit 0
+fi
 sed -n 's/^#print axioms //p' "$file" | while IFS= read -r name; do
     [ -n "$name" ] && printf "'%s' does not depend on any axioms\n" "$name"
 done
@@ -141,6 +145,12 @@ printf 'GATE_FIXTURE_FORBIDDEN_AXIOM\ntheorem t : True := by trivial\n#print axi
 printf 'GATE_FIXTURE_FAIL\nexample : 1 = 2 := by decide\n' > "$forbidden/neg_negative_control.lean"
 write_neg_sidecar "$forbidden" neg_negative_control.lean 'Tactic `decide` proved that the proposition' 'is false'
 run_case "positive carrying Lean.ofReduceBool" "$forbidden" no "forbidden axiom"
+
+native_decide_pos="$fixture/lean-native-decide"; mkdir -p "$native_decide_pos"
+printf 'GATE_FIXTURE_NATIVE_DECIDE\ntheorem t : True := by trivial\n#print axioms t\n' > "$native_decide_pos/pos.lean"
+printf 'GATE_FIXTURE_FAIL\nexample : 1 = 2 := by decide\n' > "$native_decide_pos/neg_negative_control.lean"
+write_neg_sidecar "$native_decide_pos" neg_negative_control.lean 'Tactic `decide` proved that the proposition' 'is false'
+run_case "positive carrying Lean 4.34 native_decide axiom" "$native_decide_pos" no "forbidden axiom"
 
 passing_neg="$fixture/lean-passing-neg"; mkdir -p "$passing_neg"
 printf 'theorem t : True := by trivial\n#print axioms t\n' > "$passing_neg/pos.lean"
