@@ -82,8 +82,8 @@ The values charter is
 | --- | ---: | --- |
 | Built-in MCP servers | **12 workspace servers / 273 tools + 1 external Ardia built-in** | Governed research, memory, media, forecasting, Nostr, Git, and wallet instruments |
 | Embedded browser | **Ardia host + `ardia mcp`** | Center-pane browser, **View → Browser**, bottom-bar launcher, and governed agent browser tools |
-| Skills | **71 skills / 9 core skills** | Versioned research and engineering processes executed in the agent panel |
-| Prompt templates | **266 Jinja2 templates / 64 namespaces** | Structured prompt scaffolding behind those processes |
+| Skills | **72 skills / 9 core skills** | Versioned research and engineering processes executed in the agent panel |
+| Prompt templates | **269 Jinja2 templates / 65 namespaces** | Structured prompt scaffolding behind those processes |
 | Native steer panels | **4 panels** | Kanban, Media, Nostr, and Scenarios workspaces |
 | Native agents | **2** | The Z-K coding agent and the Curator |
 
@@ -135,7 +135,7 @@ control approval; it does not run a live MCP handshake
 
 ### Skills
 
-Zed-Kask ships **71 skills**, including **9 core skills** that are re-seeded,
+Zed-Kask ships **72 skills**, including **9 core skills** that are re-seeded,
 content-verified, and unshadowable. A skill is a **process**, not a prompt. Its
 `SKILL.md` enters the conversation through the `skill` tool, and the model
 executes the procedure against its convergence criteria using bounded host
@@ -143,7 +143,7 @@ instruments:
 
 - `lisp_eval` — sandboxed deterministic checks and arithmetic, with no I/O,
   no network, and bounded steps and depth.
-- `render_template` — renders the **266 templates across 64 namespaces**
+- `render_template` — renders the **269 templates across 65 namespaces**
   under [`kask/registry/templates/`](./kask/registry/templates/). `context`
   is complete JSON text; `context_path` carries a JSON object document for
   large payloads.
@@ -166,7 +166,7 @@ for the registry and runtime semantics.
 | Process family | Current skills |
 | --- | --- |
 | Research and evidence | `build-corpus-pipeline`, `eureka-cycle`, `hypothesis-testing`, `grounding-verify`, `zk-ref-open-sync` |
-| Engineering and review | `code-review`, `code-simplifier`, `diagnose`, `idiomatic-rust`, `production-readiness`, `verification-compression` |
+| Engineering and review | `code-review`, `code-simplifier`, `tech-debt-audit`, `diagnose`, `idiomatic-rust`, `production-readiness`, `verification-compression` |
 | Browser and media | `ardia-mastery`, `transcript-reel`, `listening`, `speaking` |
 | Governance and learning | `gemba-walk`, `kata-improvement`, `self-improvement`, `skill-maintenance`, `therapy` |
 
@@ -180,10 +180,10 @@ approval ceremony. `prompt-enhance`, `region-routing`, `self-improvement`,
 through `context_path` (or JSON text through `context`) instead of wire-format
 objects.
 
-Twenty-six skills declare explicit `dependencies:` edges. Sixty-six skills
-carry 224 `lisp-receipts` fences in `SKILL.md`; the `listening` offline profile
-adds five more. `kask/scripts/check-skill-lisp-forms.sh` scans 342 files and
-351 Lisp candidates with zero defects.
+Twenty-seven skills declare explicit `dependencies:` edges. Sixty-seven skills
+carry 227 `lisp-receipts` fences in `SKILL.md`; the `listening` offline profile
+adds five more. `kask/scripts/check-skill-lisp-forms.sh` scans 346 files and
+354 Lisp candidates with zero defects.
 
 ### The Curator
 

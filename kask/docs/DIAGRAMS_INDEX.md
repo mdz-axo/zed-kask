@@ -236,7 +236,7 @@ vocabulary: `implements`, `constrained-by`, `derived-from`.
 | DIAG-RF-007 | gallery scan/asset lifecycle | `kask/mcp-servers/hkask-mcp-media/src/gallery/store.rs:151-180` | DATA_SYSTEMS | constrained-by |
 | DIAG-RF-008 | asset presence/analysis state machine | `kask/mcp-servers/hkask-mcp-media/src/gallery/store.rs:788-903` | DATA_SYSTEMS | constrained-by |
 | DIAG-SEQ-MCP-TOOL-CALL-001 | enabled tools → runtime → envelope | `crates/agent/src/thread.rs:6161@Thread::run_tool` | MCP_SPEC, GOOD_REG | constrained-by |
-| DIAG-SKILL-COMPOSITION-001 | 71-skill dependency composition, including `code-simplifier` routing | `crates/agent_skills/build.rs:61-125`; `.agents/skills/code-simplifier/SKILL.md` | PKO, DIATAXIS | derived-from |
+| DIAG-SKILL-COMPOSITION-001 | 72-skill dependency composition, including `code-simplifier` and `tech-debt-audit` routing | `crates/agent_skills/build.rs:61-125`; `.agents/skills/code-simplifier/SKILL.md`; `.agents/skills/tech-debt-audit/SKILL.md` | PKO, DIATAXIS | derived-from |
 | DIAG-STATE-GOAL-LIFECYCLE | create → closure → assessment → recall | `kask/crates/hkask-kata-kanban/src/kanban/types/goal.rs:26` | GOAL_MODELS | constrained-by |
 | DIAG-STATE-KANBAN-MOVE | optimistic move/controller states | `crates/hkask-kanban-widget/src/move_controller.rs:124-260` | KANBAN_GUIDE | constrained-by |
 | DIAG-STATE-TASK-STATUS | Backlog→Ready→InProgress→Review→Done | `kask/crates/hkask-types/src/kanban_status.rs:24` | KANBAN_GUIDE | constrained-by |

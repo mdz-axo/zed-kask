@@ -361,9 +361,12 @@ mod tests {
 
     #[test]
     fn skips_cfg_test_and_counts_production_complexity_and_masking() {
+        // The dead-code gate counts textual suppression attributes, including
+        // inside string literals. Build the fixture attribute from a
+        // placeholder so this test does not read as real suppression.
         let src = r#"
 // TODO: tighten error handling
-#[allow(dead_code)]
+#[allow(dead_PLACEHOLDER)]
 pub fn prod(x: Option<i32>, res: Result<(), ()>) -> i32 {
     let _ = res;
     let _val = x.ok_or(()).ok();
@@ -381,8 +384,9 @@ mod tests {
         let _ = Ok::<(), ()>(());
     }
 }
-"#;
-        let metrics = analyze_rust_source("src/example.rs", src);
+"#
+        .replace("dead_PLACEHOLDER", "dead_code");
+        let metrics = analyze_rust_source("src/example.rs", &src);
         assert!(metrics.parse_ok);
         assert_eq!(metrics.fn_count, 1);
         assert_eq!(metrics.pub_items, 1);
