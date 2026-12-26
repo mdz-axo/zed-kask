@@ -1160,7 +1160,6 @@ impl ProjectPanel {
             let is_unfoldable = auto_fold_dirs && self.is_unfoldable(entry, worktree);
             let is_read_only = project.is_read_only(cx);
             let is_remote = project.is_remote();
-            let is_collab = false;
             let is_local = project.is_local() || project.is_via_wsl_with_host_interop(cx);
             let file_name = Path::new(entry_file_name(entry, worktree.root_name()));
             let is_markdown =
@@ -1245,13 +1244,16 @@ impl ProjectPanel {
                             .action("Copy", Box::new(Copy))
                             .action("Duplicate", Box::new(Duplicate))
                             .action_disabled_when(!has_pasteable_content, "Paste", Box::new(Paste))
-                            .when(!is_collab, |menu| {
-                                let can_undo = self.undo_manager.can_undo();
-                                let can_redo = self.undo_manager.can_redo();
-
-                                menu.action_disabled_when(!can_undo, "Undo", Box::new(Undo))
-                                    .action_disabled_when(!can_redo, "Redo", Box::new(Redo))
-                            })
+                            .action_disabled_when(
+                                !self.undo_manager.can_undo(),
+                                "Undo",
+                                Box::new(Undo),
+                            )
+                            .action_disabled_when(
+                                !self.undo_manager.can_redo(),
+                                "Redo",
+                                Box::new(Redo),
+                            )
                             .when(is_remote, |menu| {
                                 menu.separator()
                                     .action("Download...", Box::new(DownloadFromRemote))
@@ -1292,13 +1294,11 @@ impl ProjectPanel {
                             .when(!should_hide_rename, |menu| {
                                 menu.separator().action("Rename", Box::new(Rename))
                             })
-                            .when(!is_root && !is_collab, |menu| {
-                                menu.action("Trash", Box::new(Trash { skip_prompt: false }))
-                            })
                             .when(!is_root, |menu| {
-                                menu.action("Delete", Box::new(Delete { skip_prompt: false }))
+                                menu.action("Trash", Box::new(Trash { skip_prompt: false }))
+                                    .action("Delete", Box::new(Delete { skip_prompt: false }))
                             })
-                            .when(!is_collab && is_root, |menu| {
+                            .when(is_root, |menu| {
                                 menu.separator()
                                     .action(
                                         "Add Folders to Project…",
@@ -7596,8 +7596,6 @@ impl Render for ProjectPanel {
             }
         };
 
-        // Trashing, undo, and redo rely on the `TrashProjectEntry` and
-        let is_collab = false;
         let is_local = project.is_local();
 
         if has_worktree {
@@ -7752,11 +7750,9 @@ impl Render for ProjectPanel {
                         .on_action(cx.listener(Self::restore_file))
                         .on_action(cx.listener(Self::add_to_gitignore))
                         .on_action(cx.listener(Self::add_to_git_info_exclude))
-                        .when(!is_collab, |el| el.on_action(cx.listener(Self::trash)))
-                        .when(!is_collab, |el| {
-                            el.on_action(cx.listener(Self::undo))
-                                .on_action(cx.listener(Self::redo))
-                        })
+                        .on_action(cx.listener(Self::trash))
+                        .on_action(cx.listener(Self::undo))
+                        .on_action(cx.listener(Self::redo))
                 })
                 .when(
                     project.is_local() || project.is_via_wsl_with_host_interop(cx),

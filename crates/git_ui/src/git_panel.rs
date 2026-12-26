@@ -5213,10 +5213,6 @@ impl GitPanel {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !self.can_push_and_pull(cx) {
-            return;
-        }
-
         let Some(repo) = self.active_repository.clone() else {
             return;
         };
@@ -5379,9 +5375,6 @@ impl GitPanel {
     }
 
     pub(crate) fn pull(&mut self, rebase: bool, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.can_push_and_pull(cx) {
-            return;
-        }
         let Some(repo) = self.active_repository.clone() else {
             return;
         };
@@ -5449,9 +5442,6 @@ impl GitPanel {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !self.can_push_and_pull(cx) {
-            return;
-        }
         let Some(repo) = self.active_repository.clone() else {
             return;
         };
@@ -5691,10 +5681,6 @@ impl GitPanel {
                     .ok();
             },
         )
-    }
-
-    fn can_push_and_pull(&self, _cx: &App) -> bool {
-        true
     }
 
     fn start_remote_operation(
@@ -7464,9 +7450,6 @@ impl GitPanel {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let branch = self.active_repository.as_ref()?.read(cx).branch.clone();
-        if !self.can_push_and_pull(cx) {
-            return None;
-        }
         Some(
             h_flex()
                 .debug_selector(|| "git-panel-remote-button".into())

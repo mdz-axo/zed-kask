@@ -1138,10 +1138,6 @@ impl ConnectedServerState {
     }
 }
 
-fn is_agent_supported_in_project(_agent: &dyn AgentServer, _project: &Project) -> bool {
-    true
-}
-
 impl ConversationView {
     pub fn new(
         agent: Rc<dyn AgentServer>,
@@ -1410,13 +1406,6 @@ impl ConversationView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> ServerState {
-        if !is_agent_supported_in_project(agent.as_ref(), &project.read(cx)) {
-            return ServerState::LoadError {
-                error: LoadError::Other(
-                    "Only native agents are supported in shared projects.".into(),
-                ),
-            };
-        }
         let session_work_dirs = work_dirs.unwrap_or_else(|| project.read(cx).default_path_list(cx));
 
         let connection_entry = connection_store.update(cx, |store, cx| {

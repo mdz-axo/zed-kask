@@ -5,8 +5,8 @@ use crate::{
 };
 use anyhow::Result;
 use gpui::{
-    Along, AnyView, AnyWeakView, Axis, Bounds, Entity, Hsla, IntoElement, Pixels, Point,
-    StyleRefinement, WeakEntity, Window,
+    Along, AnyView, AnyWeakView, Axis, Bounds, Entity, IntoElement, Pixels, Point, StyleRefinement,
+    WeakEntity, Window,
 };
 use parking_lot::Mutex;
 use project::Project;
@@ -280,14 +280,7 @@ pub struct PaneRenderContext<'a> {
     pub workspace: &'a WeakEntity<Workspace>,
 }
 
-#[derive(Default)]
-pub struct LeaderDecoration {
-    border: Option<Hsla>,
-    status_box: Option<AnyElement>,
-}
-
 pub trait PaneLeaderDecorator {
-    fn decorate(&self, pane: &Entity<Pane>, cx: &App) -> LeaderDecoration;
     fn active_pane(&self) -> &Entity<Pane>;
     fn workspace(&self) -> &WeakEntity<Workspace>;
 }
@@ -307,9 +300,6 @@ impl<'a> ActivePaneDecorator<'a> {
 }
 
 impl PaneLeaderDecorator for ActivePaneDecorator<'_> {
-    fn decorate(&self, _: &Entity<Pane>, _: &App) -> LeaderDecoration {
-        LeaderDecoration::default()
-    }
     fn active_pane(&self) -> &Entity<Pane> {
         self.active_pane
     }
@@ -320,10 +310,6 @@ impl PaneLeaderDecorator for ActivePaneDecorator<'_> {
 }
 
 impl PaneLeaderDecorator for PaneRenderContext<'_> {
-    fn decorate(&self, _: &Entity<Pane>, _: &App) -> LeaderDecoration {
-        LeaderDecoration::default()
-    }
-
     fn active_pane(&self) -> &Entity<Pane> {
         self.active_pane
     }
@@ -399,7 +385,6 @@ impl Member {
                     false
                 };
 
-                let decoration = render_cx.decorate(pane, cx);
                 let is_active = pane == render_cx.active_pane();
 
                 let pane = div()
@@ -415,19 +400,7 @@ impl Member {
                     .child(
                         AnyView::from(pane.clone())
                             .cached(StyleRefinement::default().v_flex().size_full()),
-                    )
-                    .when_some(decoration.border, |this, color| {
-                        this.child(
-                            div()
-                                .absolute()
-                                .size_full()
-                                .left_0()
-                                .top_0()
-                                .border_2()
-                                .border_color(color),
-                        )
-                    })
-                    .children(decoration.status_box);
+                    );
 
                 PaneRenderResult {
                     element: div()
