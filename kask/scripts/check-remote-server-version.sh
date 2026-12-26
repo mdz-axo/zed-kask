@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# D56: exercise the three build scripts affected by D7 version inheritance.
+# D56: exercise the two build scripts affected by D7 version inheritance (`remote_server` deleted).
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/../.."
 

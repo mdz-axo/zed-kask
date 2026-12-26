@@ -54,6 +54,12 @@ BANNED_CRATES=(
     language_onboarding
     # D129: third-party/external agent debug surface
     acp_tools
+    # D90 (Phases 1-4): remote-editing stack removed
+    remote
+    remote_connection
+    remote_server
+    remote_server_download
+    dev_container
 )
 
 failed=0

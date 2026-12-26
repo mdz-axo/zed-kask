@@ -628,5 +628,4 @@ mod tests {
             "&cargo test 'some test'"
         );
     }
-
 }

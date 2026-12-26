@@ -1590,4 +1590,3 @@ async fn test_nearest_retained_workspace(cx: &mut TestAppContext) {
         );
     });
 }
-
