@@ -192,3 +192,207 @@ fn table_cell_text(cell: &docx_rs::TableCell) -> String {
     }
     text
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Write;
+    use tempfile::NamedTempFile;
+
+    const CONTENT_TYPES_XML: &str = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+  <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+  <Default Extension="xml" ContentType="application/xml"/>
+  <Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>
+</Types>"#;
+
+    const ROOT_RELS_XML: &str = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/>
+</Relationships>"#;
+
+    const DOC_RELS_XML: &str = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink" Target="https://example.org" TargetMode="External"/>
+</Relationships>"#;
+
+    fn write_docx_fixture(body_xml: &str) -> NamedTempFile {
+        let document_xml = format!(
+            r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+            xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+  <w:body>
+    {body_xml}
+  </w:body>
+</w:document>"#
+        );
+        let file = NamedTempFile::new().expect("temp docx");
+        let mut writer = zip::ZipWriter::new(file.reopen().expect("reopen"));
+        let options = zip::write::SimpleFileOptions::default()
+            .compression_method(zip::CompressionMethod::Deflated);
+        for (name, content) in [
+            ("[Content_Types].xml", CONTENT_TYPES_XML),
+            ("_rels/.rels", ROOT_RELS_XML),
+            ("word/_rels/document.xml.rels", DOC_RELS_XML),
+            ("word/document.xml", document_xml.as_str()),
+        ] {
+            writer.start_file(name, options).expect("start entry");
+            writer.write_all(content.as_bytes()).expect("write entry");
+        }
+        writer.finish().expect("finish docx zip");
+        file
+    }
+
+    #[test]
+    fn docx_characterization_headings_paragraphs_hyperlinks_and_entities() {
+        let body = r#"
+          <w:p>
+            <w:pPr><w:pStyle w:val="Title"/></w:pPr>
+            <w:r><w:t>Document Title</w:t></w:r>
+          </w:p>
+          <w:p>
+            <w:pPr><w:pStyle w:val="Heading1"/></w:pPr>
+            <w:r><w:t>Section One</w:t></w:r>
+          </w:p>
+          <w:p>
+            <w:pPr><w:pStyle w:val="Heading2"/></w:pPr>
+            <w:r><w:t>Sub Two</w:t></w:r>
+          </w:p>
+          <w:p>
+            <w:pPr><w:pStyle w:val="Heading6"/></w:pPr>
+            <w:r><w:t>Deep Six</w:t></w:r>
+          </w:p>
+          <w:p>
+            <w:r><w:t>Plain body with R&amp;D &lt;notes&gt;.</w:t></w:r>
+          </w:p>
+          <w:p>
+            <w:hyperlink r:id="rId1">
+              <w:r><w:t>Example Link</w:t></w:r>
+            </w:hyperlink>
+          </w:p>
+          <w:p><w:r><w:t>   </w:t></w:r></w:p>
+        "#;
+        let file = write_docx_fixture(body);
+        let doc = DocxBackend
+            .parse(file.path().to_str().expect("utf8 path"))
+            .expect("valid docx parses");
+        assert_eq!(doc.source_format, "docx");
+        assert_eq!(doc.pages.len(), 1);
+        assert_eq!(doc.pages[0].page_number, 1);
+        assert_eq!(
+            serde_json::to_value(&doc.pages[0].blocks).expect("json"),
+            serde_json::to_value(vec![
+                Block::Heading {
+                    level: 1,
+                    text: "Document Title".to_string(),
+                },
+                Block::Heading {
+                    level: 1,
+                    text: "Section One".to_string(),
+                },
+                Block::Heading {
+                    level: 2,
+                    text: "Sub Two".to_string(),
+                },
+                Block::Heading {
+                    level: 6,
+                    text: "Deep Six".to_string(),
+                },
+                Block::Paragraph {
+                    text: "Plain body with R&D <notes>.".to_string(),
+                },
+                Block::Paragraph {
+                    text: "Example Link".to_string(),
+                },
+            ])
+            .expect("json")
+        );
+    }
+
+    #[test]
+    fn docx_characterization_tables_and_nested_tables() {
+        let body = r#"
+          <w:tbl>
+            <w:tr>
+              <w:tc><w:p><w:r><w:t>Key</w:t></w:r></w:p></w:tc>
+              <w:tc><w:p><w:r><w:t>Value</w:t></w:r></w:p></w:tc>
+            </w:tr>
+            <w:tr>
+              <w:tc>
+                <w:p><w:r><w:t>Line A</w:t></w:r></w:p>
+                <w:p><w:r><w:t>Line B</w:t></w:r></w:p>
+              </w:tc>
+              <w:tc>
+                <w:p><w:r><w:t>Outer</w:t></w:r></w:p>
+                <w:tbl>
+                  <w:tr>
+                    <w:tc><w:p><w:r><w:t>N1</w:t></w:r></w:p></w:tc>
+                    <w:tc><w:p><w:r><w:t>N2</w:t></w:r></w:p></w:tc>
+                  </w:tr>
+                </w:tbl>
+              </w:tc>
+            </w:tr>
+          </w:tbl>
+        "#;
+        let file = write_docx_fixture(body);
+        let doc = DocxBackend
+            .parse(file.path().to_str().expect("utf8 path"))
+            .expect("table docx parses");
+        assert_eq!(
+            serde_json::to_value(&doc.pages[0].blocks).expect("json"),
+            serde_json::to_value(vec![Block::Table {
+                rows: vec![
+                    vec!["Key".to_string(), "Value".to_string()],
+                    vec!["Line A\nLine B".to_string(), "Outer\nN1\tN2".to_string()],
+                ],
+            }])
+            .expect("json")
+        );
+    }
+
+    #[test]
+    fn docx_characterization_empty_and_corrupt_and_zip_bomb_fail_closed() {
+        // Empty DOCX (whitespace only) -> BackendError::Parse.
+        let empty = write_docx_fixture("<w:p><w:r><w:t>   </w:t></w:r></w:p>");
+        let err = DocxBackend
+            .parse(empty.path().to_str().expect("utf8 path"))
+            .expect_err("empty docx must fail");
+        assert!(
+            matches!(err, BackendError::Parse { format: "docx", .. }),
+            "{err:?}"
+        );
+
+        // Corrupt ZIP -> BackendError::Parse.
+        let mut corrupt = NamedTempFile::new().expect("temp corrupt");
+        corrupt.write_all(b"not a zip file").expect("write");
+        let err = DocxBackend
+            .parse(corrupt.path().to_str().expect("utf8 path"))
+            .expect_err("corrupt zip must fail");
+        assert!(
+            matches!(err, BackendError::Parse { format: "docx", .. }),
+            "{err:?}"
+        );
+
+        // ZIP entry-count bomb (>4096 entries) -> budget error before XML parse.
+        let bomb = NamedTempFile::new().expect("temp bomb");
+        {
+            let mut writer = zip::ZipWriter::new(bomb.reopen().expect("reopen"));
+            let options = zip::write::SimpleFileOptions::default()
+                .compression_method(zip::CompressionMethod::Stored);
+            for idx in 0..4_100 {
+                writer
+                    .start_file(format!("e/{idx}.txt"), options)
+                    .expect("start");
+                writer.write_all(b"x").expect("write");
+            }
+            writer.finish().expect("finish bomb");
+        }
+        let err = DocxBackend
+            .parse(bomb.path().to_str().expect("utf8 path"))
+            .expect_err("entry-count bomb must fail");
+        assert!(
+            err.to_string().contains("entry count budget exceeded"),
+            "unexpected error: {err}"
+        );
+    }
+}

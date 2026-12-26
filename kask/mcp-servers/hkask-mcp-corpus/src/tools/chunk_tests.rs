@@ -329,19 +329,45 @@ async fn file_sources_keep_provenance_and_distinct_refs() -> anyhow::Result<()> 
 /// expect: [P3] Structured documents retain heading-only sections as source content, with or without requested overlap.
 #[tokio::test]
 async fn structured_source_retains_heading_only_sections() -> anyhow::Result<()> {
+    use std::io::Write;
     let dir = fixture()?;
     let path = dir.path().join("headings.docx");
-    let paragraph =
-        |text: &str| docx_rs::Paragraph::new().add_run(docx_rs::Run::new().add_text(text));
-    docx_rs::Docx::new()
-        .add_paragraph(paragraph("First").style("Heading1"))
-        .add_paragraph(paragraph("Second").style("Heading1"))
-        .add_paragraph(paragraph(
-            "one two three four five six seven eight nine ten",
-        ))
-        .add_paragraph(paragraph("Last").style("Heading1"))
-        .build()
-        .pack(std::fs::File::create(&path)?)?;
+    let content_types = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+  <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+  <Default Extension="xml" ContentType="application/xml"/>
+  <Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>
+</Types>"#;
+    let root_rels = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/>
+</Relationships>"#;
+    let doc_rels = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"/>"#;
+    let document_xml = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+  <w:body>
+    <w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:t>First</w:t></w:r></w:p>
+    <w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:t>Second</w:t></w:r></w:p>
+    <w:p><w:r><w:t>one two three four five six seven eight nine ten</w:t></w:r></w:p>
+    <w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:t>Last</w:t></w:r></w:p>
+  </w:body>
+</w:document>"#;
+    {
+        let mut writer = zip::ZipWriter::new(std::fs::File::create(&path)?);
+        let options = zip::write::SimpleFileOptions::default()
+            .compression_method(zip::CompressionMethod::Deflated);
+        for (name, content) in [
+            ("[Content_Types].xml", content_types),
+            ("_rels/.rels", root_rels),
+            ("word/_rels/document.xml.rels", doc_rels),
+            ("word/document.xml", document_xml),
+        ] {
+            writer.start_file(name, options)?;
+            writer.write_all(content.as_bytes())?;
+        }
+        writer.finish()?;
+    }
     for overlap in [None, Some(0), Some(2)] {
         let result = run(
             &server(),
