@@ -83,8 +83,13 @@ or dynamic-surface assessment.
    proof of deadness or liveness.
 5. A clarity opportunity must be behavior-preserving and convention-based.
    It carries a verbatim evidence snippet, the observed convention, a
-   `low|medium|high` behavior risk, and a specific proposal. Do not optimize
-   for line count, introduce nested ternaries, or remove error handling.
+   `low|medium|high` behavior risk, and a specific proposal. Apply
+   Chesterton's Fence before flagging unusual code: if history or context
+   suggests a platform workaround, performance requirement, or testability
+   seam, record that limitation in `observations` instead of assuming
+   accidental complexity. Do not optimize for line count, inline away a
+   helper that names a domain concept, introduce nested ternaries, or remove
+   error handling.
 6. Claim labels are `[mode, certainty]`. Deadness explanations are
    `abductive/plausible` or `inductive/probable`; `certain` is reserved for
    a deductive consequence of the declared ledger rule, never for a

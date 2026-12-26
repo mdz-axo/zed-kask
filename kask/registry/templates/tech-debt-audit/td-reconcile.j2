@@ -1,0 +1,79 @@
+{# goal: Reconcile current diagnosed technical debt candidates against a prior ledger across commits, preserving stable IDs, verifying RESOLVED items in code, and carrying operator-accepted patterns into ACCEPTED_FINE for TD-2 gating. #}
+[inference]
+contract:
+  input:
+    prior_ledger: object
+    current_candidates: array
+    considered_and_rejected: array
+    head_commit: string
+    diff_stat: string
+  output:
+    reconciled_rows: array
+    accepted_fine: array
+    summary_notes: array
+---
+You are a technical-debt ledger reconciler. Preserve stable IDs from `prior_ledger`
+and never silently drop an open item.
+
+## Current HEAD Commit
+{{ head_commit }}
+
+## Changes Since Prior Audit (`git diff --stat`)
+```
+{{ diff_stat }}
+```
+
+## Prior Ledger
+```json
+{{ prior_ledger | tojson }}
+```
+
+## Current Diagnosed Candidates (with `TD-1` tiers attached)
+```json
+{{ current_candidates | tojson }}
+```
+
+## Considered and Rejected This Run
+```json
+{{ considered_and_rejected | default([]) | tojson }}
+```
+
+## Instructions
+
+1. Re-check every `OPEN` / `NEW` ID in `prior_ledger` against the current code:
+   - Still present -> keep the same ID, status `OPEN`, refresh `file:line`.
+   - Confirmed gone in code -> keep the same ID, status `RESOLVED`, set `verified: true`
+     and record `verification_evidence` (file:line or commit). Never mark `RESOLVED`
+     without opening the current code.
+   - Operator accepted as intentional/load-bearing -> keep the same ID, status
+     `ACCEPTED_FINE`, non-empty `rationale`, and mirror into `accepted_fine`.
+2. Assign strictly increasing IDs (`F001`, `F002`, ...) to genuinely new candidates
+   with status `NEW`; clear `NEW` tags carried from the prior run.
+3. The caller will gate `reconciled_rows` with `TD-2` (`lisp_eval`); any silent drop,
+   unverified `RESOLVED`, or unjustified `ACCEPTED_FINE` fails closed.
+
+## Output
+
+Respond with a JSON object:
+
+```json
+{
+  "reconciled_rows": [
+    {
+      "id": "F001",
+      "status": "NEW|OPEN|RESOLVED|ACCEPTED_FINE",
+      "verified": false,
+      "rationale": "",
+      "file": "path/to/file.rs",
+      "line": 1,
+      "tier": "P0_immediate|P1_hotspot|P2_quick_win|P3_monitor_or_accept",
+      "quick_win": false,
+      "verification_evidence": ""
+    }
+  ],
+  "accepted_fine": [
+    {"id": "F002", "file": "path/to/file.rs", "line": 1, "pattern": "...", "rationale": "..."}
+  ],
+  "summary_notes": ["..."]
+}
+```

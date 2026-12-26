@@ -189,7 +189,7 @@ Fagan, "Design and code inspections to reduce errors in program development," IB
      (the prescreen's D/P labelling is the floor). In-corpus precedents:
      SF-3 (superforecasting), TB-2 (task-breakdown),
      KSA-1/KSA-2 (kask-seam-audit), CR-1 (code-review).
-      - **T1**: Each `.j2` template referenced in SKILL.md instructions exists
+   - **T1**: Each `.j2` template referenced in SKILL.md instructions exists
      in the skill's registry template crate
      (`kask/registry/templates/<name>/`)
    - **T2**: Each `.j2` template carries a `{# goal: ... #}` annotation

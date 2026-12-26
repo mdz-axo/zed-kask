@@ -15,8 +15,6 @@ use futures::{FutureExt, StreamExt};
 use git_ui::multi_diff_view::MultiDiffView;
 use git_ui_core::file_diff_view::FileDiffView;
 use gpui::{App, AsyncApp, Global, TaskExt, WindowHandle};
-use recent_projects::{RemoteSettings, navigate_to_positions, open_remote_project};
-use remote::{RemoteConnectionOptions, WslConnectionOptions};
 use settings::Settings;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -37,7 +35,6 @@ pub struct OpenRequest {
     pub diff_paths: Vec<[String; 2]>,
     pub diff_all: bool,
     pub dev_container: bool,
-    pub remote_connection: Option<RemoteConnectionOptions>,
     pub open_behavior: Option<cli::OpenBehavior>,
 }
 
@@ -123,7 +120,6 @@ impl OpenRequest {
         matches!(self.kind, Some(OpenRequestKind::FocusApp))
             && self.open_paths.is_empty()
             && self.diff_paths.is_empty()
-            && self.remote_connection.is_none()
     }
 
     pub fn parse(request: RawOpenRequest, cx: &App) -> Result<Self> {
@@ -133,19 +129,8 @@ impl OpenRequest {
         this.diff_all = request.diff_all;
         this.dev_container = request.dev_container;
         this.open_behavior = request.open_behavior;
-        if let Some(wsl) = request.wsl {
-            let (user, distro_name) = if let Some((user, distro)) = wsl.split_once('@') {
-                if user.is_empty() {
-                    anyhow::bail!("user is empty in wsl argument");
-                }
-                (Some(user.to_string()), distro.to_string())
-            } else {
-                (None, wsl)
-            };
-            this.remote_connection = Some(RemoteConnectionOptions::Wsl(WslConnectionOptions {
-                distro_name,
-                user,
-            }));
+        if request.wsl.is_some() {
+            anyhow::bail!("WSL remote workspaces are removed in zed-kask");
         }
 
         let app_url_prefix = format!("{ZED_URL_SCHEME}://");
@@ -209,12 +194,6 @@ impl OpenRequest {
         }
 
         Ok(this)
-    }
-
-    fn parse_file_path(&mut self, file: &str) {
-        if let Some(decoded) = urlencoding::decode(file).log_err() {
-            self.open_paths.push(decoded.into_owned())
-        }
     }
 
     fn parse_local_file_path(&mut self, file: &str) {
@@ -308,27 +287,8 @@ impl OpenRequest {
             Some(urlencoding::decode(url.username())?.into_owned())
         };
         let port = url.port();
-        // Refuse earlier local paths; earlier ssh paths are left to the connection check below.
-        anyhow::ensure!(
-            self.open_paths.is_empty() || self.remote_connection.is_some(),
-            "cannot open both local and ssh paths"
-        );
-        let mut connection_options =
-            RemoteSettings::get_global(cx).connection_options_for(host, port, username);
-        if let Some(password) = url.password() {
-            connection_options.password = Some(urlencoding::decode(password)?.into_owned());
-        }
-
-        let connection_options = RemoteConnectionOptions::Ssh(connection_options);
-        if let Some(ssh_connection) = &self.remote_connection {
-            anyhow::ensure!(
-                *ssh_connection == connection_options,
-                "cannot open multiple different remote connections"
-            );
-        }
-        self.remote_connection = Some(connection_options);
-        self.parse_file_path(url.path());
-        Ok(())
+        let _ = (host, username, port, cx);
+        anyhow::bail!("ssh:// remote workspaces are removed in zed-kask")
     }
 }
 
@@ -583,6 +543,38 @@ pub async fn open_paths_with_positions(
     Ok((multi_workspace, items))
 }
 
+fn navigate_to_positions(
+    window: &WindowHandle<MultiWorkspace>,
+    items: impl IntoIterator<Item = Option<Box<dyn workspace::item::ItemHandle>>>,
+    positions: &[PathWithPosition],
+    cx: &mut AsyncApp,
+) {
+    for (item, path) in items.into_iter().zip(positions) {
+        let Some(item) = item else {
+            continue;
+        };
+        let Some(row) = path.row else {
+            continue;
+        };
+        if let Some(active_editor) = item.downcast::<editor::Editor>() {
+            window
+                .update(cx, |_, window, cx| {
+                    active_editor.update(cx, |editor, cx| {
+                        let row = row.saturating_sub(1);
+                        let col = path.column.unwrap_or(0).saturating_sub(1);
+                        let Some(buffer) = editor.buffer().read(cx).as_singleton() else {
+                            return;
+                        };
+                        let buffer_snapshot = buffer.read(cx).snapshot();
+                        let point = buffer_snapshot.point_from_external_input(row, col);
+                        editor.go_to_singleton_buffer_point(point, window, cx);
+                    });
+                })
+                .ok();
+        }
+    }
+}
+
 pub async fn handle_cli_connection(
     (mut requests, responses): (
         mpsc::UnboundedReceiver<CliRequest>,
@@ -610,11 +602,9 @@ pub async fn handle_cli_request(
             diff_paths,
             diff_all,
             wait,
-            wsl,
             mut open_behavior,
             env,
             user_data_dir: _,
-            dev_container,
             cwd,
         } => {
             if !urls.is_empty() {
@@ -624,8 +614,8 @@ pub async fn handle_cli_request(
                             urls,
                             diff_paths,
                             diff_all,
-                            dev_container,
-                            wsl,
+                            dev_container: false,
+                            wsl: None,
                             open_behavior: Some(open_behavior),
                         },
                         cx,
@@ -681,7 +671,7 @@ pub async fn handle_cli_request(
                 open_behavior,
                 responses.as_ref(),
                 wait,
-                dev_container,
+                false,
                 app_state.clone(),
                 env,
                 cwd,
@@ -943,27 +933,6 @@ async fn open_workspaces(
                     errored = true
                 }
             }
-            SerializedWorkspaceLocation::Remote(mut connection) => {
-                let app_state = app_state.clone();
-                if let RemoteConnectionOptions::Ssh(options) = &mut connection {
-                    cx.update(|cx| {
-                        RemoteSettings::get_global(cx)
-                            .fill_connection_options_from_settings(options)
-                    });
-                }
-                cx.spawn(async move |cx| {
-                    open_remote_project(
-                        connection,
-                        workspace_paths.paths().to_vec(),
-                        app_state,
-                        open_options,
-                        cx,
-                    )
-                    .await
-                    .log_err();
-                })
-                .detach();
-            }
         }
     }
 
@@ -1166,7 +1135,6 @@ mod tests {
     use futures::poll;
     use gpui::{AppContext as _, TestAppContext, UpdateGlobal as _};
     use language::LineEnding;
-    use remote::SshConnectionOptions;
     use rope::Rope;
     use serde_json::json;
     use session::Session;
@@ -1189,122 +1157,6 @@ mod tests {
             self.0
                 .send(response)
                 .map_err(|error| anyhow::anyhow!("{error}"))
-        }
-    }
-
-    fn assert_ssh_parse(
-        cx: &mut TestAppContext,
-        input: &str,
-        expected_url: Option<&str>,
-        host: &str,
-        username: Option<&str>,
-        port: Option<u16>,
-        path: &str,
-    ) {
-        if let Some(expected_url) = expected_url {
-            assert_eq!(parse_ssh_url(input).unwrap().as_str(), expected_url);
-        }
-
-        let request = cx.update(|cx| {
-            let rq = RawOpenRequest {
-                urls: vec![input.into()],
-                ..Default::default()
-            };
-            OpenRequest::parse(rq, cx).unwrap()
-        });
-        assert_eq!(
-            request.remote_connection.unwrap(),
-            RemoteConnectionOptions::Ssh(SshConnectionOptions {
-                host: host.into(),
-                username: username.map(str::to_string),
-                port,
-                ..Default::default()
-            })
-        );
-        assert_eq!(request.open_paths, vec![path]);
-    }
-
-    #[gpui::test]
-    fn test_parse_ssh_urls(cx: &mut TestAppContext) {
-        let _app_state = init_test(cx);
-        let cases = [
-            ("ssh://me@host:/", None, "host", Some("me"), None, "/"),
-            (
-                "ssh://me@host:~/code",
-                None,
-                "host",
-                Some("me"),
-                None,
-                "/~/code",
-            ),
-            (
-                "ssh://me@host:22/tmp",
-                None,
-                "host",
-                Some("me"),
-                Some(22),
-                "/tmp",
-            ),
-            (
-                "ssh://user@domain.tld@host:22/tmp",
-                None,
-                "host",
-                Some("user@domain.tld"),
-                Some(22),
-                "/tmp",
-            ),
-            (
-                "ssh://domain\\user@host/dir",
-                Some("ssh://domain%5Cuser@host/dir"),
-                "host",
-                Some("domain\\user"),
-                None,
-                "/dir",
-            ),
-            (
-                r"ssh://domain\\user@localhost/project",
-                Some("ssh://domain%5C%5Cuser@localhost/project"),
-                "localhost",
-                Some(r"domain\\user"),
-                None,
-                "/project",
-            ),
-            (
-                "ssh://[2600::]:~/foo",
-                Some("ssh://[2600::]/~/foo"),
-                "2600::",
-                None,
-                None,
-                "/~/foo",
-            ),
-            (
-                "ssh://me@[2001:db8::1]:~/project",
-                Some("ssh://me@[2001:db8::1]/~/project"),
-                "2001:db8::1",
-                Some("me"),
-                None,
-                "/~/project",
-            ),
-            (
-                "ssh://me@[::1]:/tmp/file",
-                Some("ssh://me@[::1]/tmp/file"),
-                "::1",
-                Some("me"),
-                None,
-                "/tmp/file",
-            ),
-            (
-                "ssh://[2001:db8::2]:2222/tmp",
-                Some("ssh://[2001:db8::2]:2222/tmp"),
-                "2001:db8::2",
-                None,
-                Some(2222),
-                "/tmp",
-            ),
-        ];
-
-        for (input, expected_url, host, username, port, path) in cases {
-            assert_ssh_parse(cx, input, expected_url, host, username, port, path);
         }
     }
 
@@ -1429,29 +1281,12 @@ mod tests {
     }
 
     #[gpui::test]
-    fn test_parse_ssh_url_preserves_open_behavior(cx: &mut TestAppContext) {
-        let _app_state = init_test(cx);
-
-        let request = cx.update(|cx| {
-            OpenRequest::parse(
-                RawOpenRequest {
-                    urls: vec!["ssh://me@host:/".into()],
-                    open_behavior: Some(cli::OpenBehavior::AlwaysNew),
-                    ..Default::default()
-                },
-                cx,
-            )
-            .unwrap()
-        });
-
-        assert_eq!(request.open_behavior, Some(cli::OpenBehavior::AlwaysNew));
-    }
-
-    #[gpui::test]
     fn test_reject_ssh_urls(cx: &mut TestAppContext) {
         let _app_state = init_test(cx);
 
         for input in [
+            "ssh://me@host:/",
+            "ssh://me@host/project",
             "ssh://me@localhost:code/vibes/mine-bot",
             "ssh://me@localhost:2222:~/project",
             "ssh://2600:::~/foo",
@@ -1467,76 +1302,6 @@ mod tests {
                 )
             });
             assert!(result.is_err(), "{input} should be rejected");
-        }
-    }
-
-    #[gpui::test]
-    fn test_parse_ssh_urls_of_one_connection(cx: &mut TestAppContext) {
-        let _app_state = init_test(cx);
-
-        let request = cx.update(|cx| {
-            OpenRequest::parse(
-                RawOpenRequest {
-                    urls: vec![
-                        "ssh://me@host/project".into(),
-                        "ssh://me@host/project/README.md".into(),
-                    ],
-                    ..Default::default()
-                },
-                cx,
-            )
-            .unwrap()
-        });
-        assert_eq!(
-            request.remote_connection.unwrap(),
-            RemoteConnectionOptions::Ssh(SshConnectionOptions {
-                host: "host".into(),
-                username: Some("me".into()),
-                ..Default::default()
-            })
-        );
-        assert_eq!(request.open_paths, vec!["/project", "/project/README.md"]);
-    }
-
-    #[gpui::test]
-    fn test_reject_ssh_urls_with_other_paths(cx: &mut TestAppContext) {
-        let _app_state = init_test(cx);
-
-        for (wsl, urls, expected) in [
-            (
-                None,
-                ["file:///tmp/local", "ssh://me@host/project"],
-                "cannot open both local and ssh paths",
-            ),
-            (
-                None,
-                ["ssh://me@host/project", "ssh://me@other/project"],
-                "cannot open multiple different remote connections",
-            ),
-            (
-                None,
-                ["ssh://me@host/project", "ssh://you@host/project"],
-                "cannot open multiple different remote connections",
-            ),
-            (
-                Some("Ubuntu"),
-                ["file:///home/me/project", "ssh://me@host/project"],
-                "cannot open multiple different remote connections",
-            ),
-        ] {
-            let error = cx
-                .update(|cx| {
-                    OpenRequest::parse(
-                        RawOpenRequest {
-                            urls: urls.iter().map(|url| url.to_string()).collect(),
-                            wsl: wsl.map(str::to_string),
-                            ..Default::default()
-                        },
-                        cx,
-                    )
-                })
-                .unwrap_err();
-            assert_eq!(error.to_string(), expected, "{urls:?}");
         }
     }
 
@@ -2754,12 +2519,10 @@ mod tests {
             urls: vec![],
             diff_paths: vec![],
             diff_all: false,
-            wsl: None,
             wait: false,
             open_behavior,
             env: None,
             user_data_dir: None,
-            dev_container: false,
             cwd: None,
         }
     }
@@ -2773,12 +2536,10 @@ mod tests {
             urls,
             diff_paths: vec![],
             diff_all: false,
-            wsl: None,
             wait: false,
             open_behavior,
             env: None,
             user_data_dir: None,
-            dev_container: false,
             cwd: None,
         }
     }

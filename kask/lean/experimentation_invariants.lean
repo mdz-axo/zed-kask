@@ -3,7 +3,7 @@ zed-kask spec pin (PRF-02 — `hkask-experimentation` preregistration lifecycle,
 held-out run disjointness, and checked budget-ceiling preservation).
 
 The Rust side: `kask/crates/hkask-experimentation/src/store.rs`
-(`insert_record`, `seal`, `record_selection_with_outcomes`). Slice S3
+(`insert_record`, `register_variant`, `seal_experiment`, `record_selection_with_outcomes`). Slice S3
 (`EFF-05`) replaced unchecked `recorded + write.run_count > write.ceiling`
 with `checked_add`.
 
@@ -44,11 +44,17 @@ def ValidState (s : ExpState) : Prop :=
 def checkedAdd (a b : Nat) : Option Nat :=
   if a + b ≤ U64_MAX then some (a + b) else none
 
-/-- Seal an experiment (`Proposed -> Running`). -/
+/-- Register a variant (`Proposed -> Running`, or keeps `Running`). -/
+def registerVariant (s : ExpState) : Option ExpState :=
+  match s.status with
+  | .resolved => none
+  | .proposed | .running => some { s with status := .running }
+
+/-- Seal an already-running unsealed experiment (`seal_experiment`). -/
 def sealExp (s : ExpState) : Option ExpState :=
   match s.status with
-  | .proposed => some { s with status := .running, sealed := true }
-  | .running | .resolved => none
+  | .running => if s.sealed then none else some { s with sealed := true }
+  | .proposed | .resolved => none
 
 /-- Record one fitness run ref (`fitness_record`). -/
 def recordFitness (s : ExpState) (runRef : String) (runCount : Nat) : Option ExpState :=
@@ -87,8 +93,19 @@ def resolve (s : ExpState) : Option ExpState :=
   | .proposed | .running => some { s with status := .resolved }
 
 theorem resolved_is_absorbing (s : ExpState) (h : s.status = .resolved) (r : String) (n : Nat) :
-    sealExp s = none ∧ recordFitness s r n = none ∧ recordFinalEval s r n = none ∧ resolve s = none := by
-  simp [sealExp, recordFitness, recordFinalEval, resolve, h]
+    registerVariant s = none ∧ sealExp s = none ∧ recordFitness s r n = none ∧ recordFinalEval s r n = none ∧ resolve s = none := by
+  simp [registerVariant, sealExp, recordFitness, recordFinalEval, resolve, h]
+
+theorem registerVariant_preserves_invariants
+    {s s' : ExpState}
+    (hvalid : ValidState s)
+    (hstep : registerVariant s = some s') :
+    ValidState s' := by
+  unfold registerVariant at hstep
+  cases hst : s.status <;> simp only [hst, Option.some.injEq] at hstep
+  · subst hstep; exact hvalid
+  · subst hstep; exact hvalid
+  · contradiction
 
 theorem recordFitness_preserves_invariants
     {s s' : ExpState} {r : String} {n : Nat}
@@ -165,5 +182,6 @@ theorem recordFinalEval_preserves_invariants
 end ExperimentationInvariants
 
 #print axioms ExperimentationInvariants.resolved_is_absorbing
+#print axioms ExperimentationInvariants.registerVariant_preserves_invariants
 #print axioms ExperimentationInvariants.recordFitness_preserves_invariants
 #print axioms ExperimentationInvariants.recordFinalEval_preserves_invariants

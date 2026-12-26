@@ -1089,11 +1089,7 @@ impl RunningState {
         let weak_project = project.downgrade();
         let weak_workspace = workspace.downgrade();
         let is_windows = project.read(cx).path_style(cx).is_windows();
-        let remote_shell = project
-            .read(cx)
-            .remote_client()
-            .as_ref()
-            .and_then(|remote| remote.read(cx).shell());
+        let remote_shell: Option<String> = None;
 
         cx.spawn_in(window, async move |this, cx| {
             let DebugScenario {

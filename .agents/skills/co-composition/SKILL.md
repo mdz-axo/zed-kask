@@ -121,10 +121,12 @@ a single unseparated pass.
    codex into `private_blocks`, remove the blocks from any notes passed to a
    template (leave a `<!-- human-private blocks omitted -->` placeholder), and
    keep the original codex for the final write. Before every
-   `render_template` call in any stage, serialize the exact context as
-   complete JSON text for the tool's `context` string, record that same
-   serialization as `rendered_context`, and run Gate `CC-4` (below); if it
-   returns `false`, stop — do not render or write.
+   `render_template` call in any stage, concatenate all **unescaped** string
+   values (including every array element) from the exact context object into
+   `rendered_context` (joined by `\n` — do not JSON-escape `rendered_context`,
+   because JSON escaping turns `\n` and `"` into `\\n` and `\\"` and would
+   hide multiline or quoted `private_blocks` from `string-contains`), and run
+   Gate `CC-4` (below); if it returns `false`, stop — do not render or write.
 
 ### Stage 1 — Non-Constraining Structural Plan (Optional / Recursive)
 
@@ -159,14 +161,15 @@ a single unseparated pass.
 2. Collect human-authored lines from the sanitized notes into
    `human_authored_lines`. Never collect a line from a `private_blocks` entry,
    and never pass `private_blocks` to a template.
-3. Build the complete render context as the exact JSON text encoding the
-   object passed as `context` to `co-composition/extract-state`
+3. Build the complete render context object for `co-composition/extract-state`
    (`chapter_or_section_id`, `draft_text`, `existing_codex_notes`, and
-   `human_authored_lines`), record that same serialization as
-   `rendered_context`, and run Gate `CC-4` (below) over it before rendering.
+   `human_authored_lines`), concatenate all of its **unescaped** string values
+   (and array elements) joined by `\n` as `rendered_context`, and run Gate
+   `CC-4` (below) over it before serializing `context` for `render_template`.
    The same pre-render rule applies to every Stage 1 and Stage 5 render: the
-   gate sees the exact context, not a sanitized subset. If it returns `false`,
-   stop; do not render or write.
+   gate sees every unescaped field of the exact context, not a sanitized
+   subset or JSON-escaped string. If it returns `false`, stop; do not render
+   or write.
 4. Call `render_template` with `template_ref: "co-composition/extract-state"`
    and this complete context as a JSON text string:
    ```json
@@ -319,6 +322,7 @@ a single unseparated pass.
 {"gate":"CC-4","case":"no-private-blocks","env":{"private_blocks":[],"rendered_context":"# Mara\n- ch 2 | location: Harbor"},"expected":true}
 {"gate":"CC-4","case":"private-block-absent","env":{"private_blocks":["- The harbor master is her father."],"rendered_context":"# Mara\n- ch 2 | location: Harbor"},"expected":true}
 {"gate":"CC-4","case":"private-block-leaked","env":{"private_blocks":["- The harbor master is her father."],"rendered_context":"# Mara\n- The harbor master is her father.\n- ch 2 | location: Harbor"},"expected":false}
+{"gate":"CC-4","case":"multiline-and-quoted-private-block-leaked","env":{"private_blocks":["Line one: \"secret\"\nLine two: hidden"],"rendered_context":"# Mara\nLine one: \"secret\"\nLine two: hidden\n# End"},"expected":false}
 {"gate":"CC-4","case":"one-of-many-leaked","env":{"private_blocks":["- Secret one.","- Secret two."],"rendered_context":"# Mara\n- Secret two."},"expected":false}
 {"gate":"CC-4","case":"private-block-in-human-authored-lines","env":{"private_blocks":["- The harbor master is her father."],"rendered_context":"# Mara\nhuman_authored_lines:\n- The harbor master is her father."},"expected":false}
 {"gate":"CC-4","case":"private-block-in-draft-text","env":{"private_blocks":["- The harbor master is her father."],"rendered_context":"chapter_or_section_id: ch-02\ndraft_text:\n- The harbor master is her father.\nexisting_codex_notes: <!-- human-private blocks omitted -->"},"expected":false}

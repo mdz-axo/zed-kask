@@ -277,7 +277,7 @@ Env: `{ "tier": "...", "evidence": [[obs, value, source], ...] | null }`. Return
 
 ```lisp-receipts
 {"gate":"PD-2","case":"analogy-needs-no-evidence","env":{"tier":"structural_analogy","evidence":null},"expected":true}
-{"gate":"PD-2","case":"measured-one-external-passes","env":{"tier":"measured_signature","evidence":[["suspectibility exponent gamma","1.24","lab susceptibility scan 2026-11"]]},"expected":true}
+{"gate":"PD-2","case":"measured-one-external-passes","env":{"tier":"measured_signature","evidence":[["susceptibility exponent gamma","1.24","lab susceptibility scan 2026-11"]]},"expected":true}
 {"gate":"PD-2","case":"measured-self-only-refused","env":{"tier":"measured_signature","evidence":[["gamma","about 1.2","agent_estimate"]]},"expected":false}
 {"gate":"PD-2","case":"measured-zero-evidence-refused","env":{"tier":"measured_signature","evidence":[]},"expected":false}
 {"gate":"PD-2","case":"established-one-external-refused","env":{"tier":"established","evidence":[["gamma","1.24","lab scan 2026-11"]]},"expected":false}

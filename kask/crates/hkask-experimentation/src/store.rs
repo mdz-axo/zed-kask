@@ -13,7 +13,7 @@
 
 use std::sync::Arc;
 
-use hkask_storage::database::driver::DatabaseDriver;
+use hkask_storage::database::driver::{DatabaseDriver, TransactionOps};
 use hkask_storage::database::types::DbError;
 use hkask_storage::database::value::{DbRow, DbValue};
 use sha2::{Digest, Sha256};
@@ -25,6 +25,60 @@ const MAX_VARIANT_ANCESTRY: usize = 128;
 const DISPATCH_COLUMNS: &str = "id, experiment_id, variant_id, step_id, request_digest, \
      destination, requested_model, mode, status, reported_model, result_text, error, run_count, \
      created_at, prompt_tokens, completion_tokens, total_tokens, usage_reported";
+
+/// Total runs spent against an experiment's budget across all three ledgers
+/// (fitness records, final evaluations, and dispatch receipts). Shared so no
+/// write path can omit a ledger and let a reservation bypass the ceiling.
+const USED_RUNS_SQL: &str = "SELECT COALESCE((SELECT SUM(run_count) FROM fitness_records \
+     WHERE experiment_id = ?1), 0) + COALESCE((SELECT SUM(run_count) \
+     FROM final_evaluations WHERE experiment_id = ?1), 0) + \
+     COALESCE((SELECT SUM(run_count) FROM dispatch_receipts \
+     WHERE experiment_id = ?1), 0)";
+
+fn ensure_columns(
+    driver: &dyn DatabaseDriver,
+    table: &str,
+    columns: &[(&str, &str)],
+) -> Result<(), DbError> {
+    let existing = driver.query(&format!("PRAGMA table_info({table})"), &[])?;
+    for (name, definition) in columns {
+        if !existing
+            .iter()
+            .any(|row| row.get_str(1).ok() == Some(*name))
+        {
+            driver.execute(
+                &format!("ALTER TABLE {table} ADD COLUMN {name} {definition}"),
+                &[],
+            )?;
+        }
+    }
+    Ok(())
+}
+
+fn check_budget_in_tx(
+    tx: &dyn TransactionOps,
+    experiment_id: &str,
+    experiment_param: &[DbValue],
+    run_count: u64,
+    ceiling: u64,
+) -> Result<Option<ExperimentationError>, DbError> {
+    let recorded = tx
+        .query_optional(USED_RUNS_SQL, experiment_param)?
+        .map(|row| row.get_int(0))
+        .transpose()?
+        .unwrap_or(0);
+    let recorded = u64::try_from(recorded)
+        .map_err(|_| DbError::Database("negative recorded run total".to_string()))?;
+    let would_be_total = recorded.checked_add(run_count);
+    if would_be_total.is_none_or(|total| total > ceiling) {
+        return Ok(Some(ExperimentationError::BudgetExhausted(
+            experiment_id.to_string(),
+            would_be_total.unwrap_or(u64::MAX),
+            ceiling,
+        )));
+    }
+    Ok(None)
+}
 
 use crate::read_model::{ExperimentReadModel, PriorOutcomeView};
 use crate::reliability::{ReliabilityAssessment, ReliabilitySettings, classify_selection_fossil};
@@ -505,88 +559,43 @@ impl ExperimentationStore {
              CREATE INDEX IF NOT EXISTS selection_by_experiment ON selection_records(experiment_id); \
              CREATE INDEX IF NOT EXISTS dispatch_by_experiment ON dispatch_receipts(experiment_id)",
         )?;
-        let fitness_cols = driver.query("PRAGMA table_info(fitness_records)", &[])?;
-        let has_assumptions = fitness_cols
-            .iter()
-            .any(|row| row.get_str(1).ok() == Some("declared_assumptions"));
-        if !has_assumptions {
-            driver.execute(
-                "ALTER TABLE fitness_records ADD COLUMN declared_assumptions TEXT NOT NULL DEFAULT '[]'",
-                &[],
-            )?;
-        }
-        let has_stage = fitness_cols
-            .iter()
-            .any(|row| row.get_str(1).ok() == Some("stage"));
-        if !has_stage {
-            driver.execute("ALTER TABLE fitness_records ADD COLUMN stage TEXT", &[])?;
-        }
-        let selection_cols = driver.query("PRAGMA table_info(selection_records)", &[])?;
-        let has_rubric_outcomes = selection_cols
-            .iter()
-            .any(|row| row.get_str(1).ok() == Some("rubric_outcomes"));
-        if !has_rubric_outcomes {
-            driver.execute(
-                "ALTER TABLE selection_records ADD COLUMN rubric_outcomes TEXT NOT NULL DEFAULT '[]'",
-                &[],
-            )?;
-        }
+        ensure_columns(
+            driver.as_ref(),
+            "fitness_records",
+            &[
+                ("declared_assumptions", "TEXT NOT NULL DEFAULT '[]'"),
+                ("stage", "TEXT"),
+            ],
+        )?;
+        ensure_columns(
+            driver.as_ref(),
+            "selection_records",
+            &[("rubric_outcomes", "TEXT NOT NULL DEFAULT '[]'")],
+        )?;
         // Task 52a39301: additive guarded columns for the verified eval-set
         // size/unit. Existing rows stay NULL (unknown); there is no backfill
         // and no inference from the heterogeneous eval_set payload.
-        let experiment_cols = driver.query("PRAGMA table_info(experiments)", &[])?;
-        if !experiment_cols
-            .iter()
-            .any(|row| row.get_str(1).ok() == Some("eval_set_size"))
-        {
-            driver.execute(
-                "ALTER TABLE experiments ADD COLUMN eval_set_size INTEGER",
-                &[],
-            )?;
-        }
-        if !experiment_cols
-            .iter()
-            .any(|row| row.get_str(1).ok() == Some("eval_set_unit"))
-        {
-            driver.execute("ALTER TABLE experiments ADD COLUMN eval_set_unit TEXT", &[])?;
-        }
-        if !experiment_cols
-            .iter()
-            .any(|row| row.get_str(1).ok() == Some("continues_experiment_id"))
-        {
-            driver.execute(
-                "ALTER TABLE experiments ADD COLUMN continues_experiment_id TEXT",
-                &[],
-            )?;
-        }
+        ensure_columns(
+            driver.as_ref(),
+            "experiments",
+            &[
+                ("eval_set_size", "INTEGER"),
+                ("eval_set_unit", "TEXT"),
+                ("continues_experiment_id", "TEXT"),
+            ],
+        )?;
         // Additive dispatch-usage columns. Existing rows stay NULL/false:
         // absence is not zero, and no token counts are backfilled.
-        let dispatch_cols = driver.query("PRAGMA table_info(dispatch_receipts)", &[])?;
-        for (name, ddl) in [
-            (
-                "prompt_tokens",
-                "ALTER TABLE dispatch_receipts ADD COLUMN prompt_tokens INTEGER",
-            ),
-            (
-                "completion_tokens",
-                "ALTER TABLE dispatch_receipts ADD COLUMN completion_tokens INTEGER",
-            ),
-            (
-                "total_tokens",
-                "ALTER TABLE dispatch_receipts ADD COLUMN total_tokens INTEGER",
-            ),
-            (
-                "usage_reported",
-                "ALTER TABLE dispatch_receipts ADD COLUMN usage_reported INTEGER NOT NULL DEFAULT 0",
-            ),
-        ] {
-            if !dispatch_cols
-                .iter()
-                .any(|row| row.get_str(1).ok() == Some(name))
-            {
-                driver.execute(ddl, &[])?;
-            }
-        }
+        ensure_columns(
+            driver.as_ref(),
+            "dispatch_receipts",
+            &[
+                ("prompt_tokens", "INTEGER"),
+                ("completion_tokens", "INTEGER"),
+                ("total_tokens", "INTEGER"),
+                ("usage_reported", "INTEGER NOT NULL DEFAULT 0"),
+            ],
+        )?;
         Ok(Self { driver })
     }
 
@@ -1028,30 +1037,14 @@ impl ExperimentationStore {
                 refusal = Some(ExperimentationError::RunRefsNotDisjoint(overlap));
                 return Err(refused());
             }
-            // Fitness records, final evaluations, and dispatch receipts spend the
-            // same budget. Omitting dispatch_receipts let a reservation
-            // consume the ceiling and a baseline record still land.
-            let recorded = tx
-                .query_optional(
-                    "SELECT COALESCE((SELECT SUM(run_count) FROM fitness_records \
-                       WHERE experiment_id = ?1), 0) + COALESCE((SELECT SUM(run_count) \
-                       FROM final_evaluations WHERE experiment_id = ?1), 0) \
-                       + COALESCE((SELECT SUM(run_count) FROM dispatch_receipts \
-                       WHERE experiment_id = ?1), 0)",
-                    &experiment,
-                )?
-                .map(|row| row.get_int(0))
-                .transpose()?
-                .unwrap_or(0);
-            let recorded = u64::try_from(recorded)
-                .map_err(|_| DbError::Database("negative recorded run total".to_string()))?;
-            let would_be_total = recorded.checked_add(write.run_count);
-            if would_be_total.is_none_or(|total| total > write.ceiling) {
-                refusal = Some(ExperimentationError::BudgetExhausted(
-                    write.experiment_id.to_string(),
-                    would_be_total.unwrap_or(u64::MAX),
-                    write.ceiling,
-                ));
+            if let Some(budget_err) = check_budget_in_tx(
+                tx,
+                write.experiment_id,
+                &experiment,
+                write.run_count,
+                write.ceiling,
+            )? {
+                refusal = Some(budget_err);
                 return Err(refused());
             }
             tx.execute(sql, params)?;
@@ -1531,14 +1524,9 @@ impl ExperimentationStore {
     /// final evaluations, and dispatch receipts (a `reserved` receipt has
     /// already committed its budget, so a crash cannot unspend it).
     pub fn used_run_count(&self, experiment_id: &str) -> Result<u64, ExperimentationError> {
-        let row = self.driver.query_optional(
-            "SELECT COALESCE((SELECT SUM(run_count) FROM fitness_records \
-               WHERE experiment_id = ?1), 0) + COALESCE((SELECT SUM(run_count) \
-               FROM final_evaluations WHERE experiment_id = ?1), 0) + \
-               COALESCE((SELECT SUM(run_count) FROM dispatch_receipts \
-               WHERE experiment_id = ?1), 0)",
-            &[DbValue::Text(experiment_id.to_string())],
-        )?;
+        let row = self
+            .driver
+            .query_optional(USED_RUNS_SQL, &[DbValue::Text(experiment_id.to_string())])?;
         let recorded = row.map(|row| row.get_int(0)).transpose()?.unwrap_or(0);
         u64::try_from(recorded).map_err(|_| {
             ExperimentationError::Serialization("negative recorded run total".to_string())
@@ -1627,27 +1615,14 @@ impl ExperimentationStore {
                 ));
                 return Err(DbError::Database("dispatch refused".to_string()));
             }
-            let recorded = tx
-                .query_optional(
-                    "SELECT COALESCE((SELECT SUM(run_count) FROM fitness_records \
-                       WHERE experiment_id = ?1), 0) + COALESCE((SELECT SUM(run_count) \
-                       FROM final_evaluations WHERE experiment_id = ?1), 0) + \
-                       COALESCE((SELECT SUM(run_count) FROM dispatch_receipts \
-                       WHERE experiment_id = ?1), 0)",
-                    &experiment_param,
-                )?
-                .map(|row| row.get_int(0))
-                .transpose()?
-                .unwrap_or(0);
-            let recorded = u64::try_from(recorded)
-                .map_err(|_| DbError::Database("negative recorded run total".to_string()))?;
-            let would_be_total = recorded.checked_add(request.run_count);
-            if would_be_total.is_none_or(|total| total > experiment.max_runs) {
-                refusal = Some(ExperimentationError::BudgetExhausted(
-                    request.experiment_id.to_string(),
-                    would_be_total.unwrap_or(u64::MAX),
-                    experiment.max_runs,
-                ));
+            if let Some(budget_err) = check_budget_in_tx(
+                tx,
+                request.experiment_id,
+                &experiment_param,
+                request.run_count,
+                experiment.max_runs,
+            )? {
+                refusal = Some(budget_err);
                 return Err(DbError::Database("dispatch refused".to_string()));
             }
             let changes = tx.execute(

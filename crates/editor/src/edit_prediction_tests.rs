@@ -35,8 +35,6 @@ use crate::{
         editor_test_context::EditorTestContext,
     },
 };
-use rpc::proto::PeerId;
-use workspace::CollaboratorId;
 
 struct EditorWithRightOccluders {
     editor: Entity<crate::Editor>,
@@ -520,78 +518,6 @@ async fn test_edit_prediction_jump_disabled_for_non_zed_providers(cx: &mut gpui:
             }
         }
     });
-}
-
-#[gpui::test]
-async fn test_edit_prediction_refresh_suppressed_while_following(cx: &mut gpui::TestAppContext) {
-    init_test(cx, |_| {});
-
-    let mut cx = EditorTestContext::new(cx).await;
-    let provider = cx.new(|_| FakeEditPredictionDelegate::default());
-    assign_editor_completion_provider(provider.clone(), &mut cx);
-    cx.set_state("let x = ˇ;");
-
-    propose_edits(&provider, vec![(8..8, "42")], &mut cx);
-
-    cx.update_editor(|editor, window, cx| {
-        editor.refresh_edit_prediction(
-            false,
-            false,
-            EditPredictionRequestTrigger::Other,
-            window,
-            cx,
-        );
-        editor.update_visible_edit_prediction(window, cx);
-    });
-
-    assert_eq!(
-        provider.read_with(&cx.cx, |provider, _| {
-            provider.refresh_count.load(atomic::Ordering::SeqCst)
-        }),
-        1
-    );
-    cx.editor(|editor, _, _| {
-        assert!(editor.active_edit_prediction.is_some());
-    });
-
-    cx.update_editor(|editor, window, cx| {
-        editor.leader_id = Some(CollaboratorId::PeerId(PeerId::default()));
-        editor.refresh_edit_prediction(
-            false,
-            false,
-            EditPredictionRequestTrigger::Other,
-            window,
-            cx,
-        );
-    });
-
-    assert_eq!(
-        provider.read_with(&cx.cx, |provider, _| {
-            provider.refresh_count.load(atomic::Ordering::SeqCst)
-        }),
-        1
-    );
-    cx.editor(|editor, _, _| {
-        assert!(editor.active_edit_prediction.is_none());
-    });
-
-    cx.update_editor(|editor, window, cx| {
-        editor.leader_id = None;
-        editor.refresh_edit_prediction(
-            false,
-            false,
-            EditPredictionRequestTrigger::Other,
-            window,
-            cx,
-        );
-    });
-
-    assert_eq!(
-        provider.read_with(&cx.cx, |provider, _| {
-            provider.refresh_count.load(atomic::Ordering::SeqCst)
-        }),
-        2
-    );
 }
 
 #[gpui::test]

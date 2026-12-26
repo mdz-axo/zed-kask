@@ -294,6 +294,7 @@ if [ "${#gate_failures[@]}" -gt 0 ]; then
       echo "      mechanically (run it, commit the re-anchored docs, re-push)." >&2
       ;;
   esac
+  echo "hint: run 'bash kask/scripts/check-ci-static.sh --plan' for a diff-aware local CI checklist." >&2
   exit 1
 fi
 

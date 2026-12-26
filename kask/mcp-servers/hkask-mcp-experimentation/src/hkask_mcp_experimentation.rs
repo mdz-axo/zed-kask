@@ -60,23 +60,7 @@ mod tool_surface_tests {
             .2
     }
 
-    /// The text the editor forwards to the model for a description
-    /// (`build_request_tools` in `crates/agent/src/thread.rs`): the whole
-    /// description up to 200 bytes, else its first sentence within 200
-    /// bytes, else a 200-byte cut ending in "...".
-    fn forwarded(description: &str) -> String {
-        if description.len() <= 200 {
-            return description.to_string();
-        }
-        let mut cutoff = 200;
-        while !description.is_char_boundary(cutoff) {
-            cutoff -= 1;
-        }
-        match description[..cutoff].find(". ") {
-            Some(position) => description[..=position].to_string(),
-            None => format!("{}...", &description[..cutoff]),
-        }
-    }
+    use hkask_mcp_test_support::forwarded_tool_description as forwarded;
 
     /// mcp-tool-review EX-02 pin. Measured 2026-11-12 on the installed
     /// server (sha256 5b22cf61a9f00b2c): of 5,568 description characters the

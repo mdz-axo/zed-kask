@@ -129,6 +129,61 @@ pub struct SpilloverSlice {
     pub byte_capped: bool,
 }
 
+/// Hard ceiling on matches returned by [`SpilloverStore::search_lines`].
+pub const MAX_SEARCH_MATCHES: usize = 50;
+
+/// Maximum UTF-8 bytes returned per matched line snippet in [`SpilloverSearchMatch`].
+const MAX_SEARCH_SNIPPET_BYTES: usize = 240;
+
+/// One matching 1-based line returned by [`SpilloverStore::search_lines`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SpilloverSearchMatch {
+    /// 1-based line number inside the stored sliceable view.
+    pub line_number: u32,
+    /// Bounded UTF-8 preview of the matched line.
+    pub text: String,
+}
+
+/// Options controlling [`SpilloverStore::search_lines`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SpilloverSearchOptions {
+    /// Whether matching is case-sensitive (default `false`: ASCII case-insensitive).
+    pub case_sensitive: bool,
+    /// 0-based match offset for pagination.
+    pub offset: usize,
+    /// Maximum matches to return (clamped to `1..=MAX_SEARCH_MATCHES`).
+    pub max_matches: usize,
+}
+
+impl Default for SpilloverSearchOptions {
+    fn default() -> Self {
+        Self {
+            case_sensitive: false,
+            offset: 0,
+            max_matches: MAX_SEARCH_MATCHES,
+        }
+    }
+}
+
+/// Result of a bounded literal search over a spillover entry.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SpilloverSearchResult {
+    /// Canonical `kask://spillover/<64-hex>` handle URI.
+    pub uri: String,
+    /// Query string searched.
+    pub query: String,
+    /// Total 1-based lines in the stored sliceable view.
+    pub total_lines: usize,
+    /// Total number of lines matching `query` across the entry.
+    pub total_matches: usize,
+    /// 0-based match offset applied.
+    pub offset: usize,
+    /// Bounded list of matches (capped at `max_matches.clamp(1, MAX_SEARCH_MATCHES)`).
+    pub matches: Vec<SpilloverSearchMatch>,
+    /// Whether additional matches exist after `offset + matches.len()`.
+    pub truncated: bool,
+}
+
 /// Typed errors returned by spillover URI parsing and slice retrieval.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum SpilloverError {
@@ -565,6 +620,72 @@ impl SpilloverStore {
         })
     }
 
+    /// Search a stored spillover entry's sliceable view for lines containing
+    /// `query` (literal substring, exact or ASCII case-insensitive per `opts`),
+    /// enforcing `D100` privacy non-interference identically to [`Self::read_slice`].
+    ///
+    /// Returns matching 1-based line numbers and bounded previews so callers
+    /// can jump directly to `read_slice(uri, Some(line), ...)` instead of
+    /// blindly paginating large outputs.
+    pub fn search_lines(
+        &mut self,
+        uri: &str,
+        query: &str,
+        opts: SpilloverSearchOptions,
+        caller_privacy: SpilloverPrivacy,
+    ) -> Result<SpilloverSearchResult, SpilloverError> {
+        let hash = parse_spillover_hash(uri)?;
+        let canonical_uri = format!("{SPILLOVER_URI_PREFIX}{hash}");
+        let cap = opts.max_matches.clamp(1, MAX_SEARCH_MATCHES);
+        let needle_bytes = query.as_bytes();
+
+        let (total_lines, total_matches, matches) = {
+            let entry = self.readable_entry(&hash, uri, &canonical_uri, caller_privacy)?;
+            let total_lines = entry.line_offsets.len().max(1);
+            if needle_bytes.is_empty() {
+                (total_lines, 0usize, Vec::new())
+            } else {
+                let mut total_matches = 0usize;
+                let mut matches = Vec::new();
+                for (idx, line) in entry.sliceable_text.lines().enumerate() {
+                    let is_match = if opts.case_sensitive {
+                        line.contains(query)
+                    } else {
+                        contains_ascii_case_insensitive(line.as_bytes(), needle_bytes)
+                    };
+                    if is_match {
+                        if total_matches >= opts.offset && matches.len() < cap {
+                            let cut = floor_utf8_boundary(line, MAX_SEARCH_SNIPPET_BYTES);
+                            let preview = if cut < line.len() {
+                                format!("{}…", &line[..cut])
+                            } else {
+                                line.to_string()
+                            };
+                            matches.push(SpilloverSearchMatch {
+                                line_number: (idx + 1) as u32,
+                                text: preview,
+                            });
+                        }
+                        total_matches += 1;
+                    }
+                }
+                (total_lines, total_matches, matches)
+            }
+        };
+
+        self.touch_lru(&hash);
+        let truncated = total_matches > opts.offset.saturating_add(matches.len());
+        Ok(SpilloverSearchResult {
+            uri: canonical_uri,
+            query: query.to_string(),
+            total_lines,
+            total_matches,
+            offset: opts.offset,
+            matches,
+            truncated,
+        })
+    }
+
     fn touch_lru(&mut self, hash: &str) {
         if self.lru_order.back().is_some_and(|back| back == hash) {
             return;
@@ -674,6 +795,18 @@ impl SpilloverVault {
             .read_slice_bytes(uri, start_byte, end_byte, caller_privacy)
     }
 
+    /// Search `uri` for lines matching `query` under `opts` and `caller_privacy`,
+    /// returning matching 1-based line numbers.
+    pub fn search_lines(
+        &self,
+        uri: &str,
+        query: &str,
+        opts: SpilloverSearchOptions,
+        caller_privacy: SpilloverPrivacy,
+    ) -> Result<SpilloverSearchResult, SpilloverError> {
+        self.lock().search_lines(uri, query, opts, caller_privacy)
+    }
+
     /// Current resident entry count and stored byte total `(entries, bytes)`.
     #[must_use]
     pub fn stats(&self) -> (usize, usize) {
@@ -750,13 +883,13 @@ pub fn format_condensed_spillover_notice(
 ) -> String {
     if receipt.truncated_entry {
         return format!(
-            "\n\n[Condensed tool output: {raw_bytes} -> {compressed_bytes} bytes. Stored output is TRUNCATED to the first {} bytes ({} lines); the remaining tail is unrecoverable. Partial output retained at {}; call `read_file` with `path: \"{}\"` and `start_line`/`end_line` to inspect the stored prefix.]",
-            receipt.stored_bytes, receipt.total_lines, receipt.uri, receipt.uri
+            "\n\n[Condensed tool output: {raw_bytes} -> {compressed_bytes} bytes. Stored output is TRUNCATED to the first {} bytes ({} lines); the remaining tail is unrecoverable. Partial output retained at {}; call `read_file` with `path: \"{}\"` (`start_line`/`end_line`) or `grep` with `include_pattern: \"{}\"` to inspect the stored prefix.]",
+            receipt.stored_bytes, receipt.total_lines, receipt.uri, receipt.uri, receipt.uri
         );
     }
     format!(
-        "\n\n[Condensed tool output: {raw_bytes} -> {compressed_bytes} bytes. Full output ({} lines) retained at {}; call `read_file` with `path: \"{}\"` and `start_line`/`end_line` to inspect elided sections.]",
-        receipt.total_lines, receipt.uri, receipt.uri
+        "\n\n[Condensed tool output: {raw_bytes} -> {compressed_bytes} bytes. Full output ({} lines) retained at {}; call `read_file` with `path: \"{}\"` (`start_line`/`end_line`) or `grep` with `include_pattern: \"{}\"` to inspect elided sections.]",
+        receipt.total_lines, receipt.uri, receipt.uri, receipt.uri
     )
 }
 
@@ -784,15 +917,22 @@ pub fn condense_text_with_spillover(
         if compressed.contains(&existing_uri) {
             return (compressed, None);
         }
-        let preserved_notice = match vault.receipt_for_uri(&existing_uri, privacy) {
+        let mut preserved_notice = match vault.receipt_for_uri(&existing_uri, privacy) {
             Ok(receipt) => format!(
-                "\n\n[Full untruncated output ({} bytes, {} lines) retained at {}; call `read_file` with `path: \"{}\"` and `start_line`/`end_line` to inspect elided sections.]",
-                receipt.raw_bytes, receipt.total_lines, receipt.uri, receipt.uri
+                "\n\n[Full untruncated output ({} bytes, {} lines) retained at {}; call `read_file` with `path: \"{}\"` (`start_line`/`end_line`) or `grep` with `include_pattern: \"{}\"` to inspect elided sections.]",
+                receipt.raw_bytes, receipt.total_lines, receipt.uri, receipt.uri, receipt.uri
             ),
             Err(_) => format!(
-                "\n\n[Full output retained at {existing_uri}; call `read_file` with `path: \"{existing_uri}\"` and `start_line`/`end_line` to inspect elided sections.]"
+                "\n\n[Full output retained at {existing_uri}; call `read_file` with `path: \"{existing_uri}\"` (`start_line`/`end_line`) or `grep` with `include_pattern: \"{existing_uri}\"` to inspect elided sections.]"
             ),
         };
+        let elided_diag_lines = elided_diagnostic_line_numbers(raw_text, &compressed);
+        if !elided_diag_lines.is_empty() {
+            let diag_hint = format_elided_diagnostic_hint(&elided_diag_lines);
+            if compressed.len() + preserved_notice.len() + diag_hint.len() < raw_text.len() {
+                preserved_notice.push_str(&diag_hint);
+            }
+        }
         if compressed.len() + preserved_notice.len() < raw_text.len() {
             return (compressed, Some(preserved_notice));
         }
@@ -807,12 +947,70 @@ pub fn condense_text_with_spillover(
     }
 
     let receipt = vault.put(tool_name, raw_text, privacy);
-    let notice = format_condensed_spillover_notice(raw_text.len(), compressed.len(), &receipt);
+    let mut notice = format_condensed_spillover_notice(raw_text.len(), compressed.len(), &receipt);
+    let elided_diag_lines = elided_diagnostic_line_numbers(raw_text, &compressed);
+    if !elided_diag_lines.is_empty() {
+        let diag_hint = format_elided_diagnostic_hint(&elided_diag_lines);
+        if compressed.len() + notice.len() + diag_hint.len() + MIN_NET_SAVINGS_BYTES
+            <= raw_text.len()
+        {
+            notice.push_str(&diag_hint);
+        }
+    }
     if compressed.len() + notice.len() + MIN_NET_SAVINGS_BYTES <= raw_text.len() {
         (compressed, Some(notice))
     } else {
         (raw_text.to_string(), None)
     }
+}
+
+/// Zero-allocation ASCII case-insensitive substring check.
+fn contains_ascii_case_insensitive(haystack: &[u8], needle: &[u8]) -> bool {
+    if needle.is_empty() {
+        return true;
+    }
+    if needle.len() > haystack.len() {
+        return false;
+    }
+    haystack
+        .windows(needle.len())
+        .any(|window| window.eq_ignore_ascii_case(needle))
+}
+
+/// Return 1-based line numbers in `raw_text` that carry a high-severity
+/// diagnostic signal (`error`, `FAILED`, `panicked`, `fatal`) and were not
+/// retained verbatim in `compressed`.
+fn elided_diagnostic_line_numbers(raw_text: &str, compressed: &str) -> Vec<usize> {
+    let kept: std::collections::HashSet<&str> = compressed.lines().collect();
+    raw_text
+        .lines()
+        .enumerate()
+        .filter_map(|(idx, line)| {
+            (crate::saliency::is_diagnostic_signal_line(line) && !kept.contains(line))
+                .then_some(idx + 1)
+        })
+        .collect()
+}
+
+/// Format a compact, fail-closed hint disclosing elided diagnostic line numbers.
+fn format_elided_diagnostic_hint(line_numbers: &[usize]) -> String {
+    const MAX_SHOWN: usize = 5;
+    let shown: Vec<String> = line_numbers
+        .iter()
+        .take(MAX_SHOWN)
+        .map(|n| format!("L{n}"))
+        .collect();
+    let suffix = if line_numbers.len() > MAX_SHOWN {
+        format!(", +{} more", line_numbers.len() - MAX_SHOWN)
+    } else {
+        String::new()
+    };
+    format!(
+        "\n[Elided diagnostic lines ({}): {}{}.]",
+        line_numbers.len(),
+        shown.join(", "),
+        suffix
+    )
 }
 
 /// Bytes charged against `max_total_bytes` for one entry: the sliceable
@@ -1120,6 +1318,123 @@ mod tests {
         let full_notice = format_condensed_spillover_notice(5, 3, &full);
         assert!(full_notice.contains("Full output"), "notice: {full_notice}");
         assert!(!full_notice.contains("TRUNCATED"), "notice: {full_notice}");
+    }
+
+    #[test]
+    fn search_lines_finds_symbols_and_enforces_d100_privacy() {
+        let vault = SpilloverVault::new();
+        let raw = concat!(
+            "line 1: boot sequence started\n",
+            "line 2: verifying verify_access_policy symbol\n",
+            "line 3: normal progress\n",
+            "line 4: VERIFY_ACCESS_POLICY returned Ok\n",
+            "line 5: done\n",
+        );
+        let pub_receipt = vault.put("grep", raw, SpilloverPrivacy::Public);
+        let res = vault
+            .search_lines(
+                &pub_receipt.uri,
+                "verify_access_policy",
+                SpilloverSearchOptions {
+                    case_sensitive: false,
+                    offset: 0,
+                    max_matches: 1,
+                },
+                SpilloverPrivacy::Public,
+            )
+            .expect("public search should succeed");
+        assert_eq!(res.total_lines, 5);
+        assert_eq!(res.total_matches, 2);
+        assert_eq!(res.offset, 0);
+        assert_eq!(res.matches.len(), 1);
+        assert!(res.truncated);
+        assert_eq!(res.matches[0].line_number, 2);
+        assert!(res.matches[0].text.contains("verify_access_policy"));
+
+        // Offset pagination + case-sensitive filtering.
+        let page2 = vault
+            .search_lines(
+                &pub_receipt.uri,
+                "verify_access_policy",
+                SpilloverSearchOptions {
+                    case_sensitive: false,
+                    offset: 1,
+                    max_matches: 1,
+                },
+                SpilloverPrivacy::Public,
+            )
+            .expect("page 2 search should succeed");
+        assert_eq!(page2.matches.len(), 1);
+        assert_eq!(page2.matches[0].line_number, 4);
+        assert!(!page2.truncated);
+
+        let cs = vault
+            .search_lines(
+                &pub_receipt.uri,
+                "VERIFY_ACCESS_POLICY",
+                SpilloverSearchOptions {
+                    case_sensitive: true,
+                    offset: 0,
+                    max_matches: 10,
+                },
+                SpilloverPrivacy::Public,
+            )
+            .expect("case-sensitive search should succeed");
+        assert_eq!(cs.total_matches, 1);
+        assert_eq!(cs.matches[0].line_number, 4);
+
+        // D100 non-interference: private entry must refuse public search.
+        let priv_raw = "secret_token_99: private inference output\n";
+        let priv_receipt = vault.put("grep", priv_raw, SpilloverPrivacy::Private);
+        let err = vault
+            .search_lines(
+                &priv_receipt.uri,
+                "secret_token_99",
+                SpilloverSearchOptions::default(),
+                SpilloverPrivacy::Public,
+            )
+            .expect_err("public search on private entry must fail closed");
+        assert!(matches!(err, SpilloverError::PrivateBoundaryRefused { .. }));
+
+        let ok = vault
+            .search_lines(
+                &priv_receipt.uri,
+                "secret_token_99",
+                SpilloverSearchOptions::default(),
+                SpilloverPrivacy::Private,
+            )
+            .expect("private search on private entry should succeed");
+        assert_eq!(ok.total_matches, 1);
+        assert_eq!(ok.matches[0].line_number, 1);
+    }
+
+    #[test]
+    fn condense_text_with_spillover_discloses_elided_diagnostic_line_numbers() {
+        let vault = SpilloverVault::new();
+        let mut lines: Vec<String> = (1..=80)
+            .map(|i| format!("routine build log line {i:03} completed without issues"))
+            .collect();
+        lines[24] = "error[E0308]: mismatched types in src/lib.rs:99".to_string();
+        lines[59] = "test suite::edge_case ... FAILED".to_string();
+        let raw = lines.join("\n");
+        let compressed = format!("{}\n...\n{}", lines[0], lines[79]);
+
+        let (primary, notice) = condense_text_with_spillover(
+            &vault,
+            "terminal",
+            &raw,
+            compressed,
+            SpilloverPrivacy::Public,
+        );
+        let notice = notice.expect("should emit spillover notice");
+        assert!(
+            primary.len() + notice.len() + MIN_NET_SAVINGS_BYTES <= raw.len(),
+            "net byte savings violated"
+        );
+        assert!(
+            notice.contains("Elided diagnostic lines (2): L25, L60."),
+            "notice did not disclose elided diagnostic lines:\n{notice}"
+        );
     }
 
     proptest! {

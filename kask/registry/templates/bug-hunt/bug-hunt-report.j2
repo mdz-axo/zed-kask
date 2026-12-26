@@ -168,7 +168,7 @@ iterations. Treat them as first-class outputs, not afterthoughts.
 ### Report Persistence
 
 After producing the report JSON, the agent creates the run directory and writes the report to
-`~/Documents/zk-data/skills/bug-hunt/{date}-{run}/bug-hunt-report.json` (fixed filename,
+`{artifacts_dir}/skills/bug-hunt/{date}-{run}/bug-hunt-report.json` (fixed filename,
 `expedition_id` inside the JSON) via `create_directory` + `write_file` (or `terminal`).
 
 The report is the durable record of the expedition: later expeditions consume

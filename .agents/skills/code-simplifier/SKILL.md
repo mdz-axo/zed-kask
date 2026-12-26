@@ -64,7 +64,8 @@ simplification itself.
 - **Target condition:** `CSD-1` reports `scope_valid: true`, zero malformed
   candidates and opportunities, every candidate has raw evidence and named
   limitations, `execution_decision` is `analyze_only`, and `CSD-2` returns
-  `analyze_only`, `await_human`, `route`, or `stop_and_report`. A `route` is
+  `analyze_only`, `await_human`, `route`, or `stop_and_report` (a fifth
+  `fix_inputs` loops back to repair inputs). A `route` is
   not an edit authorization; the selected workflow establishes its own
   authority. A caller-owned handoff instead returns the ledger to its named
   caller with `execution_authorizations: 0`; it never routes. A technique
@@ -110,6 +111,9 @@ those records.
 - Proving Rust behavioral equivalence, global deadness, or public-API
   safety. Tests, compiler output, references, and Lisp gates do not establish
   those properties.
+- Simplifying performance-critical or hot-path code where a "simpler" form
+  could regress allocations, latency, or throughput without benchmark
+  evidence (use `gpui-bench` or profiling before proposing hot-path rewrites).
 - Replacing `bug-hunt`'s complexity-hotspot precompute,
   `production-readiness`'s decision-linked `replaces` removal, or
   `verification-compression`'s tombstone protocol. They serve different
@@ -162,7 +166,11 @@ those records.
    inspection (FFI, `no_mangle`, `export_name`, `macro_export`, serde,
    `include!`, build scripts, `#[used]`, registries, string lookups,
    `unsafe`, and feature/target gates). A grep no-match is not reference
-   evidence.
+   evidence. Before classifying unusual code as a simplification or removal
+   candidate, apply Chesterton's Fence: inspect `git --no-pager blame` /
+   commit history to see whether it encodes a platform constraint,
+   workaround, or performance requirement; if the original reason is unclear,
+   record that unknown rather than assuming accidental complexity.
 3. For non-Rust artifacts, use the native checker: template render/callsite
    audits, Lisp receipt checks, or shell syntax/behavior checks. Do not
    extend Rust compiler claims to Bash, Jinja2, or Lisp.
@@ -312,10 +320,12 @@ row, exact source context, conventions, test context, and scope:
 }
 ```
 
-The proposal must preserve behavior, name an independent oracle and a
-falsifier, and fit the surrounding conventions. It is a review artifact,
-not an edit. Removal candidates do not get a direct-edit proposal here;
-they route to a workflow that can establish behavior and authority.
+The proposal must preserve behavior, account for Chesterton's Fence (why the
+current form exists), name an independent oracle and a falsifier (including
+any existing test needing modification to pass, or a hot-path regression),
+and fit the surrounding conventions. It is a review artifact, not an edit.
+Removal candidates do not get a direct-edit proposal here; they route to a
+workflow that can establish behavior and authority.
 
 ### 5. Route once (Act)
 
@@ -323,8 +333,9 @@ Call `lisp_eval` with **CSD-2**. `selected_workflow` is the user's explicit
 choice from `essentialist`, `refactor-architecture`, `code-review`,
 `production-readiness`, `verification-compression`, or `analyze_only`;
 `user_authorized` records only that explicit route choice. Before routing,
-confirm the selected workflow is installed; a missing target returns
-`await_human` with the named gap. Route targets are runtime integrations,
+confirm the selected workflow is installed; if a target is missing, report the
+named gap and stop for the human (CSD-2 performs no installation check). Route
+targets are runtime integrations,
 not hard dependencies, so caller-owned consumers can depend on this skill
 without a dependency cycle. A caller-owned handoff skips this step entirely.
 
@@ -718,7 +729,10 @@ Render with `render_template` using the template ref
   `unreachable_code`), both candidates `unverified` while `find_references`
   is unavailable, no source-file change, and `analyze_only` with zero
   execution authorizations. This is a functional check of fail-closed
-  behavior, not a cleanup efficacy claim.
+  behavior, not a cleanup efficacy claim. The fixture's own `#[allow(dead_code)]`
+  (on `intentionally_suppressed`) is the construct under test and the justified
+  allow-baseline entry under this skill's directory
+  (`kask/scripts/dead-code-allow-baseline.txt`).
 - Structural checks: `bash kask/scripts/check-skill-artifact-hygiene.sh`,
   `bash kask/scripts/audit/skill-corpus-prescreen.sh`,
   `bash kask/scripts/audit/skill-corpus-contract-audit.sh`,

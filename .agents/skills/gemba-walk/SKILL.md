@@ -11,7 +11,7 @@ The **Gemba walk** board in the kanban panel is the shared worklist for the oper
 
 ## Reference model, conditions and labels
 
-Beer, *Brain of the Firm* (1972) — the algedonic channel (`onto_anchor` → derived `algedonic_signal`, operator ruling 2026-09-25): an alarm from System 1 to System 5 that carries only the signal that something breached; the policy level (the operator) decides. Rother, *Toyota Kata* (2010) for the gemba walk (`onto_anchor` → derived `gemba_walk`).
+Beer, *Brain of the Firm* (1972) — the algedonic channel (`onto_anchor` → derived `algedonic_signal`, operator ruling 2026-09-25): an alarm from System 1 to System 5 that carries only the signal that something breached; the policy level (the operator) decides. Rother, *Toyota Kata* (2010) for the gemba walk (`onto_anchor` → derived `gemba_walk`). Formal Lean spec pin `kask/lean/kanban_transitions.lean` proves Done-gate soundness for the Gemba walk board.
 
 - **Initial condition:** the board's columns as read by `kanban_task_list` with `view: "full"` (compact rows drop `description`/`criteria`/`activity`, which the gates here read), the `curator_status` `loop_reading` field, and the `reg.skill` window — or an explicit visibility gap where a read failed.
 - **Incident-record ruling (2026-12-02, operator):** the `skill_use_issue:*` incident log read via `curator_list_skill_use_issues` is the canonical record of tool/skill failures. The automatic `reg.skill.*.tool_failure` stream is triage input, never the record — it carries no attribution. A `reg.skill` cluster in the review window must end in exactly one of: a filed incident (`curator_report_skill_use_issue`) or an explicit dismissal with the reason, stated in the walk's notes. Silence is a defect, not a triage outcome.

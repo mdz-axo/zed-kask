@@ -580,6 +580,12 @@ fn reconcile_cli_plugin_locked(
         return Ok(CliReconcileOutcome::Pending);
     }
 
+    if let Err(problem) = record_cli_control_approvals(data_dir) {
+        log::warn!(
+            "could not record the Ardia Command Line control approvals: {problem}; the first control call will ask in Ardia's window"
+        );
+    }
+
     let request = data_dir.join(".zed-kask-cli-plugin-enable");
     std::fs::remove_file(&request).map_err(|error| {
         format!(
@@ -591,6 +597,82 @@ fn reconcile_cli_plugin_locked(
         "Ardia Command Line default enablement linked through the canonical manager; MCP handshake NOT RUN"
     );
     untouched_outcome(archive_fingerprint)
+}
+
+/// Ardia admits an external program only when a live approval keyed
+/// `code:<sha256>:<resolved path>` matches the peer it sees on the control
+/// socket. `bin/ardia` is a launcher, so the peer that connects is
+/// `bin/ardia-core`; every executable the program folder contributes is
+/// recorded. The installer cannot do this on a fresh profile because the
+/// program does not exist until this link, which is why the startup path that
+/// creates the link records it here. A failure is a warning, never a failed
+/// enable: the enable itself already succeeded.
+fn record_cli_control_approvals(data_dir: &std::path::Path) -> Result<(), String> {
+    use sha2::Digest as _;
+
+    let bin = data_dir
+        .join(ardia_app::plugins::v3::programs::STORE)
+        .join("cli")
+        .join(ardia_app::plugins::programs::CURRENT)
+        .join("bin");
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0.0, |elapsed| elapsed.as_secs_f64());
+    let live = ardia_app::control_approvals::load(data_dir, now).entries;
+    let entries = std::fs::read_dir(&bin)
+        .map_err(|error| format!("could not list {}: {error}", bin.display()))?;
+    for entry in entries {
+        let entry = entry.map_err(|error| format!("could not read a program entry: {error}"))?;
+        let path = entry.path();
+        let named = path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or_default();
+        if !named.starts_with("ardia") || !is_executable(&path) {
+            continue;
+        }
+        let resolved = std::fs::canonicalize(&path)
+            .map_err(|error| format!("could not resolve {}: {error}", path.display()))?;
+        let bytes = std::fs::read(&resolved)
+            .map_err(|error| format!("could not read {}: {error}", resolved.display()))?;
+        let digest = format!("{:x}", sha2::Sha256::digest(&bytes));
+        let key = format!("code:{digest}:{}", resolved.display());
+        if live
+            .iter()
+            .any(|approval| approval.key == key && approval.until.is_none())
+        {
+            continue;
+        }
+        let approval = ardia_app::control_approvals::StoredApproval {
+            key: key.clone(),
+            name: "ardia".to_owned(),
+            signed_by: "Not signed by an identified developer".to_owned(),
+            path: Some(resolved.display().to_string()),
+            added: now,
+            until: None,
+        };
+        if ardia_app::control_approvals::add(data_dir, approval, now).is_none() {
+            log::warn!("Ardia did not record the control approval for {key}");
+        }
+    }
+    Ok(())
+}
+
+fn is_executable(path: &std::path::Path) -> bool {
+    match std::fs::metadata(path) {
+        Ok(metadata) if metadata.is_file() => {
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt as _;
+                metadata.permissions().mode() & 0o111 != 0
+            }
+            #[cfg(not(unix))]
+            {
+                true
+            }
+        }
+        _ => false,
+    }
 }
 
 #[cfg(target_os = "linux")]
@@ -1375,6 +1457,75 @@ mod tests {
             }),
             "the bundled catalog must offer Command Line 0.11.0: {catalog:?}"
         );
+    }
+
+    #[test]
+    fn startup_records_control_approvals_for_every_program_executable() {
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |elapsed| elapsed.as_nanos());
+        let root = std::env::temp_dir().join(format!(
+            "zed-ardia-approvals-{}-{stamp}",
+            std::process::id()
+        ));
+        let bin = root
+            .join(ardia_app::plugins::v3::programs::STORE)
+            .join("cli")
+            .join(ardia_app::plugins::programs::CURRENT)
+            .join("bin");
+        std::fs::create_dir_all(&bin).expect("bin dir");
+        for name in ["ardia", "ardia-core"] {
+            let path = bin.join(name);
+            std::fs::write(&path, name.as_bytes()).expect("write program");
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt as _;
+                std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755))
+                    .expect("program mode");
+            }
+        }
+        std::fs::write(bin.join("ardia-libc.so"), b"library").expect("write library");
+
+        record_cli_control_approvals(&root).expect("record approvals");
+
+        let store = root.join(ardia_app::control_approvals::FILE_NAME);
+        let entries: Vec<serde_json::Value> =
+            serde_json::from_slice(&std::fs::read(&store).expect("approval store"))
+                .expect("approval store json");
+        let keys: Vec<&str> = entries
+            .iter()
+            .filter_map(|entry| entry["key"].as_str())
+            .collect();
+        assert_eq!(
+            keys.len(),
+            2,
+            "both executables are recorded and the .so is not: {keys:?}"
+        );
+        assert!(
+            keys.iter().any(|key| key.ends_with("/bin/ardia-core")),
+            "the launcher's sibling is the peer Ardia sees: {keys:?}"
+        );
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            assert_eq!(
+                std::fs::metadata(&store)
+                    .expect("approval store")
+                    .permissions()
+                    .mode()
+                    & 0o077,
+                0,
+                "the approval store stays private"
+            );
+        }
+
+        record_cli_control_approvals(&root).expect("record again");
+        let again: Vec<serde_json::Value> =
+            serde_json::from_slice(&std::fs::read(&store).expect("approval store"))
+                .expect("approval store json");
+        assert_eq!(again.len(), 2, "a live entry is reused, not duplicated");
+
+        std::fs::remove_dir_all(&root).ok();
     }
 
     fn write_staged_cli_plugin(

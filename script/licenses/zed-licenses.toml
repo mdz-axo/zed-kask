@@ -52,3 +52,20 @@ license = "MIT"
 [[nom-exif.clarify.files]]
 path = 'LICENSE'
 checksum = '9cfbbedc535b1a4b73b2f7f51fd683ac6cae914f6d4bc7f271b9b230dd4e2808'
+
+# zed-kask: merman-core and merman-markup 0.12.2 ship both root LICENSE-APACHE
+# (no leading newline) and THIRD_PARTY_LICENSES/dompurify/LICENSE (Apache-2.0
+# with a leading newline). Without pinning the crate's own license files here,
+# cargo-about's directory walk picks whichever file readdir returns first,
+# flipping assets/licenses.md between local Linux and GitHub Actions runners.
+[merman-core.clarify]
+license = "MIT OR Apache-2.0"
+[[merman-core.clarify.files]]
+path = 'LICENSE-APACHE'
+checksum = 'c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4'
+
+[merman-markup.clarify]
+license = "MIT OR Apache-2.0"
+[[merman-markup.clarify.files]]
+path = 'LICENSE-APACHE'
+checksum = 'c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4'

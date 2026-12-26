@@ -1528,10 +1528,7 @@ impl PickerDelegate for ProjectPickerDelegate {
                 let mut folder_start_offset = 0;
                 let highlighted_match = HighlightedMatchWithPaths {
                     prefix: match location {
-                        SerializedWorkspaceLocation::Remote(options) => {
-                            Some(SharedString::from(options.display_name()))
-                        }
-                        _ => None,
+                        SerializedWorkspaceLocation::Local => None,
                     },
                     match_label: HighlightedMatch::join(match_labels.into_iter().flatten(), ", "),
                     paths: folder_paths
@@ -2004,7 +2001,6 @@ mod tests {
             created_at: None,
             interacted_at: None,
             worktree_paths: Default::default(),
-            remote_connection: None,
             archived: false,
         };
         cx.update(|cx| {

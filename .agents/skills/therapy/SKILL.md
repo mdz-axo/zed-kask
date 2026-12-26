@@ -69,7 +69,7 @@ The scan's counts, the approved-proposal count, the execution check and the post
 - For evaluating a skill — `gemba-walk`'s gemba walk is where the operator evaluates skills and decides proposals.
 - For mechanical pruning without diagnosis — `curator_memory_prune` is the tool; therapy is for contradictions, miscalibration, and reification.
 
-## Grounding
+## Reference models and grounding
 
 ### Computational models of memory (Cox, 2026, OECS; citing Cox & Shiffrin 2017/2024)
 

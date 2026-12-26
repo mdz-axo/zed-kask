@@ -21,7 +21,7 @@ Measured rollout improvement supports a proposal, not human acceptance or permis
 - **Initial condition:** the named scaffold capability gap, current θ_t and Σ_t, `metric_before` across performance/cost/safety, a fixed eval set with an executable evaluator, explicit resource authority, and a pre-registered outcome prediction.
 - **Target condition:** within at most ten outer Kata experiments and five inner PDCA iterations per step, a measured scaffold candidate clears the deterministic acceptance/regression gates and is filed for independent algedonic judgment, or the baseline is retained with the blocker and remaining measured gap reported. A failed Check rolls back, discards or refines; this skill never adopts its own proposal.
 
-## Theoretical Foundation
+## Reference models and theoretical foundation
 
 The skill formalizes self-improvement as a **self-induced update operator** 𝒰 that maps the agent's current configuration to an updated one:
 

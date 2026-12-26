@@ -419,22 +419,6 @@ impl SkillCreatorPage {
                     )
                     .await
                 }
-                SkillLocation::RemoteGlobal(project) => {
-                    let create_task = cx.update(|_window, cx| {
-                        agent::create_remote_global_skill(
-                            project,
-                            &name,
-                            &description,
-                            &body,
-                            disable_model_invocation,
-                            cx,
-                        )
-                    });
-                    match create_task {
-                        Ok(create_task) => create_task.await,
-                        Err(error) => Err(error),
-                    }
-                }
                 SkillLocation::Project { project, worktree } => {
                     write_skill_to_worktree(
                         project,

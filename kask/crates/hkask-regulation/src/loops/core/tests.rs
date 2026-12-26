@@ -110,6 +110,24 @@ fn from_cycle_lost_delivery_is_not_coverage() {
     assert_eq!(metrics.outcome_coverage, None);
 }
 
+#[test]
+fn trigger_origin_wire_names_are_consistent_for_every_variant() {
+    let mut names = Vec::with_capacity(TriggerOrigin::ALL.len());
+    for origin in TriggerOrigin::ALL {
+        let name = origin.as_str();
+        names.push(name);
+        assert_eq!(
+            serde_json::to_value(origin).expect("trigger origin serializes"),
+            serde_json::Value::String(name.to_string()),
+            "serde and as_str must agree for every TriggerOrigin variant"
+        );
+    }
+    names.sort_unstable();
+    let unique = names.len();
+    names.dedup();
+    assert_eq!(names.len(), unique, "trigger wire names must be unique");
+}
+
 /// Outcome coverage is unknown until an outcome is observed. Once one is,
 /// pending interventions stay in the denominator so coverage reflects the
 /// whole intervention surface.

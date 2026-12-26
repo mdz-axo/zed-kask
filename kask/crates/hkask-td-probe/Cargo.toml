@@ -1,0 +1,22 @@
+[package]
+name = "hkask-td-probe"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+description = "Deterministic technical-debt telemetry probe: filtered git churn, Rust AST complexity/error-masking/SATD analysis, ratchet baseline aggregation, and hotspot scoring."
+
+[dependencies]
+clap = { workspace = true }
+serde = { workspace = true, features = ["derive"] }
+serde_json = { workspace = true }
+smol = { workspace = true }
+syn = { workspace = true, features = ["full", "parsing", "visit"] }
+thiserror = { workspace = true }
+walkdir = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }
+
+[lints]
+workspace = true

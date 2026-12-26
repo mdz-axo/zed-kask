@@ -942,67 +942,43 @@ impl AgentContract {
 /// The block is compact — only high-signal fields that change the model's
 /// regulatory posture: loop reading, escalation count, critical alerts,
 /// editor-store degradation, alert log cap status.
-pub(crate) fn format_state_block(snapshot: &serde_json::Value) -> String {
-    let regulation_enabled = match snapshot
-        .get("regulation_enabled")
-        .and_then(|value| value.as_bool())
-    {
-        Some(true) => "yes".to_string(),
-        Some(false) => "no (kask.curator.always_on=false)".to_string(),
-        None => "unavailable".to_string(),
+pub(crate) fn format_state_block(snapshot: &crate::MetacognitionSnapshot) -> String {
+    let regulation_enabled = match snapshot.regulation_enabled {
+        Some(true) => "yes",
+        Some(false) => "no (kask.curator.always_on=false)",
+        None => "unavailable",
     };
-    let measured_count = |field| {
-        snapshot
-            .get(field)
-            .and_then(|value| value.as_u64())
+    let fmt_count = |value: Option<usize>| {
+        value
             .map(|value| value.to_string())
             .unwrap_or_else(|| "unavailable".to_string())
     };
-    let escalations = measured_count("escalation_count");
-    let pending_escalations = measured_count("pending_escalations");
-    let critical = measured_count("critical_alerts");
+    let escalations = fmt_count(snapshot.escalation_count);
+    let pending_escalations = fmt_count(snapshot.pending_escalations);
+    let critical = fmt_count(snapshot.critical_alerts);
     let editor_store_degraded = snapshot
-        .get("editor_store")
-        .and_then(|store| store.get("degraded"))
-        .and_then(|value| value.as_bool())
+        .editor_store_degraded
         .map(|value| value.to_string())
         .unwrap_or_else(|| "unavailable".to_string());
-    let alert_log = match (
-        snapshot
-            .get("alert_log_count")
-            .and_then(|value| value.as_u64()),
-        snapshot
-            .get("alert_log_cap")
-            .and_then(|value| value.as_u64()),
-    ) {
+    let alert_log = match (snapshot.alert_log_count, snapshot.alert_log_cap) {
         (Some(count), Some(cap)) => format!("{count}/{cap}"),
         _ => "unavailable".to_string(),
     };
-    let alert_log_status = match snapshot
-        .get("alert_log_approaching_cap")
-        .and_then(|value| value.as_bool())
-    {
+    let alert_log_status = match snapshot.alert_log_approaching_cap {
         Some(true) => "approaching cap",
         Some(false) => "not approaching cap",
         None => "unavailable",
     };
-    let loop_reading = snapshot
-        .get("loop_reading")
-        .and_then(|value| value.as_str())
-        .unwrap_or("unavailable");
+    let loop_reading = snapshot.loop_reading.as_deref().unwrap_or("unavailable");
     let native_first_rate = match (
-        snapshot
-            .get("native_first_rate")
-            .and_then(|value| value.as_f64()),
-        snapshot
-            .get("native_first_samples")
-            .and_then(|value| value.as_u64()),
+        crate::tools::valid_unit_rate(snapshot.native_first_rate),
+        snapshot.native_first_samples,
     ) {
         (Some(rate), Some(samples)) => {
             format!("{:.0}% of {samples} substantive turns", rate * 100.0)
         }
-        // No substantive turns recorded (or no snapshot): unknown, never
-        // a fabricated "0%" that would read as measured compliance.
+        // No substantive turns recorded (or no snapshot / out-of-range rate):
+        // unknown, never a fabricated "0%" or non-finite "NaN%".
         _ => "unavailable".to_string(),
     };
 
@@ -1585,11 +1561,11 @@ mod capability_claim_tests {
 #[cfg(test)]
 mod status_snapshot_tests {
     use super::*;
-    use serde_json::json;
+    use crate::MetacognitionSnapshot;
 
     #[test]
     fn session_state_does_not_turn_missing_measurements_into_health() {
-        let state = format_state_block(&json!({}));
+        let state = format_state_block(&MetacognitionSnapshot::default());
         assert!(state.contains("Escalations (current cycle): unavailable"));
         assert!(state.contains("Gemba walk cards not Done: unavailable"));
         assert!(state.contains("Critical alerts: unavailable"));
@@ -1602,7 +1578,10 @@ mod status_snapshot_tests {
 
     #[test]
     fn session_state_names_disabled_regulation() {
-        let state = format_state_block(&json!({ "regulation_enabled": false }));
+        let state = format_state_block(&MetacognitionSnapshot {
+            regulation_enabled: Some(false),
+            ..Default::default()
+        });
         assert!(
             state.contains("Regulation enabled: no (kask.curator.always_on=false)"),
             "got: {state}"
@@ -1611,22 +1590,38 @@ mod status_snapshot_tests {
 
     #[test]
     fn session_state_displays_the_providers_actual_readings() {
-        let state = format_state_block(&json!({
-            "escalation_count": 0,
-            "critical_alerts": 0,
-            "editor_store": {"degraded": false},
-            "alert_log_count": 199,
-            "alert_log_cap": 200,
-            "alert_log_approaching_cap": true,
-            "loop_reading": "turning",
-            "native_first_rate": 0.62,
-            "native_first_samples": 26
-        }));
+        let state = format_state_block(&MetacognitionSnapshot {
+            escalation_count: Some(0),
+            critical_alerts: Some(0),
+            editor_store_degraded: Some(false),
+            alert_log_count: Some(199),
+            alert_log_cap: Some(200),
+            alert_log_approaching_cap: Some(true),
+            loop_reading: Some("turning".to_string()),
+            native_first_rate: Some(0.62),
+            native_first_samples: Some(26),
+            ..Default::default()
+        });
 
         assert!(state.contains("Editor memory store degraded: false"));
         assert!(state.contains("Alert log: 199/200 (approaching cap)"));
         assert!(state.contains("Loop reading: turning"));
         assert!(state.contains("Native first rate: 62% of 26 substantive turns"));
+    }
+
+    #[test]
+    fn session_state_drops_non_finite_and_out_of_range_native_first_rate() {
+        for bad_rate in [f64::NAN, f64::INFINITY, -0.1, 1.5] {
+            let state = format_state_block(&MetacognitionSnapshot {
+                native_first_rate: Some(bad_rate),
+                native_first_samples: Some(5),
+                ..Default::default()
+            });
+            assert!(
+                state.contains("Native first rate: unavailable"),
+                "bad rate {bad_rate:?} must render unavailable; got: {state}"
+            );
+        }
     }
 }
 

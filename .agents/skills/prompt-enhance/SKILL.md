@@ -8,6 +8,10 @@ audience: user
 
 Classifies a prompt against a 7-type local routing taxonomy (mapped onto Liu et al.'s four aspects, *Frontiers of Computer Science* 20(3), 2003601, 2026, doi:10.1007/s11704-025-50058-z), rewrites it behind a verbatim source-intent lock, verifies intent at every tier via a decoupled `grill-me` critic (`spawn_agent`) plus `PE-State` and `PE-Intent`, and delivers only a verified result—otherwise the original prompt with findings.
 
+## Reference models
+
+Liu et al., *Frontiers of Computer Science* 20(3), 2003601 (2026, `doi:10.1007/s11704-025-50058-z`), mapped onto the project-local 7-type routing taxonomy; Dean & Ghemawat (2004) MapReduce fan-out/reconsolidate via `unfold_plan`.
+
 ## Initial and target condition
 
 - **Initial condition:** the user's original prompt, intended use, effort tier (`low`|`medium`|`high`), output format (`inline`|`file`|`both`), `unfold_mode`, and `output_shape` (`canonical`|`analytical_task_architect`). Missing critical user intent is a clarifying question (`clarify_first`), never invented scope; non-critical ambiguity may proceed with explicitly labeled, non-binding assumptions.
@@ -28,7 +32,7 @@ Classifies a prompt against a 7-type local routing taxonomy (mapped onto Liu et 
 | `prompt` | *(required)* | Prompt to enhance |
 | `effort` | `medium` | `low` (1 intent-focused critic; no correction), `medium` (1 full critic; +1 correction only on `Prohibition`/`Gap`), `high` (unfolded + up to 3 gated critic attempts). Never silently downgrade `high` or skip intent verification at any tier. |
 | `output_format` | `inline` | `inline` \| `file` \| `both` |
-| `output_path` | *(derived)* | Default: `~/Documents/zk-data/skills/prompt-enhance/{date}-{run}/enhanced-<type>.md` |
+| `output_path` | *(derived)* | Default: `{artifacts_dir}/skills/prompt-enhance/{date}-{run}/enhanced-<type>.md` |
 | `unfold_mode` | `auto` | `auto` (defaults to `rewrite_only`; escalates to `inquiry`/`task_graph` only for genuinely multi-stage research/engineering or `high`) \| `rewrite_only` \| `inquiry` \| `task_graph` |
 | `output_shape` | `canonical` | `canonical` (current source-plus-additions shape) \| `analytical_task_architect` (opt-in five-section profile; explicit caller selection only, formatting only) |
 
@@ -93,7 +97,7 @@ Do **not** burn `render_template` round-trips for `low` or `medium`/`rewrite_onl
 
 ### Step 2 — Verify (every tier; decoupled `spawn_agent` critic + `PE-State` + `PE-Intent`)
 
-1. **Save revision, intent evidence, & hash:** write `enhanced_prompt` to `{run_dir}/revisions/rev-0.txt` (under `~/Documents/zk-data/skills/prompt-enhance/{date}-{run}/`) and compute its 64-char lowercase SHA-256 digest with `sha256sum`. Save the rewrite's `source_delimiters`, `source_references`, `intent_ledger`, `additions`, and `unfolded_plan` (empty for `rewrite_only`, populated for `inquiry`/`task_graph`), plus the caller-resolved `output_shape_resolved`, to `{run_dir}/intent-evidence.json`. Initialize `{run_dir}/review-state.json` with `prompt_revisions: [<digest>]` and `critique_runs: []`.
+1. **Save revision, intent evidence, & hash:** write `enhanced_prompt` to `{run_dir}/revisions/rev-0.txt` (under `{artifacts_dir}/skills/prompt-enhance/{date}-{run}/`) and compute its 64-char lowercase SHA-256 digest with `sha256sum`. Save the rewrite's `source_delimiters`, `source_references`, `intent_ledger`, `additions`, and `unfolded_plan` (empty for `rewrite_only`, populated for `inquiry`/`task_graph`), plus the caller-resolved `output_shape_resolved`, to `{run_dir}/intent-evidence.json`. Initialize `{run_dir}/review-state.json` with `prompt_revisions: [<digest>]` and `critique_runs: []`.
 2. **Pre-dispatch `admit` (`PE-State`, 1 file-backed repo-engine eval — no `jq`):** extract the `PE-State` form verbatim from this file to `{run_dir}/pe-state.lisp` using the command below, write the `action: "admit"` + `request: {attempt_id, kind, level, reviewed_revision, reviewed_prompt_digest}` environment object to `{run_dir}/pe-state-env.json`, then evaluate it with `MAX_STEPS=4000000`, `MAX_DEPTH=1024`. Require `input_valid: true` AND `admit: true`. Then append the pending record (`status: "pending"`) to `review-state.json` before dispatch.
 3. **Dispatch decoupled critic (`spawn_agent`):** send every `enhance-verify` contract input shown below, including optional/defaulted fields—`enhanced_prompt`, `original_prompt`, `source_delimiters`, `source_references`, `intent_ledger`, `additions`, `reviewed_prompt_digest`, `prompt_type`, `effort_tier`, `acceptance_criteria`, `checkability_map`, `attempt_id`, `reviewed_revision`, `round`, `unfold_mode_resolved`, `output_shape_resolved`, `reference_models`, and `unfolded_plan` (empty when not applicable)—using `kask/registry/templates/prompt-enhance/enhance-verify.j2` or its rubric inline. Copyable `prompt-enhance/enhance-verify` context document (every contract field, including optional/defaulted fields): when calling `render_template`, write the following block unchanged to an absolute path as one UTF-8 JSON object document and pass that path as `context_path`; for inline use, serialize the same object as complete JSON text for the tool's `context` string:
    ```json
@@ -235,7 +239,7 @@ When `unfold_mode_resolved` is `clarify_first`, deliver only the `clarifying_que
 
 ## Executor Discipline
 
-- **Artifact placement:** write working files (`revisions/rev-<n>.txt`, `review-state.json`, `intent-evidence.json`, extracted gate forms, `pe-state-env.json`, `pe-intent-env.json`, optional context JSON) only under `~/Documents/zk-data/skills/prompt-enhance/{date}-{run}/`—never inside `.agents/skills/prompt-enhance/`.
+- **Artifact placement:** write working files (`revisions/rev-<n>.txt`, `review-state.json`, `intent-evidence.json`, extracted gate forms, `pe-state-env.json`, `pe-intent-env.json`, optional context JSON) only under `{artifacts_dir}/skills/prompt-enhance/{date}-{run}/`—never inside `.agents/skills/prompt-enhance/`.
 - **Large contexts (`>2 KB`):** if calling `render_template` (e.g., `high` tier), write the complete context object unchanged to an absolute path (expand `~` to `/home/...`) as one UTF-8 JSON object document and pass that path as `context_path`; do not pass the object itself as `context`.
 - **Stop bound:** stop after 3 consecutive identical tool failures and return the ORIGINAL prompt with the blocker and `delivery_verdict: "verification_not_run"`; never deliver the last rewrite as enhanced output.
 
@@ -248,7 +252,7 @@ When `unfold_mode_resolved` is `clarify_first`, deliver only the `clarifying_que
 - Keep reference models (academic papers, standards, or built exemplars) distinct from ontological anchors (`onto_anchor`): never fabricate a reference-model citation on `unanchored_in_zk_ref_open`, and never fabricate an ontology concept or URI on `resolution: null`; disclose either gap separately. Reference-model gaps follow their separate review path.
 - Never upgrade a `fail`, `rewrite_needed`, pending, or stale verdict to `pass`, never claim a proposed check ran unless executed, and never deliver or write a failed rewrite as enhanced output—return the ORIGINAL prompt with findings.
 - Treat `PE-Intent` as canonical-envelope, listed-evidence, provenance, and digest evidence, not proof of delimiter collision freedom, reference/ledger completeness, or semantic equivalence; the independent intent critic must check delimiter collisions, independently extract source references, and judge whether any addition blocks the source intent at every tier.
-- Retained artifacts per run live only in `~/Documents/zk-data/skills/prompt-enhance/{date}-{run}/` (`revisions/rev-<n>.txt`, `review-state.json`, `intent-evidence.json`, extracted gate forms, `pe-state-env.json`, `pe-intent-env.json`, optional `enhanced-<type>.md` only after a verified pass); delete any ad-hoc scratch files before closing.
+- Retained artifacts per run live only in `{artifacts_dir}/skills/prompt-enhance/{date}-{run}/` (`revisions/rev-<n>.txt`, `review-state.json`, `intent-evidence.json`, extracted gate forms, `pe-state-env.json`, `pe-intent-env.json`, optional `enhanced-<type>.md` only after a verified pass); delete any ad-hoc scratch files before closing.
 
 ## Registry Templates & Reference
 

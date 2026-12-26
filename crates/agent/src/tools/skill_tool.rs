@@ -83,11 +83,6 @@ pub fn render_skill_envelope(skill: &Skill, body: &str) -> String {
 pub struct SkillToolInput {
     /// The name of the skill to retrieve
     pub name: String,
-    /// The user's full request, passed to the skill as `task`. Include the
-    /// target, question, scope, and constraints — the skill runs against this
-    /// text, so a bare summary makes it run blind.
-    #[serde(default)]
-    pub task: String,
 }
 
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]

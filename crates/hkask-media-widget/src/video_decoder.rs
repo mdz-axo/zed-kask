@@ -8069,7 +8069,9 @@ pub(crate) mod tests {
             .expect("initial real-output reading")
             .consumed;
         let mut consumed = initial;
-        let deadline = Instant::now() + Duration::from_millis(500);
+        // Headless CI runners running parallel test suites can take >500ms for
+        // the ALSA null output thread to schedule and consume the first block.
+        let deadline = Instant::now() + Duration::from_secs(2);
         while consumed <= initial && Instant::now() < deadline {
             player
                 .advance_and_decode()

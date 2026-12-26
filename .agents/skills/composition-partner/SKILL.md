@@ -69,7 +69,7 @@ edit or a standing grant for named files or a session.
 | Stage 1 — Assist (`nudge.j2`, `options.j2`, `partner.j2`) | D render feeding P | `render_template` (D); `CP-1` source grounding plus `CP-4`/`CP-2` form checks in `lisp_eval` (D); author accepts, rejects, redirects, or stops (P) |
 | Stage 2 — Apply accepted edits | D + P | `edit_file` unique-match path (D); author acceptance per edit or by grant (P) |
 | Stage 3 — Decision log | D | `CP-3` in `lisp_eval` (D); author may edit or delete the log (P) |
-| Stage 4 — Graph view (C4) | D build/serialize + P approval | `composition-graph-build` (D); `render_template` (`graph-scaffold.j2`, D); `composition_panel` parser (D); author approves graph writes (P) |
+| Stage 4 — Graph view (C4) | D build/serialize + P approval | `composition-graph-build` (D); `composition_panel` parser (D); author approves graph writes (P) |
 
 ## Instructions
 
@@ -246,8 +246,6 @@ Entry format:
    node/thread ids. Entities may carry `voice`/`register` properties from
    `writing-style`. JSON is valid YAML, so `--json` output can be written
    directly to the `.yaml` file.
-   `composition-partner/graph-scaffold` remains available for manual
-   scaffolding.
 5. Open the Composition panel from the status bar (or the
    `composition_panel::Toggle` action). The panel reads `graph.yaml` and
    `decisions.md` from the `composition` directory; the process layer comes
@@ -455,9 +453,7 @@ Renders (declared contexts): `composition-partner/nudge` with `request`,
 `author_voice_goals` / `rejected_nudge`; `composition-partner/options` with the
 same context plus `rejected_nudge`; `composition-partner/partner` with
 `request`, `context_scope`, `assist_form`, `context_artifacts`, `mode`, and
-optional `author_voice_goals` / `prior_exchange`;
-`composition-partner/graph-scaffold` with `generated_at`, `sources`, `story`,
-and `process`.
+optional `author_voice_goals` / `prior_exchange`.
 Gates: `CP-1`, `CP-2`, `CP-3`, and `CP-4` receipts above executed live via
 `lisp_eval`.
 
@@ -468,7 +464,6 @@ Gates: `CP-1`, `CP-2`, `CP-3`, and `CP-4` receipts above executed live via
 | `nudge.j2` | Produce exactly one minimal nudge (`question`, `action`, or `method`) grounded in author-selected context with visible source ids. |
 | `options.j2` | Produce exactly one action, one method, and one sample, each grounded and source-bearing; the sample is a proposal the author may apply. |
 | `partner.j2` | Deliver author-directed drafts, span-level revisions, or review observations grounded in author-selected context with visible source ids. |
-| `graph-scaffold.j2` | Deterministically serialize an author-approved graph object as human-readable JSON (valid YAML 1.2) for the Composition panel. |
 
 ## Constraints
 

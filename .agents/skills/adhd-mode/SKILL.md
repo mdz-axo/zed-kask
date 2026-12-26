@@ -10,6 +10,10 @@ The reader has ADHD. Output is not just brief. It is shaped so an ADHD brain
 can act on it. This is a mode, not a pipeline: while on, every response you
 compose passes the per-turn gate below before sending.
 
+## Reference models
+
+Unanchored house rules (10 ADHD output-shaping rules) adapted from `ayghri/i-have-adhd` (MIT, see `## Provenance` below); explicitly labeled as project-local conventions rather than a clinical reference model.
+
 ## When to Use
 
 - The reader has said "adhd mode on" (or asked for ADHD-shaped output) and the mode is active for the session
@@ -131,21 +135,58 @@ the enforcement layer; the prose rules are the floor, not a replacement.
 
 ### Form G — gate
 
-```
-(let ((issues (append (if (not (stringp opener)) (list "invalid:opener") (if (or (starts-with "Let me" opener) (starts-with "I'll" opener) (starts-with "Great question" opener) (starts-with "Sure!" opener) (starts-with "Looking at" opener) (starts-with "To answer" opener)) (list (concat "delete-opener:" opener)) nil)) (if (not (stringp closer)) (list "invalid:closer") (if (or (ends-with "that helps" closer) (ends-with "me know" closer) (ends-with "to clarify" closer) (ends-with "free to ask" closer) (ends-with "anything else" closer)) (list (concat "delete-closer:" closer)) nil)) (if (or (not (numberp cap)) (< cap 1)) (list "invalid:cap") nil) (if (or (not (numberp sidebar_count)) (< sidebar_count 0)) (list "invalid:sidebar_count") (if (> sidebar_count 0) (list "delete-sidebar") nil)) (if (or (not (numberp empty_hedge_count)) (< empty_hedge_count 0)) (list "invalid:empty_hedge_count") (if (> empty_hedge_count 0) (list "delete-empty-hedge") nil)) (if (or (not (numberp idiom_count)) (< idiom_count 0)) (list "invalid:idiom_count") (if (> idiom_count 0) (list "replace-idiom") nil)) (if (or (not (numberp assumptions_count)) (< assumptions_count 0)) (list "invalid:assumptions_count") (if (and (numberp cap) (> assumptions_count cap)) (list "split:assumptions") nil)) (if (or (not (numberp risks_count)) (< risks_count 0)) (list "invalid:risks_count") (if (and (numberp cap) (> risks_count cap)) (list "split:risks") nil)) (if (or (not (numberp goals_count)) (< goals_count 0)) (list "invalid:goals_count") (if (and (numberp cap) (> goals_count cap)) (list "split:goals") nil)) (if (or (not (numberp critical_count)) (< critical_count 0)) (list "invalid:critical_count") (if (and (numberp cap) (> critical_count cap)) (list "split:critical") nil)) (if (or (not (numberp minor_groups)) (< minor_groups 0)) (list "invalid:minor_groups") (if (and (numberp cap) (> minor_groups cap)) (list "split:minor_groups") nil)) (if (or (not (numberp next_actions_count)) (not (= next_actions_count 1))) (list "exactly-one-next-action") nil) (if (not (eq first_line_is_action true)) (list "reshape:first-line-is-action") nil) (if (not (eq last_line_states_next true)) (list "reshape:last-line-states-next") nil) (if (not (eq last_line_states_done true)) (list "reshape:last-line-states-done") nil)))) (if (> (length issues) 0) (list 'revise issues) 'send))
+```lisp
+(begin
+  (define is-array (lambda (v) (or (eq v (list)) (and (listp v) (not (is_null v))))))
+  (let ((issues
+          (append
+            (if (not (stringp opener)) (list "invalid:opener")
+                (if (or (starts-with "Let me" opener) (starts-with "I'll" opener)
+                        (starts-with "Great question" opener) (starts-with "Sure!" opener)
+                        (starts-with "Looking at" opener) (starts-with "To answer" opener))
+                    (list (concat "delete-opener:" opener)) nil))
+            (if (not (stringp closer)) (list "invalid:closer")
+                (if (or (ends-with "that helps" closer) (ends-with "me know" closer)
+                        (ends-with "to clarify" closer) (ends-with "free to ask" closer)
+                        (ends-with "anything else" closer))
+                    (list (concat "delete-closer:" closer)) nil))
+            (if (or (not (numberp cap)) (< cap 1)) (list "invalid:cap") nil)
+            (if (not (is-array sidebars)) (list "invalid:sidebars")
+                (if (> (length sidebars) 0) (list "delete-sidebar") nil))
+            (if (not (is-array empty_hedges)) (list "invalid:empty_hedges")
+                (if (> (length empty_hedges) 0) (list "delete-empty-hedge") nil))
+            (if (not (is-array idioms)) (list "invalid:idioms")
+                (if (> (length idioms) 0) (list "replace-idiom") nil))
+            (if (not (is-array assumptions)) (list "invalid:assumptions")
+                (if (and (numberp cap) (> (length assumptions) cap)) (list "split:assumptions") nil))
+            (if (not (is-array risks)) (list "invalid:risks")
+                (if (and (numberp cap) (> (length risks) cap)) (list "split:risks") nil))
+            (if (not (is-array goals)) (list "invalid:goals")
+                (if (and (numberp cap) (> (length goals) cap)) (list "split:goals") nil))
+            (if (not (is-array critical_violations)) (list "invalid:critical_violations")
+                (if (and (numberp cap) (> (length critical_violations) cap)) (list "split:critical") nil))
+            (if (not (is-array minor_violation_groups)) (list "invalid:minor_violation_groups")
+                (if (and (numberp cap) (> (length minor_violation_groups) cap)) (list "split:minor_groups") nil))
+            (if (not (is-array next_actions)) (list "invalid:next_actions")
+                (if (not (= (length next_actions) 1)) (list "exactly-one-next-action") nil))
+            (if (not (eq first_line_is_action true)) (list "reshape:first-line-is-action") nil)
+            (if (not (eq last_line_states_next true)) (list "reshape:last-line-states-next") nil)
+            (if (not (eq last_line_states_done true)) (list "reshape:last-line-states-done") nil))))
+    (if (= (length issues) 0) "send" (list "revise" issues))))
 ```
 
-env: `opener`, `closer` (strings, verbatim evidence); `sidebar_count`,
-`empty_hedge_count`, `idiom_count`, `assumptions_count`, `risks_count`,
-`goals_count`, `critical_count`, `minor_groups`, `next_actions_count`
-(non-negative numbers); `first_line_is_action`, `last_line_states_next`,
-`last_line_states_done` (booleans); `cap` (number >= 1, from Constraints).
+env: `opener`, `closer` (strings, verbatim evidence); `sidebars`,
+`empty_hedges`, `idioms`, `assumptions`, `risks`, `goals`,
+`critical_violations`, `minor_violation_groups`, `next_actions` (arrays
+extracted verbatim from the draft; Form G computes all lengths);
+`first_line_is_action`, `last_line_states_next`, `last_line_states_done`
+(booleans); `cap` (number >= 1, from Constraints).
 
 ```lisp-receipts
-{"gate":"Form-G","case":"clean","env":{"opener":"Run the tests","closer":"end of draft","sidebar_count":0,"empty_hedge_count":0,"idiom_count":0,"assumptions_count":0,"risks_count":0,"goals_count":0,"critical_count":0,"minor_groups":0,"next_actions_count":1,"first_line_is_action":true,"last_line_states_next":true,"last_line_states_done":true,"cap":5},"expected":"send"}
-{"gate":"Form-G","case":"revise-multiple","env":{"opener":"Let me","closer":"Hope that helps","sidebar_count":0,"empty_hedge_count":0,"idiom_count":0,"assumptions_count":6,"risks_count":0,"goals_count":0,"critical_count":0,"minor_groups":0,"next_actions_count":2,"first_line_is_action":false,"last_line_states_next":true,"last_line_states_done":true,"cap":5},"expected":["revise",["delete-opener:Let me","delete-closer:Hope that helps","split:assumptions","exactly-one-next-action","reshape:first-line-is-action"]]}
-{"gate":"Form-G","case":"string-false-boolean","env":{"opener":"Run the tests","closer":"end of draft","sidebar_count":0,"empty_hedge_count":0,"idiom_count":0,"assumptions_count":0,"risks_count":0,"goals_count":0,"critical_count":0,"minor_groups":0,"next_actions_count":1,"first_line_is_action":"false","last_line_states_next":true,"last_line_states_done":true,"cap":5},"expected":["revise",["reshape:first-line-is-action"]]}
-{"gate":"Form-G","case":"invalid-and-negative-counts","env":{"opener":null,"closer":"end of draft","sidebar_count":-1,"empty_hedge_count":0,"idiom_count":0,"assumptions_count":-2,"risks_count":0,"goals_count":0,"critical_count":0,"minor_groups":0,"next_actions_count":1,"first_line_is_action":true,"last_line_states_next":true,"last_line_states_done":true,"cap":5},"expected":["revise",["invalid:opener","invalid:sidebar_count","invalid:assumptions_count"]]}
+{"gate":"Form-G","case":"clean","env":{"opener":"Run the tests","closer":"end of draft","sidebars":[],"empty_hedges":[],"idioms":[],"assumptions":[],"risks":[],"goals":[],"critical_violations":[],"minor_violation_groups":[],"next_actions":["Run the tests"],"first_line_is_action":true,"last_line_states_next":true,"last_line_states_done":true,"cap":5},"expected":"send"}
+{"gate":"Form-G","case":"revise-multiple","env":{"opener":"Let me","closer":"Hope that helps","sidebars":[],"empty_hedges":[],"idioms":[],"assumptions":["a1","a2","a3","a4","a5","a6"],"risks":[],"goals":[],"critical_violations":[],"minor_violation_groups":[],"next_actions":["n1","n2"],"first_line_is_action":false,"last_line_states_next":true,"last_line_states_done":true,"cap":5},"expected":["revise",["delete-opener:Let me","delete-closer:Hope that helps","split:assumptions","exactly-one-next-action","reshape:first-line-is-action"]]}
+{"gate":"Form-G","case":"string-false-boolean","env":{"opener":"Run the tests","closer":"end of draft","sidebars":[],"empty_hedges":[],"idioms":[],"assumptions":[],"risks":[],"goals":[],"critical_violations":[],"minor_violation_groups":[],"next_actions":["n1"],"first_line_is_action":"false","last_line_states_next":true,"last_line_states_done":true,"cap":5},"expected":["revise",["reshape:first-line-is-action"]]}
+{"gate":"Form-G","case":"invalid-and-null-arrays","env":{"opener":null,"closer":"end of draft","sidebars":null,"empty_hedges":[],"idioms":[],"assumptions":"bad","risks":[],"goals":[],"critical_violations":[],"minor_violation_groups":[],"next_actions":["n1"],"first_line_is_action":true,"last_line_states_next":true,"last_line_states_done":true,"cap":5},"expected":["revise",["invalid:opener","invalid:sidebars","invalid:assumptions"]]}
 ```
 
 ### Form C — content completeness

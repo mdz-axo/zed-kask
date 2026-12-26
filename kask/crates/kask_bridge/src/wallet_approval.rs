@@ -842,6 +842,79 @@ pub(crate) async fn handle(request: WalletApprovalRequest, cx: &mut AsyncApp) {
     .await;
 }
 
+fn require_grant(grant: &str, required: &str, message: &str) -> Result<(), InferenceErrorPayload> {
+    if crate::delegation_grants::grant_holds(Some(grant), required) {
+        Ok(())
+    } else {
+        Err(refusal("Auth", message))
+    }
+}
+
+fn validate_restore_policy(
+    restore: &RestoreIntent,
+    policy: &hkask_wallet_core::SpendCapPolicy,
+) -> Result<(), InferenceErrorPayload> {
+    if restore.network != policy.network {
+        return Err(refusal(
+            "PolicyDenied",
+            format!(
+                "restore network ({}) does not match configured wallet network ({})",
+                restore.network, policy.network
+            ),
+        ));
+    }
+    let allow_loopback = policy.network.allows_loopback_urls();
+    let normalized_target =
+        hkask_wallet_core::validate_public_https_url(&restore.mint_url, allow_loopback).map_err(
+            |_| {
+                refusal(
+                    "PolicyDenied",
+                    "restore mint URL is not valid for the configured network",
+                )
+            },
+        )?;
+    let allowlisted = policy.allowed_mints.iter().any(|m| {
+        hkask_wallet_core::validate_public_https_url(m, allow_loopback)
+            .is_ok_and(|a| a.as_str() == normalized_target.as_str())
+    });
+    if !allowlisted {
+        return Err(refusal(
+            "PolicyDenied",
+            "restore mint URL is not in kask.wallet.allowed_mints",
+        ));
+    }
+    Ok(())
+}
+
+async fn prompt_active_window(
+    message: &str,
+    detail: &str,
+    approve_label: &str,
+    no_window_msg: &str,
+    decline_msg: &str,
+    cx: &mut AsyncApp,
+) -> Result<(), InferenceErrorPayload> {
+    let window = cx
+        .update(|cx| {
+            cx.active_window()
+                .or_else(|| cx.windows().into_iter().next())
+        })
+        .ok_or_else(|| refusal("Unavailable", no_window_msg))?;
+
+    let buttons = [approve_label, DECLINE_LABEL];
+    let answer = cx.update_window(window, |_, window, cx| {
+        window.prompt(PromptLevel::Warning, message, Some(detail), &buttons, cx)
+    });
+    let approved = match answer {
+        Ok(receiver) => answer_approves(receiver.await),
+        Err(_) => false,
+    };
+    if !approved {
+        return Err(refusal("Cancelled", decline_msg));
+    }
+    Ok(())
+}
+
 /// Testable core of the GPUI-side wallet approval handler.
 async fn handle_with_state(
     request: WalletApprovalRequest,
@@ -859,170 +932,117 @@ async fn handle_with_state(
         reply,
     } = request;
 
+    let outcome = dispatch_operation(operation, &grant, ledger, hmac_key, now_secs, cx).await;
+    let _ = reply.send(outcome);
+}
+
+async fn dispatch_operation(
+    operation: WalletApprovalOperation,
+    grant: &str,
+    ledger: &Mutex<RollingSpendLedger>,
+    hmac_key: &[u8],
+    now_secs: u64,
+    cx: &mut AsyncApp,
+) -> Result<WalletApprovalResponse, InferenceErrorPayload> {
     match operation {
         WalletApprovalOperation::NwcQuery(query) => {
-            if !crate::delegation_grants::grant_holds(
-                Some(&grant),
+            require_grant(
+                grant,
                 crate::delegation_grants::WALLET_DB_UNLOCK,
-            ) {
-                let _ = reply.send(Err(refusal(
-                    "Auth",
-                    "the wallet_db_unlock grant was revoked before NWC query execution",
-                )));
-                return;
-            }
-            let nwc_uri = match read_keychain_slot(
+                "the wallet_db_unlock grant was revoked before NWC query execution",
+            )?;
+            let nwc_uri = read_keychain_slot(
                 crate::WALLET_NWC_URI_CREDENTIAL_URL,
                 "NWC connection URI is not configured; set it in Settings > Kask > Wallet",
                 cx,
             )
-            .await
-            {
-                Ok(u) => u,
-                Err(err) => {
-                    let _ = reply.send(Err(err));
-                    return;
-                }
-            };
+            .await?;
             // NWC uses tokio timers/IO, so it must run on the Tokio runtime, not
             // GPUI's background executor (which has no Tokio reactor).
-            let outcome = gpui_tokio::Tokio::spawn(&*cx, async move {
+            gpui_tokio::Tokio::spawn(&*cx, async move {
                 let rail = crate::nwc_rail::NwcRail::new(nwc_uri);
                 crate::nwc_rail::execute_nwc_query(&rail, &query)
                     .await
                     .map(WalletApprovalResponse::NwcResult)
                     .map_err(lightning_err_to_ipc)
             })
-            .await;
-            let outcome = match outcome {
-                Ok(outcome) => outcome,
-                Err(join_error) => Err(refusal(
+            .await
+            .map_err(|join_error| {
+                refusal(
                     "Unavailable",
                     format!("NWC query task failed: {join_error}"),
-                )),
-            };
-            let _ = reply.send(outcome);
+                )
+            })?
         }
         WalletApprovalOperation::SpendApprove(intent) => {
-            if !crate::delegation_grants::grant_holds(
-                Some(&grant),
+            require_grant(
+                grant,
                 crate::delegation_grants::WALLET_SPEND_APPROVE,
-            ) {
-                let _ = reply.send(Err(refusal(
-                    "Auth",
-                    "the wallet_spend_approve grant was revoked before execution",
-                )));
-                return;
-            }
-
-            if let Err(err) = refuse_nwc_spend_with_hard_fee_cap(&intent) {
-                let _ = reply.send(Err(err));
-                return;
-            }
+                "the wallet_spend_approve grant was revoked before execution",
+            )?;
+            refuse_nwc_spend_with_hard_fee_cap(&intent)?;
 
             let policy = cx.update(|cx| KaskSettings::get_global(cx).wallet.to_spend_cap_policy());
 
             // 1. Pre-modal policy + rolling 24h cap check (pure — no keychain read).
             let remaining_after = {
-                let Ok(guard) = ledger.lock() else {
-                    let _ = reply.send(Err(refusal(
+                let guard = ledger.lock().map_err(|_| {
+                    refusal(
                         "Unavailable",
                         "wallet spend ledger mutex poisoned; failing closed",
-                    )));
-                    return;
-                };
-                match guard.check_policy(&policy, &intent, now_secs) {
-                    Ok(remaining) => remaining,
-                    Err(err) => {
-                        let _ = reply.send(Err(policy_refusal_to_ipc(err)));
-                        return;
-                    }
-                }
-            };
-
-            // 2. Mandatory active editor window — no window = refusal, zero keychain reads.
-            let Some(window) = cx.update(|cx| {
-                cx.active_window()
-                    .or_else(|| cx.windows().into_iter().next())
-            }) else {
-                let _ = reply.send(Err(refusal(
-                    "Unavailable",
-                    "wallet spending requires an open editor window for native operator approval",
-                )));
-                return;
+                    )
+                })?;
+                guard
+                    .check_policy(&policy, &intent, now_secs)
+                    .map_err(policy_refusal_to_ipc)?
             };
 
             let message = spend_approval_message(&intent);
-            let detail = match spend_approval_detail(&intent, remaining_after) {
-                Ok(d) => d,
-                Err(err) => {
-                    let _ = reply.send(Err(err));
-                    return;
-                }
-            };
+            let detail = spend_approval_detail(&intent, remaining_after)?;
             let approve_label = approve_button_label(intent.amount.as_u64());
-            let buttons = [approve_label.as_str(), DECLINE_LABEL];
 
-            // 3. Mandatory native GPUI confirmation modal (never bypassed).
-            let answer = cx.update_window(window, |_, window, cx| {
-                window.prompt(PromptLevel::Warning, &message, Some(&detail), &buttons, cx)
-            });
-            let approved = match answer {
-                Ok(receiver) => answer_approves(receiver.await),
-                Err(_) => false,
-            };
-            if !approved {
-                let _ = reply.send(Err(refusal(
-                    "Cancelled",
-                    "the operator declined the payment; no funds moved",
-                )));
-                return;
-            }
+            // 2-3. Mandatory active editor window + native GPUI confirmation modal (never bypassed).
+            prompt_active_window(
+                &message,
+                &detail,
+                &approve_label,
+                "wallet spending requires an open editor window for native operator approval",
+                "the operator declined the payment; no funds moved",
+                cx,
+            )
+            .await?;
 
             // 4. Only AFTER explicit operator approval: re-establish every
             //    authorization input. The grant, policy and clock were
             //    snapshotted before a modal that may have stayed open
             //    arbitrarily long; a revocation, tightened cap, or the
             //    passage of time must invalidate this in-flight payment.
-            if !crate::delegation_grants::grant_holds(
-                Some(&grant),
+            require_grant(
+                grant,
                 crate::delegation_grants::WALLET_SPEND_APPROVE,
-            ) {
-                let _ = reply.send(Err(refusal(
-                    "Auth",
-                    "the wallet_spend_approve grant was revoked while the approval dialog was open",
-                )));
-                return;
-            }
+                "the wallet_spend_approve grant was revoked while the approval dialog was open",
+            )?;
             let policy = cx.update(|cx| KaskSettings::get_global(cx).wallet.to_spend_cap_policy());
             let now_secs = current_unix_secs();
             // verify mainnet consent belt (T10), reserve budget atomically,
             // and mint the short-lived HMAC receipt.
-            let outcome =
-                finalize_after_approval(&intent, &policy, ledger, hmac_key, now_secs, cx).await;
-            let _ = reply.send(outcome);
+            finalize_after_approval(&intent, &policy, ledger, hmac_key, now_secs, cx).await
         }
         WalletApprovalOperation::WonSettlementApprove(won) => {
-            if !crate::delegation_grants::grant_holds(
-                Some(&grant),
+            require_grant(
+                grant,
                 crate::delegation_grants::WALLET_SPEND_APPROVE,
-            ) {
-                let _ = reply.send(Err(refusal(
-                    "Auth",
-                    "the wallet_spend_approve grant was revoked before WoN settlement approval",
-                )));
-                return;
-            }
+                "the wallet_spend_approve grant was revoked before WoN settlement approval",
+            )?;
             let policy = cx.update(|cx| KaskSettings::get_global(cx).wallet.to_spend_cap_policy());
             if won.intent.network != policy.network {
-                let _ = reply.send(Err(refusal(
+                return Err(refusal(
                     "PolicyDenied",
                     format!(
                         "WoN settlement network ({}) does not match configured wallet network ({})",
                         won.intent.network, policy.network
                     ),
-                )));
-                return;
+                ));
             }
             // Enforce mainnet_enabled, per-transaction, fee, and rolling
             // daily caps before showing the operator the settlement.
@@ -1030,127 +1050,52 @@ async fn handle_with_state(
                 let ledger = ledger
                     .lock()
                     .unwrap_or_else(|poisoned| poisoned.into_inner());
-                if let Err(error) = ledger.check_policy(&policy, &won.intent, current_unix_secs()) {
-                    let _ = reply.send(Err(policy_refusal_to_ipc(error)));
-                    return;
-                }
+                ledger
+                    .check_policy(&policy, &won.intent, current_unix_secs())
+                    .map_err(policy_refusal_to_ipc)?;
             }
-            let Some(window) = cx.update(|cx| {
-                cx.active_window()
-                    .or_else(|| cx.windows().into_iter().next())
-            }) else {
-                let _ = reply.send(Err(refusal(
-                    "Unavailable",
-                    "WoN settlement approval requires an open editor window",
-                )));
-                return;
-            };
             let message = won_settlement_approval_message(&won);
             let detail = won_settlement_approval_detail(&won);
             let approve_label = approve_button_label(won.intent.amount.as_u64());
-            let buttons = [approve_label.as_str(), DECLINE_LABEL];
-            let answer = cx.update_window(window, |_, window, cx| {
-                window.prompt(PromptLevel::Warning, &message, Some(&detail), &buttons, cx)
-            });
-            let approved = match answer {
-                Ok(receiver) => answer_approves(receiver.await),
-                Err(_) => false,
-            };
-            if !approved {
-                let _ = reply.send(Err(refusal(
-                    "Cancelled",
-                    "the operator declined the WoN settlement; no transaction was approved",
-                )));
-                return;
-            }
-            if !crate::delegation_grants::grant_holds(
-                Some(&grant),
+            prompt_active_window(
+                &message,
+                &detail,
+                &approve_label,
+                "WoN settlement approval requires an open editor window",
+                "the operator declined the WoN settlement; no transaction was approved",
+                cx,
+            )
+            .await?;
+
+            require_grant(
+                grant,
                 crate::delegation_grants::WALLET_SPEND_APPROVE,
-            ) {
-                let _ = reply.send(Err(refusal(
-                    "Auth",
-                    "the wallet_spend_approve grant was revoked while the approval dialog was open",
-                )));
-                return;
-            }
+                "the wallet_spend_approve grant was revoked while the approval dialog was open",
+            )?;
             // The policy may have changed while the native dialog was open.
             // Re-read it before reserving so the operator's current limits
             // govern the settlement.
             let policy = cx.update(|cx| KaskSettings::get_global(cx).wallet.to_spend_cap_policy());
             if won.intent.network != policy.network {
-                let _ = reply.send(Err(refusal(
+                return Err(refusal(
                     "PolicyDenied",
                     format!(
                         "WoN settlement network ({}) does not match configured wallet network ({})",
                         won.intent.network, policy.network
                     ),
-                )));
-                return;
+                ));
             }
             let now_secs = current_unix_secs();
-            let outcome =
-                finalize_won_after_approval(&won, &policy, ledger, hmac_key, now_secs, cx).await;
-            let _ = reply.send(outcome);
+            finalize_won_after_approval(&won, &policy, ledger, hmac_key, now_secs, cx).await
         }
         WalletApprovalOperation::RestoreConfirm(restore) => {
-            if !crate::delegation_grants::grant_holds(
-                Some(&grant),
+            require_grant(
+                grant,
                 crate::delegation_grants::WALLET_SPEND_APPROVE,
-            ) {
-                let _ = reply.send(Err(refusal(
-                    "Auth",
-                    "the wallet_spend_approve grant was revoked before seed restore confirmation",
-                )));
-                return;
-            }
-
+                "the wallet_spend_approve grant was revoked before seed restore confirmation",
+            )?;
             let policy = cx.update(|cx| KaskSettings::get_global(cx).wallet.to_spend_cap_policy());
-            if restore.network != policy.network {
-                let _ = reply.send(Err(refusal(
-                    "PolicyDenied",
-                    format!(
-                        "restore network ({}) does not match configured wallet network ({})",
-                        restore.network, policy.network
-                    ),
-                )));
-                return;
-            }
-            let allow_loopback = policy.network.allows_loopback_urls();
-            let normalized_target = match hkask_wallet_core::validate_public_https_url(
-                &restore.mint_url,
-                allow_loopback,
-            ) {
-                Ok(u) => u,
-                Err(_) => {
-                    let _ = reply.send(Err(refusal(
-                        "PolicyDenied",
-                        "restore mint URL is not valid for the configured network",
-                    )));
-                    return;
-                }
-            };
-            let allowlisted = policy.allowed_mints.iter().any(|m| {
-                hkask_wallet_core::validate_public_https_url(m, allow_loopback)
-                    .is_ok_and(|a| a.as_str() == normalized_target.as_str())
-            });
-            if !allowlisted {
-                let _ = reply.send(Err(refusal(
-                    "PolicyDenied",
-                    "restore mint URL is not in kask.wallet.allowed_mints",
-                )));
-                return;
-            }
-
-            let Some(window) = cx.update(|cx| {
-                cx.active_window()
-                    .or_else(|| cx.windows().into_iter().next())
-            }) else {
-                let _ = reply.send(Err(refusal(
-                    "Unavailable",
-                    "seed restore requires an open editor window for native operator confirmation",
-                )));
-                return;
-            };
+            validate_restore_policy(&restore, &policy)?;
 
             let message = format!(
                 "[{}] Approve NUT-09/NUT-13 seed restore (non-spending recovery)?",
@@ -1162,70 +1107,25 @@ async fn handle_with_state(
                 restore.network.display_upper(),
                 restore.mint_url,
             );
-            let buttons = ["Approve Restore", DECLINE_LABEL];
-            let answer = cx.update_window(window, |_, window, cx| {
-                window.prompt(PromptLevel::Warning, &message, Some(&detail), &buttons, cx)
-            });
-            let approved = match answer {
-                Ok(receiver) => answer_approves(receiver.await),
-                Err(_) => false,
-            };
-            if !approved {
-                let _ = reply.send(Err(refusal(
-                    "Cancelled",
-                    "the operator declined the seed restore; nothing changed",
-                )));
-                return;
-            }
+            prompt_active_window(
+                &message,
+                &detail,
+                "Approve Restore",
+                "seed restore requires an open editor window for native operator confirmation",
+                "the operator declined the seed restore; nothing changed",
+                cx,
+            )
+            .await?;
 
             // Re-check authority and policy after the dialog: either may have
             // changed while the operator was deciding.
-            if !crate::delegation_grants::grant_holds(
-                Some(&grant),
+            require_grant(
+                grant,
                 crate::delegation_grants::WALLET_SPEND_APPROVE,
-            ) {
-                let _ = reply.send(Err(refusal(
-                    "Auth",
-                    "the wallet_spend_approve grant was revoked while the restore dialog was open",
-                )));
-                return;
-            }
+                "the wallet_spend_approve grant was revoked while the restore dialog was open",
+            )?;
             let policy = cx.update(|cx| KaskSettings::get_global(cx).wallet.to_spend_cap_policy());
-            if restore.network != policy.network {
-                let _ = reply.send(Err(refusal(
-                    "PolicyDenied",
-                    format!(
-                        "restore network ({}) does not match configured wallet network ({})",
-                        restore.network, policy.network
-                    ),
-                )));
-                return;
-            }
-            let allow_loopback = policy.network.allows_loopback_urls();
-            let normalized_target = match hkask_wallet_core::validate_public_https_url(
-                &restore.mint_url,
-                allow_loopback,
-            ) {
-                Ok(url) => url,
-                Err(_) => {
-                    let _ = reply.send(Err(refusal(
-                        "PolicyDenied",
-                        "restore mint URL is not valid for the configured network",
-                    )));
-                    return;
-                }
-            };
-            let allowlisted = policy.allowed_mints.iter().any(|m| {
-                hkask_wallet_core::validate_public_https_url(m, allow_loopback)
-                    .is_ok_and(|a| a.as_str() == normalized_target.as_str())
-            });
-            if !allowlisted {
-                let _ = reply.send(Err(refusal(
-                    "PolicyDenied",
-                    "restore mint URL is not in kask.wallet.allowed_mints",
-                )));
-                return;
-            }
+            validate_restore_policy(&restore, &policy)?;
 
             let remaining_daily = ledger
                 .lock()
@@ -1257,7 +1157,7 @@ async fn handle_with_state(
                 won_condition_id: None,
                 won_commit_id: None,
             };
-            let _ = reply.send(Ok(WalletApprovalResponse::SpendApproved(wire)));
+            Ok(WalletApprovalResponse::SpendApproved(wire))
         }
     }
 }

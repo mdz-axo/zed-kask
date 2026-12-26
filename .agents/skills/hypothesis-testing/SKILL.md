@@ -14,6 +14,11 @@ Hypothesis testing is the one end-to-end scientific inquiry lifecycle in zed-kas
 Follow [GOAL_INTERFACE.md](../../../kask/mcp-servers/hkask-mcp-kata-kanban/GOAL_INTERFACE.md).
 Keep scientific findings and the human judgment of the research goal separate. Neither a corroborated hypothesis nor a successful executor run supplies acceptance.
 
+## Reference models
+
+- Experimentation registry contract (`kask/docs/research/experimentation-reference-model.md`) — preregistered lifecycle (`Proposed -> Running -> Resolved`), baseline-only pre-seal headroom check, held-out final evaluation disjointness, and checked budget ceiling.
+- Formal Lean spec pin: `kask/lean/experimentation_invariants.lean` (pinned Lean 4.34.0, with `experimentation_invariants_negative_control.lean`) proves `resolved_is_absorbing`, `recordFitness_preserves_invariants`, and `recordFinalEval_preserves_invariants`.
+
 ## Pipeline and ownership
 
 `hypothesis-framer` → `falsifiability` → `experimental-design` → domain executor → experimentation registry → `grounding-verify` → gemba walk.

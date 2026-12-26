@@ -64,7 +64,6 @@ nostr.workspace = true
 # handle them are gated on the consuming crate's own `test-support`, so all
 # three must be on together.
 project = { workspace = true, features = ["test-support"] }
-remote_connection = { workspace = true, features = ["test-support"] }
 theme_settings.workspace = true
 theme.workspace = true
 workspace = { workspace = true, features = ["test-support"] }
@@ -72,4 +71,4 @@ workspace = { workspace = true, features = ["test-support"] }
 [package.metadata.cargo-machete]
 # `hkask_steer::center_pane_panel_impls!` expands to `anyhow` paths; the
 # caller needs the normal dependency even though its source does not name it.
-ignored = ["remote_connection", "anyhow"]
+ignored = ["anyhow"]

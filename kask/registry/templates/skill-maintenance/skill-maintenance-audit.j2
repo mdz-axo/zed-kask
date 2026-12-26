@@ -48,8 +48,9 @@ Audit all skills under `.agents/skills/`, one by one.
    −0.15 (contradictory instructions, malformed template contract); medium
    −0.10 (operative removed vocabulary, missing Constraints, vague instructions);
    low −0.05 (verified minor staleness with demonstrated impact). Start at 1.0,
-   floor at 0.0. Show the deduction and arithmetic; use `lisp_eval` when
-   available. No verified signals means score 1.0, not a guessed deficit.
+   floor at 0.0. Show the deduction and compute the health score via `lisp_eval`
+   gate `SM-3` (and `SM-LV-1` when outcome/operator feedback counts are
+   available). No verified signals means score 1.0, not a guessed deficit.
 4. Classify 0.80–1.00 active, 0.50–0.79 stale_warning, 0.20–0.49 critical,
    0.00–0.19 retirement_candidate. Recommend repairs first. Even a retirement
    candidate is advisory: no deprecation, deletion, or edit without operator

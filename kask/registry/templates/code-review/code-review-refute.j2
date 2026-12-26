@@ -35,7 +35,9 @@ For each finding at or above Nit (Blockers and Should-fix always):
    adjudicator's snippet as your evidence — your `post_ref` must be a citation
    you produced in THIS pass, and it must differ from `pre_ref`.
 2. Attempt the finding's `falsifier`: the concrete observation that would prove
-   it wrong. A finding that survives is "withstood", not "proven".
+   it wrong. On source-adherence or false-provenance findings, read the cited
+   manifest, local crate source, or reference-model doc directly and compare it
+   against the diff. A finding that survives is "withstood", not "proven".
 3. Retain the severity or downgrade it. NEVER upgrade — an upgrade is new
    detection and returns to the perspectives phase. A downgrade MUST carry
    `post_location` (file:line you read) and `post_evidence` (verbatim snippet

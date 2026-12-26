@@ -281,17 +281,17 @@ fn validate_embedded_skill_frontmatter<'a>(
         return Err("Skill name must contain only lowercase letters, numbers, and hyphens".into());
     }
 
-    // Parse the `description:` field and check its byte length.
-    // (Mirrors `validate_description`.)
+    // Parse the `description:` field and check its Unicode character length.
+    // (Mirrors `validate_description` in `agent_skills.rs`.)
     let description = extract_yaml_description(frontmatter)?;
     if description.trim().is_empty() {
         return Err("Skill description cannot be empty".into());
     }
-    let desc_len = description.len();
+    let desc_len = description.chars().count();
     if desc_len > MAX_SKILL_DESCRIPTION_LEN {
         return Err(format!(
-            "Skill description is {desc_len} bytes, must be at most \
-             {MAX_SKILL_DESCRIPTION_LEN} bytes"
+            "Skill description is {desc_len} characters, must be at most \
+             {MAX_SKILL_DESCRIPTION_LEN} characters"
         ));
     }
 

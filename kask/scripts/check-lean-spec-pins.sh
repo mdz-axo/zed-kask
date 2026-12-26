@@ -132,8 +132,8 @@ for f in "$lean_dir"/*.lean; do
             fail=1
             continue
         fi
-        if [[ "$out" == *Lean.ofReduceBool* ]]; then
-            echo "FAIL: positive pin $name carries forbidden axiom Lean.ofReduceBool (native_decide):"
+        if [[ "$out" == *Lean.ofReduceBool* || "$out" == *native_decide* ]]; then
+            echo "FAIL: positive pin $name carries forbidden axiom (native_decide / Lean.ofReduceBool):"
             printf '%s\n' "$out"
             fail=1
             continue
@@ -150,7 +150,7 @@ for f in "$lean_dir"/*.lean; do
             fi
             case "$line" in
                 *"does not depend on any axioms"*) ;;
-                *sorryAx*|*Lean.ofReduceBool*)
+                *sorryAx*|*Lean.ofReduceBool*|*native_decide*)
                     echo "FAIL: positive pin $name carries a forbidden axiom for $theorem: $line"
                     fail=1
                     pin_ok=0

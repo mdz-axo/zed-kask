@@ -208,7 +208,7 @@ The gate form and the five-branch receipts above are executed through
 the live tool (`lisp_eval`); the skill's forms are verified at audit
 and use time, never anchored in code.
 
-`TDD-1` receipts over the tdd-seams render's real `seams[]` shape (`layer`, `oracle`, `boundary_fakes`), executed 2026-11-13 through the `hkask_lisp` evaluator and re-evaluated by `~/Documents/zk-data/skills/tdd/2026-11-13-tdd1-repair/receipts.sh` — now the `lisp-receipts` block beside the form, evaluated by `check-skill-lisp-forms.sh`:
+`TDD-1` receipts over the tdd-seams render's real `seams[]` shape (`layer`, `oracle`, `boundary_fakes`), executed 2026-11-13 through the `hkask_lisp` evaluator and re-evaluated by `{artifacts_dir}/skills/tdd/2026-11-13-tdd1-repair/receipts.sh` — now the `lisp-receipts` block beside the form, evaluated by `check-skill-lisp-forms.sh`:
 
 | seams | pass | field that names it |
 |---|---|---|

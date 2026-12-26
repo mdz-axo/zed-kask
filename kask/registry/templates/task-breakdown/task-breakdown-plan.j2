@@ -34,6 +34,12 @@ this target — if a task does not contribute to reaching this condition, it doe
 not belong in the plan.
 
 {{ target_condition }}
+{% if task %}
+
+## Original Task Request
+
+{{ task }}
+{% endif %}
 
 {% if crate_scope %}
 ## Crate Scope

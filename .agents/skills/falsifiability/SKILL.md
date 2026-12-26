@@ -155,7 +155,7 @@ Copyable `render_template` context blocks (field names and types from each templ
 
 ## Regression case
 
-`FAL-2` receipts over the eliminate render's real array shapes (`hypotheses[].rank`, `eliminated/corroborated/survived_by_default[].hypothesis_rank`, the `observations` map, `prior_eliminated`), executed 2026-11-13 through the `hkask_lisp` evaluator and re-evaluated by `~/Documents/zk-data/skills/falsifiability/2026-11-13-fal2-repair/receipts.sh` — now the `lisp-receipts` block beside the form, evaluated by `check-skill-lisp-forms.sh`. Three carried hypotheses (ranks 1–3) unless stated:
+`FAL-2` receipts over the eliminate render's real array shapes (`hypotheses[].rank`, `eliminated/corroborated/survived_by_default[].hypothesis_rank`, the `observations` map, `prior_eliminated`), executed 2026-11-13 through the `hkask_lisp` evaluator and re-evaluated by `{artifacts_dir}/skills/falsifiability/2026-11-13-fal2-repair/receipts.sh` — now the `lisp-receipts` block beside the form, evaluated by `check-skill-lisp-forms.sh`. Three carried hypotheses (ranks 1–3) unless stated:
 
 | observations | eliminated | corroborated | survived_by_default | prior | verdict | eliminated_proportion / reducible_remainder |
 |---|---|---|---|---|---|---|

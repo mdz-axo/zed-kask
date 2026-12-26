@@ -187,13 +187,14 @@ Respond with a JSON object:
     "top_fixes": [{"rank": 1, "id": "CR-...", "remedy": "...", "effort": "XS|S|M|L"}],
     "split_plan": "concrete plan, or empty if not too_large",
     "coverage": {"checked": ["..."], "not_checked": ["..."], "residual_risk": "..."},
-    "rejected_findings_summary": {"count": 0, "reasons": ["missing_citation", "..."]}
+    "rejected_findings_summary": {"count": 0, "reasons": ["missing_citation", "..."]},
+    "deliberately_retained": [{"file": "...", "line": "...", "pattern": "...", "reason": "why this looks suspicious but is load-bearing"}]
   },
   "lessons_learned": [
     "concrete, actionable lesson derived from this review's findings"
   ],
   "next_review_focus": "what the next pass should concentrate on, or empty if converged clean",
-  "prior_review_handoff": {"next_review_focus": "...", "lessons_learned": ["..."], "blockers": 0}
+  "prior_review_handoff": {"next_review_focus": "...", "lessons_learned": ["..."], "blockers": 0, "deliberately_retained": []}
 }
 ```
 

@@ -15,15 +15,6 @@
 //! - `kata` — Durable kata state and the kata prompt summaries
 //! - `spawn` — Agent spawn from task specs
 
-// Imports needed by child submodules via `use super::*`
-#[allow(unused_imports)]
-use crate::kanban::{
-    Comment, KataExperimentRecord, Priority, Task, TaskKataState, TaskSpec, TaskStatus,
-    Verification, VerificationCriterion,
-};
-use hkask_types::WebID;
-use hkask_types::id::TaskId;
-
 pub(crate) mod comments;
 pub(crate) mod goals;
 pub(crate) mod kata;

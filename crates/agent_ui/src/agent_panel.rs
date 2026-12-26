@@ -82,7 +82,7 @@ use ui::{
 };
 use util::ResultExt as _;
 use workspace::{
-    CollaboratorId, DraggedSelection, DraggedTab, MultiWorkspace, PathList, SerializedPathList,
+    DraggedSelection, DraggedTab, MultiWorkspace, PathList, SerializedPathList,
     ToggleWorkspaceSidebar, ToggleZoom, ToolbarItemView, Workspace, WorkspaceId,
     dock::{DockPosition, Panel, PanelEvent},
     item::{ItemEvent, ItemHandle},
@@ -504,9 +504,7 @@ pub fn init(cx: &mut App) {
                 .register_action(|workspace, _: &OpenProjectAgentsMdRules, window, cx| {
                     open_project_rules(workspace, window, cx);
                 })
-                .register_action(|workspace, _: &Follow, window, cx| {
-                    workspace.follow(CollaboratorId::Agent, window, cx);
-                })
+                .register_action(|_workspace, _: &Follow, _window, _cx| {})
                 .register_action(|workspace, _: &OpenAgentDiff, window, cx| {
                     let thread = workspace
                         .panel::<AgentPanel>(cx)
@@ -2443,7 +2441,6 @@ impl AgentPanel {
             custom_title: terminal.custom_title(cx),
             created_at: terminal.created_at,
             worktree_paths: project.worktree_paths(cx),
-            remote_connection: project.remote_connection_options(cx).cloned(),
             working_directory: terminal.working_directory.clone(),
         })
     }
@@ -7696,7 +7693,6 @@ mod tests {
             custom_title: None,
             created_at: Utc::now(),
             worktree_paths: project.read_with(cx, |project, cx| project.worktree_paths(cx)),
-            remote_connection: None,
             working_directory: None,
         };
         assert_eq!(metadata.working_directory, None);
@@ -7836,7 +7832,6 @@ mod tests {
             worktree_paths: WorktreePaths::from_folder_paths(&PathList::new(&[PathBuf::from(
                 "/project",
             )])),
-            remote_connection: None,
             working_directory: None,
         };
         let terminal_id = metadata.terminal_id;
@@ -8009,7 +8004,6 @@ mod tests {
             worktree_paths: WorktreePaths::from_folder_paths(&PathList::new(&[PathBuf::from(
                 "/project",
             )])),
-            remote_connection: None,
             working_directory: None,
         };
         panel
@@ -8161,7 +8155,6 @@ mod tests {
                         created_at: Some(Utc::now()),
                         interacted_at: None,
                         worktree_paths: WorktreePaths::from_folder_paths(&PathList::default()),
-                        remote_connection: None,
                         archived: false,
                     },
                     cx,
@@ -10379,7 +10372,6 @@ mod tests {
             worktree_paths: WorktreePaths::from_folder_paths(&PathList::new(&[PathBuf::from(
                 "/project",
             )])),
-            remote_connection: None,
             working_directory: None,
         };
 
@@ -10430,7 +10422,6 @@ mod tests {
             worktree_paths: WorktreePaths::from_folder_paths(&PathList::new(&[PathBuf::from(
                 "/project",
             )])),
-            remote_connection: None,
             working_directory: None,
         };
 
@@ -11611,7 +11602,6 @@ mod tests {
                         created_at: Some(Utc::now()),
                         interacted_at: None,
                         worktree_paths: WorktreePaths::from_folder_paths(&PathList::default()),
-                        remote_connection: None,
                         archived: false,
                     },
                     cx,
@@ -11740,7 +11730,6 @@ mod tests {
                         created_at: Some(Utc::now()),
                         interacted_at: None,
                         worktree_paths: WorktreePaths::from_folder_paths(&PathList::default()),
-                        remote_connection: None,
                         archived: false,
                     },
                     cx,
@@ -14453,7 +14442,6 @@ mod tests {
                         created_at: Some(Utc::now()),
                         interacted_at: None,
                         worktree_paths: WorktreePaths::from_folder_paths(&PathList::default()),
-                        remote_connection: None,
                         archived: false,
                     },
                     cx,

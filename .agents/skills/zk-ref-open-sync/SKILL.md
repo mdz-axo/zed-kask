@@ -33,7 +33,7 @@ authoring calibration run, and published-bundle verification. It composes
   or `corpus_query`.
 - Auditing `kask/docs` drift without updating `zk-ref-open` — use `doc-update`.
 
-## Ontological anchors
+## Reference models and ontological anchors
 
 - **Reference model** (`derived:reference_model`, ISO/IEC 7498-1:1994,
   ISO/IEC 10746-2 / RM-ODP, TOGAF, IFLA LRM; operator ruling 2026-11-02):
@@ -63,10 +63,10 @@ authoring calibration run, and published-bundle verification. It composes
 - **Initial condition:** the current shipped manifest at
   `kask/registry/zk-ref-open/bundle.json` (recording the active `run_id` and
   `expected_passage_count`), the authoring workspace at
-  `~/Documents/zk-data/zk-reference-open/`, the run-record directory at
-  `~/Documents/zk-data/corpus-mcp/run-records/zk-ref-open-2026-10-05/`, the
+  `{artifacts_dir}/zk-reference-open/`, the run-record directory at
+  `{artifacts_dir}/corpus-mcp/run-records/zk-ref-open-2026-10-05/`, the
   calibration run directory at
-  `~/Documents/zk-data/corpus-mcp/calibration/zk-ref-open-8b-2026-10-07/`, and
+  `{artifacts_dir}/corpus-mcp/calibration/zk-ref-open-8b-2026-10-07/`, and
   an unmeasured codebase-to-corpus citation delta.
 - **Target condition:** the `ZRS-1` convergence gate in `lisp_eval` returns
   `done` — `zk-ref-license-gate.sh` exits 0 on the updated license map and
@@ -120,13 +120,13 @@ re-enter per the gate — never silently bypass a failed tool.
 
 1. Read the current `zk-ref-open` baseline:
    - `kask/registry/zk-ref-open/bundle.json`
-   - `~/Documents/zk-data/corpus-mcp/run-records/zk-ref-open-2026-10-05/census-zkref-open-sha256*.txt` (use the active revision's census file matching `calibration-spec-zkref-open.json`, not an older snapshot)
-   - `~/Documents/zk-data/corpus-mcp/run-records/zk-ref-open-2026-10-05/license-map-zkref-open.tsv`
-   - `~/Documents/zk-data/corpus-mcp/run-records/zk-ref-open-2026-10-05/calibration-spec-zkref-open.json`
-   - `~/Documents/zk-data/zk-reference-open/ACQUISITIONS.tsv`
+   - `{artifacts_dir}/corpus-mcp/run-records/zk-ref-open-2026-10-05/census-zkref-open-sha256*.txt` (use the active revision's census file matching `calibration-spec-zkref-open.json`, not an older snapshot)
+   - `{artifacts_dir}/corpus-mcp/run-records/zk-ref-open-2026-10-05/license-map-zkref-open.tsv`
+   - `{artifacts_dir}/corpus-mcp/run-records/zk-ref-open-2026-10-05/calibration-spec-zkref-open.json`
+   - `{artifacts_dir}/zk-reference-open/ACQUISITIONS.tsv`
 2. Scan codebase reference-model surfaces for additions, edits, and removals:
    - `kask/docs/research/*reference-models*.md` (compare SHA-256 against
-     `~/Documents/zk-data/zk-reference-open/sources/` to catch silent edits)
+     `{artifacts_dir}/zk-reference-open/sources/` to catch silent edits)
    - `.agents/skills/*/SKILL.md` (`Reference-models` / `Anchors` sections)
    - `DIVERGENCE.md` (new or retired D-seams naming design-authority docs)
    - `kask/crates/hkask-bridge-ontology/src/derived.rs` (new or updated
@@ -200,7 +200,7 @@ File document:
      `vendored_ontology_mirror`, `operator_owned`, `vatican_free_use`). For
      works under publisher rights (including NC/ND), author an
      operator-authorized own-words definitional commentary under
-     `~/Documents/zk-data/zk-reference-open/commentary/` carrying the
+     `{artifacts_dir}/zk-reference-open/commentary/` carrying the
      `Reference model origin` + `Stands in for` provenance header
      (`operator_owned`).
    - Whether this revision publishes to its per-run
@@ -214,31 +214,31 @@ File document:
    revision's census file (never a stale Oct-18 snapshot):
    ```bash
    bash kask/scripts/audit/zk-ref-license-gate.sh \
-     ~/Documents/zk-data/corpus-mcp/run-records/zk-ref-open-2026-10-05/license-map-zkref-open.tsv \
-     ~/Documents/zk-data/corpus-mcp/run-records/zk-ref-open-2026-10-05/<active-census-sha256-file>
+     {artifacts_dir}/corpus-mcp/run-records/zk-ref-open-2026-10-05/license-map-zkref-open.tsv \
+     {artifacts_dir}/corpus-mcp/run-records/zk-ref-open-2026-10-05/<active-census-sha256-file>
    ```
    Capture its exit code before any pipe. A non-zero exit blocks Step 3.
 
 ### Step 3 — Pre-copy Snapshot & Source Preparation (Do)
 
 1. Before mutating any calibration artifact, create `.pre-<revision>-<YYYY-MM-DD>`
-   snapshots in `~/Documents/zk-data/corpus-mcp/calibration/zk-ref-open-8b-2026-10-07/`
-   and `~/Documents/zk-data/corpus-mcp/run-records/zk-ref-open-2026-10-05/`:
+   snapshots in `{artifacts_dir}/corpus-mcp/calibration/zk-ref-open-8b-2026-10-07/`
+   and `{artifacts_dir}/corpus-mcp/run-records/zk-ref-open-2026-10-05/`:
    - Move `representations/` to `representations.pre-<revision>-<YYYY-MM-DD>/`
      (`corpus_build_chunk_representations` requires `output_dir` not to exist).
    - Copy `queries.jsonl`, `run-identity.json`, `calibration-spec-zkref-open.json`,
      and `build-representations-arguments.json`.
 2. For each approved `add` and `modify` source:
-   - Place the source file in `~/Documents/zk-data/zk-reference-open/sources/`
+   - Place the source file in `{artifacts_dir}/zk-reference-open/sources/`
      (and `reference-docs/` or `commentary/` per pool convention).
    - Run `corpus_convert` to produce the canonical extracted `.txt` and
      `.report.json` under
-     `~/Documents/zk-data/corpus-mcp/extracted/zk-ref-open/`. For PDFs
+     `{artifacts_dir}/corpus-mcp/extracted/zk-ref-open/`. For PDFs
      requiring OCR triage, delegate to `build-corpus-pipeline` Stage 1 via the
      `skill` tool.
    - **Path-policy boundary (incident 04eef5f2):** a direct editor
      `corpus_convert` call on a source under
-     `~/Documents/zk-data/zk-reference-open/sources/` may be refused with
+     `{artifacts_dir}/zk-reference-open/sources/` may be refused with
      `path escapes all allowed roots` — the corpus server's write/read roots
      are narrower than the editor file-tool roots, and this is policy, not a
      conversion defect. Use the repository host-call script, which runs the
@@ -376,7 +376,7 @@ Act on the verdict:
   at the next revision, prune superseded exports, per-run releases, and
   tags, keeping the active calibration DB, the new release's export, and
   the run-record audit files (rollback & audit provenance — log any
-  deletions under `~/Documents/zk-data/` to `INDEX-moves-2026-09-24.log`
+  deletions under `{artifacts_dir}/` to `INDEX-moves-2026-09-24.log`
   per `standardized-artifact-storage.md`).
 - `reenter-step-2`, `reenter-step-4`, or `reenter-step-5`: repair the named
   failure at that exact step, increment `reentries`, and re-run Step 6.

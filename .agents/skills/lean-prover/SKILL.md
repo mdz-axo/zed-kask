@@ -11,6 +11,10 @@ and Carneiro. Convergent inquiry loop: anchor proof obligations against the
 Prop/Type discipline, construct proofs, challenge through counterexample search,
 and reason about proof erasure.
 
+## Reference models
+
+Curry-Howard correspondence, de Bruijn criterion, Carneiro (Lean 4 kernel), *Theorem Proving in Lean 4* (Lean `v4.34.0`), and the maintained positive exemplar `kask/lean/dyck_decidable.lean`.
+
 ## The convergent insight
 
 Three independently discovered principles converge on the same pattern:
@@ -102,7 +106,7 @@ Act:   Phase 4 — Erase     → Check Prop/Type claims; revise and rerun or rep
 ### lean-prover-construct
 
 1. Render `lean-prover/lean-prover-construct` with the anchor and obligation. Write the proof in its real context, retaining the original statement. For implications use `fun`/`intro`; for an existential supply a witness and its proof; for recursive data use `induction` with a named induction hypothesis. Do not introduce new axioms to replace the goal.
-2. A proof that `lean_check` must check lives in the project (the tool reads project-relative paths only); a scratch proof that is not a project deliverable goes under `~/Documents/zk-data/skills/lean-prover/{date}-{run}/` with its command log and `#print axioms` output, never under `/tmp`. When `lean_check` is exposed in agent chat, call it with the project-relative path of the **saved, local** `.lean` file and, for a named proof, its fully qualified `theorem` name. The tool uses ordinary tool permissions before executing the project's pinned Lake toolchain; respect a denial or a configured confirmation. Read `lean_version`, `exit_code`, `diagnostics`, `goal_text`, `completion_status`, and `axioms`. It is a one-shot checker, not a live tactic stream or an editor-buffer check. If the tool is not exposed in this session, use the existing `terminal` tool to run the project's pinned `lake env lean --json <file>` / `lake build` (or version-identified standalone `lean` when there is no Lake project), and `#print axioms` for the named theorem; preserve the exact commands, version, exit codes, and output. Do not describe an unexposed tool as absent from the registered system. A code action (especially `add sorry`) is only a suggestion.
+2. A proof that `lean_check` must check lives in the project (the tool reads project-relative paths only); a scratch proof that is not a project deliverable goes under `{artifacts_dir}/skills/lean-prover/{date}-{run}/` with its command log and `#print axioms` output, never under `/tmp`. When `lean_check` is exposed in agent chat, call it with the project-relative path of the **saved, local** `.lean` file and, for a named proof, its fully qualified `theorem` name. The tool uses ordinary tool permissions before executing the project's pinned Lake toolchain; respect a denial or a configured confirmation. Read `lean_version`, `exit_code`, `diagnostics`, `goal_text`, `completion_status`, and `axioms`. It is a one-shot checker, not a live tactic stream or an editor-buffer check. If the tool is not exposed in this session, use the existing `terminal` tool to run the project's pinned `lake env lean --json <file>` / `lake build` (or version-identified standalone `lean` when there is no Lake project), and `#print axioms` for the named theorem; preserve the exact commands, version, exit codes, and output. Do not describe an unexposed tool as absent from the registered system. A code action (especially `add sorry`) is only a suggestion.
 3. Treat `lean_check` statuses precisely: `axiom_free` applies only to the named theorem whose `#print axioms` was confirmed; `checked_not_axiom_audited` is a successful file check **without** an axiom verdict; `axioms_present`, `warnings`, `audit_unconfirmed`, and `failed` do not establish a completed axiom-free proof. On the terminal path require exit 0, no proof-hole warnings, and an axiom list consistent with the declared policy. `native_decide` may check with an added computation axiom; report it, never call it kernel-only. A missing toolchain or unchecked proof is `unverified`, not `compiled`.
 
 ### lean-prover-refute
@@ -216,7 +220,7 @@ All receipts executed live through `lisp_eval` (2026-10-01, batch-12 audit):
 | 0 | `[]` | `'t' depends on axioms: [propext]` | `axiom_free` | false | any axiom line fails `audit_free`, forbidden or not |
 | 0 | `[]` | `'t' does not depend on any axioms` | `warnings` | false | status must be `axiom_free` |
 
-Before this repair the form bound `axioms_used` as a list; `lean_check` emits `axioms` as a string, so the real output was a type error and a null audit passed the `sorryAx` clause vacuously. The receipts are re-evaluated by `~/Documents/zk-data/skills/lean-prover/2026-11-13-lp1-repair/receipts.sh` — now the `lisp-receipts` block beside the form, evaluated by `check-skill-lisp-forms.sh`.
+Before this repair the form bound `axioms_used` as a list; `lean_check` emits `axioms` as a string, so the real output was a type error and a null audit passed the `sorryAx` clause vacuously. The receipts are re-evaluated by `{artifacts_dir}/skills/lean-prover/2026-11-13-lp1-repair/receipts.sh` — now the `lisp-receipts` block beside the form, evaluated by `check-skill-lisp-forms.sh`.
 
 The skill's form is executed at use time, never anchored in code.
 

@@ -55,9 +55,9 @@ Reference only — these modifiers are applied by the `PS-1` `lisp_eval` gate af
 | Domain Supplement | Confidence Modifier (applied by `PS-1`) | Rationale |
 |-----------------|--------------------|-----------|
 | **SUMO** (upper rung, legitimate concept match) | +0.03 | Actively maintained upper ontology (Ontology Portal), broad coverage — formal categorization; only actual SUMO concept matches receive this boost |
-| **GOLEM** (narrative) | ±0.00 | ERC-funded academic ontology, aligned with CIDOC-CRM — well-defined but domain-narrow |
-| **ML-Schema** (ML experiments) | ±0.00 | W3C Community Group — provisional bridge |
-| **OMC** (media creation) | ±0.00 | MovieLabs v2.8 standard, Hollywood consortium — domain-specific but well-adopted |
+| **GOLEM** (narrative — domain supplement rung) | +0.05 | ERC-funded academic ontology, aligned with CIDOC-CRM — receives `PS-1`'s `domain_anchored` (+0.05) modifier |
+| **ML-Schema** (ML experiments — domain supplement rung) | +0.05 | W3C Community Group — receives `PS-1`'s `domain_anchored` (+0.05) modifier |
+| **OMC** (media creation — domain supplement rung) | +0.05 | MovieLabs v2.8 standard — receives `PS-1`'s `domain_anchored` (+0.05) modifier |
 
 ### Artifact-Axis Awareness (separate from term resolution)
 
@@ -106,7 +106,7 @@ Illustrative classification shapes only: their source locations and confidence v
 
 Statement: "The keystore encrypts all secrets at rest using AES-256-GCM."
 System Context: "hKask keystore implementation"
-{"ontological_mode":"IS","epistemic_mode":"declarative","ontology_tier":null,"ontology_anchor":null,"match_type":null,"constraint_force":"Evidence","provenance":"implementation","base_confidence":0.95,"spec_checked":false,"reasoning":"Descriptive claim about how the keystore works (IS), asserted as verifiable fact (declarative). Illustrative no-resolution shape: no published or derived concept is asserted; the limitation is reported and no ontology tag or PS-1 anchor modifier is applied. Maps to Evidence because this is an IS-Declarative statement. Provenance is implementation — from the code.}
+{"ontological_mode":"IS","epistemic_mode":"declarative","ontology_tier":null,"ontology_anchor":null,"match_type":null,"constraint_force":"Evidence","provenance":"implementation","base_confidence":0.95,"spec_checked":false,"reasoning":"Descriptive claim about how the keystore works (IS), asserted as verifiable fact (declarative). Illustrative no-resolution shape: no published or derived concept is asserted; the limitation is reported and no ontology tag or PS-1 anchor modifier is applied. Maps to Evidence because this is an IS-Declarative statement. Provenance is implementation — from the code."}
 
 Statement: "All PII must be encrypted at rest and in transit."
 System Context: "hKask PRINCIPLES.md — P1 User Sovereignty"

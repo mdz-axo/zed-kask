@@ -95,6 +95,7 @@ The current catalog is `.agents/skills/` (project) and the effective
 | Skill routing / capability gap | `skill-discovery`; decompose first with `task-breakdown` when useful |
 | Multi-agent coaching / boards | `kata-improvement`, `improv`, `kanban-task-management` |
 | Domain terms and relations | `onto_anchor`; blank/unmatched terms return `resolution: null` — state the limitation, proceed without an ontology tag, and never invent a definition or substitute category; legitimate exact SUMO matches remain traversable |
+| Reference-model & pinned API grounding | Follow `kask/docs/architecture/core/source-driven-practice.md` (Stratum 1 `zk-ref-open` / `onto_anchor`; Stratum 2 `Cargo.lock` / local crate source / official versioned docs) |
 | Deterministic computation / proof / scaffolding | `lisp_eval`, `lean_check`, `render_template`, `unfold_plan` |
 
 Curator/regulation: `pragmatic-cybernetics`, `pragmatic-semantics`, `metacognition`, `superforecasting`.
@@ -126,6 +127,7 @@ Curator/regulation: `pragmatic-cybernetics`, `pragmatic-semantics`, `metacogniti
 
 ## Build & Test
 
+- Pre-flight & local CI guidance: `bash kask/scripts/check-ci-static.sh --plan` (prints the exact local commands covering every affected `.github/workflows/kask-invariants.yml` job for your diff; `--run-plan` executes them; `--fast` runs the ~25s static/hygiene/citation/duplication battery; `--full` matches the CI `check` job 1:1).
 - Build: `cargo build`.
 - Kask tests: `bash kask/scripts/test` (nextest, `[profile.kask]`; `--cargo` is the serial cargo fallback). The default package set is `hkask-*`, `kask_bridge`, `dme-harness`, and every server in `kask/scripts/build/mcp-servers.txt`.
 - Scoped iteration: run the touched crate's tests; before finishing, run the validation appropriate to the change and report the actual command and result.

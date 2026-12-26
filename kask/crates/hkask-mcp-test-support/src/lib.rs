@@ -22,6 +22,24 @@ pub fn parse_envelope(output: &str) -> serde_json::Value {
         .unwrap_or_else(|| panic!("tool output must be valid JSON, got: {output}"))
 }
 
+/// The text the editor forwards to the model for a tool description
+/// (`build_request_tools` in `crates/agent/src/thread.rs`): the whole
+/// description up to 200 bytes, else its first sentence within 200 bytes,
+/// else a 200-byte cut ending in `"..."`.
+pub fn forwarded_tool_description(description: &str) -> String {
+    if description.len() <= 200 {
+        return description.to_string();
+    }
+    let mut cutoff = 200;
+    while !description.is_char_boundary(cutoff) {
+        cutoff -= 1;
+    }
+    match description[..cutoff].find(". ") {
+        Some(position) => description[..=position].to_string(),
+        None => format!("{}...", &description[..cutoff]),
+    }
+}
+
 /// Drive a tool through the `Parameters<T>` seam and parse its envelope.
 ///
 /// Expands to the tool call, an `.expect` naming the tool, and envelope

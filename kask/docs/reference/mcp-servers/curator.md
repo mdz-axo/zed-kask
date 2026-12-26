@@ -1,8 +1,8 @@
 ---
 title: "Curator MCP Server Reference"
 audience: [developers, architects, agents]
-last_updated: 2026-12-23
-version: "0.42.4"
+last_updated: 2026-12-24
+version: "0.42.5"
 status: "Active"
 domain: "Composition"
 mds_categories: [domain, composition, trust, lifecycle]
@@ -11,7 +11,7 @@ mds_categories: [domain, composition, trust, lifecycle]
 # Curator MCP Server Reference
 
 **Crate:** `kask/mcp-servers/hkask-mcp-curator`
-**Tools:** 18 — `curator_ping`, `curator_semantic_search`, `curator_federated_search`, `curator_memory_recall`, `curator_consult`, `curator_algedonic_log`, `reg_query`, `curator_report_skill_use_issue`, `curator_list_skill_use_issues`, `curator_resolve_skill_use_issue`, `memory_insert`, `memory_update`, `memory_resolve_contradiction`, `curator_memory_prune`, `curator_memory_dedup`, `curator_memory_backfill_embeddings`, `curator_memory_extract`, `curator_citation_staleness_sweep`
+**Tools:** 19 — `curator_ping`, `curator_semantic_search`, `curator_federated_search`, `curator_memory_recall`, `curator_consult`, `curator_algedonic_log`, `reg_query`, `curator_report_skill_use_issue`, `curator_list_skill_use_issues`, `curator_resolve_skill_use_issue`, `curator_resolve_skill_use_issues_bulk`, `memory_insert`, `memory_update`, `memory_resolve_contradiction`, `curator_memory_prune`, `curator_memory_dedup`, `curator_memory_backfill_embeddings`, `curator_memory_extract`, `curator_citation_staleness_sweep`
 **Auto-start:** Yes by default with the full built-in set; `kask.mcp.load_default=false` disables the fleet and `kask.mcp.overrides.curator=false` disables this server (server id `curator`, `kask/crates/kask_bridge/src/mcp_servers/catalog.rs:80`).
 
 **Health scopes:** `curator_ping` is this MCP child's store-readiness probe. Partial store outages (one of memory/regulation missing) are heal-eligible through `CuratorStoreSet::needs_heal`, while `is_down` remains the total-outage availability predicate (`kask/crates/hkask-memory/src/curator_store.rs:136-150`; `kask/mcp-servers/hkask-mcp-curator/src/db.rs:82-97`).
@@ -59,12 +59,12 @@ The server reads from the same `agents/curator/curator.db` the editor writes
 turn chunks to — one store, two processes, no sync
 (`kask/crates/kask_bridge/src/mcp_servers/catalog.rs:79-174`). `HKASK_WEBID` is mapped to
 this server only, so its writes carry the curator's identity
-(`kask/mcp-servers/hkask-mcp-curator/src/hkask_mcp_curator.rs:1993@run`), and the path
+(`kask/mcp-servers/hkask-mcp-curator/src/hkask_mcp_curator.rs:996@run`), and the path
 resolution finds the same root the editor uses (`resolve_curator_db_path`,
 `kask/crates/hkask-memory/src/curator_store.rs:63`; `open_curator_stores`,
 `kask/mcp-servers/hkask-mcp-curator/src/db.rs:345`).
 
-## Request contract (all 18 tools)
+## Request contract (all 19 tools)
 
 - **Undeclared arguments are refused.** Every request type denies unknown
   fields and every input schema carries `additionalProperties: false`. A
@@ -150,6 +150,14 @@ line numbers are for `kask/mcp-servers/hkask-mcp-curator/src/tools_write.rs`.
   the fixing card/commit/path — via the `memory_update` row-replacement
   path: returned id is new, confidence preserved, passage re-embedded,
   `observed_at` resets; refuses non-incident rows and re-resolution.
+  - `curator_resolve_skill_use_issues_bulk` (`:589`) — applies one
+    resolution to every open incident of one ownership class. It requires
+    `failure_origin`, optionally filters by `failure_type`, `skill`, and
+    `since`, counts already-resolved rows without re-resolving them, and
+    refuses zero matches, a blank `resolved_by`, and a match count that
+    differs from `confirm_count`. `dry_run: true` returns the matched ids and
+    count without writing; the note must name the class rule and the fix
+    commit so the record does not imply individual investigation.
   - Every write embeds its passage before it commits; the row and its vector
     land in one transaction or neither lands.
   - `memory_insert` requires an existing h_mem id as evidence, stores at
@@ -293,7 +301,7 @@ binary after the change, 51–125 ms (5 passes) against 1.2–3.1 s before, with
   the 90-day default, and a malformed value warns naming the value rather
   than silently falling back.
 - **Credentials**: `HKASK_DB_PASSPHRASE` is declared **required**: when it
-  does not resolve, startup fails (`kask/mcp-servers/hkask-mcp-curator/src/hkask_mcp_curator.rs:1993@run`; the canonical
+  does not resolve, startup fails (`kask/mcp-servers/hkask-mcp-curator/src/hkask_mcp_curator.rs:996@run`; the canonical
   2-tier chain at `kask/crates/hkask-mcp-server/src/server/credentials.rs:76`).
   A passphrase that resolves but does not fit the database does not stop
   startup: the server runs with both stores down, re-attempts the open on
@@ -307,7 +315,7 @@ their requests from JSON, as a caller's arguments are. Two surface pins read
 the live `tools/list`: the forwarded sentence of every description is
 complete and carries the tool's load-bearing fact
 (`forwarded_descriptions_are_complete_and_carry_the_load_bearing_fact`,
-`kask/mcp-servers/hkask-mcp-curator/src/hkask_mcp_curator.rs:2324@forwarded_descriptions_are_complete_and_carry_the_load_bearing_fact` — the editor forwards a description only to
+`kask/mcp-servers/hkask-mcp-curator/src/hkask_mcp_curator.rs:1311@forwarded_descriptions_are_complete_and_carry_the_load_bearing_fact` — the editor forwards a description only to
 its first sentence within 200 bytes), and no nullable property is listed as
 required (the `tool_surface_pin!`-emitted pin,
 `kask/crates/hkask-mcp-server/src/hkask_mcp_server.rs:129`, shared by every

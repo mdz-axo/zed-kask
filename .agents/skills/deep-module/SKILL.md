@@ -9,6 +9,10 @@ audience: user
 
 Module design discipline based on John Ousterhout's *A Philosophy of Software Design*. Apply the deletion test to evaluate whether a module deserves to exist: delete the callers — if complexity reappears, extract. Delete the module — if complexity vanishes, don't create it. Enforces depth (high benefit/cost ratio), interface minimalism (≤7 public functions — a kask operationalization; Ousterhout argues depth qualitatively), and dependency direction.
 
+## Reference models
+
+John Ousterhout, *A Philosophy of Software Design* (2018) — `onto_anchor` → derived `deep_module`. The ≤7 public functions cap is a project-local operationalization (Ousterhout argues depth qualitatively).
+
 ## Initial and target condition
 
 - **Initial condition:** an existing module, its complete public-item inventory, implementation-line count or labelled estimate, callers and dependency code, and the invariants/complexity it claims to hide.
@@ -127,7 +131,7 @@ Copyable `render_template` contexts:
 
 - `deep-module/deep-module-assess`: `"{\"module_path\": \"src/client.rs\", \"module_source\": \"pub fn fetch() {}\", \"caller_paths\": [\"src/main.rs\"], \"codebase_context\": {\"callers\": {}, \"dependencies\": {}, \"structure\": []}}"`
 - `deep-module/deep-module-delete`: `"{\"module_assessment\": {\"interface_inventory\": [], \"behavior_estimate\": {}, \"depth_ratio\": \"120\"}, \"caller_code\": {}, \"dependency_code\": {}, \"codebase_context\": {\"callers\": {}, \"dependencies\": {}, \"structure\": []}}"`
-- `deep-module/deep-module-design`: `"{\"deletion_test_result\": {\"recommendation\": \"DEEPEN\", \"rationale\": \"Callers duplicate retry logic\"}, \"domain_requirements\": \"Reliable HTTP fetch with bounded retries\", \"dependency_interfaces\": [\"HttpClient\"], \"constraint_classification\": \"guideline\"}"`
+- `deep-module/deep-module-design`: `"{\"deletion_test_result\": {\"recommendation\": \"DEEPEN\", \"rationale\": \"Callers duplicate retry logic\"}, \"domain_requirements\": {\"summary\": \"Reliable HTTP fetch with bounded retries\"}, \"dependency_interfaces\": {\"http\": \"HttpClient\"}, \"constraint_classification\": {\"force\": \"guideline\"}}"`
 
 
 ## Constraints

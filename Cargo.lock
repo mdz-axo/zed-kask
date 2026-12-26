@@ -314,7 +314,6 @@ dependencies = [
  "quick-xml 0.41.0",
  "rand 0.9.4",
  "regex",
- "remote_connection",
  "reqwest_client",
  "sandbox",
  "schemars 1.0.4",
@@ -537,8 +536,6 @@ dependencies = [
  "proto",
  "rand 0.9.4",
  "release_channel",
- "remote",
- "remote_connection",
  "reqwest_client",
  "rope",
  "sandbox",
@@ -4879,39 +4876,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "dev_container"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "async-tar",
- "async-trait",
- "env_logger 0.11.8",
- "fs",
- "futures 0.3.34",
- "gpui",
- "http",
- "http_client",
- "indoc",
- "log",
- "menu",
- "picker",
- "project",
- "regex",
- "serde",
- "serde_json",
- "serde_json_lenient",
- "serde_yaml_ng",
- "settings",
- "shlex 2.0.1",
- "ui",
- "util",
- "walkdir",
- "workspace",
- "worktree",
- "yaml-rust2",
-]
-
-[[package]]
 name = "diagnostics"
 version = "0.1.0"
 dependencies = [
@@ -5979,9 +5943,7 @@ dependencies = [
  "paths",
  "project",
  "prompt_store",
- "recent_projects",
  "release_channel",
- "remote_connection",
  "reqwest_client",
  "serde",
  "serde_json",
@@ -5989,7 +5951,6 @@ dependencies = [
  "terminal_view",
  "theme",
  "theme_settings",
- "title_bar",
  "util",
 ]
 
@@ -6164,7 +6125,6 @@ dependencies = [
  "paths",
  "project",
  "release_channel",
- "remote",
  "reqwest_client",
  "semver",
  "serde",
@@ -6422,8 +6382,6 @@ dependencies = [
  "pretty_assertions",
  "project",
  "release_channel",
- "remote",
- "remote_server",
  "serde_json",
  "settings",
  "theme",
@@ -7222,7 +7180,6 @@ dependencies = [
  "prompt_store",
  "rand 0.9.4",
  "release_channel",
- "remote_connection",
  "schemars 1.0.4",
  "search",
  "serde",
@@ -7277,8 +7234,6 @@ dependencies = [
  "project",
  "proto",
  "rand 0.9.4",
- "remote",
- "remote_connection",
  "serde",
  "serde_json",
  "settings",
@@ -8863,16 +8818,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "hkask-research-rubrics"
-version = "0.42.3"
-dependencies = [
- "hkask-rubric",
- "serde",
- "serde_json",
- "thiserror 2.0.21",
-]
-
-[[package]]
 name = "hkask-rubric"
 version = "0.42.3"
 dependencies = [
@@ -8927,7 +8872,6 @@ dependencies = [
  "picker",
  "project",
  "recent_projects",
- "remote_connection",
  "settings",
  "title_bar",
  "ui",
@@ -8961,6 +8905,20 @@ dependencies = [
  "tracing",
  "uuid",
  "zeroize",
+]
+
+[[package]]
+name = "hkask-td-probe"
+version = "0.42.3"
+dependencies = [
+ "clap",
+ "serde",
+ "serde_json",
+ "smol",
+ "syn 2.0.117",
+ "tempfile",
+ "thiserror 2.0.21",
+ "walkdir",
 ]
 
 [[package]]
@@ -10372,7 +10330,6 @@ dependencies = [
  "nwc",
  "proptest",
  "r2d2",
- "remote_connection",
  "rmcp",
  "rusqlite",
  "rustix",
@@ -11713,7 +11670,6 @@ dependencies = [
  "kask_bridge",
  "log",
  "project",
- "remote_connection",
  "serde_json",
  "settings",
  "theme",
@@ -12835,7 +12791,6 @@ dependencies = [
  "markdown",
  "nostr",
  "project",
- "remote_connection",
  "serde",
  "serde_json",
  "settings",
@@ -12852,14 +12807,8 @@ dependencies = [
 name = "notifications"
 version = "0.1.0"
 dependencies = [
- "anyhow",
- "client",
  "component",
- "futures-lite",
  "gpui",
- "rpc",
- "sum_tree",
- "time",
  "ui",
  "util",
  "workspace",
@@ -15748,7 +15697,6 @@ dependencies = [
  "rand 0.9.4",
  "regex",
  "release_channel",
- "remote",
  "rpc",
  "schemars 1.0.4",
  "semver",
@@ -15799,7 +15747,6 @@ dependencies = [
  "managed_resources",
  "project",
  "release_channel",
- "remote",
  "rpassword",
  "semver",
  "settings",
@@ -16691,7 +16638,6 @@ dependencies = [
  "askpass",
  "chrono",
  "db",
- "dev_container",
  "editor",
  "extension",
  "extension_host",
@@ -16710,9 +16656,6 @@ dependencies = [
  "picker",
  "project",
  "release_channel",
- "remote",
- "remote_connection",
- "remote_server",
  "rpc",
  "semver",
  "serde_json",
@@ -16858,152 +16801,6 @@ version = "0.1.0"
 dependencies = [
  "gpui",
  "semver",
-]
-
-[[package]]
-name = "remote"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "askpass",
- "async-trait",
- "base64 0.22.1",
- "collections",
- "fs",
- "futures 0.3.34",
- "gpui",
- "log",
- "parking_lot",
- "paths",
- "release_channel",
- "rpc",
- "schemars 1.0.4",
- "semver",
- "serde",
- "serde_json",
- "settings_content",
- "smol",
- "telemetry",
- "tempfile",
- "thiserror 2.0.21",
- "util",
- "which",
-]
-
-[[package]]
-name = "remote_connection"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "askpass",
- "client",
- "editor",
- "futures 0.3.34",
- "gpui",
- "log",
- "markdown",
- "menu",
- "release_channel",
- "remote",
- "remote_server_download",
- "semver",
- "settings",
- "theme",
- "theme_settings",
- "ui",
- "ui_input",
- "workspace",
-]
-
-[[package]]
-name = "remote_server"
-version = "0.1.0"
-dependencies = [
- "acp_thread",
- "action_log",
- "agent",
- "agent-client-protocol",
- "agent_skills",
- "anyhow",
- "askpass",
- "async-channel 2.5.0",
- "clap",
- "client",
- "clock",
- "collections",
- "dap_adapters",
- "debug_adapter_extension",
- "editor",
- "env_logger 0.11.8",
- "extension",
- "extension_host",
- "fs",
- "futures 0.3.34",
- "git",
- "git_hosting_providers",
- "gpui",
- "gpui_platform",
- "gpui_tokio",
- "http_client",
- "image",
- "json_schema_store",
- "language",
- "language_extension",
- "language_model",
- "languages",
- "libc",
- "log",
- "lsp",
- "managed_resources",
- "net",
- "paths",
- "pretty_assertions",
- "project",
- "proto",
- "rayon",
- "release_channel",
- "remote",
- "reqwest_client",
- "rpc",
- "rust-embed",
- "semver",
- "serde_json",
- "settings",
- "shellexpand",
- "smol",
- "sysinfo 0.39.6",
- "task",
- "telemetry",
- "tempfile",
- "terminal",
- "theme",
- "theme_settings",
- "thiserror 2.0.21",
- "toml 0.8.23",
- "unindent",
- "util",
- "uuid",
- "workspace",
- "worktree",
- "zlog",
-]
-
-[[package]]
-name = "remote_server_download"
-version = "0.42.3"
-dependencies = [
- "anyhow",
- "client",
- "gpui",
- "http_client",
- "log",
- "paths",
- "release_channel",
- "semver",
- "serde",
- "serde_json",
- "smol",
- "tempfile",
 ]
 
 [[package]]
@@ -18433,9 +18230,6 @@ dependencies = [
  "prompt_store",
  "recent_projects",
  "release_channel",
- "remote",
- "remote_connection",
- "remote_server",
  "semver",
  "serde",
  "serde_json",
@@ -19747,7 +19541,6 @@ dependencies = [
  "project",
  "regex",
  "release_channel",
- "remote",
  "rpc",
  "schemars 1.0.4",
  "semver",
@@ -20103,7 +19896,6 @@ dependencies = [
  "platform_title_bar",
  "project",
  "recent_projects",
- "remote",
  "schemars 1.0.4",
  "serde",
  "settings",
@@ -23701,7 +23493,6 @@ dependencies = [
  "proptest",
  "proptest-derive",
  "release_channel",
- "remote",
  "schemars 1.0.4",
  "serde",
  "serde_json",
@@ -24248,7 +24039,6 @@ dependencies = [
  "debug_adapter_extension",
  "debugger_tools",
  "debugger_ui",
- "dev_container",
  "diagnostics",
  "dirs",
  "edit_prediction",
@@ -24328,8 +24118,6 @@ dependencies = [
  "rayon",
  "recent_projects",
  "release_channel",
- "remote",
- "remote_server",
  "reqwest_client",
  "rope",
  "sandbox",
@@ -24518,6 +24306,7 @@ dependencies = [
  "log",
  "rustix",
  "serde_json",
+ "sha2 0.10.9",
  "smol",
  "zed",
 ]

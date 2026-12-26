@@ -221,7 +221,6 @@ impl VsCodeSettings {
                 "off" => Some(ReduceMotionMode::Off),
                 _ => None,
             }),
-            remote: RemoteSettingsContent::default(),
             server_url: None,
             session: None,
             status_bar: self.status_bar_settings_content(),

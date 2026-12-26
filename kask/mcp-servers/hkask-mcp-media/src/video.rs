@@ -123,6 +123,7 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
+    #[allow(clippy::disallowed_methods)]
     fn probe_timeout_kills_descendants() {
         let directory = tempfile::tempdir().expect("temp dir");
         let marker = directory.path().join("descendant-survived");

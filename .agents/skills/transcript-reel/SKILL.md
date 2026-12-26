@@ -156,7 +156,7 @@ for short informal recordings. Budget ~$0.02 per intake for the
 
 ### Phase 2 — Correct and structure (the passes)
 
-3. Call `educt_correction_pass` with the transcript id. It proposes
+2. Call `educt_correction_pass` with the transcript id. It proposes
    word-range replacements for likely speech-to-text errors. Review the
    pass stats; then call `educt_apply_corrections` to get the corrected
    text view. The original words stay immutable — corrections are a
@@ -177,22 +177,22 @@ for short informal recordings. Budget ~$0.02 per intake for the
      {"gate":"TR-1","case":"untimed-alignment-refused","env":{"has_word_timings":true,"words_count":100,"alignment":"untimed","realignment_stored":false},"expected":false}
      {"gate":"TR-1","case":"zero-words-refused","env":{"has_word_timings":true,"words_count":0,"alignment":"aligned","realignment_stored":false},"expected":false}
      ```
-4. Call `educt_paragraph_pass` for paragraph boundaries. Check the
+3. Call `educt_paragraph_pass` for paragraph boundaries. Check the
    rejection_rate in the pass stats — a high rate means the model
    struggled; consider re-running after corrections.
-5. If multiple speakers: call `educt_speaker_pass` (source "audio" is
+4. If multiple speakers: call `educt_speaker_pass` (source "audio" is
    the primary, more accurate path; "text" works with every model).
 
 ### Phase 3 — Select and render
 
-6. Call `educt_highlight_pass` with a natural-language request naming
+5. Call `educt_highlight_pass` with a natural-language request naming
    what matters, e.g. "the three key decisions and any commitments with
    dates". It returns word ranges with theme labels. If the selection
    misses the point, re-run with a sharper request — highlights are
    cheap to redo (layers, not edits).
-7. Call `educt_edl_from_highlights` to compose the EDL (overlapping
+6. Call `educt_edl_from_highlights` to compose the EDL (overlapping
    selections are union-merged automatically).
-8. Call `educt_render_edl` to render the reel media file. Audio sources
+7. Call `educt_render_edl` to render the reel media file. Audio sources
    render as a PCM WAV cut on the sample (a PCM source keeps its bit depth);
    video renders as MP4 through one source-timeline filter graph, with audio
    and video snapped to the same frame boundary and padded to a common
@@ -202,23 +202,23 @@ for short informal recordings. Budget ~$0.02 per intake for the
 
 ### Phase 4 — Verify and export
 
-9. Verify before citing: any quote you plan to put in the summary must
+8. Verify before citing: any quote you plan to put in the summary must
    resolve with `educt_locate` (quote the rendered form exactly). A
    no_match means the quote is not in the transcript — fix the quote,
    never the transcript.
-10. Export what the operator needs: `educt_export` with format `"srt"`
-    (captions), `"webvtt"` (word-level karaoke captions), `"highlights_csv"`
-    (the highlight list), `"review_csv"` (paragraph speaker-confidence flags),
-    `"corpus_text"` (for corpus ingestion — run `corpus_convert` →
-    `corpus_chunk` → `corpus_embed` on the exported file), `"web_annotation"`
-    (W3C Web Annotation JSON), or `"otio"` (OpenTimelineIO timeline from an
-    EDL layer). For `"otio"`, pass the same `tail_handle_secs` the render
-    used, when any, so the exported timeline matches the rendered media; the
-    stored EDL layer and source transcript timings never change.
+9. Export what the operator needs: `educt_export` with format `"srt"`
+   (captions), `"webvtt"` (word-level karaoke captions), `"highlights_csv"`
+   (the highlight list), `"review_csv"` (paragraph speaker-confidence flags),
+   `"corpus_text"` (for corpus ingestion — run `corpus_convert` →
+   `corpus_chunk` → `corpus_embed` on the exported file), `"web_annotation"`
+   (W3C Web Annotation JSON), or `"otio"` (OpenTimelineIO timeline from an
+   EDL layer). For `"otio"`, pass the same `tail_handle_secs` the render
+   used, when any, so the exported timeline matches the rendered media; the
+   stored EDL layer and source transcript timings never change.
 
 ### Convergence
 
-11. Gate — call `lisp_eval` with (`TR-2`) over the tool responses as returned:
+10. Gate — call `lisp_eval` with (`TR-2`) over the tool responses as returned:
     - form: `(begin (define text-of (lambda (row key) (if (stringp (assoc key row)) (assoc key row) ""))) (define rendered (and (listp render) (stringp (assoc "output" render)) (> (length (assoc "output" render)) 0))) (define clips (if (and (listp render) (numberp (assoc "clips" render))) (assoc "clips" render) 0)) (define stats (if (listp paragraph_pass) (assoc "pass_stats" paragraph_pass) nil)) (define rate (if (and (listp stats) (numberp (assoc "rejection_rate" stats))) (assoc "rejection_rate" stats) nil)) (define locates (if (listp locate_results) locate_results (list))) (define unlocated (lambda (rs) (if (is_null rs) (list) (if (and (string= (text-of (car rs) "status") "located") (numberp (assoc "count" (car rs))) (> (assoc "count" (car rs)) 0)) (unlocated (cdr rs)) (cons (text-of (car rs) "quote") (unlocated (cdr rs))))))) (define problems (append (if rendered (list) (list "reel_not_rendered")) (if (> clips 0) (list) (list "no_clips")) (if (is_null rate) (list "paragraph_pass_stats_missing") (if (< rate 0.3) (list) (list "paragraph_rejection_rate_high"))) (if (is_null (unlocated locates)) (list) (list "summary_quotes_unlocated")))) (list (list "verdict" (if (is_null problems) "converged" "reenter")) (list "problems" problems) (list "clips" clips) (list "rejection_rate" rate) (list "unlocated_quotes" (unlocated locates)) (list "quotes_checked" (length locates))))`
     - env: `{ "render": <the educt_render_edl response (its output path and clips), or null if it failed>, "paragraph_pass": <the educt_paragraph_pass response (its pass_stats)>, "locate_results": <one educt_locate response per summary quote, each with the quote added as "quote"> }`
     - receipts (beside the form; `check-skill-lisp-forms` evaluates each line's env over the form above and compares the expected result exactly):

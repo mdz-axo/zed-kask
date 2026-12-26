@@ -57,7 +57,7 @@ fn mcp_review_artifact_serializes_supplied_evidence_without_reconstruction() {
         "mcp-tool-review/findings-artifact",
     )
     .expect("artifact template exists");
-    let metadata: serde_yaml::Value = serde_yaml::from_str(
+    let metadata: serde_yaml_ng::Value = serde_yaml_ng::from_str(
         template_metadata_header(&template).expect("artifact declares its contract"),
     )
     .expect("artifact metadata is valid YAML");
@@ -1477,40 +1477,50 @@ fn kata_improvement_coaching_renders_carry_the_assessment_vocabulary() {
         "context": {}, "learner_bot": "agent-a", "previous_steps": [],
         "learner_answer": "Reach 95% pass rate within 3 experiments, measured by the test runner."
     });
-    for (stem, pass, fail) in [
-        ("coaching-q1-target", "clear", "vague"),
-        ("coaching-q2-actual", "data-driven", "assumption-based"),
-        ("coaching-q3-obstacles", "focused", "scattered"),
-        ("coaching-q4-experiment", "testable", "untestable"),
-        ("coaching-q5-learn", "tight-loop", "open-loop"),
+    for (question_number, pass, fail) in [
+        (1, "clear", "vague"),
+        (2, "data-driven", "assumption-based"),
+        (3, "focused", "scattered"),
+        (4, "testable", "untestable"),
+        (5, "tight-loop", "open-loop"),
     ] {
-        let rendered =
-            render_template_for_test(&format!("kata-improvement/{stem}"), context.clone())
-                .unwrap_or_else(|error| panic!("{stem} renders with a learner answer: {error}"));
+        let mut q_ctx = context.clone();
+        q_ctx.as_object_mut().expect("context object").insert(
+            "question_number".to_string(),
+            serde_json::json!(question_number),
+        );
+        let rendered = render_template_for_test("kata-improvement/coaching-assess", q_ctx)
+            .unwrap_or_else(|error| {
+                panic!("Q{question_number} renders with a learner answer: {error}")
+            });
         assert!(
             rendered.contains("coach_assessment"),
-            "{stem} names the field"
+            "Q{question_number} names the field"
         );
         assert!(
             rendered.contains(&format!("\"{pass}\"")),
-            "{stem} carries {pass}"
+            "Q{question_number} carries {pass}"
         );
         assert!(
             rendered.contains(&format!("\"{fail}\"")),
-            "{stem} carries {fail}"
+            "Q{question_number} carries {fail}"
         );
         assert!(
             rendered.contains("measured by the test runner"),
-            "{stem} shows the answer"
+            "Q{question_number} shows the answer"
         );
     }
     let mut unanswered = context;
     unanswered
         .as_object_mut()
         .expect("context object")
+        .insert("question_number".to_string(), serde_json::json!(1));
+    unanswered
+        .as_object_mut()
+        .expect("context object")
         .remove("learner_answer");
     assert!(
-        render_template_for_test("kata-improvement/coaching-q1-target", unanswered)
+        render_template_for_test("kata-improvement/coaching-assess", unanswered)
             .expect_err("ASSESS needs the learner's answer")
             .contains("learner_answer")
     );
@@ -1821,6 +1831,20 @@ fn contract_validation_names_missing_nested_required_fields() {
     let optional_parent = "[inference]\ncontract:\n  input:\n    surface_map:\n      type: object\n      required: false\n      required_fields:\n        target: string\n---\nbody";
     validate_contract_inputs(optional_parent, &std::collections::HashMap::new())
         .expect("an absent optional parent skips its nested fields");
+
+    let non_object = std::collections::HashMap::from([(
+        "surface_map".to_string(),
+        serde_json::json!("not-an-object"),
+    )]);
+    let err = validate_contract_inputs(input, &non_object)
+        .expect_err("non-object value must not bypass required_fields");
+    assert!(err.contains("surface_map"), "got: {err}");
+
+    let nullable_parent = "[inference]\ncontract:\n  input:\n    surface_map:\n      type: object|null\n      required_fields:\n        target: string\n---\nbody";
+    let null_value =
+        std::collections::HashMap::from([("surface_map".to_string(), serde_json::Value::Null)]);
+    validate_contract_inputs(nullable_parent, &null_value)
+        .expect("nullable object accepts explicit null");
 }
 
 #[test]
@@ -1983,7 +2007,7 @@ fn all_registry_templates_conform() {
         let Some(header) = template_metadata_header(&content) else {
             continue;
         };
-        match serde_yaml::from_str::<serde_yaml::Value>(header) {
+        match serde_yaml_ng::from_str::<serde_yaml_ng::Value>(header) {
             Ok(metadata) if !metadata.is_mapping() => parse_errors.push(format!(
                 "{}: metadata header must be a YAML mapping",
                 path.display()

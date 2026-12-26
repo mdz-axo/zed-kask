@@ -557,36 +557,72 @@ impl HMemStore {
     }
 
     fn row_to_h_mem(&self, row: &DbRow) -> Result<HMem, HMemError> {
+        let id: HMemId = row
+            .get(0)?
+            .as_text()?
+            .parse()
+            .map_err(|_| HMemError::Infra(InfrastructureError::database("invalid id")))?;
         let value_text = row.get(3)?.as_text()?.to_string();
+        let perspective = match row.get(7)?.as_text() {
+            Ok(s) if !s.is_empty() => match s.parse() {
+                Ok(parsed) => Some(parsed),
+                Err(error) => {
+                    tracing::warn!(
+                        target: "hkask.storage",
+                        h_mem_id = %id,
+                        raw = s,
+                        %error,
+                        "malformed perspective WebID on stored h_mem; degrading to None"
+                    );
+                    None
+                }
+            },
+            _ => None,
+        };
+        let visibility = match row.get(8)?.as_text() {
+            Ok("public") => Visibility::Public,
+            Ok("shared") => Visibility::Shared,
+            Ok("private") | Ok("") | Err(_) => Visibility::Private,
+            Ok(other) => {
+                tracing::warn!(
+                    target: "hkask.storage",
+                    h_mem_id = %id,
+                    raw = other,
+                    "unrecognized visibility on stored h_mem; degrading to Private"
+                );
+                Visibility::Private
+            }
+        };
+        let ontology = match row.get(10)?.as_text() {
+            Ok(s) if !s.is_empty() => match HMemOntology::from_json_str(s) {
+                Ok(parsed) => Some(parsed),
+                Err(error) => {
+                    tracing::warn!(
+                        target: "hkask.storage",
+                        h_mem_id = %id,
+                        %error,
+                        "malformed ontology JSON on stored h_mem; degrading to None"
+                    );
+                    None
+                }
+            },
+            _ => None,
+        };
         let hrow =
             HMemRow {
-                id: row
-                    .get(0)?
-                    .as_text()?
-                    .parse()
-                    .map_err(|_| HMemError::Infra(InfrastructureError::database("invalid id")))?,
+                id,
                 entity: EntityRef::from_stored(row.get(1)?.as_text()?.to_string()),
                 attribute: row.get(2)?.as_text()?.to_string(),
                 value: value_text,
                 valid_from: row.get(4)?.as_text()?.to_string(),
                 recalled_at: row.get(5)?.as_text().ok().unwrap_or_default().to_string(),
                 confidence: Confidence::new(row.get(6)?.as_real()?),
-                perspective: row.get(7)?.as_text().ok().and_then(|s| s.parse().ok()),
-                visibility: match row.get(8)?.as_text().unwrap_or("private") {
-                    "public" => Visibility::Public,
-                    "shared" => Visibility::Shared,
-                    _ => Visibility::Private,
-                },
+                perspective,
+                visibility,
                 owner_webid: row.get(9)?.as_text()?.parse().map_err(|_| {
                     HMemError::Infra(InfrastructureError::database("invalid webid"))
                 })?,
-                ontology: row.get(10)?.as_text().ok().and_then(|s| {
-                    if s.is_empty() {
-                        None
-                    } else {
-                        HMemOntology::from_json_str(s).ok()
-                    }
-                }),
+                ontology,
                 provenance: row
                     .get(11)?
                     .as_text()
@@ -2297,6 +2333,35 @@ mod tests {
             seen, ids,
             "every tied row is returned exactly once, in keyset order"
         );
+        Ok(())
+    }
+
+    #[test]
+    fn malformed_ontology_and_visibility_degrade_readably_instead_of_failing_recall()
+    -> anyhow::Result<()> {
+        let store = HMemStore::from_driver(SqliteDriver::in_memory_driver());
+        let row = HMem::new_fixture(
+            "corrupt:meta",
+            "fact",
+            serde_json::json!("still readable"),
+            WebID::new(),
+        );
+        store.insert(&row)?;
+        store.driver().execute(
+            "UPDATE hmems SET ontology = ?1, visibility = ?2, perspective = ?3 WHERE id = ?4",
+            &[
+                DbValue::Text(r#"{"dc_type":"x","dc_source":"y","dc_subject":123}"#.to_string()),
+                DbValue::Text("weird".to_string()),
+                DbValue::Text("not-a-webid".to_string()),
+                DbValue::Text(row.id.to_string()),
+            ],
+        )?;
+        let loaded = store.query_by_entity(&EntityRef::new("corrupt:meta"))?;
+        assert_eq!(loaded.len(), 1);
+        assert_eq!(loaded[0].value, serde_json::json!("still readable"));
+        assert_eq!(loaded[0].ontology, None);
+        assert_eq!(loaded[0].access.visibility, Visibility::Private);
+        assert_eq!(loaded[0].access.perspective, None);
         Ok(())
     }
 

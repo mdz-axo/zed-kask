@@ -1,4 +1,7 @@
-use super::*;
+use super::{KanbanError, KanbanService};
+use crate::kanban::Task;
+use hkask_types::WebID;
+use hkask_types::id::TaskId;
 
 impl KanbanService {
     /// Read a task for spawning: only its owner may delegate it. Writes

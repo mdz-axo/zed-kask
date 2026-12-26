@@ -55,6 +55,34 @@ pub(crate) use ingest::WriteContext;
 /// curator MCP child's `SHARED_TURN_PREFIX` is its crate-private sibling).
 pub(crate) const TURN_ENTITY_PREFIX: &str = "curator:thread:";
 
+/// Side-effect-free health reading for the editor process's curator memory store.
+///
+/// The combined verdict (`is_up` / `is_degraded`) is derived from the three
+/// functional probe halves so contradictory verdicts are unrepresentable.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct EditorMemoryHealth {
+    /// Diagnostic: handle presence (a present handle with failed probes is the
+    /// open-but-unusable corruption case).
+    pub curator_store_handle: bool,
+    pub curator_readable: bool,
+    pub curator_writable: bool,
+    pub curator_structural_integrity: bool,
+}
+
+impl EditorMemoryHealth {
+    /// Combined verdict: readable, writable, and structurally intact.
+    #[must_use]
+    pub const fn is_up(&self) -> bool {
+        self.curator_readable && self.curator_writable && self.curator_structural_integrity
+    }
+
+    /// Logical inverse of [`Self::is_up`]: true when any probe failed.
+    #[must_use]
+    pub const fn is_degraded(&self) -> bool {
+        !self.is_up()
+    }
+}
+
 /// Real `MemoryPort` implementation backed by hKask's unified `MemoryStore`.
 ///
 /// Stores each completed turn as cleaned, word-bounded chunks under the
@@ -843,25 +871,20 @@ impl RealMemoryPort {
     /// transaction, and a throttled/cached `PRAGMA quick_check(1)` structural
     /// scan. A store can open, serve counts, and accept writes while its
     /// b-tree/ptrmap pages are damaged; only the structural half sees that.
-    pub fn memory_health_json(&self) -> serde_json::Value {
+    #[must_use]
+    pub fn memory_health(&self) -> EditorMemoryHealth {
         let curator_readable = self.curator_store.probe_readable();
         let curator_writable = self.curator_store.probe_writable();
         // The structural scan is the expensive half, so skip it when a cheap
         // probe already proves the store degraded.
         let curator_structural =
             curator_readable && curator_writable && self.curator_store.probe_structural_integrity();
-        let curator_up = curator_readable && curator_writable && curator_structural;
-        serde_json::json!({
-            "curator_store": curator_up,
-            // Handle presence and the probe halves are diagnostic only:
-            // `curator_store` is the combined verdict. A present handle with
-            // failed probes is the open-but-unusable corruption case.
-            "curator_store_handle": self.curator_store.availability(),
-            "curator_readable": curator_readable,
-            "curator_writable": curator_writable,
-            "curator_structural_integrity": curator_structural,
-            "degraded": !curator_up,
-        })
+        EditorMemoryHealth {
+            curator_store_handle: self.curator_store.availability(),
+            curator_readable,
+            curator_writable,
+            curator_structural_integrity: curator_structural,
+        }
     }
 
     /// The configured memory life in days — read from the store that actually

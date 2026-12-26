@@ -1,8 +1,8 @@
 ---
 title: "The Verification Ladder: Five Rungs and Their zed-kask Homes"
 audience: [developers, architects, agents, operators]
-last_updated: 2026-12-13
-version: "1.3.0"
+last_updated: 2026-12-24
+version: "1.3.1"
 status: "Active"
 domain: "Cross-cutting"
 mds_categories: [trust, composition, domain]
@@ -28,8 +28,8 @@ is findable.
 | Rung | Question | zed-kask home | Clock | Catches |
 |---|---|---|---|---|
 | 1. Presence | Does the declared thing exist? | `tool_surface_pin!` (every built-in server pins its exact tool count and generated tool-name set against the live router, so a declared tool that does not exist fails CI instead of degrading to tool-not-found; `kask/scripts/check-mcp-registration.sh` gates on pin presence) | CI pin suite, then per dispatch | a card declaring a type that does not exist; a contract nobody wrote |
-| 2. Liveness | Does the writer ever run? | `kask/crates/hkask-regulation/src/loops/core.rs:341@LivenessTrust` (`LivenessTrust`: `Live`/`Stale`/`NeverRun`), `kask/crates/hkask-regulation/src/loops/core.rs:358@Reading` (`Reading`), `kask/crates/hkask-regulation/src/loops/core.rs:422@LoopView` (`LoopView`), `kask/crates/hkask-regulation/src/loops/core.rs:483@LoopView::compute_reading` (`compute_reading`) | per regulation tick | a loop that reports success while having never run — `WiringClosed`, the dominant failure mode |
-| 3. Truth | Does the stored value equal its source of truth? | the `grounding-verify` skill's Step 3 mechanical re-derivation (`.agents/skills/grounding-verify/SKILL.md` — `lisp_eval` re-derives every computed number against its inputs); `kask/crates/hkask-regulation/src/loops/core.rs:321@OutcomeTrust` (`OutcomeTrust`: impact verified / untrusted / unverified); source-backed outcome resolution (`forecast_record`, market observations, native human goal closure); Brier checks loss arithmetic, not source truth | per claim at verification; at resolution for forecasts | a derived number that does not re-derive; an outcome label unsupported by its declared source (a probabilistic forecast can legitimately lose on one event) |
+| 2. Liveness | Does the writer ever run? | `kask/crates/hkask-regulation/src/loops/core.rs:367@LivenessTrust` (`LivenessTrust`: `Live`/`Stale`/`NeverRun`), `kask/crates/hkask-regulation/src/loops/core.rs:384@Reading` (`Reading`), `kask/crates/hkask-regulation/src/loops/core.rs:448@LoopView` (`LoopView`), `kask/crates/hkask-regulation/src/loops/core.rs:509@LoopView::compute_reading` (`compute_reading`) | per regulation tick | a loop that reports success while having never run — `WiringClosed`, the dominant failure mode |
+| 3. Truth | Does the stored value equal its source of truth? | the `grounding-verify` skill's Step 3 mechanical re-derivation (`.agents/skills/grounding-verify/SKILL.md` — `lisp_eval` re-derives every computed number against its inputs); `kask/crates/hkask-regulation/src/loops/core.rs:347@OutcomeTrust` (`OutcomeTrust`: impact verified / untrusted / unverified); source-backed outcome resolution (`forecast_record`, market observations, native human goal closure); Brier checks loss arithmetic, not source truth | per claim at verification; at resolution for forecasts | a derived number that does not re-derive; an outcome label unsupported by its declared source (a probabilistic forecast can legitimately lose on one event) |
 | 4. Grounding | Could this value have come from any available tool? | the `grounding-verify` skill's provenance lattice (verification-time, skill-applied: `tool_verified` requires a mechanical match against retained source output, never mere tool-call presence) | per verification run | a fabricated measurement — a value no tool of the agent's could have supplied |
 | 5. Binding | Does the invocation match the declared interface? | `hkask-mcp`'s runtime binding gate (`kask/crates/hkask-mcp/src/binding.rs`, called from `runtime.rs`'s `invoke_governed`) validates every agent, panel, IPC, and child-server call against the tool's discovered input schema before dispatch; the agent path additionally repairs safe syntactic quirks in `crates/agent/src/tool_input_validation.rs` before the same strict contract | per request | prose sent to a structured-only port; a missing required field, wrong type, or unknown field |
 

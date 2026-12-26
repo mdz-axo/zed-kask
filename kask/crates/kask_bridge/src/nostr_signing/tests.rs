@@ -807,3 +807,25 @@ fn top_level_reply_defaults_the_root_author_to_the_target() {
     assert!(tags.contains(&vec!["P".into(), author.clone()]));
     assert!(tags.contains(&vec!["p".into(), author]));
 }
+
+#[test]
+fn read_local_relay_url_parses_typed_announcement_and_rejects_blank_or_malformed() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = dir.path().join("listener.json");
+    assert_eq!(read_local_relay_url_at(&path), None);
+
+    let valid = hkask_ipc_wire::nostr_wire::LocalRelayAnnouncement {
+        address: "  ws://127.0.0.1:4848  ".into(),
+    };
+    std::fs::write(&path, serde_json::to_string(&valid).expect("serialize")).expect("write");
+    assert_eq!(
+        read_local_relay_url_at(&path).as_deref(),
+        Some("ws://127.0.0.1:4848")
+    );
+
+    std::fs::write(&path, r#"{"address":"   "}"#).expect("write blank");
+    assert_eq!(read_local_relay_url_at(&path), None);
+
+    std::fs::write(&path, r#"{"wrong_field":"ws://127.0.0.1:4848"}"#).expect("write malformed");
+    assert_eq!(read_local_relay_url_at(&path), None);
+}

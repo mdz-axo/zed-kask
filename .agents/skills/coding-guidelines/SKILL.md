@@ -54,7 +54,7 @@ The assessment and its constrained plan (step 1), and the audit's violations and
 
 ## Run directory and change scope
 
-Each task has one run directory, `~/Documents/zk-data/skills/coding-guidelines/{date}-{run}/` (`{run}` a readable slug naming the task). Create it with `create_directory` (or `terminal`) and initialize the capture files:
+Each task has one run directory, `{artifacts_dir}/skills/coding-guidelines/{date}-{run}/` (`{run}` a readable slug naming the task). Create it with `create_directory` (or `terminal`) and initialize the capture files:
 
 ```
 mkdir -p <run_dir> && touch <run_dir>/before.numstat <run_dir>/after.numstat <run_dir>/audits.jsonl
@@ -95,7 +95,7 @@ def file: split("\t") | if length == 3 then .[2] else error("not a git --numstat
 
 ## Gates
 
-Both gates take the templates' outputs as returned. Type no count, mean or selection into an env.
+Evaluate both gates via `lisp_eval`; both take the templates' outputs as returned. Type no count, mean or selection into an env.
 
 ### CG-1 — the plan is bounded and every step answers the task
 

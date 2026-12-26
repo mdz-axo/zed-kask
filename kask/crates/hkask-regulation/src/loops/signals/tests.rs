@@ -40,6 +40,24 @@ fn metric_wire_names_are_consistent_for_every_variant() {
     assert_eq!(names.len(), unique, "wire names must be unique");
 }
 
+#[test]
+fn no_data_reason_wire_names_are_consistent_for_every_variant() {
+    let mut names = Vec::with_capacity(NoDataReason::ALL.len());
+    for reason in NoDataReason::ALL {
+        let name = reason.as_str();
+        names.push(name);
+        assert_eq!(
+            serde_json::to_value(reason).expect("reason serializes"),
+            serde_json::Value::String(name.to_string()),
+            "serde and as_str must agree for every NoDataReason variant"
+        );
+    }
+    names.sort_unstable();
+    let unique = names.len();
+    names.dedup();
+    assert_eq!(names.len(), unique, "reason wire names must be unique");
+}
+
 /// The healthy side of a higher-is-worse ratio is not a deviation: a
 /// native-first rate BELOW its threshold is the compliant reading, never a
 /// BelowSetPoint "deviation" that no policy rule can disposition (the

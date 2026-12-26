@@ -9,6 +9,10 @@ audience: user
 
 Generate Mermaid diagrams from code, using Diátaxis to choose the documentation quadrant and voice. Its six-weight diagram rubric is local advisory feedback, not a formula published by Diátaxis. Classify and extract from observed sources, generate Mermaid, check what can actually be checked, and refine only measured defects. Supports five core diagram types (ERD, flowchart, state, sequence, class) and fourteen extended types (architecture, block, radar, treemap, sankey, kanban, gantt, pie, gitgraph, mindmap, timeline, quadrant, xychart, journey). All diagrams render natively in Zed.
 
+## Reference models
+
+Daniele Procida, *Diátaxis* documentation framework (quadrant selection and voice). The six-weight diagram rubric is a project-local advisory instrument, not a formula published by Diátaxis.
+
 ## Initial and target condition
 
 - **Initial condition:** the target, the source files read, and the extracted entity and relationship lists (step 2).
@@ -117,7 +121,7 @@ Generate Mermaid diagrams from code, using Diátaxis to choose the documentation
      ```
    Then compare the extracted entity/relationship list to *actual Mermaid declarations or edges* for this diagram type, citing the source file:line and generated line for each disputed item. An ID found only in a comment or label is not a node. This mapping is a reviewed judgment unless a suitable type-specific parser ran; report `completeness unverified` rather than treating a `string-contains` hit as proof. For quantitative diagrams, also compare the generated caveats with `figure_evidence`: excluded observations, missing data, transformations, scale choices and unsupported encodings must remain disclosed; a chart with excluded observations or a truncated axis cannot be `checked` without that disclosure. If `command -v mmdc` succeeds, parse the generated source with a bounded CLI call; otherwise set `parse unverified` and request a rendered preview. A model-produced invented-node list is a lead, not an oracle. Re-enter generation on one named, observed defect; at most 3 iterations, then present remaining failed/unverified checks without claiming target attainment.
 
-6. **Prepare, then actually write.** Render `diataxis-diagram-write` with a caller-supplied `output_path`, deterministic `entity_count` (`entities | length`) and `relationship_count` (`relationships | length`), and the evaluated `related_docs`; when no output path was supplied, choose a unique run path under `~/Documents/zk-data/skills/diataxis-diagram/{date}-{run}/diagram.md`. The template proposes markdown; it does not write a file. After review, write the output with `create_directory` + `write_file` (or `terminal`), and check the write receipt before reporting `file_path`. When `doc-update` explicitly supplies a `kask/docs/diagrams/` destination, update the relevant consolidated doc under its ownership and include a source-backed `DIAGRAM_ALIGNMENT` block; don't insert that metadata into ordinary skill previews. Cross-link only documents whose actual paths were checked. A missing related document is a noted gap, not a license to invent a link. Include the exact DD-3-checked `review_receipt` from step 4, including its `figure_evidence`, in the run manifest; that receipt records review evidence and is not the file-write receipt.
+6. **Prepare, then actually write.** Render `diataxis-diagram-write` with a caller-supplied `output_path`, deterministic `entity_count` (`entities | length`) and `relationship_count` (`relationships | length`), and the evaluated `related_docs`; when no output path was supplied, choose a unique run path under `{artifacts_dir}/skills/diataxis-diagram/{date}-{run}/diagram.md`. The template proposes markdown; it does not write a file. After review, write the output with `create_directory` + `write_file` (or `terminal`), and check the write receipt before reporting `file_path`. When `doc-update` explicitly supplies a `kask/docs/diagrams/` destination, update the relevant consolidated doc under its ownership and include a source-backed `DIAGRAM_ALIGNMENT` block; don't insert that metadata into ordinary skill previews. Cross-link only documents whose actual paths were checked. A missing related document is a noted gap, not a license to invent a link. Include the exact DD-3-checked `review_receipt` from step 4, including its `figure_evidence`, in the run manifest; that receipt records review evidence and is not the file-write receipt.
 
 7. **Surface the diagram.** Pass `file_content`, proposed `file_path`, `written` from the *actual write receipt*, and the caller-assembled `review_receipt` to `present-diagram.j2`, which deterministically surfaces the fenced ```mermaid block and displays the receipt after the existing content. If no file was written, show an inline preview and explicitly say no path was published; rendering a path is not a write receipt, and the review receipt never substitutes for one.
 
@@ -275,7 +279,7 @@ over the six-criterion weighted rubric:
 - c1=0.2, c2=0.1, rest 0 → `0.085` (the documented deficient case).
 - All criteria 0 → `0.0` — the inverted scale: 0 is perfect.
 
-`DD-2` receipts (env → `.pass`, executed 2026-11-13 through the `hkask_lisp` evaluator; re-evaluated by `~/Documents/zk-data/skills/diataxis-diagram/2026-11-13-dd2-repair/receipts.sh` — now the `lisp-receipts` block beside the form, evaluated by `check-skill-lisp-forms.sh`):
+`DD-2` receipts (env → `.pass`, executed 2026-11-13 through the `hkask_lisp` evaluator; re-evaluated by `{artifacts_dir}/skills/diataxis-diagram/2026-11-13-dd2-repair/receipts.sh` — now the `lisp-receipts` block beside the form, evaluated by `check-skill-lisp-forms.sh`):
 
 | diagram_type | mermaid_source | pass | why |
 |---|---|---|---|

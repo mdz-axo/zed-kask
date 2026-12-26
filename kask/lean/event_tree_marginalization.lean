@@ -6,11 +6,11 @@ The Rust side:
 - `ScenarioEvent::validate` (kask/mcp-servers/hkask-mcp-scenarios/src/types.rs:654-708)
   rejects probabilities outside [0,1] and conditional tables whose length
   is not 2^|parents| before any computation runs.
-- `hkask_forecast::marginalize` (kask/crates/hkask-forecast/src/hkask_forecast.rs:149-168)
+- `hkask_forecast::marginalize` (`kask/crates/hkask-forecast/src/hkask_forecast.rs`)
   computes, for parent marginals ps and a bitmap-ordered table c,
   marginal = SUM_assignment (PROD_j (bit j set ? ps[j] : 1-ps[j])) * c[assignment],
   with bit j of the assignment index corresponding to parent j.
-- `combine_independent_channels` (kask/mcp-servers/hkask-mcp-scenarios/src/superforecast/math.rs:122-127)
+- `hkask_forecast::combine_independent_channels` (`kask/crates/hkask-forecast/src/hkask_forecast.rs`)
   combines multiple dependency groups by noisy-OR: 1 - PROD_g (1 - P_g).
 
 This file pins the invariants at spec level over an abstract ordered field F.

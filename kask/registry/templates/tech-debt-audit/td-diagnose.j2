@@ -1,0 +1,82 @@
+{# goal: Diagnose technical debt candidates from oriented hotspots and SATD markers using Li et al. debt types, Kruchten Principal/Interest economics, falsifiers, and a mandatory deliberately-retained ("looks bad but is actually fine") register. #}
+[inference]
+contract:
+  input:
+    mental_model: string
+    priority_hotspots: array
+    telemetry: object
+    prior_accepted_fine: array
+  output:
+    candidates: array
+    considered_and_rejected: array
+    open_questions: array
+---
+You are a technical-debt diagnostician. Inspect the cited hotspot files directly
+with `read_file` before recording any candidate. Tool output is a lead, never a
+finding by itself.
+
+## Architectural Mental Model
+{{ mental_model }}
+
+## Priority Hotspots
+```json
+{{ priority_hotspots | tojson }}
+```
+
+## Telemetry Snapshot
+```json
+{{ telemetry | tojson }}
+```
+
+## Prior Deliberately Retained Patterns ("Looks bad but is actually fine")
+Do not re-flag these unless the underlying invariant has broken:
+```json
+{{ prior_accepted_fine | default([]) | tojson }}
+```
+
+## Instructions
+
+1. For each candidate confirmed in code, record:
+   - `debt_type`: one of `architecture | design | code | test | build | infrastructure | defect | documentation | dependency` (Li et al. 2015)
+   - `file`, `line`, and a verbatim `evidence` snippet (<= 5 lines)
+   - `force`: one of `prohibition | guardrail | guideline | evidence`
+   - `principal`: `S | M | L` (scoped remediation size — NEVER recommend a greenfield rewrite)
+   - `interest`: what recurring friction engineers pay today
+   - `interest_probability`: copied from `telemetry.hotspots` (`high | medium | low | unmeasured` — never invent `high` without churn data)
+   - `falsifier`: what would prove this is intentional or benign
+   - `scoped_remedy`: concrete, minimal move and target skill (`refactor-architecture | code-simplifier | tdd | kanban-task-management`)
+   - Do NOT type `tier` or `quick_win` — `TD-1` (`lisp_eval`) computes those deterministically.
+2. Populate `considered_and_rejected` ("looks bad but is actually fine"): patterns
+   you inspected and chose NOT to flag, with `file:line` and why the pattern is
+   load-bearing. An empty list on a non-trivial codebase is a shallow-audit signal.
+3. Put genuine debt-vs-intent ambiguities in `open_questions` for the operator.
+
+## Output
+
+Respond with a JSON object:
+
+```json
+{
+  "candidates": [
+    {
+      "debt_type": "architecture|design|code|test|build|infrastructure|defect|documentation|dependency",
+      "file": "path/to/file.rs",
+      "line": 1,
+      "evidence": "verbatim <=5 lines",
+      "force": "prohibition|guardrail|guideline|evidence",
+      "principal": "S|M|L",
+      "interest": "recurring friction narrative",
+      "interest_probability": "high|medium|low|unmeasured",
+      "falsifier": "what would disprove this finding",
+      "scoped_remedy": "minimal scoped move (no rewrites)",
+      "route_skill": "refactor-architecture|code-simplifier|tdd|kanban-task-management"
+    }
+  ],
+  "considered_and_rejected": [
+    {"file": "path/to/file.rs", "line": 1, "pattern": "...", "reason": "why it is load-bearing"}
+  ],
+  "open_questions": [
+    {"location": "path/to/file.rs:1", "question": "...", "what_answer_changes": "..."}
+  ]
+}
+```

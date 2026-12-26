@@ -173,30 +173,58 @@ fn configured_spawn_runtime() -> Option<tokio::runtime::Handle> {
     SPAWN_RUNTIME.get()
 }
 
+/// Parse a numeric env var value with a warning on malformed input per `.rules`.
+fn parse_env_or_default<T: std::str::FromStr, R>(
+    var: &str,
+    val: &str,
+    default: R,
+    expected: &str,
+    convert: impl FnOnce(T) -> R,
+) -> R {
+    match val.parse::<T>() {
+        Ok(parsed) => convert(parsed),
+        Err(_) => {
+            tracing::warn!(
+                target: "hkask.mcp",
+                env_var = %var,
+                value = %val,
+                "Failed to parse as {expected} — using default"
+            );
+            default
+        }
+    }
+}
+
+fn resolve_parsed_env<T: std::str::FromStr, R>(
+    var: &str,
+    default: R,
+    expected: &str,
+    convert: impl FnOnce(T) -> R,
+) -> R {
+    match std::env::var(var) {
+        Ok(val) => parse_env_or_default(var, &val, default, expected, convert),
+        Err(_) => default,
+    }
+}
+
 /// Resolve a duration from an env var (seconds), falling back to `default`.
-/// Logs a warning on parse failure per `.rules` (numeric env vars that fail
-/// to parse must `log::warn!` naming the malformed value).
 fn resolve_duration_env_secs(var: &str, default: Duration) -> Duration {
-    resolve_duration_env_secs_with_zero(var, default, true)
+    resolve_parsed_env::<u64, _>(var, default, "u64 seconds", Duration::from_secs)
 }
 
 /// Resolve a duration used as a `tokio::time::interval` period. Zero is
 /// rejected in favor of `default`: `tokio::time::interval` panics on a zero
 /// period, which would silently kill the consuming task.
 fn resolve_interval_env_secs(var: &str, default: Duration) -> Duration {
-    resolve_duration_env_secs_with_zero(var, default, false)
-}
-
-fn resolve_duration_env_secs_with_zero(var: &str, default: Duration, allow_zero: bool) -> Duration {
     match std::env::var(var) {
-        Ok(val) => parse_duration_env_secs(var, &val, default, allow_zero),
+        Ok(val) => parse_duration_env_secs(var, &val, default, false),
         Err(_) => default,
     }
 }
 
 fn parse_duration_env_secs(var: &str, val: &str, default: Duration, allow_zero: bool) -> Duration {
-    match val.parse::<u64>() {
-        Ok(0) if !allow_zero => {
+    parse_env_or_default::<u64, _>(var, val, default, "u64 seconds", |secs| {
+        if secs == 0 && !allow_zero {
             tracing::warn!(
                 target: "hkask.mcp",
                 env_var = %var,
@@ -204,56 +232,20 @@ fn parse_duration_env_secs(var: &str, val: &str, default: Duration, allow_zero: 
                 "Zero seconds is not a valid interval — using default"
             );
             default
+        } else {
+            Duration::from_secs(secs)
         }
-        Ok(secs) => Duration::from_secs(secs),
-        Err(_) => {
-            tracing::warn!(
-                target: "hkask.mcp",
-                env_var = %var,
-                value = %val,
-                "Failed to parse as u64 seconds — using default"
-            );
-            default
-        }
-    }
+    })
 }
 
 /// Resolve a duration from an env var (milliseconds), falling back to `default`.
 fn resolve_duration_env_millis(var: &str, default: Duration) -> Duration {
-    match std::env::var(var) {
-        Ok(val) => match val.parse::<u64>() {
-            Ok(millis) => Duration::from_millis(millis),
-            Err(_) => {
-                tracing::warn!(
-                    target: "hkask.mcp",
-                    env_var = %var,
-                    value = %val,
-                    "Failed to parse as u64 milliseconds — using default"
-                );
-                default
-            }
-        },
-        Err(_) => default,
-    }
+    resolve_parsed_env::<u64, _>(var, default, "u64 milliseconds", Duration::from_millis)
 }
 
 /// Resolve a u32 from an env var, falling back to `default`.
 fn resolve_u32_env(var: &str, default: u32) -> u32 {
-    match std::env::var(var) {
-        Ok(val) => match val.parse::<u32>() {
-            Ok(n) => n,
-            Err(_) => {
-                tracing::warn!(
-                    target: "hkask.mcp",
-                    env_var = %var,
-                    value = %val,
-                    "Failed to parse as u32 — using default"
-                );
-                default
-            }
-        },
-        Err(_) => default,
-    }
+    resolve_parsed_env::<u32, _>(var, default, "u32", |n| n)
 }
 
 /// Resolved MCP runtime tuning parameters. Read once at first server launch

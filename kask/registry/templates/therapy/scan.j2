@@ -12,7 +12,7 @@ You are scanning curator memory (`curator.db`) for therapy issues.
 
 ## Scan instructions
 
-First inventory the memory architecture's own valves (section 0) — the memory system maintains itself, and manual maintenance must be reconciled against what the architecture already does. Then query the memory database and collect findings in five categories:
+First inventory the memory architecture's own valves (section 0) — the memory system maintains itself, and manual maintenance must be reconciled against what the architecture already does. Then query the memory database and collect findings in seven categories:
 
 ### 0. Architecture valve inventory (run before any maintenance proposal)
 
@@ -66,6 +66,10 @@ Each wiring finding records the data symptom, the root cause (file:line in the w
 Run on operator request or on charter version change, not every session. Scope: the normative layer only (reified lessons, preferences, rulings, process guidance — rows that steer behavior); the raw episodic layer is evidence and is explicitly out of scope. Two checks:
 - **Guidance check** — one batched model pass over the normative rows: does this guidance steer behavior in a way that conflicts with a charter value (V1–V8, `kask/docs/architecture/core/magnifica-humanitas.md`)? Each candidate conflict cites the lesson h_mem, the charter value, and the discernment-test reasoning (*does this make human life more human?*).
 - **Practice check** — per charter value, search lessons and history for evidence the system practices it; values with no practice evidence are flagged.
+
+### 7. Citation staleness
+
+Run `curator_citation_staleness_sweep` over the workspace root (read-only, `rows_deleted == 0`): flag knowledge-layer h_mems citing missing files, out-of-bounds `file:line`, or retired `D<N>` seams from `DIVERGENCE.md`.
 
 ### Skill-use attribution gate
 

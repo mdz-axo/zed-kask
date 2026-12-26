@@ -609,11 +609,11 @@ fn eqm_validate_returns_the_constant_result_without_outcomes() {
 fn eqm_marker_specs_match_the_catalog() {
     let base =
         std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../kask/registry/templates");
-    let catalog: serde_yaml::Value = serde_yaml::from_str(
+    let catalog: serde_yaml_ng::Value = serde_yaml_ng::from_str(
         &std::fs::read_to_string(base.join("eqm/eqm-catalog.yaml")).expect("catalog"),
     )
     .expect("catalog parses as YAML");
-    let text = |value: &serde_yaml::Value, key: &str| {
+    let text = |value: &serde_yaml_ng::Value, key: &str| {
         value[key]
             .as_str()
             .unwrap_or_else(|| panic!("catalog marker lacks {key}"))

@@ -89,6 +89,7 @@ The skill runs as a 4-step process (`inventory-components` → `classify-evoluti
 {"gate":"WM-2","case":"pass-9","env":{"component_names":["Auth"],"movements":[],"recommendations":[]},"expected":{"pass":false,"recommendations":0,"valid_names":["Auth"],"failing_indices":[]}}
 {"gate":"WM-2","case":"pass-10","env":{"component_names":null,"movements":null,"recommendations":null},"expected":{"pass":false,"recommendations":0,"valid_names":[],"failing_indices":[]}}
      ```
+   - **Act (bounded):** when `WM-2` returns `pass: false`, revise only the failing indices in `synthesize-recommendations` once (bound: max 1 re-entry); a second failure notes the unresolved recommendations as assumptions in `present-map` instead of iterating.
 
 ### present-map
 
@@ -123,7 +124,7 @@ Copyable `render_template` contexts (field names from each contract):
 
 ## Regression case
 
-`WM-2` receipts over the synthesize-recommendations render's real shape (`movements[].{component,action}`, `recommendations[].{component,confidence}`), executed 2026-11-13 through the `hkask_lisp` evaluator and re-evaluated by `~/Documents/zk-data/skills/wardley-mapper/2026-11-13-wm2-repair/receipts.sh` — now the `lisp-receipts` block beside the form, evaluated by `check-skill-lisp-forms.sh`:
+`WM-2` receipts over the synthesize-recommendations render's real shape (`movements[].{component,action}`, `recommendations[].{component,confidence}`), executed 2026-11-13 through the `hkask_lisp` evaluator and re-evaluated by `{artifacts_dir}/skills/wardley-mapper/2026-11-13-wm2-repair/receipts.sh` — now the `lisp-receipts` block beside the form, evaluated by `check-skill-lisp-forms.sh`:
 
 | component_names | movements | recommendations | pass | why |
 |---|---|---|---|---|

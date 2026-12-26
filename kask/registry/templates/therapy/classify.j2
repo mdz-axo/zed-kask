@@ -56,7 +56,7 @@ For every skill-use finding, verify `failure_origin` before proposing a remedy. 
 
 - **Raise confidence**: recalled many times without contradiction → `memory_update` to raise.
 - **Lower confidence**: no evidence citation → `memory_update` to lower.
-- **Reset to floor**: clearly wrong → `memory_update` to 0.5.
+- **Reset to floor**: clearly wrong → `memory_update` to lower toward the `0.3` deletion floor (`0.5` is a Bayesian no-op, not a floor) or `memory_resolve_contradiction` with `update_confidence` to `0.3`.
 
 ### Reification — the learning step (closes the learning loop)
 
@@ -82,7 +82,7 @@ After a lesson has been reified into a skill/template/rule AND the user has appr
 
 - **Purge**: `memory_resolve_contradiction` with strategy "forget" for each source h_mem.
   - Grounding: goldfish principle — you don't need recall guidance once you've learned to frame it as proactive guidance.
-- **Condense**: `memory_insert` a single high-confidence summary, then forget the originals.
+- **Condense**: `memory_update` on one surviving source row (`new_value` carrying the condensed summary, `new_confidence: 0.5`), then forget the redundant originals (do not `memory_insert`-then-forget under an existing key).
   - Use only if the source memories have ongoing reference value.
 - **Keep**: if the source memories are still needed for recall, keep them.
 
@@ -107,7 +107,7 @@ Produce a JSON object:
     {
       "finding_id": "F001",
       "process": "hygiene|reification|post_reification_hygiene|values_alignment",
-      "strategy": "reduce_importance|add_consonant|remove_dissonant|merge|link|keep|raise_confidence|lower_confidence|reset_confidence|create_skill|create_template|create_rule|purge|condense|keep_sources|annotate|amend|escalate_to_board|record_practice_gap",
+      "strategy": "reduce_importance|add_consonant|remove_dissonant|merge|link|keep|raise_confidence|lower_confidence|reset_confidence|create_skill|create_template|create_rule|file_system_defect|purge|condense|keep_sources|annotate|amend|escalate_to_board|record_practice_gap",
       "action": "<specific tool call(s)>",
       "h_mem_ids": ["<ID>"],
       "failure_origin": "<skill-use attribution value; omit for other findings>",

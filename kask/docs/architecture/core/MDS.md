@@ -1,8 +1,8 @@
 ---
 title: "MDS — Minimal Domain Specification"
 audience: [architects, developers, agents]
-last_updated: 2026-12-21
-version: "0.45.2"
+last_updated: 2026-12-24
+version: "0.45.3"
 status: "Active"
 domain: "Cross-cutting"
 mds_categories: [domain, composition, trust, lifecycle, curation]
@@ -16,7 +16,7 @@ mds_categories: [domain, composition, trust, lifecycle, curation]
 
 
 
-**Architecture anchor:** [`zed-host-architecture-plan.md`](../zed-host-architecture-plan.md) §2 (essentialist split). hKask is compiled in-process inside zed-kask. The standalone `hkask-api`, `hkask-cli`, `hkask-repl`, `hkask-identity`, `hkask-communication`, `hkask-acp`, and the `hkask-services-*` subcrates (`chat`, `onboarding`, `skill`, `wallet`) are **removed**. Their jobs move to zed-kask surfaces: zed's agent panel (chat), zed's first-launch (onboarding), upstream-Zed body injection via the project-aware `SkillTool` resolver → `render_skill_envelope` (skill execution — see `crates/agent/src/tools/skill_tool.rs:150,194-240`; resolver at `crates/agent/src/agent.rs:5952@skill_body_resolver_for_project`, registered at `crates/agent/src/agent.rs:1211@NativeAgent::register_session`), and the former gas-budget `hkask-services-wallet` was deleted (2026-08-30) — governed tool-call bounding lives in `hkask-regulation::CallCapManager` (while the separate D110 Cashu + Lightning NWC payment wallet lives in `hkask-wallet-core` + `hkask-mcp-wallet`). The 29 surviving top-level kask crate entries (`26 hkask-*` + `dme-harness` + `kask_bridge` + `wa-read`) and 13 built-in MCP servers (12 workspace packages with 272 tools, plus external Ardia) are listed in the architecture plan §2.2/§2.3.
+**Architecture anchor:** [`zed-host-architecture-plan.md`](../zed-host-architecture-plan.md) §2 (essentialist split). hKask is compiled in-process inside zed-kask. The standalone `hkask-api`, `hkask-cli`, `hkask-repl`, `hkask-identity`, `hkask-communication`, `hkask-acp`, and the `hkask-services-*` subcrates (`chat`, `onboarding`, `skill`, `wallet`) are **removed**. Their jobs move to zed-kask surfaces: zed's agent panel (chat), zed's first-launch (onboarding), upstream-Zed body injection via the project-aware `SkillTool` resolver → `render_skill_envelope` (skill execution — see `crates/agent/src/tools/skill_tool.rs:150,194-240`; resolver at `crates/agent/src/agent.rs:5952@skill_body_resolver_for_project`, registered at `crates/agent/src/agent.rs:1211@NativeAgent::register_session`), and the former gas-budget `hkask-services-wallet` was deleted (2026-08-30) — governed tool-call bounding lives in `hkask-regulation::CallCapManager` (while the separate D110 Cashu + Lightning NWC payment wallet lives in `hkask-wallet-core` + `hkask-mcp-wallet`). The 29 surviving top-level kask crate entries (`26 hkask-*` + `dme-harness` + `kask_bridge` + `wa-read`) and 13 built-in MCP servers (12 workspace packages with 273 tools, plus external Ardia) are listed in the architecture plan §2.2/§2.3.
 
 **Related:** [`PRINCIPLES.md`](PRINCIPLES.md), [`magna-carta.md`](magna-carta.md), [`magnifica-humanitas.md`](magnifica-humanitas.md)
 
@@ -150,7 +150,7 @@ The corpus server provides tools for style corpus management, prose generation, 
 
 | Server | Tools | Domain | Status |
 |--------|-------|--------|--------|
-| `hkask-mcp-corpus` | Process: `corpus_convert`, `corpus_ocr`, `corpus_is_complex`, `corpus_chunk`, `corpus_build_chunk_representations`, `corpus_embedding_inventory`, `corpus_export_bundle`, `corpus_tag_chunks`, `corpus_embed`, `corpus_extract_assertions`; QA: `corpus_build_prompts`, `corpus_generate_qa_batch`, `corpus_ground_generated_qa`, `corpus_ingest_qa`, `corpus_purge_qa`; compose: `corpus_compose`, `corpus_rewrite`, `corpus_centroid`; manage: `corpus_query`, `corpus_clear_index` | Corpus processing + QA generation + style exemplar composition | ✅ Implemented: 20 tools, pinned by `tool_surface_is_exactly_20_registered_tools` at `kask/mcp-servers/hkask-mcp-corpus/src/hkask_mcp_corpus.rs:334-339@tool_surface_tests` |
+| `hkask-mcp-corpus` | Process: `corpus_convert`, `corpus_ocr`, `corpus_is_complex`, `corpus_chunk`, `corpus_build_chunk_representations`, `corpus_embedding_inventory`, `corpus_export_bundle`, `corpus_tag_chunks`, `corpus_embed`, `corpus_extract_assertions`; QA: `corpus_build_prompts`, `corpus_generate_qa_batch`, `corpus_ground_generated_qa`, `corpus_ingest_qa`, `corpus_purge_qa`; compose: `corpus_compose`, `corpus_rewrite`, `corpus_centroid`; manage: `corpus_query`, `corpus_clear_index` | Corpus processing + QA generation + style exemplar composition | ✅ Implemented: 20 tools, pinned by `tool_surface_is_exactly_20_registered_tools` at `kask/mcp-servers/hkask-mcp-corpus/src/hkask_mcp_corpus.rs:312-317@tool_surface_tests` |
 
 ### 4.3 Style Exemplar Architecture
 
@@ -441,7 +441,7 @@ Cross-references are verified by the link checker in CI (relative links within t
 
 ---
 
-*MDS v0.45.3 — five categories. Re-anchored to the 29 surviving top-level kask crate entries (`26 hkask-*` + `dme-harness` + `kask_bridge` + `wa-read`) loaded into the editor process and 13 governed MCP child binaries (12 workspace packages with 272 tools, plus external Ardia). Goal entities live in `hkask-kata-kanban` and remain canonical after current-state memory indexing. The SpecStore surface in §4 is not implemented.*
+*MDS v0.45.3 — five categories. Re-anchored to the 29 surviving top-level kask crate entries (`26 hkask-*` + `dme-harness` + `kask_bridge` + `wa-read`) loaded into the editor process and 13 governed MCP child binaries (12 workspace packages with 273 tools, plus external Ardia). Goal entities live in `hkask-kata-kanban` and remain canonical after current-state memory indexing. The SpecStore surface in §4 is not implemented.*
 
 ---
 
@@ -472,7 +472,6 @@ Cross-references are verified by the link checker in CI (relative links within t
 | `hkask-git-nostr` | Domain, Trust | Pure, zero-network NIP-34 Git-on-Nostr codec (`30617`/`30618`/`1617`–`1619`, plus Git service lists `10317`) and Private-vs-Public relay/URL leak gate (D112). NIP kind/limit constants are single-sourced from `hkask-nostr-core::kinds`. |
 | `hkask-kanban-nostr` | Domain, Trust | Pure, zero-network NIP-100 Kanban-on-Nostr codec (`30301`/`30302`) and privacy/path leak gate shared by `hkask-mcp-kata-kanban` and `hkask-mcp-nostr-client`. NIP-100/NIP-22 kind constants are single-sourced from `hkask-nostr-core::kinds`. |
 | `hkask-rubric` | Domain, Trust | Pure rubric assessment runtime: criterion authority, findings coverage, graduated execution (automated agentic verification → human-mediated → human-managed), non-compensatory decision precedence, evidence-linked rationale validation, and stage-aware execution worksheets (`kask/crates/hkask-rubric/src/types.rs:223-255`; `kask/crates/hkask-rubric/src/validate.rs:605-643`). Shared by WoN, goals, and experiments; no keys, network, storage, or UI. |
-| `hkask-research-rubrics` | Domain | ResearchRubrics benchmark adapter: exact signed-weight scoring (`Σ w_i·m_i / Σ w_i>0`) kept separate from `hkask-rubric`'s non-compensatory decision, plus a positive-criteria advisory projection for human-mediated review (negative-weight failure modes stay only in the exact score, never sign-flipped into rewards). Parses the 101-row/2,593-criterion dataset; no network or storage. |
 | `hkask-won` | Domain, Trust | Pure, zero-network WoN (Work on Nostr) codec for the ratified micro-NIP: Condition (`39101`), Offer (`39102`), Commit (`4601`), Submission (`39103`), Rubric Result (`4602`), and Escalation (`4603`). Delivery is one NIP-34 git repository pinned to an exact commit. Delegates rubric semantics to `hkask-rubric`; `RubricResult::worksheet()` projects the embedded assessment (`kask/crates/hkask-won/src/types.rs:298-320`). Verifies countersigned commitments and exact `2-of-3-presigned-v1` settlement rows through `ArtifactStore`/`ChainState` ports, and holds no keys and performs no network I/O. |
 | `hkask-nostr-core` | Domain | Key-free Nostr event ID computation, Schnorr verification, NIP-19 encoding/decoding, BOLT11/NIP-61 zap validation, and the shared `kinds` module (NIP-34/NIP-100/NIP-22/WoN kind and size constants) used by the git/kanban/WoN codecs and the signer. |
 | `hkask-nostr-signer` | Trust | Editor-only NIP-49 secret key encryption/decryption and BIP-340 signing (notes, articles, profiles, highlights, lists, Blossom `BUD-11`, NIP-34 Git, NIP-100 Kanban, WoN work records, NIP-57/NIP-61 zaps); linked only by `settings_ui` and `kask_bridge`, never by MCP servers. |
@@ -483,7 +482,7 @@ Cross-references are verified by the link checker in CI (relative links within t
 | `hkask-lisp` | Composition | Sandboxed Lisp interpreter (`hkask_lisp::eval_sandboxed_with_cancellation`) for deterministic compute steps invoked by skills via `lisp_eval` — bounded recursion, JSON-native, no I/O, no `eval`, no network. |
 | `hkask-mcp` | Composition | Child-process lifecycle, tool discovery, metering, and dispatch (`McpRuntime::invoke`; the single-implementor `ToolPort` trait was removed 2026-11-24, `e25a006`). Governed completion writes a `SpanKind::ToolCompleted` record to the injected sink and warns at tracing target `reg.mcp` if persistence fails (`kask/crates/hkask-mcp/src/runtime.rs`). |
 | `kask_bridge` | Composition | D8 — the bidirectional seam: in-process bridge exposing hKask port traits (`InferencePort`, `MemoryPort`, etc.) to MCP servers and zed-kask surfaces (composition root wires components directly). WoN signing runs through `nostr_signing.rs`; `nostr_dm.rs` verifies the Rubric Result's assessor/submitter and returns it over NIP-17 DM after native approval. |
-| 13 built-in MCP servers | Composition | The tools — child processes over stdio (D3), governed by the in-process `McpRuntime`: `corpus`, `curator`, `experimentation`, `git-nostr`, `kata-kanban`, `media`, `nostr-blossom`, `nostr-client`, `nostr-relay`, `research`, `scenarios`, `wallet` (272 workspace-pinned tools), plus external `ardia` (runtime-discovered tools). |
+| 13 built-in MCP servers | Composition | The tools — child processes over stdio (D3), governed by the in-process `McpRuntime`: `corpus`, `curator`, `experimentation`, `git-nostr`, `kata-kanban`, `media`, `nostr-blossom`, `nostr-client`, `nostr-relay`, `research`, `scenarios`, `wallet` (273 workspace-pinned tools), plus external `ardia` (runtime-discovered tools). |
 
 > **Deleted crates:** see git history.
 

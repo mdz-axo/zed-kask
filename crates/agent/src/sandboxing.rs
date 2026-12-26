@@ -238,10 +238,8 @@ pub(crate) fn terminal_shell(project: &Project, cx: &App) -> String {
         let system_root = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".to_string());
         return format!(r"{system_root}\System32\WindowsPowerShell\v1.0\powershell.exe");
     }
-    project
-        .remote_client()
-        .and_then(|remote| remote.read(cx).default_system_shell())
-        .unwrap_or_else(util::get_default_system_shell_preferring_bash)
+    let _ = (project, cx);
+    util::get_default_system_shell_preferring_bash()
 }
 
 /// The name of the shell [`terminal_shell`] picks, for the system prompt.

@@ -38,18 +38,61 @@ fn current_interaction_mode(cx: &App) -> settings::CuratorInteractionMode {
 
 // ── MetacognitionProvider trait ─────────────────────────────────────────────
 
+/// Typed health snapshot delivered across the in-process
+/// [`MetacognitionProvider`] seam.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct MetacognitionSnapshot {
+    pub regulation_enabled: Option<bool>,
+    pub escalation_count: Option<usize>,
+    pub pending_escalations: Option<usize>,
+    pub critical_alerts: Option<usize>,
+    pub variety_deficit: Option<u64>,
+    pub editor_store_degraded: Option<bool>,
+    pub alert_log_count: Option<usize>,
+    pub alert_log_cap: Option<usize>,
+    pub alert_log_approaching_cap: Option<bool>,
+    pub loop_reading: Option<String>,
+    pub loop_cycles: Option<u64>,
+    pub delivery_coverage: Option<f64>,
+    pub outcome_coverage: Option<f64>,
+    pub outcome_pending: Option<u64>,
+    pub outcome_not_applicable: Option<u64>,
+    pub outcome_unknown: Option<u64>,
+    pub native_first_rate: Option<f64>,
+    pub native_first_samples: Option<u64>,
+    pub declared_doors: Vec<DeclaredDoor>,
+    pub inference_forecast: Option<InferenceForecastStatus>,
+    pub baseline_window: Option<BaselineWindowStatus>,
+    pub sensor_coverage: Option<SensorCoverageStatus>,
+}
+
+/// On-demand E4 baseline coverage/climatology readback delivered across
+/// [`MetacognitionProvider::baseline_analysis`].
+#[derive(Debug, Clone, PartialEq)]
+pub enum BaselineAnalysis {
+    /// Recorder has not opened the baseline store yet.
+    Pending,
+    /// Stored snapshots were analyzed into coverage and provisional climatology.
+    Ready {
+        coverage: BaselineCoverageStatus,
+        climatology: BaselineClimatologyStatus,
+    },
+    /// Recorder is configured but could not read or analyze stored snapshots.
+    Unavailable(String),
+}
+
 /// Provider for curator metacognition state.
 ///
 /// Implemented by the composition root over `hkask_regulation::MetacognitionLoop`.
 /// When not set, curator tools return "not available".
 pub trait MetacognitionProvider: Send + Sync {
-    /// Get the last health snapshot as a JSON value.
-    fn health_snapshot_json(&self) -> Task<Option<serde_json::Value>>;
+    /// Get the latest health snapshot.
+    fn health_snapshot(&self) -> Task<Option<MetacognitionSnapshot>>;
 
     /// On-demand E4 baseline coverage/climatology. Kept off
-    /// `health_snapshot_json` so routine session-state reads do not scan the
+    /// `health_snapshot` so routine session-state reads do not scan the
     /// baseline table. Default: no analysis available.
-    fn baseline_climatology_json(&self) -> Task<Option<serde_json::Value>> {
+    fn baseline_analysis(&self) -> Task<Option<BaselineAnalysis>> {
         Task::ready(None)
     }
 }
@@ -87,7 +130,7 @@ pub struct CuratorStatusInput {
     pub include_variety: bool,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct InferenceForecastStatus {
     pub horizon_secs: u64,
     pub timeout_probability: f64,
@@ -96,7 +139,7 @@ pub struct InferenceForecastStatus {
     pub basis: ForecastBasisStatus,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ForecastBasisStatus {
     pub sample_count: u64,
     pub calibrated: bool,
@@ -130,46 +173,76 @@ pub struct BaselineClimatologyStatus {
     pub saturation: BaselineEventClimatologyStatus,
 }
 
-/// E4 baseline observation window readback. `state` is one of `pending`
-/// (recorder not opened yet), `empty`, `collecting`, or `unavailable`
-/// (configured but unreadable). The window is evidence for a later
-/// calibration gate; it never enables the forecast sensor.
+/// E4 baseline observation window readback. Variants represent the four
+/// valid states: `Pending` (recorder not opened yet), `Empty`, `Collecting`,
+/// or `Unavailable` (configured but unreadable). The window is evidence for a
+/// later calibration gate; it never enables the forecast sensor.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct BaselineWindowStatus {
-    pub state: String,
-    #[serde(default)]
-    pub snapshot_count: Option<u64>,
-    #[serde(default)]
-    pub first_observed_at: Option<String>,
-    #[serde(default)]
-    pub last_observed_at: Option<String>,
-    #[serde(default)]
-    pub error: Option<String>,
+#[serde(tag = "state", rename_all = "snake_case")]
+pub enum BaselineWindowStatus {
+    Pending,
+    Empty {
+        #[serde(default)]
+        snapshot_count: u64,
+    },
+    Collecting {
+        snapshot_count: u64,
+        #[serde(default)]
+        first_observed_at: Option<String>,
+        #[serde(default)]
+        last_observed_at: Option<String>,
+    },
+    Unavailable {
+        error: String,
+    },
 }
 
 impl BaselineWindowStatus {
+    #[must_use]
+    pub fn pending() -> Self {
+        Self::Pending
+    }
+
+    #[must_use]
+    pub fn empty() -> Self {
+        Self::Empty { snapshot_count: 0 }
+    }
+
+    #[must_use]
+    pub fn collecting(
+        snapshot_count: u64,
+        first_observed_at: Option<String>,
+        last_observed_at: Option<String>,
+    ) -> Self {
+        Self::Collecting {
+            snapshot_count,
+            first_observed_at,
+            last_observed_at,
+        }
+    }
+
+    #[must_use]
+    pub fn unavailable(error: impl Into<String>) -> Self {
+        Self::Unavailable {
+            error: error.into(),
+        }
+    }
+
     fn render(&self) -> String {
-        match self.state.as_str() {
-            "pending" => "not available (recorder initializing)".to_string(),
-            "empty" => "empty (recorder configured, 0 snapshots)".to_string(),
-            "collecting" => match (
-                self.snapshot_count,
-                self.first_observed_at.as_deref(),
-                self.last_observed_at.as_deref(),
-            ) {
-                (Some(count), Some(first), Some(last)) => {
-                    format!("{count} snapshots, {first} → {last}")
+        match self {
+            Self::Pending => "not available (recorder initializing)".to_string(),
+            Self::Empty { .. } => "empty (recorder configured, 0 snapshots)".to_string(),
+            Self::Collecting {
+                snapshot_count,
+                first_observed_at,
+                last_observed_at,
+            } => match (first_observed_at.as_deref(), last_observed_at.as_deref()) {
+                (Some(first), Some(last)) => {
+                    format!("{snapshot_count} snapshots, {first} → {last}")
                 }
-                (Some(count), _, _) => {
-                    format!("{count} snapshots, observed-time bounds unavailable")
-                }
-                (None, _, _) => "collecting (count unavailable)".to_string(),
+                _ => format!("{snapshot_count} snapshots, observed-time bounds unavailable"),
             },
-            "unavailable" => format!(
-                "unavailable — {}",
-                self.error.as_deref().unwrap_or("unknown error")
-            ),
-            other => format!("{other} (unrecognized state)"),
+            Self::Unavailable { error } => format!("unavailable — {error}"),
         }
     }
 }
@@ -229,10 +302,10 @@ pub struct SensorCoverageStatus {
     pub unavailable: Vec<String>,
 }
 
-/// One quiet metric as it arrives on the snapshot wire, mirroring the
-/// regulation crate's `UnobservedMetric`. `reason` is `None` only for a
-/// snapshot written before reasons were carried; the line then names the metric
-/// without asserting a cause it does not know.
+/// One quiet metric carried in `CuratorStatusOutput`, mirroring the regulation
+/// crate's `UnobservedMetric`. `reason` is `None` only when deserializing a
+/// saved tool output written before reasons were carried; the line then names
+/// the metric without asserting a cause it does not know.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct UnobservedMetricStatus {
     #[serde(default)]
@@ -348,15 +421,15 @@ pub struct CuratorStatusOutput {
     #[serde(default)]
     pub outcome_coverage: Option<f64>,
     /// Retained interventions awaiting an outcome observation. `None` when
-    /// the provider isn't wired or the snapshot predates the field.
+    /// the provider isn't wired or no cycle has completed.
     #[serde(default)]
     pub outcome_pending: Option<u64>,
     /// Dispositions with no outcome path (Notify). `None` when the provider
-    /// isn't wired or the snapshot predates the field.
+    /// isn't wired or no cycle has completed.
     #[serde(default)]
     pub outcome_not_applicable: Option<u64>,
     /// Interventions whose outcome became unobservable. `None` when the
-    /// provider isn't wired or the snapshot predates the field.
+    /// provider isn't wired or no cycle has completed.
     #[serde(default)]
     pub outcome_unknown: Option<u64>,
     /// Rolling native-first rate: the fraction of completed substantive
@@ -395,79 +468,93 @@ pub struct CuratorStatusOutput {
     #[serde(default)]
     pub baseline_analysis_error: Option<String>,
     /// Per-metric sense coverage behind `loop_reading`. `None` when the
-    /// metacognition provider isn't wired or the snapshot predates coverage.
+    /// metacognition provider isn't wired or no cycle has completed.
     #[serde(default)]
     pub sensor_coverage: Option<SensorCoverageStatus>,
 }
 
 /// A declared human door for a `Manual`/`Prompted` regulation stage.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DeclaredDoor {
     pub trigger: String,
     pub stage: String,
     pub tools: Vec<String>,
 }
 
-fn read_loop_cycles(snapshot: &serde_json::Value) -> Option<u64> {
-    snapshot
-        .get("total_cycles")
-        .and_then(|value| value.as_u64())
+pub(crate) fn valid_unit_rate(rate: Option<f64>) -> Option<f64> {
+    rate.filter(|rate| (0.0..=1.0).contains(rate))
 }
 
-fn read_native_first_rate(snapshot: &serde_json::Value) -> Option<f64> {
-    snapshot
-        .get("native_first_rate")
-        .and_then(|value| value.as_f64())
-        .filter(|rate| (0.0..=1.0).contains(rate))
-}
-
-fn read_sensor_coverage(snapshot: &serde_json::Value) -> Option<SensorCoverageStatus> {
-    snapshot
-        .get("sensor_coverage")
-        .and_then(|value| serde_json::from_value(value.clone()).ok())
-}
-
-fn read_baseline_window(snapshot: &serde_json::Value) -> Option<BaselineWindowStatus> {
-    let value = snapshot.get("baseline_window")?;
-    Some(
-        serde_json::from_value(value.clone()).unwrap_or_else(|error| BaselineWindowStatus {
-            state: "unavailable".to_string(),
-            snapshot_count: None,
-            first_observed_at: None,
-            last_observed_at: None,
-            error: Some(format!("invalid baseline_window payload: {error}")),
-        }),
-    )
-}
-
-fn read_baseline_analysis(
-    value: Option<&serde_json::Value>,
+fn unpack_baseline_analysis(
+    analysis: Option<BaselineAnalysis>,
 ) -> (
     Option<BaselineCoverageStatus>,
     Option<BaselineClimatologyStatus>,
     Option<String>,
 ) {
-    let Some(value) = value else {
-        return (None, None, None);
-    };
-    if let Some(error) = value.get("error").and_then(|error| error.as_str()) {
-        return (None, None, Some(error.to_string()));
+    match analysis {
+        None | Some(BaselineAnalysis::Pending) => (None, None, None),
+        Some(BaselineAnalysis::Ready {
+            coverage,
+            climatology,
+        }) => (Some(coverage), Some(climatology), None),
+        Some(BaselineAnalysis::Unavailable(error)) => (None, None, Some(error)),
     }
-    if value.get("state").and_then(|state| state.as_str()) == Some("pending") {
-        return (None, None, None);
+}
+
+fn status_output_from_snapshot(
+    snapshot: MetacognitionSnapshot,
+    analysis: Option<BaselineAnalysis>,
+    include_variety: bool,
+) -> CuratorStatusOutput {
+    let (baseline_coverage, baseline_climatology, baseline_analysis_error) =
+        unpack_baseline_analysis(analysis);
+    let delivery_coverage = valid_unit_rate(snapshot.delivery_coverage);
+    let outcome_coverage = valid_unit_rate(snapshot.outcome_coverage);
+    let native_first_rate = valid_unit_rate(snapshot.native_first_rate);
+    // The status line never promotes an available snapshot into a
+    // healthy loop reading; the named observations remain authoritative.
+    let status = status_line(
+        snapshot.regulation_enabled,
+        snapshot.editor_store_degraded,
+        snapshot.loop_reading.as_deref(),
+        snapshot.sensor_coverage.as_ref(),
+        snapshot.alert_log_approaching_cap,
+    );
+    CuratorStatusOutput {
+        status,
+        escalation_count: snapshot.escalation_count,
+        pending_escalations: snapshot.pending_escalations,
+        critical_alerts: snapshot.critical_alerts,
+        variety_deficit: if include_variety {
+            snapshot
+                .variety_deficit
+                .map(|d| vec![("overall".to_string(), d)])
+        } else {
+            None
+        },
+        editor_store_degraded: snapshot.editor_store_degraded,
+        alert_log_count: snapshot.alert_log_count,
+        alert_log_cap: snapshot.alert_log_cap,
+        alert_log_approaching_cap: snapshot.alert_log_approaching_cap,
+        loop_reading: snapshot.loop_reading,
+        regulation_enabled: snapshot.regulation_enabled,
+        loop_cycles: snapshot.loop_cycles,
+        delivery_coverage,
+        outcome_coverage,
+        outcome_pending: snapshot.outcome_pending,
+        outcome_not_applicable: snapshot.outcome_not_applicable,
+        outcome_unknown: snapshot.outcome_unknown,
+        native_first_rate,
+        native_first_samples: native_first_rate.and(snapshot.native_first_samples),
+        declared_doors: snapshot.declared_doors,
+        inference_forecast: snapshot.inference_forecast,
+        baseline_window: snapshot.baseline_window,
+        baseline_coverage,
+        baseline_climatology,
+        baseline_analysis_error,
+        sensor_coverage: snapshot.sensor_coverage,
     }
-    let coverage = value
-        .get("coverage")
-        .and_then(|coverage| serde_json::from_value(coverage.clone()).ok());
-    let climatology = value
-        .get("climatology")
-        .and_then(|climatology| serde_json::from_value(climatology.clone()).ok());
-    let error = if coverage.is_none() || climatology.is_none() {
-        Some("malformed baseline analysis payload".to_string())
-    } else {
-        None
-    };
-    (coverage, climatology, error)
 }
 
 fn status_line(
@@ -485,7 +572,13 @@ fn status_line(
     }
     if editor_store_degraded == Some(true) {
         "degraded (editor memory store unreadable, unwritable, or structurally damaged)".to_string()
+    } else if loop_reading == Some("strained") {
+        "strained (loop turning; active deviations dispositioned; impact unverified)".to_string()
     } else if loop_reading == Some("homeostatic") {
+        if editor_store_degraded.is_none() {
+            return "partial (loop turning; homeostasis observed; editor-store health not monitored)"
+                .to_string();
+        }
         // `Homeostatic` implies liveness `Live` and a met demand on the
         // latest cycle. Partial coverage qualifies the observation rather
         // than promoting it to full health: measured signals met demand;
@@ -747,58 +840,36 @@ mod status_snapshot_tests {
         );
     }
 
-    /// The status output carries the loop's own cycle count (the ledger's
-    /// `regulation_health.total_cycles` — one per cybernetics tick), so
+    /// The status output carries the loop's own cycle count (populated from
+    /// `regulation_health.total_cycles` in `BridgeMetacognitionProvider`), so
     /// the operator sees the loop turning behind a `homeostatic` impact
-    /// reading, and never confuses the ledger's cycle counter with the
-    /// loop-quality telemetry's `tick_count`.
+    /// reading.
     #[test]
     fn status_output_carries_the_loops_cycle_count() {
-        assert_eq!(
-            read_loop_cycles(&serde_json::json!({"total_cycles": 720})),
-            Some(720)
-        );
-        assert_eq!(
-            read_loop_cycles(&serde_json::json!({"tick_count": 720})),
-            None,
-            "the ledger's regulation_health.total_cycles is the status source, \
-             not the loop-quality tick_count"
-        );
         let coverage = fully_measured_coverage();
-        let output = CuratorStatusOutput {
-            status: status_line(
-                Some(true),
-                Some(false),
-                Some("homeostatic"),
-                Some(&coverage),
-                Some(false),
-            ),
-            escalation_count: Some(0),
-            pending_escalations: Some(6),
-            critical_alerts: Some(0),
-            variety_deficit: None,
-            editor_store_degraded: Some(false),
-            alert_log_count: Some(3),
-            alert_log_cap: Some(200),
-            alert_log_approaching_cap: Some(false),
-            loop_reading: Some("homeostatic".to_string()),
-            regulation_enabled: Some(true),
-            loop_cycles: Some(720),
-            delivery_coverage: Some(1.0),
-            outcome_coverage: None,
-            outcome_pending: Some(1),
-            outcome_not_applicable: Some(0),
-            outcome_unknown: Some(0),
-            native_first_rate: None,
-            native_first_samples: None,
-            inference_forecast: None,
-            baseline_window: None,
-            baseline_coverage: None,
-            baseline_climatology: None,
-            baseline_analysis_error: None,
-            sensor_coverage: Some(coverage),
-            declared_doors: Vec::new(),
-        };
+        let output = status_output_from_snapshot(
+            MetacognitionSnapshot {
+                regulation_enabled: Some(true),
+                escalation_count: Some(0),
+                pending_escalations: Some(6),
+                critical_alerts: Some(0),
+                editor_store_degraded: Some(false),
+                alert_log_count: Some(3),
+                alert_log_cap: Some(200),
+                alert_log_approaching_cap: Some(false),
+                loop_reading: Some("homeostatic".to_string()),
+                loop_cycles: Some(720),
+                delivery_coverage: Some(1.0),
+                outcome_coverage: None,
+                outcome_pending: Some(1),
+                outcome_not_applicable: Some(0),
+                outcome_unknown: Some(0),
+                sensor_coverage: Some(coverage),
+                ..Default::default()
+            },
+            None,
+            false,
+        );
         match language_model::LanguageModelToolResultContent::from(output) {
             language_model::LanguageModelToolResultContent::Text(text) => {
                 let text = text.to_string();
@@ -875,49 +946,24 @@ mod status_snapshot_tests {
     /// sensor's baseline without waiting for a board escalation.
     #[test]
     fn status_output_carries_native_first_rate_and_samples() {
+        assert_eq!(valid_unit_rate(Some(0.62)), Some(0.62));
         assert_eq!(
-            read_native_first_rate(&serde_json::json!({"native_first_rate": 0.62})),
-            Some(0.62)
-        );
-        assert_eq!(
-            read_native_first_rate(&serde_json::json!({"native_first_rate": 1.5})),
+            valid_unit_rate(Some(1.5)),
             None,
             "out-of-range rates are dropped, not clamped"
         );
-        let output = CuratorStatusOutput {
-            status: status_line(
-                Some(true),
-                Some(false),
-                Some("unobserved"),
-                None,
-                Some(false),
-            ),
-            escalation_count: None,
-            pending_escalations: None,
-            critical_alerts: None,
-            variety_deficit: None,
-            editor_store_degraded: Some(false),
-            alert_log_count: None,
-            alert_log_cap: None,
-            alert_log_approaching_cap: None,
-            loop_reading: None,
-            regulation_enabled: Some(true),
-            loop_cycles: None,
-            delivery_coverage: None,
-            outcome_coverage: None,
-            outcome_pending: None,
-            outcome_not_applicable: None,
-            outcome_unknown: None,
-            native_first_rate: Some(0.62),
-            native_first_samples: Some(26),
-            inference_forecast: None,
-            baseline_window: None,
-            baseline_coverage: None,
-            baseline_climatology: None,
-            baseline_analysis_error: None,
-            sensor_coverage: None,
-            declared_doors: Vec::new(),
-        };
+        let output = status_output_from_snapshot(
+            MetacognitionSnapshot {
+                regulation_enabled: Some(true),
+                editor_store_degraded: Some(false),
+                loop_reading: Some("unobserved".to_string()),
+                native_first_rate: Some(0.62),
+                native_first_samples: Some(26),
+                ..Default::default()
+            },
+            None,
+            false,
+        );
         match language_model::LanguageModelToolResultContent::from(output) {
             language_model::LanguageModelToolResultContent::Text(text) => {
                 let text = text.to_string();
@@ -1007,62 +1053,50 @@ mod status_snapshot_tests {
 
     #[test]
     fn status_renders_baseline_window_states() {
-        let pending = BaselineWindowStatus {
-            state: "pending".to_string(),
-            snapshot_count: None,
-            first_observed_at: None,
-            last_observed_at: None,
-            error: None,
-        };
-        assert_eq!(pending.render(), "not available (recorder initializing)");
+        assert_eq!(
+            BaselineWindowStatus::pending().render(),
+            "not available (recorder initializing)"
+        );
 
-        let empty = BaselineWindowStatus {
-            state: "empty".to_string(),
-            snapshot_count: Some(0),
-            first_observed_at: None,
-            last_observed_at: None,
-            error: None,
-        };
-        assert_eq!(empty.render(), "empty (recorder configured, 0 snapshots)");
+        assert_eq!(
+            BaselineWindowStatus::empty().render(),
+            "empty (recorder configured, 0 snapshots)"
+        );
 
-        let collecting = read_baseline_window(&serde_json::json!({
-            "baseline_window": {
-                "state": "collecting",
-                "snapshot_count": 2,
-                "first_observed_at": "2026-12-08T18:00:00+00:00",
-                "last_observed_at": "2026-12-10T18:00:00+00:00"
-            }
-        }))
-        .expect("baseline window parses");
+        let collecting = BaselineWindowStatus::collecting(
+            2,
+            Some("2026-12-08T18:00:00+00:00".to_string()),
+            Some("2026-12-10T18:00:00+00:00".to_string()),
+        );
         assert_eq!(
             collecting.render(),
             "2 snapshots, 2026-12-08T18:00:00+00:00 → 2026-12-10T18:00:00+00:00"
         );
 
-        let analysis = serde_json::json!({
-            "coverage": {
-                "timeout_transition_count": 2,
-                "saturation_snapshot_count": 1,
-                "largest_observation_gap_secs": 10,
-                "scored_windows": 3,
-                "missing_windows": 1
+        let analysis = BaselineAnalysis::Ready {
+            coverage: BaselineCoverageStatus {
+                timeout_transition_count: 2,
+                saturation_snapshot_count: 1,
+                largest_observation_gap_secs: Some(10),
+                scored_windows: 3,
+                missing_windows: 1,
             },
-            "climatology": {
-                "horizon_secs": 60,
-                "provisional": true,
-                "timeout": {
-                    "event_count": 2,
-                    "event_rate": 0.6666666666666666,
-                    "brier_reference": 0.2222222222222222
+            climatology: BaselineClimatologyStatus {
+                horizon_secs: 60,
+                provisional: true,
+                timeout: BaselineEventClimatologyStatus {
+                    event_count: 2,
+                    event_rate: Some(2.0 / 3.0),
+                    brier_reference: Some(2.0 / 9.0),
                 },
-                "saturation": {
-                    "event_count": 2,
-                    "event_rate": 0.6666666666666666,
-                    "brier_reference": 0.2222222222222222
-                }
-            }
-        });
-        let (coverage, climatology, error) = read_baseline_analysis(Some(&analysis));
+                saturation: BaselineEventClimatologyStatus {
+                    event_count: 2,
+                    event_rate: Some(2.0 / 3.0),
+                    brier_reference: Some(2.0 / 9.0),
+                },
+            },
+        };
+        let (coverage, climatology, error) = unpack_baseline_analysis(Some(analysis));
         assert_eq!(error, None);
         assert_eq!(
             coverage
@@ -1083,37 +1117,26 @@ mod status_snapshot_tests {
             )
         );
 
-        let (_, _, error) = read_baseline_analysis(Some(&serde_json::json!({
-            "coverage": {}
-        })));
         assert_eq!(
-            error.as_deref(),
-            Some("malformed baseline analysis payload")
+            unpack_baseline_analysis(Some(BaselineAnalysis::Pending)),
+            (None, None, None)
+        );
+        assert_eq!(
+            unpack_baseline_analysis(Some(BaselineAnalysis::Unavailable(
+                "baseline snapshot recorder unavailable".to_string()
+            ))),
+            (
+                None,
+                None,
+                Some("baseline snapshot recorder unavailable".to_string())
+            )
         );
 
-        let unavailable = read_baseline_window(&serde_json::json!({
-            "baseline_window": {
-                "state": "unavailable",
-                "error": "baseline snapshot recorder unavailable"
-            }
-        }))
-        .expect("unavailable state parses");
+        let unavailable =
+            BaselineWindowStatus::unavailable("baseline snapshot recorder unavailable");
         assert_eq!(
             unavailable.render(),
             "unavailable — baseline snapshot recorder unavailable"
-        );
-
-        let malformed = read_baseline_window(&serde_json::json!({
-            "baseline_window": { "snapshot_count": "not a number" }
-        }))
-        .expect("malformed payload still produces a status");
-        assert_eq!(malformed.state, "unavailable");
-        assert!(
-            malformed
-                .error
-                .as_deref()
-                .is_some_and(|error| error.contains("invalid baseline_window payload")),
-            "malformed payload must not read as healthy: {malformed:?}"
         );
 
         let text = rendered(None, None);
@@ -1128,6 +1151,72 @@ mod status_snapshot_tests {
         assert!(
             text.contains("E4 Baseline Climatology: not available"),
             "got: {text}"
+        );
+    }
+
+    #[test]
+    fn status_line_handles_strained_and_unmonitored_editor_store() {
+        let coverage = fully_measured_coverage();
+        let unmonitored_store = status_line(
+            Some(true),
+            None,
+            Some("homeostatic"),
+            Some(&coverage),
+            Some(false),
+        );
+        assert!(
+            unmonitored_store.starts_with("partial"),
+            "unmonitored editor store must not read healthy; got: {unmonitored_store}"
+        );
+        assert!(
+            unmonitored_store.contains("editor-store health not monitored"),
+            "got: {unmonitored_store}"
+        );
+
+        let strained = status_line(
+            Some(true),
+            Some(false),
+            Some("strained"),
+            Some(&coverage),
+            Some(false),
+        );
+        assert!(
+            strained.starts_with("strained"),
+            "Reading::Strained must be named directly; got: {strained}"
+        );
+    }
+
+    #[test]
+    fn status_output_drops_samples_when_rate_is_out_of_range_and_respects_include_variety() {
+        let invalid = status_output_from_snapshot(
+            MetacognitionSnapshot {
+                variety_deficit: Some(42),
+                native_first_rate: Some(1.5),
+                native_first_samples: Some(26),
+                ..Default::default()
+            },
+            None,
+            true,
+        );
+        assert_eq!(invalid.native_first_rate, None);
+        assert_eq!(
+            invalid.native_first_samples, None,
+            "samples must be None alongside a dropped out-of-range rate"
+        );
+        assert_eq!(invalid.variety_deficit, Some(vec![("overall".into(), 42)]));
+
+        let round_trip: BaselineWindowStatus = serde_json::from_value(
+            serde_json::to_value(BaselineWindowStatus::collecting(
+                2,
+                Some("2026-12-08T18:00:00+00:00".to_string()),
+                Some("2026-12-10T18:00:00+00:00".to_string()),
+            ))
+            .expect("serialize"),
+        )
+        .expect("deserialize");
+        assert_eq!(
+            round_trip.render(),
+            "2 snapshots, 2026-12-08T18:00:00+00:00 → 2026-12-10T18:00:00+00:00"
         );
     }
 }
@@ -1174,10 +1263,10 @@ impl AgentTool for CuratorStatusTool {
                     ..Default::default()
                 });
             };
-            let analysis = provider.baseline_climatology_json().await;
-            let (baseline_coverage, baseline_climatology, baseline_analysis_error) =
-                read_baseline_analysis(analysis.as_ref());
-            let Some(snapshot) = provider.health_snapshot_json().await else {
+            let analysis = provider.baseline_analysis().await;
+            let Some(snapshot) = provider.health_snapshot().await else {
+                let (baseline_coverage, baseline_climatology, baseline_analysis_error) =
+                    unpack_baseline_analysis(analysis);
                 return Ok(CuratorStatusOutput {
                     status: "snapshot unavailable".to_string(),
                     baseline_coverage,
@@ -1186,131 +1275,11 @@ impl AgentTool for CuratorStatusTool {
                     ..Default::default()
                 });
             };
-            let loop_cycles = read_loop_cycles(&snapshot);
-            let native_first_rate = read_native_first_rate(&snapshot);
-            let native_first_samples = snapshot
-                .get("native_first_samples")
-                .and_then(|value| value.as_u64());
-            let inference_forecast = snapshot
-                .get("inference_forecast")
-                .and_then(|value| serde_json::from_value(value.clone()).ok());
-            let baseline_window = read_baseline_window(&snapshot);
-            let critical = snapshot
-                .get("critical_alerts")
-                .and_then(|v| v.as_u64())
-                .map(|v| v as usize);
-            let deficit = snapshot.get("variety_deficit").and_then(|v| v.as_u64());
-            // New alerts from the metacognition loop's most recent cycle —
-            // not the review backlog, which is `pending_escalations`.
-            let escalation_count = snapshot
-                .get("escalation_count")
-                .and_then(|v| v.as_u64())
-                .map(|v| v as usize);
-            let pending_escalations = snapshot
-                .get("pending_escalations")
-                .and_then(|v| v.as_u64())
-                .map(|v| v as usize);
-            let editor_store_degraded = snapshot
-                .get("editor_store")
-                .and_then(|store| store.get("degraded"))
-                .and_then(|d| d.as_bool());
-            // In-memory log cap pressure prompts review of the durable
-            // escalation backlog, not an automatic log-clearing action.
-            let alert_log_count = snapshot
-                .get("alert_log_count")
-                .and_then(|v| v.as_u64())
-                .map(|v| v as usize);
-            let alert_log_cap = snapshot
-                .get("alert_log_cap")
-                .and_then(|v| v.as_u64())
-                .map(|v| v as usize);
-            let alert_log_approaching_cap = snapshot
-                .get("alert_log_approaching_cap")
-                .and_then(|d| d.as_bool());
-            // Trust/absence assembly verdict — the Fermi LoopView reading.
-            // Distinguishes wiring-closed from turning from working.
-            let loop_reading = snapshot
-                .get("loop_reading")
-                .and_then(|v| v.as_str())
-                .map(|s| s.to_string());
-            let sensor_coverage = read_sensor_coverage(&snapshot);
-            let delivery_coverage = snapshot
-                .get("delivery_coverage")
-                .and_then(|v| v.as_f64())
-                .filter(|rate| (0.0..=1.0).contains(rate));
-            let outcome_coverage = snapshot
-                .get("outcome_coverage")
-                .and_then(|v| v.as_f64())
-                .filter(|rate| (0.0..=1.0).contains(rate));
-            let outcome_pending = snapshot.get("outcome_pending").and_then(|v| v.as_u64());
-            let outcome_not_applicable = snapshot
-                .get("outcome_not_applicable")
-                .and_then(|v| v.as_u64());
-            let outcome_unknown = snapshot.get("outcome_unknown").and_then(|v| v.as_u64());
-            let regulation_enabled = snapshot.get("regulation_enabled").and_then(|v| v.as_bool());
-            // Declared human doors for Manual/Prompted stages (Fermi
-            // STAGE_ACTIONS). Each entry is (trigger, stage, [tool_names]).
-            let declared_doors = snapshot
-                .get("declared_doors")
-                .and_then(|v| v.as_array())
-                .map(|arr| {
-                    arr.iter()
-                        .filter_map(|entry| {
-                            Some(DeclaredDoor {
-                                trigger: entry.get("trigger")?.as_str()?.to_string(),
-                                stage: entry.get("stage")?.as_str()?.to_string(),
-                                tools: entry
-                                    .get("tools")?
-                                    .as_array()?
-                                    .iter()
-                                    .filter_map(|t| t.as_str().map(|s| s.to_string()))
-                                    .collect(),
-                            })
-                        })
-                        .collect()
-                })
-                .unwrap_or_default();
-            // The status line never promotes an available snapshot into a
-            // healthy loop reading; the named observations remain authoritative.
-            let status = status_line(
-                regulation_enabled,
-                editor_store_degraded,
-                loop_reading.as_deref(),
-                sensor_coverage.as_ref(),
-                alert_log_approaching_cap,
-            );
-            Ok(CuratorStatusOutput {
-                status,
-                escalation_count,
-                pending_escalations,
-                critical_alerts: critical,
-                variety_deficit: if input.include_variety {
-                    deficit.map(|d| vec![("overall".to_string(), d)])
-                } else {
-                    None
-                },
-                editor_store_degraded,
-                alert_log_count,
-                alert_log_cap,
-                alert_log_approaching_cap,
-                loop_reading,
-                regulation_enabled,
-                loop_cycles,
-                delivery_coverage,
-                outcome_coverage,
-                outcome_pending,
-                outcome_not_applicable,
-                outcome_unknown,
-                native_first_rate,
-                native_first_samples,
-                declared_doors,
-                inference_forecast,
-                baseline_window,
-                baseline_coverage,
-                baseline_climatology,
-                baseline_analysis_error,
-                sensor_coverage,
-            })
+            Ok(status_output_from_snapshot(
+                snapshot,
+                analysis,
+                input.include_variety,
+            ))
         })
     }
 }

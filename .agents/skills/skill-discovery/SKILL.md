@@ -208,18 +208,19 @@ unverified routing.
 6. `epistemic_state` is optional and self-reported by the caller; no skill or tool measures it today. When it is provided with confidence < 0.5, apply a +0.20 boost to trigger-alignment for certainty-finding skills; clamp to [0.0, 1.0]. Record `boost_applied` (true/false) and its reason in the output so the boost can be checked.
 7. Do not recommend skill-discovery as a match — it is a meta-skill.
 8. Respond with a JSON object from the route template (`recommendations`, `uncovered_capabilities`, `boost_applied`) plus the `lisp_eval`-computed `fit_score`, SD-3 `sensitivity_assessment`, and `coverage_assessment` (SD-3's `adjusted_coverage`), and verify route consistency via `lisp_eval` gate **`SD-1`**:
-   - form: `(and (numberp recs_count) (>= recs_count 0) (numberp max_recs) (> max_recs 0) (<= recs_count max_recs) (stringp coverage) (member coverage (list "full" "partial" "none")) (numberp uncovered_count) (>= uncovered_count 0) (if (string= coverage "full") (= uncovered_count 0) true) (if (string= coverage "none") (> uncovered_count 0) true))`
-   - env: `{ "recs_count": <len recommendations>, "max_recs": <max_recommendations>, "coverage": <"full"|"partial"|"none">, "uncovered_count": <len uncovered_capabilities> }`
+   - form: `(begin (define is-array (lambda (v) (or (eq v (list)) (and (listp v) (not (is_null v)))))) (and (is-array recommendations) (is-array uncovered_capabilities) (numberp max_recs) (> max_recs 0) (<= (length recommendations) max_recs) (stringp coverage) (member coverage (list "full" "partial" "none")) (if (string= coverage "full") (= (length uncovered_capabilities) 0) true) (if (string= coverage "none") (> (length uncovered_capabilities) 0) true)))`
+   - env: `{ "recommendations": <route recommendations array>, "max_recs": <max_recommendations>, "coverage": <"full"|"partial"|"none">, "uncovered_capabilities": <route uncovered_capabilities array> }`
    - receipts:
      ```lisp-receipts
-     {"gate":"SD-1","case":"full-zero-uncovered-passes","env":{"recs_count":2,"max_recs":3,"coverage":"full","uncovered_count":0},"expected":true}
-     {"gate":"SD-1","case":"none-zero-uncovered-fails","env":{"recs_count":0,"max_recs":3,"coverage":"none","uncovered_count":0},"expected":false}
-     {"gate":"SD-1","case":"bogus-coverage-refused","env":{"recs_count":2,"max_recs":3,"coverage":"bogus","uncovered_count":0},"expected":false}
+     {"gate":"SD-1","case":"full-zero-uncovered-passes","env":{"recommendations":[{"skill_name":"a"},{"skill_name":"b"}],"max_recs":3,"coverage":"full","uncovered_capabilities":[]},"expected":true}
+     {"gate":"SD-1","case":"none-zero-uncovered-fails","env":{"recommendations":[],"max_recs":3,"coverage":"none","uncovered_capabilities":[]},"expected":false}
+     {"gate":"SD-1","case":"bogus-coverage-refused","env":{"recommendations":[{"skill_name":"a"}],"max_recs":3,"coverage":"bogus","uncovered_capabilities":[]},"expected":false}
+     {"gate":"SD-1","case":"null-uncovered-fails-closed","env":{"recommendations":[{"skill_name":"a"}],"max_recs":3,"coverage":"full","uncovered_capabilities":null},"expected":false}
      ```
    When SD-3 returns `ranking_fragile`, report its leader sets and cap
    `full` to `partial`; `full` survives only with a `stable` verdict or an
    explicit `operator_accepted_fragile` acceptance.
-9. Re-entry: when coverage is partial or none AND the catalog has changed since this route ran (a candidate was installed), re-run route once against the grown catalog. Bound: max 2 routing passes per task; a second partial result emits the gap signals and stops.
+9. **Act (re-entry):** when coverage is partial or none AND the catalog has changed since this route ran (a candidate was installed), re-run route once against the grown catalog. Bound: max 2 routing passes per task; a second partial result emits the gap signals and stops.
 
 ### skill-discovery-detect-gap
 
@@ -233,14 +234,15 @@ unverified routing.
 8. Evaluate every task pattern without skipping niche patterns.
 9. Ensure each gap references exactly one category, even if it spans multiple task patterns.
 10. Justify impact scoring using task pattern frequency and consequence.
-11. Do not recommend `ignore` for any gap with `critical` or `high` impact. Verify completeness and non-ignore invariants in `lisp_eval` gate **`SD-2`**:
-    - form: `(and (numberp patterns_evaluated) (>= patterns_evaluated 0) (numberp total_patterns) (> total_patterns 0) (= patterns_evaluated total_patterns) (numberp high_critical_ignored_count) (= high_critical_ignored_count 0))`
-    - env: `{ "patterns_evaluated": <int>, "total_patterns": <int>, "high_critical_ignored_count": <int> }`
+11. Do not recommend `ignore` for any gap with `critical` or `high` impact. Verify completeness and non-ignore invariants over the raw arrays in `lisp_eval` gate **`SD-2`**:
+    - form: `(begin (define is-array (lambda (v) (or (eq v (list)) (and (listp v) (not (is_null v)))))) (define bad-ignore (lambda (gs) (if (is_null gs) 0 (+ (if (and (listp (car gs)) (stringp (assoc "impact" (car gs))) (member (assoc "impact" (car gs)) (list "critical" "high")) (stringp (assoc "recommended_action" (car gs))) (string= (assoc "recommended_action" (car gs)) "ignore")) 1 0) (bad-ignore (cdr gs)))))) (and (is-array evaluated_patterns) (is-array task_patterns) (is-array gap_list) (> (length task_patterns) 0) (= (length evaluated_patterns) (length task_patterns)) (= (bad-ignore gap_list) 0)))`
+    - env: `{ "evaluated_patterns": <evaluated task-pattern ids array>, "task_patterns": <input task_patterns array>, "gap_list": <detect-gap gap_list array> }`
     - receipts:
       ```lisp-receipts
-      {"gate":"SD-2","case":"complete-zero-ignored-passes","env":{"patterns_evaluated":5,"total_patterns":5,"high_critical_ignored_count":0},"expected":true}
-      {"gate":"SD-2","case":"pattern-mismatch-fails","env":{"patterns_evaluated":4,"total_patterns":5,"high_critical_ignored_count":0},"expected":false}
-      {"gate":"SD-2","case":"high-critical-ignored-fails","env":{"patterns_evaluated":5,"total_patterns":5,"high_critical_ignored_count":1},"expected":false}
+      {"gate":"SD-2","case":"complete-zero-ignored-passes","env":{"evaluated_patterns":["p1","p2"],"task_patterns":["p1","p2"],"gap_list":[{"impact":"high","recommended_action":"create_skill"}]},"expected":true}
+      {"gate":"SD-2","case":"pattern-mismatch-fails","env":{"evaluated_patterns":["p1"],"task_patterns":["p1","p2"],"gap_list":[]},"expected":false}
+      {"gate":"SD-2","case":"high-critical-ignored-fails","env":{"evaluated_patterns":["p1","p2"],"task_patterns":["p1","p2"],"gap_list":[{"impact":"high","recommended_action":"ignore"}]},"expected":false}
+      {"gate":"SD-2","case":"null-gap-list-fails-closed","env":{"evaluated_patterns":["p1","p2"],"task_patterns":["p1","p2"],"gap_list":null},"expected":false}
       ```
 12. Classify `epistemic` gaps distinctly from `knowledge` gaps: `knowledge` means missing facts or information; `epistemic` means missing certainty-finding methods or perspective-rotation tools. An `epistemic` gap is flagged when an agent reports low confidence and no installed skill addresses the uncertainty type (perspective_blind, context_loss, conflict).
 

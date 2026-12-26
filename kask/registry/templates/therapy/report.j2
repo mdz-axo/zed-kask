@@ -89,7 +89,7 @@ You are producing the therapy session report for curator memory (`curator.db`).
 - The values pass did not run this session (no charter version reviewed, no per-value states).
 {% endif %}
 - Conflicts found: {{ findings | selectattr("issue_type", "equalto", "charter_alignment") | list | length }} (each with lesson + value citations)
-- Practice gaps carded: {{ approved_proposals | selectattr("strategy", "equalto", "record_practice_gap") | list | length }}
+- Practice gaps carded: {{ successful_executions | selectattr("strategy", "equalto", "record_practice_gap") | list | length }}
 
 ### Per-issue detail
 

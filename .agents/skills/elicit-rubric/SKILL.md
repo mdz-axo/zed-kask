@@ -23,6 +23,10 @@ No skill dependencies are required. The skill uses `render_template`,
 existing kanban tools. It does not compose three or more peer skills, so
 `skill-bundler` is not required.
 
+## Reference models
+
+See companion [references.md](references.md) for the full reference-model catalog (Kane validity argument, Messick, Cizek standard setting, Brookhart, non-compensatory authority, and optional ResearchRubrics/EQM prompt families).
+
 ## When to Use
 
 - A rubric is needed for a bounded class of deliverables and an accountable
@@ -198,7 +202,11 @@ rendering additionally requires `RUBRIC-ANALYTIC-EMIT-1 = emit` after
 ```
 
 - env: `{ "passes": <int ≥ 0>, "calibration_rounds": <int ≥ 0>, "domain_receipt": <object>, "draft_receipt": <object>, "compose_receipt": <object>, "unknowns": <array>, "criteria": <array>, "human_decision": <object> }`
-- receipts: see `gates.md` (the full evidence-fed case set).
+- receipts (canonical full suite in `gates.md`; pinned here so `check-skill-lisp-forms.sh` verifies parity directly):
+  ```lisp-receipts
+  {"gate":"RUBRIC-ELICIT-1","case":"approved-structural-zero-open-done","env":{"passes":1,"calibration_rounds":1,"domain_receipt":{"status":"valid"},"draft_receipt":{"status":"valid"},"compose_receipt":{"status":"valid"},"unknowns":[],"criteria":[{"contested":false}],"human_decision":{"decision":"approved","approver":"operator","residual_risk":"bounded"}},"expected":"done"}
+  {"gate":"RUBRIC-ELICIT-1","case":"pass-bound-stops","env":{"passes":3,"calibration_rounds":0,"domain_receipt":{"status":"valid"},"draft_receipt":{"status":"valid"},"compose_receipt":{"status":"valid"},"unknowns":["u1"],"criteria":[],"human_decision":{"decision":"pending","approver":"operator","residual_risk":"open"}},"expected":"stop_and_report"}
+  ```
 
 ## Instructions
 

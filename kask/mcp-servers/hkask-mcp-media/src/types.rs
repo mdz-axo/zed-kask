@@ -202,9 +202,6 @@ pub struct GalleryNameFaceRequest {
     /// already-named faces are skipped.
     #[serde(default)]
     pub rename: bool,
-    /// Legacy free-text name, retained so older callers deserialize. Naming
-    /// is registry-anchored: this field is ignored and `face_id` is required.
-    pub name: Option<String>,
     /// Face registry ID. Required; the person's name is resolved from the
     /// registry rather than accepted as free text.
     pub face_id: Option<String>,

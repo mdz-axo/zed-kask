@@ -70,7 +70,7 @@ Respond with a JSON object:
 ## Constraints
 
 - Every property assessment must be grounded in evidence from the loop description or system context.
-- A loop with any property rated "broken" or "none" is a broken loop — diagnose it explicitly.
+- A loop with any property in its broken set (`polarity: none`, `delay: excessive`, `gain: zero|excessive`, `closure: open`, `fidelity: low`) is a broken loop — diagnose it explicitly.
 - Remediation must be specific: name the mechanism, the parameter, the code path.
 - Do not propose adding monitoring stacks (Prometheus, Grafana) — hKask is headless. Regulation spans provide observability.
 

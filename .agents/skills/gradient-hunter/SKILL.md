@@ -22,7 +22,7 @@ Grounded in Parisi's spin glass theory (Parisi 1979, `doi:10.1103/physrevlett.43
 
 A "desert" is therefore not necessarily an absence — it is often a **metastable valley** the system has relaxed into and cannot leave without crossing an energy barrier: the system stores information *by being trapped*.
 
-The seven surface ontologies (the shape table in `gradient-detect.j2` Step 2) describe the *shape* of gradients at boundaries. The spin glass substrate explains *why there are boundaries at all*. Before classifying a gradient's shape, consider whether the desert is a valley the system is trapped in — if so, "add the missing artifact" will not work; the system will relax back. The intervention must inject enough energy to cross the barrier (a deferred task, a startup signal, a reconfiguration that reshapes the landscape itself).
+The eight surface ontologies (the shape table in `gradient-detect.j2` Step 2) describe the *shape* of gradients at boundaries. The spin glass substrate explains *why there are boundaries at all*. Before classifying a gradient's shape, consider whether the desert is a valley the system is trapped in — if so, "add the missing artifact" will not work; the system will relax back. The intervention must inject enough energy to cross the barrier (a deferred task, a startup signal, a reconfiguration that reshapes the landscape itself).
 
 ## Initial and target condition
 

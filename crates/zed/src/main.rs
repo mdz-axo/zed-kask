@@ -29,13 +29,11 @@ use gpui_tokio::Tokio;
 use language::LanguageRegistry;
 use project_panel::ProjectPanel;
 use prompt_store::PromptBuilder;
-use remote::RemoteConnectionOptions;
 use reqwest_client::ReqwestClient;
 
 use assets::Assets;
 use parking_lot::Mutex;
 use project::{Project, ProjectGroupKey, trusted_worktrees};
-use recent_projects::{RemoteSettings, open_remote_project};
 use release_channel::{AppCommitSha, AppVersion, ReleaseChannel};
 use session::{AppSession, Session};
 use settings::{BaseKeymap, Settings, SettingsStore, watch_config_file};
@@ -724,7 +722,7 @@ pub fn run(hosted: bool) {
             Ok(trusted_paths) => trusted_paths,
             Err(e) => {
                 log::error!("Failed to do initial trusted worktrees fetch: {e:#}");
-                HashMap::default()
+                Default::default()
             }
         };
         trusted_worktrees::init(db_trusted_paths, cx);
@@ -2828,7 +2826,6 @@ pub fn run(hosted: bool) {
         );
         language_models::init(app_state.user_store.clone(), app_state.client.clone(), cx);
         zed::telemetry_log::init(cx);
-        zed::remote_debug::init(cx);
         edit_prediction_ui::init(cx);
         web_search::init(cx);
         // zed-kask: D121 — Zed Cloud web_search_providers removed (research MCP server provides web_search).
@@ -2899,7 +2896,6 @@ pub fn run(hosted: bool) {
 
         // zed-kask: D114 — repl/notebook/journal crates removed.
         recent_projects::init(cx);
-        dev_container::init(cx);
 
         load_embedded_fonts(cx);
         #[cfg(target_os = "linux")]
@@ -2946,7 +2942,6 @@ pub fn run(hosted: bool) {
         theme_selector::init(cx);
         settings_profile_selector::init(cx);
         language_tools::init(cx);
-        notifications::init(app_state.client.clone(), app_state.user_store.clone(), cx);
         // zed-kask: D90 — upstream chained this inside the deleted collab_ui
         // crate's init; without it no TitleBar mounts and the workspace renders
         // without a title bar or the application (File/App) menus.
@@ -3077,18 +3072,13 @@ pub fn run(hosted: bool) {
             .map(|chunk| [chunk[0].clone(), chunk[1].clone()])
             .collect();
 
-        #[cfg(target_os = "windows")]
-        let wsl = args.wsl;
-        #[cfg(not(target_os = "windows"))]
-        let wsl = None;
-
         if !urls.is_empty() || !diff_paths.is_empty() {
             open_listener.open(RawOpenRequest {
                 urls,
                 diff_paths,
-                wsl,
+                wsl: None,
                 diff_all: diff_all_mode,
-                dev_container: args.dev_container,
+                dev_container: false,
                 ..Default::default()
             })
         }
@@ -4758,7 +4748,6 @@ struct RequestedPaths {
 impl RequestedPaths {
     fn of_request(request: &OpenRequest) -> Option<Self> {
         let opens_local_paths = request.kind.is_none()
-            && request.remote_connection.is_none()
             && (!request.open_paths.is_empty() || !request.diff_paths.is_empty());
         opens_local_paths.then(|| Self {
             paths: request.open_paths.clone(),
@@ -4779,9 +4768,7 @@ impl RequestedPaths {
             diff_paths,
             diff_all,
             wait,
-            wsl,
             open_behavior,
-            dev_container,
             env,
             cwd,
             ..
@@ -4798,8 +4785,8 @@ impl RequestedPaths {
                     urls: urls.clone(),
                     diff_paths: diff_paths.clone(),
                     diff_all: *diff_all,
-                    dev_container: *dev_container,
-                    wsl: wsl.clone(),
+                    dev_container: false,
+                    wsl: None,
                     open_behavior: Some(*open_behavior),
                 },
                 cx,
@@ -4824,7 +4811,6 @@ impl RequestedPaths {
             paths: requested,
             reuses_windows: !paths.is_empty()
                 && diff_paths.is_empty()
-                && !dev_container
                 && env.is_none()
                 && matches!(
                     open_behavior,
@@ -4895,7 +4881,7 @@ impl RequestedProject {
         let mut project_groups = Vec::new();
         for group in std::mem::take(&mut multi_workspace.state.project_groups) {
             let key = ProjectGroupKey::from(group.clone());
-            if key.host().is_some() || !self.opens(fs, key.path_list().paths()).await {
+            if !self.opens(fs, key.path_list().paths()).await {
                 project_groups.push(group);
             }
         }
@@ -5355,18 +5341,6 @@ fn handle_open_request(request: OpenRequest, app_state: Arc<AppState>, cx: &mut 
         return;
     }
 
-    if let Some(connection_options) = request.remote_connection {
-        let open_behavior = request.open_behavior;
-        let location = workspace::SerializedWorkspaceLocation::Remote(connection_options.clone());
-        let base_open_options = zed::open_options_for_request(open_behavior, &location, cx);
-        cx.spawn(async move |cx| {
-            let paths: Vec<PathBuf> = request.open_paths.into_iter().map(PathBuf::from).collect();
-            open_remote_project(connection_options, paths, app_state, base_open_options, cx).await
-        })
-        .detach_and_log_err(cx);
-        return;
-    }
-
     let mut task = None;
     let dev_container = request.dev_container;
     if !request.open_paths.is_empty() || !request.diff_paths.is_empty() {
@@ -5473,48 +5447,6 @@ pub(crate) async fn restore_or_create_workspace(
                     restore_multiworkspace(multi_workspace, app_state.clone(), cx)
                         .await
                         .map(|_| ())
-                }
-                SerializedWorkspaceLocation::Remote(connection_options) => {
-                    let mut connection_options = connection_options.clone();
-                    if let RemoteConnectionOptions::Ssh(options) = &mut connection_options {
-                        cx.update(|cx| {
-                            RemoteSettings::get_global(cx)
-                                .fill_connection_options_from_settings(options)
-                        });
-                    }
-
-                    let paths = multi_workspace
-                        .active_workspace
-                        .paths
-                        .paths()
-                        .iter()
-                        .map(PathBuf::from)
-                        .collect::<Vec<_>>();
-                    let state = multi_workspace.state.clone();
-                    async {
-                        let window = open_remote_project(
-                            connection_options,
-                            paths,
-                            app_state.clone(),
-                            workspace::OpenOptions {
-                                // Each saved window must retain its own project roots,
-                                // even when some roots also appear in another window.
-                                workspace_matching: workspace::WorkspaceMatching::None,
-                                ..Default::default()
-                            },
-                            cx,
-                        )
-                        .await?;
-                        workspace::apply_restored_multiworkspace_state(
-                            window,
-                            &state,
-                            app_state.fs.clone(),
-                            cx,
-                        )
-                        .await;
-                        Ok::<(), anyhow::Error>(())
-                    }
-                    .await
                 }
             };
 
@@ -5844,28 +5776,6 @@ struct Args {
 
     /// The username and WSL distribution to use when opening paths. If not specified,
     /// Zed will attempt to open the paths directly.
-    ///
-    /// The username is optional, and if not specified, the default user for the distribution
-    /// will be used.
-    ///
-    /// Example: `me@Ubuntu` or `Ubuntu`.
-    ///
-    /// WARN: You should not fill in this field by hand.
-    #[cfg(target_os = "windows")]
-    #[arg(long, value_name = "USER@DISTRO")]
-    wsl: Option<String>,
-
-    /// Open the project in a dev container.
-    ///
-    /// Automatically triggers "Reopen in Dev Container" if a `.devcontainer/`
-    /// configuration is found in the project directory.
-    #[arg(long)]
-    dev_container: bool,
-
-    /// Instructs zed to run as a dev server on this machine. (not implemented)
-    #[arg(long)]
-    dev_server_token: Option<String>,
-
     /// Prints system specs.
     ///
     /// Useful for submitting issues on GitHub when encountering a bug that
