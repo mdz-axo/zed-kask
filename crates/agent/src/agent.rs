@@ -11522,12 +11522,12 @@ mod internal_tests {
 
     #[gpui::test]
     async fn test_project_skills_require_worktree_trust(cx: &mut TestAppContext) {
-        use collections::{HashMap, HashSet};
+        use collections::HashSet;
         use project::trusted_worktrees::{self, PathTrust, TrustedWorktrees};
 
         init_test(cx);
         cx.update(|cx| {
-            trusted_worktrees::init(HashMap::default(), cx);
+            trusted_worktrees::init(HashSet::default(), cx);
         });
 
         let fs = FakeFs::new(cx.executor());
@@ -11939,11 +11939,11 @@ mod internal_tests {
         WorktreeId,
         Entity<AcpThread>,
     ) {
-        use collections::{HashMap, HashSet};
+        use collections::HashSet;
         use project::trusted_worktrees::{self, PathTrust, TrustedWorktrees};
 
         cx.update(|cx| {
-            trusted_worktrees::init(HashMap::default(), cx);
+            trusted_worktrees::init(HashSet::default(), cx);
         });
 
         let project = Project::test_with_worktree_trust(fs.clone(), [Path::new(root)], cx).await;

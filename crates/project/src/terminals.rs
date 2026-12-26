@@ -289,7 +289,7 @@ impl Project {
         let path_style = self.path_style(cx);
 
         // Prepare a task for resolving the environment
-        let env_task = self.resolve_directory_environment(&env_shell, path.clone(), cx);
+        let env_task = self.resolve_directory_environment(&env_shell, path, cx);
 
         let lang_registry = self.languages.clone();
         cx.spawn(async move |project, cx| {
@@ -548,7 +548,6 @@ fn quote_cmd_command_arg_for_outer_shell(arg: &str, shell_kind: ShellKind) -> Op
 #[cfg(test)]
 mod tests {
     use super::*;
-    use gpui::TestAppContext;
     use pretty_assertions::assert_eq;
 
     fn prepared_cmd_task(command_arg: &str) -> SpawnInTerminal {

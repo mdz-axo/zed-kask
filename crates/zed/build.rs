@@ -3,27 +3,6 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 fn main() {
-    #[cfg(target_os = "linux")]
-    {
-        // Add rpaths for libraries that webrtc-sys dlopens at runtime.
-        // This is mostly required for hosts with non-standard SO installation
-        // locations such as NixOS.
-        let dlopened_libs = ["libva", "libva-drm", "egl"];
-
-        let mut rpath_dirs = std::collections::BTreeSet::new();
-        for lib in &dlopened_libs {
-            if let Some(libdir) = pkg_config::get_variable(lib, "libdir").ok() {
-                rpath_dirs.insert(libdir);
-            } else {
-                eprintln!("zed build.rs: {lib} not found in pkg-config's path");
-            }
-        }
-
-        for dir in &rpath_dirs {
-            println!("cargo:rustc-link-arg=-Wl,-rpath,{dir}");
-        }
-    }
-
     if cfg!(target_os = "macos") {
         println!("cargo:rustc-env=MACOSX_DEPLOYMENT_TARGET=12.0");
 
@@ -85,8 +64,6 @@ fn main() {
         if cfg!(target_env = "msvc") {
             // todo(windows): This is to avoid stack overflow. Remove it when solved.
             println!("cargo:rustc-link-arg=/stack:{}", 8 * 1024 * 1024);
-            println!("cargo:rustc-link-arg=/DELAYLOAD:windowsperformancerecordercontrol");
-            println!("cargo:rustc-link-lib=delayimp");
         }
 
         let target_arch = std::env::var("CARGO_CFG_TARGET_ARCH").unwrap_or_default();
@@ -94,14 +71,6 @@ fn main() {
             && let Err(error) = install_conpty(&target_arch)
         {
             println!("cargo::warning=Failed to install ConPTY: {error}");
-        }
-
-        println!("cargo:rerun-if-env-changed=RELEASE_CHANNEL");
-        println!("cargo:rerun-if-env-changed=GITHUB_RUN_NUMBER");
-
-        #[cfg(windows)]
-        {
-            windows_resources::compile(false).expect("failed to compile Windows resources");
         }
     }
 
@@ -122,9 +91,6 @@ fn icon_path() -> std::path::PathBuf {
         _ => "-dev",
     };
 
-    #[cfg(windows)]
-    let icon = format!("../../kask/assets/icons/windows/app-icon{}.ico", channel);
-    #[cfg(not(windows))]
     let icon = format!("../../kask/assets/icons/app-icon{}.png", channel);
 
     std::path::PathBuf::from_str(&icon).unwrap()

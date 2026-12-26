@@ -60,6 +60,23 @@ BANNED_CRATES=(
     remote_server
     remote_server_download
     dev_container
+    # D147: unused upstream tools, benchmarks, Windows-only crates, audio, google_ai
+    docs_preprocessor
+    theme_importer
+    edit_prediction_cli
+    schema_generator
+    extension_cli
+    benchmarks
+    agent_ui_benchmarks
+    editor_benchmarks
+    fs_benchmarks
+    project_benchmarks
+    worktree_benchmarks
+    explorer_command_injector
+    etw_tracing
+    windows_resources
+    audio
+    google_ai
 )
 
 failed=0

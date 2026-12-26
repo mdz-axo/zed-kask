@@ -640,12 +640,6 @@
     // The layout of window control buttons in the title bar (Linux only).
     "button_layout": "platform_default",
   },
-  "audio": {
-    // Select specific output audio device.
-    // `null` means use system default.
-    // Any unrecognized output device will fall back to system default.
-    "experimental.output_audio_device": null,
-  },
   // Scrollbar related settings
   "scrollbar": {
     // When to show the scrollbar in the editor.
@@ -1386,14 +1380,6 @@
     // "always" - Show notifications using the operating system (default)
     // "never" - Never show these notifications
     "notify_when_agent_waiting": "always",
-    // When to play a sound when the agent has either completed
-    // its response, or needs user input.
-    // "never" - Never play the sound
-    // "when_hidden" - Only play the sound when the agent panel is not visible
-    // "always" - Always play the sound
-    //
-    // Default: never
-    "play_sound_when_agent_done": "never",
     // Whether to keep the system awake while agent threads are running.
     //
     // Default: true

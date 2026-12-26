@@ -49,8 +49,6 @@ use crate::{
 };
 use agent_settings::AgentSettings;
 use anyhow::{Context as _, Result, anyhow};
-#[cfg(feature = "audio")]
-use audio::{Audio, Sound};
 use chrono::{DateTime, Utc};
 use collections::HashMap;
 use editor::{Editor, MultiBuffer};
@@ -1164,9 +1162,6 @@ impl BaseView {
         }
     }
 }
-
-/// S11: collaboration workspaces support the native agents (the Z-K agent
-/// and Curator) and clamp non-native test identities to the Z-K agent.
 
 pub struct AgentPanel {
     workspace: WeakEntity<Workspace>,
@@ -2649,11 +2644,6 @@ impl AgentPanel {
         if newly_notified {
             cx.emit(AgentPanelEvent::EntryChanged);
             cx.notify();
-            #[cfg(feature = "audio")]
-            self.play_terminal_notification_sound(
-                self.terminal_status_visible(terminal_id, window, cx),
-                cx,
-            );
             self.show_terminal_notification(terminal_id, window, cx);
         }
     }
@@ -2879,14 +2869,6 @@ impl AgentPanel {
             cx.notify();
         }
         self.dismiss_terminal_notifications(terminal_id, cx);
-    }
-
-    #[cfg(feature = "audio")]
-    fn play_terminal_notification_sound(&self, visible: bool, cx: &mut App) {
-        let settings = AgentSettings::get_global(cx);
-        if settings.play_sound_when_agent_done.should_play(visible) {
-            Audio::play_sound(Sound::AgentDone, cx);
-        }
     }
 
     fn default_terminal_working_directory(&self, cx: &App) -> Option<PathBuf> {

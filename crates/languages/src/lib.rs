@@ -60,7 +60,6 @@ pub fn init(
     let basedpyright_lsp_adapter = Arc::new(BasedPyrightLspAdapter::new(node.clone()));
     let ruff_lsp_adapter = Arc::new(RuffLspAdapter::new(fs.clone()));
     let pyrefly_lsp_adapter = Arc::new(PyreflyLspAdapter::new(fs.clone()));
-    let python_toolchain_provider = Arc::new(python::PythonToolchainProvider::new(fs.clone()));
     let rust_context_provider = Arc::new(rust::RustContextProvider);
     let rust_lsp_adapter = Arc::new(rust::RustLspAdapter);
     let tailwind_adapter = Arc::new(tailwind::TailwindLspAdapter::new(node.clone()));
@@ -158,7 +157,7 @@ pub fn init(
                 pyrefly_lsp_adapter,
             ],
             context: Some(python_context_provider),
-            toolchain: Some(python_toolchain_provider),
+            toolchain: None,
             manifest_name: Some(SharedString::new_static("pyproject.toml").into()),
             semantic_token_rules: Some(python::semantic_token_rules()),
         },

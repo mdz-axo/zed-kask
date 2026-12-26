@@ -18837,7 +18837,7 @@ mod tests {
             let settings_store = settings::SettingsStore::test(cx);
             cx.set_global(settings_store);
             LanguageModelRegistry::test(cx);
-            project::trusted_worktrees::init(HashMap::default(), cx);
+            project::trusted_worktrees::init(HashSet::default(), cx);
         });
         let fs = fs::FakeFs::new(cx.background_executor.clone());
         fs.insert_tree("/a", json!({})).await;

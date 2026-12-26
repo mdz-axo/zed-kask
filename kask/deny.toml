@@ -41,7 +41,8 @@ ignore = [
     # kask/deny.toml check advisories; drop any `advisory-not-detected` entries).
     # RUSTSEC-2023-0071 (rsa) removed 2026-12-16: cargo-deny reports it
     # advisory-not-detected in the resolved graph. Re-add only if detected.
-    { id = "RUSTSEC-2024-0370", reason = "proc-macro-error unmaintained; transitive via xtask (merge/gh-workflow). Not kask-introduced. Re-review 2027-03-17." },
+    # RUSTSEC-2024-0370 (proc-macro-error via xtask/gh-workflow) removed
+    # 2026-12-26: gh-workflow and upstream xtask workflow subcommands deleted.
     # RUSTSEC-2024-0384 (instant) removed 2026-12-04: absent from the
     # resolved graph; re-add only if cargo-deny detects it again.
     { id = "RUSTSEC-2025-0052", reason = "async-std discontinued; transitive via runtimelib (upstream). Not kask-introduced. Re-review 2027-03-17." },
@@ -101,7 +102,8 @@ ignore = [
     # RUSTSEC-2026-0486 (rustix) removed 2026-12-16: cargo-deny reports it
     # advisory-not-detected in the resolved graph. Re-add only if detected.
 
-    { id = "RUSTSEC-2026-0542", reason = "humantime 2.3.0 unmaintained; transitive via upstream pet/env_logger. Not kask-introduced. Re-review 2027-03-17." },
+    # RUSTSEC-2026-0542 (humantime via upstream pet) removed 2026-12-26: pet*
+    # Python environment discovery crates removed from crates/languages.
     { id = "RUSTSEC-2026-0543", reason = "chrono 0.4.45 unmaintained; workspace-wide upstream dependency. Not kask-introduced. Re-review 2027-03-17." },
     { id = "RUSTSEC-2026-0545", reason = "zip AES authentication code check on empty/truncated entries; same read-only corpus usage as 0367–0369 — extract()/AES not used. Pending upstream bump. Re-review 2027-03-17." },
     { id = "RUSTSEC-2026-0546", reason = "zip ZipArchive::extract symlink traversal; same read-only corpus usage as 0367–0369 — extract() is never called. Pending upstream bump. Re-review 2027-03-17." },
@@ -218,22 +220,15 @@ unknown-git = "deny"
 # decision, not a routine change.
 #
 # Known pin weaknesses, tracked rather than silently allowed:
-#   - crates/etw_tracing: wprcontrol was a 7-char `rev = "cd811f7"`; expanded to
-#     the full 40-hex SHA `cd811f7d744f65291e13131b1d907fda63ed91a1` on 2026-08-16
-#     (immutable revs are required and mutable tags forbidden workspace-wide).
 #   - crates/mermaid_render: merman was a MUTABLE `tag = "v0.7.0-with-patches"`;
 #     converted to `rev = "a3ed8d9f3fd1d74c802f25ed9edd501743796504"` on 2026-08-16
 #     (same commit the tag pointed at — verified via Cargo.lock). The immutable-rev rule prevents
 #     re-introduction of mutable tags.
 allow-git = [
     "https://github.com/camdencheek/tree-sitter-go-mod",
-    "https://github.com/KillTheMule/nvim-rs",
-    "https://github.com/microsoft/python-environment-tools",
     "https://github.com/RustAudio/cpal",
     "https://github.com/RustAudio/rodio",
     "https://github.com/gfx-rs/wgpu",
-    "https://github.com/rust-minidump/minidump-writer",
-    "https://github.com/smol-rs/async-task",
     "https://github.com/tree-sitter/tree-sitter",
     "https://github.com/tree-sitter/tree-sitter-cpp",
     "https://github.com/zed-industries/alacritty",
@@ -243,24 +238,18 @@ allow-git = [
     "https://github.com/zed-industries/calloop",
     "https://github.com/zed-industries/dap-types",
     "https://github.com/zed-industries/font-kit",
-    "https://github.com/zed-industries/gh-workflow",
     "https://github.com/zed-industries/khronos-egl",
     "https://github.com/zed-industries/lsp-types",
     "https://github.com/zed-industries/notify",
     "https://github.com/zed-industries/oo7",
-    "https://github.com/zed-industries/python-environment-tools",
     "https://github.com/zed-industries/reqwest",
     "https://github.com/zed-industries/scap",
     "https://github.com/zed-industries/trash-rs",
     "https://github.com/zed-industries/tree-sitter-git-commit",
     "https://github.com/zed-industries/tree-sitter-go",
     "https://github.com/zed-industries/tree-sitter-go-work",
-    "https://github.com/zed-industries/tree-sitter-heex",
     "https://github.com/zed-industries/tree-sitter-markdown",
     "https://github.com/zed-industries/tree-sitter-typescript",
-    "https://github.com/zed-industries/tree-sitter-yaml",
-    "https://github.com/zed-industries/wasm_thread",
     "https://github.com/zed-industries/windows-capture",
-    "https://github.com/zed-industries/wprcontrol",
     "https://github.com/zed-industries/xim-rs",
 ]

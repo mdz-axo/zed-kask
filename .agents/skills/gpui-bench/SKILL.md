@@ -218,12 +218,11 @@ All receipts executed live (2026-10-01, batch-13 audit):
 - Feature-isolation probe, clean: `cargo tree -p hkask-media-benchmarks -e
   normal,build,dev,features` (5,414 lines) greps zero
   `feature "test-support"` occurrences — the kask-owned benchmark package
-  passes the isolation rule. The upstream `crates/benchmarks` package
-  intentionally enables `test-support` in its dev-dependencies and fails
-  this probe; it is upstream's package, outside this skill's isolation
-  rule — do not "fix" it, and do not host production-shaped kask benchmarks
-  there (the separate-package rule is what `hkask-media-benchmarks` exists
-  to satisfy).
+  passes the isolation rule. The former upstream `crates/benchmarks` package
+  (deleted under D147) intentionally enabled `test-support` in its
+  dev-dependencies and failed this probe; do not host production-shaped kask
+  benchmarks in any `test-support`-enabled crate (the separate-package rule is
+  what `hkask-media-benchmarks` exists to satisfy).
 - Work-count reconciliation, green: 1,000 enqueued = 1,000 completed +
   0 dropped, 0 ordering violations, final state asserted → `true`.
 - Work-count reconciliation, dropped work: 1,000 = 998 + 2 → `false` —

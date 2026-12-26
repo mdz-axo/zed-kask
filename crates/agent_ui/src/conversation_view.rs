@@ -14,8 +14,6 @@ use agent_client_protocol::{schema::ProtocolVersion, v2::schema as acp_v2};
 use agent_servers::AgentServer;
 use agent_settings::{AgentProfileId, AgentSettings};
 use anyhow::{Context as _, Result, anyhow};
-#[cfg(feature = "audio")]
-use audio::{Audio, Sound};
 use buffer_diff::BufferDiff;
 use client::zed_urls;
 use collections::{HashMap, HashSet, IndexMap};
@@ -2247,7 +2245,7 @@ impl ConversationView {
                         });
                     }
                     if !is_subagent {
-                        self.notify_with_sound(
+                        self.show_notification(
                             "Agent stopped at the output token limit",
                             window,
                             cx,
@@ -2272,7 +2270,7 @@ impl ConversationView {
                         });
                     }
                     if !is_subagent {
-                        self.notify_with_sound(
+                        self.show_notification(
                             "Agent stopped at the per-turn request limit — send a message to continue",
                             window,
                             cx,
@@ -2290,7 +2288,7 @@ impl ConversationView {
                         });
                     }
                     if !is_subagent {
-                        self.notify_with_sound(
+                        self.show_notification(
                             "Agent refused to respond to this request",
                             window,
                             cx,
@@ -2322,7 +2320,7 @@ impl ConversationView {
                         });
                     }
                     if !is_subagent {
-                        self.notify_with_sound("Agent stopped because of an error", window, cx);
+                        self.show_notification("Agent stopped because of an error", window, cx);
                     }
                     return;
                 }
@@ -2337,7 +2335,7 @@ impl ConversationView {
                 // next turn starts.
                 if !sent_queued_message {
                     let used_tools = thread.read(cx).used_tools_since_last_user_message();
-                    self.notify_with_sound(
+                    self.show_notification(
                         if used_tools {
                             "Finished running tools"
                         } else {
@@ -2360,7 +2358,7 @@ impl ConversationView {
                     let model_or_agent_name = self.current_model_name(cx);
                     let notification_message =
                         format!("{} refused to respond to this request", model_or_agent_name);
-                    self.notify_with_sound(&notification_message, window, cx);
+                    self.show_notification(&notification_message, window, cx);
                 }
             }
             AcpThreadEvent::Error => {
@@ -2378,7 +2376,7 @@ impl ConversationView {
                     });
                 }
                 if !is_subagent {
-                    self.notify_with_sound("Agent stopped due to an error", window, cx);
+                    self.show_notification("Agent stopped due to an error", window, cx);
                 }
             }
             AcpThreadEvent::ConnectionLost => {
@@ -3425,17 +3423,6 @@ impl ConversationView {
         )
     }
 
-    fn notify_with_sound(
-        &mut self,
-        caption: impl Into<SharedString>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        #[cfg(feature = "audio")]
-        self.play_notification_sound(window, cx);
-        self.show_notification(caption, window, cx);
-    }
-
     fn notify_for_action(
         &mut self,
         caption: impl Into<SharedString>,
@@ -3443,7 +3430,7 @@ impl ConversationView {
         cx: &mut Context<Self>,
     ) {
         let had_notification = self.notification_tag.is_some();
-        self.notify_with_sound(caption, window, cx);
+        self.show_notification(caption, window, cx);
         if !had_notification && self.notification_tag.is_some() {
             self.notification_for_action = true;
         }
@@ -3485,22 +3472,6 @@ impl ConversationView {
             self.workspace
                 .upgrade()
                 .is_some_and(|workspace| self.is_visible_in_agent_panel(&workspace, cx))
-        }
-    }
-
-    #[cfg(feature = "audio")]
-    fn play_notification_sound(&self, window: &Window, cx: &mut Context<Self>) {
-        let visible = window.is_window_active()
-            && if let Some(mw) = window.root::<MultiWorkspace>().flatten() {
-                self.is_visible(&mw, cx)
-            } else {
-                self.workspace
-                    .upgrade()
-                    .is_some_and(|workspace| self.is_visible_in_agent_panel(&workspace, cx))
-            };
-        let settings = AgentSettings::get_global(cx);
-        if settings.play_sound_when_agent_done.should_play(visible) {
-            Audio::play_sound(Sound::AgentDone, cx);
         }
     }
 

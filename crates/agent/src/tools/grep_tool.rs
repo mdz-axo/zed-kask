@@ -922,7 +922,7 @@ mod tests {
 
         let actor = hkask_types::WebID::for_agent_name("spillover-grep-test");
         let (pub_stream, _rx) = ToolCallEventStream::test_for_actor_with_provenance(
-            actor.clone(),
+            actor,
             hkask_types::InferenceProvenance::PublicProvider,
         );
         let pub_stream = pub_stream.with_spillover_vault(vault.clone());
@@ -951,7 +951,7 @@ mod tests {
 
         // Case-sensitive search matches only the exact-case line.
         let (cs_stream, _rx_cs) = ToolCallEventStream::test_for_actor_with_provenance(
-            actor.clone(),
+            actor,
             hkask_types::InferenceProvenance::PublicProvider,
         );
         let cs_stream = cs_stream.with_spillover_vault(vault.clone());
