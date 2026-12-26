@@ -1,4 +1,7 @@
-use super::*;
+use super::{KanbanError, KanbanService};
+use crate::kanban::{Comment, Task};
+use hkask_types::WebID;
+use hkask_types::id::TaskId;
 
 impl KanbanService {
     pub fn task_comment(

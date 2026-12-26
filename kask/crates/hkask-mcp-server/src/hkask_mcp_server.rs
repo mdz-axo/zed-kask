@@ -442,8 +442,9 @@ macro_rules! dual_axis_annotate {
 /// Expands to a struct with `webid, inference_port, skills`.
 #[macro_export]
 macro_rules! mcp_server {
-    // Variant with custom fields
+    // Internal helper: emit the struct definition and `new(...)` constructor once.
     (
+        @struct
         $(#[$meta:meta])*
         $vis:vis struct $name:ident {
             $(
@@ -470,6 +471,28 @@ macro_rules! mcp_server {
                 Self { webid, $($field),* }
             }
         }
+    };
+
+    // Variant with custom fields
+    (
+        $(#[$meta:meta])*
+        $vis:vis struct $name:ident {
+            $(
+                $(#[$field_meta:meta])*
+                $field_vis:vis $field:ident : $ty:ty
+            ),* $(,)?
+        }
+    ) => {
+        $crate::mcp_server! {
+            @struct
+            $(#[$meta])*
+            $vis struct $name {
+                $(
+                    $(#[$field_meta])*
+                    $field_vis $field : $ty
+                ),*
+            }
+        }
 
         impl $crate::server::ToolContext for $name {}
     };
@@ -485,22 +508,14 @@ macro_rules! mcp_server {
             ),* $(,)?
         } = $annotate:path $(;)?
     ) => {
-        $(#[$meta])*
-        $vis struct $name {
-            /// Process identity for ownership and server-domain operations.
-            pub webid: hkask_types::WebID,
-            $(
-                $(#[$field_meta])*
-                $field_vis $field : $ty
-            ),*
-        }
-
-        impl $name {
-            pub fn new(
-                webid: hkask_types::WebID,
-                $($field : $ty),*
-            ) -> Self {
-                Self { webid, $($field,)* }
+        $crate::mcp_server! {
+            @struct
+            $(#[$meta])*
+            $vis struct $name {
+                $(
+                    $(#[$field_meta])*
+                    $field_vis $field : $ty
+                ),*
             }
         }
 
@@ -520,26 +535,9 @@ macro_rules! mcp_server {
         $(#[$meta:meta])*
         $vis:vis struct $name:ident = $annotate:path $(;)?
     ) => {
-        $(#[$meta])*
-        $vis struct $name {
-            /// Process identity for ownership and server-domain operations.
-            pub webid: hkask_types::WebID,
-        }
-
-        impl $name {
-            pub fn new(webid: hkask_types::WebID) -> Self {
-                Self { webid }
-            }
-        }
-
-        impl $crate::server::ToolContext for $name {
-            fn annotate_response(
-                &self,
-                tool_name: &str,
-                body: serde_json::Value,
-            ) -> serde_json::Value {
-                $annotate(tool_name, body)
-            }
+        $crate::mcp_server! {
+            $(#[$meta])*
+            $vis struct $name {} = $annotate;
         }
     };
 }

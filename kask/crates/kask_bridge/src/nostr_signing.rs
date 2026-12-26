@@ -1646,6 +1646,20 @@ pub(crate) async fn handle(request: NostrSignRequest, cx: &mut AsyncApp) {
         reply,
     } = request;
 
+    let outcome = handle_inner(operation, &grant, cx).await;
+    if reply.send(outcome).is_err() {
+        tracing::debug!(
+            target: "reg.inference",
+            "Nostr sign caller disconnected after approval; the signed event was dropped"
+        );
+    }
+}
+
+async fn handle_inner(
+    operation: NostrSignOperation,
+    grant: &str,
+    cx: &mut AsyncApp,
+) -> Result<serde_json::Value, InferenceErrorPayload> {
     let is_zap_op = matches!(
         operation,
         NostrSignOperation::ZapRequest(_) | NostrSignOperation::Nutzap(_)
@@ -1657,12 +1671,11 @@ pub(crate) async fn handle(request: NostrSignRequest, cx: &mut AsyncApp) {
     };
 
     // Re-check the grant at the admission boundary, as the worktree path does.
-    if !crate::delegation_grants::grant_holds(Some(&grant), required_grant) {
-        let _ = reply.send(Err(refusal(
+    if !crate::delegation_grants::grant_holds(Some(grant), required_grant) {
+        return Err(refusal(
             "Auth",
             "the sign grant was revoked before execution",
-        )));
-        return;
+        ));
     }
 
     let (autopublish, configured_npub, configured_public_relays) = cx.update(|cx| {
@@ -1675,11 +1688,8 @@ pub(crate) async fn handle(request: NostrSignRequest, cx: &mut AsyncApp) {
     // Re-check NIP-34 Private-vs-Public leak gate against live editor settings
     // (including `kask.nostr.git.public_relays` and `kask.nostr.seed_relays`)
     // before prompting or touching the keychain.
-    if let NostrSignOperation::Nip34Git(git) = &operation
-        && let Err(err) = validate_nip34_git_payload(git, &configured_public_relays)
-    {
-        let _ = reply.send(Err(err));
-        return;
+    if let NostrSignOperation::Nip34Git(git) = &operation {
+        validate_nip34_git_payload(git, &configured_public_relays)?;
     }
 
     // D109-2: the client-declared relay list is not the authority for the
@@ -1690,9 +1700,8 @@ pub(crate) async fn handle(request: NostrSignRequest, cx: &mut AsyncApp) {
         let configured_public = configured_public_relays
             .iter()
             .any(|relay| !is_loopback_relay_url(relay));
-        if configured_public && let Err(err) = validate_public_imeta(imeta) {
-            let _ = reply.send(Err(err));
-            return;
+        if configured_public {
+            validate_public_imeta(imeta)?;
         }
     }
 
@@ -1718,412 +1727,24 @@ pub(crate) async fn handle(request: NostrSignRequest, cx: &mut AsyncApp) {
             if kanban.kind == hkask_nostr_signer::KANBAN_BOARD_KIND
     ) || matches!(&operation, NostrSignOperation::Won(_));
     if is_zap_op || always_prompt_op || !autopublish {
-        let Some(window) = cx.update(|cx| {
-            cx.active_window()
-                .or_else(|| cx.windows().into_iter().next())
-        }) else {
-            let _ = reply.send(Err(refusal(
-                "Unavailable",
-                if is_zap_op {
-                    "signing a Nostr zap/nutzap always requires an open editor window for operator approval"
-                } else if always_prompt_op {
-                    "this Nostr operation always requires an open editor window for operator approval"
-                } else {
-                    "autopublish is off and no editor window is open to approve the action"
-                },
-            )));
-            return;
-        };
-        let (message, detail, buttons, decline_msg) = match &operation {
-            NostrSignOperation::Note {
-                content,
-                relays,
-                imeta,
-                quote,
-                ..
-            } => {
-                let mut detail = note_approval_detail(content, imeta);
-                if let Some(q) = quote {
-                    detail.push_str(&format!(
-                        "\n\nQuoting event (NIP-10 q tag): {}\nQuoted author: {}",
-                        q.event_id_hex, q.author_pubkey_hex
-                    ));
-                }
-                (
-                    approval_text(&configured_npub, relays),
-                    detail,
-                    [APPROVE_LABEL, DECLINE_LABEL],
-                    "the operator did not approve the note; nothing was signed",
-                )
-            }
-            NostrSignOperation::BlossomUpload {
-                server_urls, blobs, ..
-            } => (
-                upload_approval_text(&configured_npub, server_urls),
-                upload_approval_detail(blobs),
-                [UPLOAD_APPROVE_LABEL, UPLOAD_DECLINE_LABEL],
-                "the operator did not approve the media upload; nothing was signed or uploaded",
-            ),
-            NostrSignOperation::ZapRequest(zap) => (
-                format!(
-                    "Approve signing NIP-57 Zap Request ({} sats)?",
-                    zap.amount_msat / 1_000
-                ),
-                format!(
-                    "Recipient: {}\nAmount: {} msat\nRelays: {}\nEvent: {}\nMessage: {}",
-                    zap.recipient_pubkey_hex,
-                    zap.amount_msat,
-                    zap.relays.join(", "),
-                    zap.event_id_hex.as_deref().unwrap_or("<profile zap>"),
-                    zap.content
-                ),
-                [ZAP_APPROVE_LABEL, ZAP_DECLINE_LABEL],
-                "the operator declined the zap request; nothing was signed",
-            ),
-            NostrSignOperation::Nutzap(nz) => (
-                format!(
-                    "Approve publishing NIP-61 Nutzap ({} sats, {} proof(s))?",
-                    nz.amount_sats,
-                    nz.proofs_json.len()
-                ),
-                format!(
-                    "Amount: {} sats\nP2PK lock: {}\nRecipient: {}\nMint: {}\nEvent: {}\nMessage: {}",
-                    nz.amount_sats,
-                    nz.p2pk_pubkey_hex,
-                    nz.recipient_pubkey_hex,
-                    nz.mint_url,
-                    nz.event_id_hex.as_deref().unwrap_or("<profile nutzap>"),
-                    nz.content
-                ),
-                [ZAP_APPROVE_LABEL, ZAP_DECLINE_LABEL],
-                "the operator declined the nutzap; nothing was signed",
-            ),
-            NostrSignOperation::Reaction(rx) => (
-                approval_text(&configured_npub, &rx.relays),
-                format!(
-                    "NIP-25 Reaction: {}\nTarget event: {}\nTarget author: {}",
-                    rx.content, rx.target_event_id_hex, rx.target_pubkey_hex
-                ),
-                [APPROVE_LABEL, DECLINE_LABEL],
-                "the operator did not approve the reaction; nothing was signed",
-            ),
-            NostrSignOperation::Reply(reply) => (
-                approval_text(&configured_npub, &reply.relays),
-                format!(
-                    "Reply ({} to {}):\n\n{}",
-                    if reply.root_kind == hkask_nostr_signer::NOTE_KIND {
-                        "NIP-10 kind:1"
+        let window = cx
+            .update(|cx| {
+                cx.active_window()
+                    .or_else(|| cx.windows().into_iter().next())
+            })
+            .ok_or_else(|| {
+                refusal(
+                    "Unavailable",
+                    if is_zap_op {
+                        "signing a Nostr zap/nutzap always requires an open editor window for operator approval"
+                    } else if always_prompt_op {
+                        "this Nostr operation always requires an open editor window for operator approval"
                     } else {
-                        "NIP-22 kind:1111"
+                        "autopublish is off and no editor window is open to approve the action"
                     },
-                    reply
-                        .reply_to_event_id_hex
-                        .as_deref()
-                        .unwrap_or(&reply.root_event_id_hex),
-                    reply.content
-                ),
-                [APPROVE_LABEL, DECLINE_LABEL],
-                "the operator did not approve the reply; nothing was signed",
-            ),
-            NostrSignOperation::Deletion(del) => (
-                format!(
-                    "Request deletion of {} Nostr event(s) (NIP-09 kind:5)?",
-                    del.target_event_ids.len()
-                ),
-                format!(
-                    "This cannot be undone, and relays are not guaranteed to honor deletion requests.\n\
-                     Target event(s): {}\nKind: {}\nRelays: {}\nReason: {}",
-                    del.target_event_ids.join(", "),
-                    del.target_kind
-                        .map(|k| k.to_string())
-                        .unwrap_or_else(|| "<unspecified>".to_string()),
-                    del.relays.join(", "),
-                    if del.reason.trim().is_empty() {
-                        "<none>"
-                    } else {
-                        del.reason.trim()
-                    }
-                ),
-                [DELETE_APPROVE_LABEL, DELETE_DECLINE_LABEL],
-                "the operator declined the deletion request; nothing was signed",
-            ),
-            NostrSignOperation::Repost(repost) => (
-                format!(
-                    "Repost Nostr event (NIP-18 kind:{})?",
-                    if repost.target_kind == hkask_nostr_signer::NOTE_KIND {
-                        hkask_nostr_signer::REPOST_KIND
-                    } else {
-                        hkask_nostr_signer::GENERIC_REPOST_KIND
-                    }
-                ),
-                format!(
-                    "Target event: {}\nTarget author: {}\nTarget kind: {}\nRelays: {}",
-                    repost.target_event_id_hex,
-                    repost.target_pubkey_hex,
-                    repost.target_kind,
-                    repost.relays.join(", ")
-                ),
-                [APPROVE_LABEL, DECLINE_LABEL],
-                "the operator did not approve the repost; nothing was signed",
-            ),
-            NostrSignOperation::Follows(follows) => (
-                format!(
-                    "Publish updated Nostr follow list ({} followed author(s), NIP-02 kind:3)?",
-                    follows.followed_pubkeys_hex.len()
-                ),
-                format!(
-                    "This replaces your kind:3 contact list across relays.\n\
-                     Total followed pubkeys: {}\nRelays: {}",
-                    follows.followed_pubkeys_hex.len(),
-                    follows.relays.join(", ")
-                ),
-                [APPROVE_LABEL, DECLINE_LABEL],
-                "the operator did not approve the follow list update; nothing was signed",
-            ),
-            NostrSignOperation::Article(article) => {
-                let preview: String = article.content.chars().take(400).collect();
-                (
-                    format!(
-                        "Publish NIP-23 long-form article \"{}\" (kind:30023)?",
-                        article.title
-                    ),
-                    format!(
-                        "Slug (d tag): {}\nLength: {} chars\nRelays: {}\n\nPreview:\n{}",
-                        article.slug,
-                        article.content.chars().count(),
-                        article.relays.join(", "),
-                        preview,
-                    ),
-                    [APPROVE_LABEL, DECLINE_LABEL],
-                    "the operator did not approve the article; nothing was signed",
                 )
-            }
-            NostrSignOperation::Profile(profile) => {
-                let mut lines = Vec::new();
-                if let Some(v) = &profile.name {
-                    lines.push(format!("Name: {v}"));
-                }
-                if let Some(v) = &profile.display_name {
-                    lines.push(format!("Display name: {v}"));
-                }
-                if let Some(v) = &profile.about {
-                    lines.push(format!("About: {v}"));
-                }
-                if let Some(v) = &profile.nip05 {
-                    lines.push(format!("NIP-05: {v}"));
-                }
-                if let Some(v) = &profile.lud16 {
-                    lines.push(format!("Lightning Address (lud16): {v}"));
-                }
-                if let Some(v) = &profile.website {
-                    lines.push(format!("Website: {v}"));
-                }
-                if let Some(v) = &profile.picture {
-                    lines.push(format!("Picture: {v}"));
-                }
-                lines.push(format!("Relays: {}", profile.relays.join(", ")));
-                (
-                    "Publish updated Nostr profile metadata (NIP-01 kind:0)?".to_string(),
-                    format!(
-                        "This replaces your kind:0 profile metadata across relays.\n{}",
-                        lines.join("\n")
-                    ),
-                    [APPROVE_LABEL, DECLINE_LABEL],
-                    "the operator did not approve the profile update; nothing was signed",
-                )
-            }
-            NostrSignOperation::Highlight(hl) => {
-                let preview: String = hl.quoted_text.chars().take(400).collect();
-                (
-                    "Publish NIP-84 highlight (kind:9802)?".to_string(),
-                    format!(
-                        "Quoted text:\n{preview}\n\nComment: {}\nSource address: {}\nSource URL: {}\nRelays: {}",
-                        hl.comment.as_deref().unwrap_or("<none>"),
-                        hl.source_address.as_deref().unwrap_or("<none>"),
-                        hl.source_url.as_deref().unwrap_or("<none>"),
-                        hl.relays.join(", ")
-                    ),
-                    [APPROVE_LABEL, DECLINE_LABEL],
-                    "the operator did not approve the highlight; nothing was signed",
-                )
-            }
-            NostrSignOperation::Nip34Git(git) => {
-                let kind_label = match git.kind {
-                    hkask_nostr_signer::GIT_REPO_ANNOUNCEMENT_KIND => {
-                        "NIP-34 Repository Announcement (kind:30617)"
-                    }
-                    hkask_nostr_signer::GIT_REPO_STATE_KIND => {
-                        "NIP-34 Repository State (kind:30618)"
-                    }
-                    hkask_nostr_signer::GIT_PATCH_KIND => "NIP-34 Patch (kind:1617)",
-                    hkask_nostr_signer::GIT_PULL_REQUEST_KIND => "NIP-34 Pull Request (kind:1618)",
-                    hkask_nostr_signer::GIT_PULL_REQUEST_UPDATE_KIND => {
-                        "NIP-34 Pull Request Update (kind:1619)"
-                    }
-                    hkask_nostr_signer::GIT_ISSUE_KIND => "NIP-34 Issue (kind:1621)",
-                    hkask_nostr_signer::GIT_STATUS_OPEN_KIND => "NIP-34 Status: Open (kind:1630)",
-                    hkask_nostr_signer::GIT_STATUS_APPLIED_KIND => {
-                        "NIP-34 Status: Applied (kind:1631)"
-                    }
-                    hkask_nostr_signer::GIT_STATUS_CLOSED_KIND => {
-                        "NIP-34 Status: Closed (kind:1632)"
-                    }
-                    hkask_nostr_signer::GIT_STATUS_DRAFT_KIND => "NIP-34 Status: Draft (kind:1633)",
-                    hkask_nostr_signer::GIT_SERVICE_LIST_KIND => {
-                        "NIP-34 Git Service List (kind:10317)"
-                    }
-                    _ => "NIP-34 Git Event",
-                };
-                let visibility_line = if git.visibility_escalation {
-                    "Visibility: PRIVATE -> PUBLIC ESCALATION"
-                } else if git.visibility == "public" {
-                    "Visibility: PUBLIC"
-                } else {
-                    "Visibility: PRIVATE (local/private relays only)"
-                };
-                let repo_id = git
-                    .tags
-                    .iter()
-                    .find_map(|t| {
-                        (t.len() >= 2 && (t[0] == "d" || t[0] == "a")).then(|| t[1].as_str())
-                    })
-                    .unwrap_or("<unspecified>");
-                (
-                    format!("Sign {kind_label}?"),
-                    format!(
-                        "{visibility_line}\nRepository: {repo_id}\nRelays: {}\nTags: {} | Content bytes: {}",
-                        git.relays.join(", "),
-                        git.tags.len(),
-                        git.content.len()
-                    ),
-                    [APPROVE_LABEL, DECLINE_LABEL],
-                    "the operator did not approve the NIP-34 Git event; nothing was signed",
-                )
-            }
-            NostrSignOperation::Nip100Kanban(kanban) => {
-                let kind_label = if kanban.kind == hkask_nostr_signer::KANBAN_BOARD_KIND {
-                    "NIP-100 Kanban Board (kind:30301)"
-                } else {
-                    "NIP-100 Kanban Card (kind:30302)"
-                };
-                let title = kanban
-                    .tags
-                    .iter()
-                    .find_map(|t| (t.len() >= 2 && t[0] == "title").then(|| t[1].as_str()))
-                    .unwrap_or("<untitled>");
-                let tag_lines = kanban
-                    .tags
-                    .iter()
-                    .map(|tag| tag.join(" "))
-                    .collect::<Vec<_>>()
-                    .join("\n");
-                (
-                    format!("Publish {kind_label} to Nostr?"),
-                    format!(
-                        "Title: {title}\nRelays: {}\nTags:\n{}\nContent ({} bytes):\n{}\n\nNote: Published Nostr events are public and permanent on external relays.",
-                        kanban.relays.join(", "),
-                        tag_lines,
-                        kanban.content.len(),
-                        kanban.content
-                    ),
-                    [APPROVE_LABEL, DECLINE_LABEL],
-                    "the operator did not approve the NIP-100 kanban publish; nothing was signed",
-                )
-            }
-            NostrSignOperation::Won(won) => {
-                let kind_label = match won.kind {
-                    hkask_nostr_signer::WON_CONDITION_KIND => "WoN Condition of Work (kind:39101)",
-                    hkask_nostr_signer::WON_OFFER_KIND => "WoN Offer of Work (kind:39102)",
-                    hkask_nostr_signer::WON_COMMIT_KIND => "WoN Commit (kind:4601)",
-                    hkask_nostr_signer::WON_SUBMISSION_KIND => {
-                        "WoN Submission of Work (kind:39103)"
-                    }
-                    hkask_nostr_signer::WON_RUBRIC_RESULT_KIND => "WoN Rubric Result (kind:4602)",
-                    hkask_nostr_signer::WON_ESCALATION_KIND => "WoN Escalation (kind:4603)",
-                    _ => "WoN event",
-                };
-                let d_tag = won
-                    .tags
-                    .iter()
-                    .find_map(|t| (t.len() >= 2 && t[0] == "d").then(|| t[1].as_str()))
-                    .unwrap_or("<unspecified>");
-                (
-                    format!("Sign {kind_label}?"),
-                    format!(
-                        "Identifier: {d_tag}\nRelays: {}\nTags: {} | Content bytes: {}\n\nNote: Published Nostr events are public and permanent on external relays.",
-                        won.relays.join(", "),
-                        won.tags.len(),
-                        won.content.len()
-                    ),
-                    [APPROVE_LABEL, DECLINE_LABEL],
-                    "the operator did not approve the WoN event; nothing was signed",
-                )
-            }
-            NostrSignOperation::List(list) => match list.kind {
-                hkask_nostr_signer::RELAY_LIST_KIND => (
-                    format!(
-                        "Publish NIP-65 relay list ({} relay(s), kind:10002)?",
-                        list.relay_urls.len()
-                    ),
-                    format!(
-                        "NIP-65 relays:\n{}\n\nPublishing to relays: {}",
-                        list.relay_urls.join("\n"),
-                        list.relays.join(", ")
-                    ),
-                    [APPROVE_LABEL, DECLINE_LABEL],
-                    "the operator did not approve the NIP-65 relay list; nothing was signed",
-                ),
-                hkask_nostr_signer::DM_RELAYS_KIND => (
-                    format!(
-                        "Publish NIP-17 DM inbox relay list ({} relay(s), kind:10050)?",
-                        list.relay_urls.len()
-                    ),
-                    format!(
-                        "DM inbox relays:\n{}\n\nPublishing to relays: {}",
-                        list.relay_urls.join("\n"),
-                        list.relays.join(", ")
-                    ),
-                    [APPROVE_LABEL, DECLINE_LABEL],
-                    "the operator did not approve the DM relay list; nothing was signed",
-                ),
-                hkask_nostr_signer::NUTZAP_INFO_KIND => (
-                    format!(
-                        "Publish NIP-61 nutzap info ({} mint(s), {} relay(s), kind:10019)?",
-                        list.mint_urls.len(),
-                        list.relay_urls.len()
-                    ),
-                    format!(
-                        "Mints: {}\nNutzap relays: {}\nP2PK pubkey: {}\nPublishing to relays: {}",
-                        list.mint_urls.join(", "),
-                        list.relay_urls.join(", "),
-                        list.p2pk_pubkey_hex.as_deref().unwrap_or(""),
-                        list.relays.join(", ")
-                    ),
-                    [APPROVE_LABEL, DECLINE_LABEL],
-                    "the operator did not approve the nutzap info update; nothing was signed",
-                ),
-                _ => {
-                    let label = if list.kind == hkask_nostr_signer::BOOKMARK_LIST_KIND {
-                        "bookmark list (NIP-51 kind:10003)"
-                    } else {
-                        "mute list (NIP-51 kind:10000)"
-                    };
-                    (
-                        format!(
-                            "Publish updated Nostr {label} ({} event(s), {} pubkey(s))?",
-                            list.event_ids_hex.len(),
-                            list.pubkeys_hex.len()
-                        ),
-                        format!(
-                            "This replaces your {label} across relays.\nRelays: {}",
-                            list.relays.join(", ")
-                        ),
-                        [APPROVE_LABEL, DECLINE_LABEL],
-                        "the operator did not approve the list update; nothing was signed",
-                    )
-                }
-            },
-        };
+            })?;
+        let (message, detail, buttons, decline_msg) = prompt_spec(&operation, &configured_npub);
         let answer = cx.update_window(window, |_, window, cx| {
             window.prompt(PromptLevel::Warning, &message, Some(&detail), &buttons, cx)
         });
@@ -2132,17 +1753,394 @@ pub(crate) async fn handle(request: NostrSignRequest, cx: &mut AsyncApp) {
             Err(_) => false,
         };
         if !approved {
-            let _ = reply.send(Err(refusal("Cancelled", decline_msg)));
-            return;
+            return Err(refusal("Cancelled", decline_msg));
         }
     }
 
-    let outcome = sign_operation_after_approval(operation, &configured_npub, cx).await;
-    if reply.send(outcome).is_err() {
-        tracing::debug!(
-            target: "reg.inference",
-            "Nostr sign caller disconnected after approval; the signed event was dropped"
-        );
+    sign_operation_after_approval(operation, &configured_npub, cx).await
+}
+
+fn prompt_spec(
+    operation: &NostrSignOperation,
+    configured_npub: &str,
+) -> (String, String, [&'static str; 2], &'static str) {
+    match operation {
+        NostrSignOperation::Note {
+            content,
+            relays,
+            imeta,
+            quote,
+            ..
+        } => {
+            let mut detail = note_approval_detail(content, imeta);
+            if let Some(q) = quote {
+                detail.push_str(&format!(
+                    "\n\nQuoting event (NIP-10 q tag): {}\nQuoted author: {}",
+                    q.event_id_hex, q.author_pubkey_hex
+                ));
+            }
+            (
+                approval_text(&configured_npub, relays),
+                detail,
+                [APPROVE_LABEL, DECLINE_LABEL],
+                "the operator did not approve the note; nothing was signed",
+            )
+        }
+        NostrSignOperation::BlossomUpload {
+            server_urls, blobs, ..
+        } => (
+            upload_approval_text(&configured_npub, server_urls),
+            upload_approval_detail(blobs),
+            [UPLOAD_APPROVE_LABEL, UPLOAD_DECLINE_LABEL],
+            "the operator did not approve the media upload; nothing was signed or uploaded",
+        ),
+        NostrSignOperation::ZapRequest(zap) => (
+            format!(
+                "Approve signing NIP-57 Zap Request ({} sats)?",
+                zap.amount_msat / 1_000
+            ),
+            format!(
+                "Recipient: {}\nAmount: {} msat\nRelays: {}\nEvent: {}\nMessage: {}",
+                zap.recipient_pubkey_hex,
+                zap.amount_msat,
+                zap.relays.join(", "),
+                zap.event_id_hex.as_deref().unwrap_or("<profile zap>"),
+                zap.content
+            ),
+            [ZAP_APPROVE_LABEL, ZAP_DECLINE_LABEL],
+            "the operator declined the zap request; nothing was signed",
+        ),
+        NostrSignOperation::Nutzap(nz) => (
+            format!(
+                "Approve publishing NIP-61 Nutzap ({} sats, {} proof(s))?",
+                nz.amount_sats,
+                nz.proofs_json.len()
+            ),
+            format!(
+                "Amount: {} sats\nP2PK lock: {}\nRecipient: {}\nMint: {}\nEvent: {}\nMessage: {}",
+                nz.amount_sats,
+                nz.p2pk_pubkey_hex,
+                nz.recipient_pubkey_hex,
+                nz.mint_url,
+                nz.event_id_hex.as_deref().unwrap_or("<profile nutzap>"),
+                nz.content
+            ),
+            [ZAP_APPROVE_LABEL, ZAP_DECLINE_LABEL],
+            "the operator declined the nutzap; nothing was signed",
+        ),
+        NostrSignOperation::Reaction(rx) => (
+            approval_text(&configured_npub, &rx.relays),
+            format!(
+                "NIP-25 Reaction: {}\nTarget event: {}\nTarget author: {}",
+                rx.content, rx.target_event_id_hex, rx.target_pubkey_hex
+            ),
+            [APPROVE_LABEL, DECLINE_LABEL],
+            "the operator did not approve the reaction; nothing was signed",
+        ),
+        NostrSignOperation::Reply(reply) => (
+            approval_text(&configured_npub, &reply.relays),
+            format!(
+                "Reply ({} to {}):\n\n{}",
+                if reply.root_kind == hkask_nostr_signer::NOTE_KIND {
+                    "NIP-10 kind:1"
+                } else {
+                    "NIP-22 kind:1111"
+                },
+                reply
+                    .reply_to_event_id_hex
+                    .as_deref()
+                    .unwrap_or(&reply.root_event_id_hex),
+                reply.content
+            ),
+            [APPROVE_LABEL, DECLINE_LABEL],
+            "the operator did not approve the reply; nothing was signed",
+        ),
+        NostrSignOperation::Deletion(del) => (
+            format!(
+                "Request deletion of {} Nostr event(s) (NIP-09 kind:5)?",
+                del.target_event_ids.len()
+            ),
+            format!(
+                "This cannot be undone, and relays are not guaranteed to honor deletion requests.\n\
+                     Target event(s): {}\nKind: {}\nRelays: {}\nReason: {}",
+                del.target_event_ids.join(", "),
+                del.target_kind
+                    .map(|k| k.to_string())
+                    .unwrap_or_else(|| "<unspecified>".to_string()),
+                del.relays.join(", "),
+                if del.reason.trim().is_empty() {
+                    "<none>"
+                } else {
+                    del.reason.trim()
+                }
+            ),
+            [DELETE_APPROVE_LABEL, DELETE_DECLINE_LABEL],
+            "the operator declined the deletion request; nothing was signed",
+        ),
+        NostrSignOperation::Repost(repost) => (
+            format!(
+                "Repost Nostr event (NIP-18 kind:{})?",
+                if repost.target_kind == hkask_nostr_signer::NOTE_KIND {
+                    hkask_nostr_signer::REPOST_KIND
+                } else {
+                    hkask_nostr_signer::GENERIC_REPOST_KIND
+                }
+            ),
+            format!(
+                "Target event: {}\nTarget author: {}\nTarget kind: {}\nRelays: {}",
+                repost.target_event_id_hex,
+                repost.target_pubkey_hex,
+                repost.target_kind,
+                repost.relays.join(", ")
+            ),
+            [APPROVE_LABEL, DECLINE_LABEL],
+            "the operator did not approve the repost; nothing was signed",
+        ),
+        NostrSignOperation::Follows(follows) => (
+            format!(
+                "Publish updated Nostr follow list ({} followed author(s), NIP-02 kind:3)?",
+                follows.followed_pubkeys_hex.len()
+            ),
+            format!(
+                "This replaces your kind:3 contact list across relays.\n\
+                     Total followed pubkeys: {}\nRelays: {}",
+                follows.followed_pubkeys_hex.len(),
+                follows.relays.join(", ")
+            ),
+            [APPROVE_LABEL, DECLINE_LABEL],
+            "the operator did not approve the follow list update; nothing was signed",
+        ),
+        NostrSignOperation::Article(article) => {
+            let preview: String = article.content.chars().take(400).collect();
+            (
+                format!(
+                    "Publish NIP-23 long-form article \"{}\" (kind:30023)?",
+                    article.title
+                ),
+                format!(
+                    "Slug (d tag): {}\nLength: {} chars\nRelays: {}\n\nPreview:\n{}",
+                    article.slug,
+                    article.content.chars().count(),
+                    article.relays.join(", "),
+                    preview,
+                ),
+                [APPROVE_LABEL, DECLINE_LABEL],
+                "the operator did not approve the article; nothing was signed",
+            )
+        }
+        NostrSignOperation::Profile(profile) => {
+            let mut lines = Vec::new();
+            if let Some(v) = &profile.name {
+                lines.push(format!("Name: {v}"));
+            }
+            if let Some(v) = &profile.display_name {
+                lines.push(format!("Display name: {v}"));
+            }
+            if let Some(v) = &profile.about {
+                lines.push(format!("About: {v}"));
+            }
+            if let Some(v) = &profile.nip05 {
+                lines.push(format!("NIP-05: {v}"));
+            }
+            if let Some(v) = &profile.lud16 {
+                lines.push(format!("Lightning Address (lud16): {v}"));
+            }
+            if let Some(v) = &profile.website {
+                lines.push(format!("Website: {v}"));
+            }
+            if let Some(v) = &profile.picture {
+                lines.push(format!("Picture: {v}"));
+            }
+            lines.push(format!("Relays: {}", profile.relays.join(", ")));
+            (
+                "Publish updated Nostr profile metadata (NIP-01 kind:0)?".to_string(),
+                format!(
+                    "This replaces your kind:0 profile metadata across relays.\n{}",
+                    lines.join("\n")
+                ),
+                [APPROVE_LABEL, DECLINE_LABEL],
+                "the operator did not approve the profile update; nothing was signed",
+            )
+        }
+        NostrSignOperation::Highlight(hl) => {
+            let preview: String = hl.quoted_text.chars().take(400).collect();
+            (
+                "Publish NIP-84 highlight (kind:9802)?".to_string(),
+                format!(
+                    "Quoted text:\n{preview}\n\nComment: {}\nSource address: {}\nSource URL: {}\nRelays: {}",
+                    hl.comment.as_deref().unwrap_or("<none>"),
+                    hl.source_address.as_deref().unwrap_or("<none>"),
+                    hl.source_url.as_deref().unwrap_or("<none>"),
+                    hl.relays.join(", ")
+                ),
+                [APPROVE_LABEL, DECLINE_LABEL],
+                "the operator did not approve the highlight; nothing was signed",
+            )
+        }
+        NostrSignOperation::Nip34Git(git) => {
+            let kind_label = match git.kind {
+                hkask_nostr_signer::GIT_REPO_ANNOUNCEMENT_KIND => {
+                    "NIP-34 Repository Announcement (kind:30617)"
+                }
+                hkask_nostr_signer::GIT_REPO_STATE_KIND => "NIP-34 Repository State (kind:30618)",
+                hkask_nostr_signer::GIT_PATCH_KIND => "NIP-34 Patch (kind:1617)",
+                hkask_nostr_signer::GIT_PULL_REQUEST_KIND => "NIP-34 Pull Request (kind:1618)",
+                hkask_nostr_signer::GIT_PULL_REQUEST_UPDATE_KIND => {
+                    "NIP-34 Pull Request Update (kind:1619)"
+                }
+                hkask_nostr_signer::GIT_ISSUE_KIND => "NIP-34 Issue (kind:1621)",
+                hkask_nostr_signer::GIT_STATUS_OPEN_KIND => "NIP-34 Status: Open (kind:1630)",
+                hkask_nostr_signer::GIT_STATUS_APPLIED_KIND => "NIP-34 Status: Applied (kind:1631)",
+                hkask_nostr_signer::GIT_STATUS_CLOSED_KIND => "NIP-34 Status: Closed (kind:1632)",
+                hkask_nostr_signer::GIT_STATUS_DRAFT_KIND => "NIP-34 Status: Draft (kind:1633)",
+                hkask_nostr_signer::GIT_SERVICE_LIST_KIND => "NIP-34 Git Service List (kind:10317)",
+                _ => "NIP-34 Git Event",
+            };
+            let visibility_line = if git.visibility_escalation {
+                "Visibility: PRIVATE -> PUBLIC ESCALATION"
+            } else if git.visibility == "public" {
+                "Visibility: PUBLIC"
+            } else {
+                "Visibility: PRIVATE (local/private relays only)"
+            };
+            let repo_id = git
+                .tags
+                .iter()
+                .find_map(|t| (t.len() >= 2 && (t[0] == "d" || t[0] == "a")).then(|| t[1].as_str()))
+                .unwrap_or("<unspecified>");
+            (
+                format!("Sign {kind_label}?"),
+                format!(
+                    "{visibility_line}\nRepository: {repo_id}\nRelays: {}\nTags: {} | Content bytes: {}",
+                    git.relays.join(", "),
+                    git.tags.len(),
+                    git.content.len()
+                ),
+                [APPROVE_LABEL, DECLINE_LABEL],
+                "the operator did not approve the NIP-34 Git event; nothing was signed",
+            )
+        }
+        NostrSignOperation::Nip100Kanban(kanban) => {
+            let kind_label = if kanban.kind == hkask_nostr_signer::KANBAN_BOARD_KIND {
+                "NIP-100 Kanban Board (kind:30301)"
+            } else {
+                "NIP-100 Kanban Card (kind:30302)"
+            };
+            let title = kanban
+                .tags
+                .iter()
+                .find_map(|t| (t.len() >= 2 && t[0] == "title").then(|| t[1].as_str()))
+                .unwrap_or("<untitled>");
+            let tag_lines = kanban
+                .tags
+                .iter()
+                .map(|tag| tag.join(" "))
+                .collect::<Vec<_>>()
+                .join("\n");
+            (
+                format!("Publish {kind_label} to Nostr?"),
+                format!(
+                    "Title: {title}\nRelays: {}\nTags:\n{}\nContent ({} bytes):\n{}\n\nNote: Published Nostr events are public and permanent on external relays.",
+                    kanban.relays.join(", "),
+                    tag_lines,
+                    kanban.content.len(),
+                    kanban.content
+                ),
+                [APPROVE_LABEL, DECLINE_LABEL],
+                "the operator did not approve the NIP-100 kanban publish; nothing was signed",
+            )
+        }
+        NostrSignOperation::Won(won) => {
+            let kind_label = match won.kind {
+                hkask_nostr_signer::WON_CONDITION_KIND => "WoN Condition of Work (kind:39101)",
+                hkask_nostr_signer::WON_OFFER_KIND => "WoN Offer of Work (kind:39102)",
+                hkask_nostr_signer::WON_COMMIT_KIND => "WoN Commit (kind:4601)",
+                hkask_nostr_signer::WON_SUBMISSION_KIND => "WoN Submission of Work (kind:39103)",
+                hkask_nostr_signer::WON_RUBRIC_RESULT_KIND => "WoN Rubric Result (kind:4602)",
+                hkask_nostr_signer::WON_ESCALATION_KIND => "WoN Escalation (kind:4603)",
+                _ => "WoN event",
+            };
+            let d_tag = won
+                .tags
+                .iter()
+                .find_map(|t| (t.len() >= 2 && t[0] == "d").then(|| t[1].as_str()))
+                .unwrap_or("<unspecified>");
+            (
+                format!("Sign {kind_label}?"),
+                format!(
+                    "Identifier: {d_tag}\nRelays: {}\nTags: {} | Content bytes: {}\n\nNote: Published Nostr events are public and permanent on external relays.",
+                    won.relays.join(", "),
+                    won.tags.len(),
+                    won.content.len()
+                ),
+                [APPROVE_LABEL, DECLINE_LABEL],
+                "the operator did not approve the WoN event; nothing was signed",
+            )
+        }
+        NostrSignOperation::List(list) => match list.kind {
+            hkask_nostr_signer::RELAY_LIST_KIND => (
+                format!(
+                    "Publish NIP-65 relay list ({} relay(s), kind:10002)?",
+                    list.relay_urls.len()
+                ),
+                format!(
+                    "NIP-65 relays:\n{}\n\nPublishing to relays: {}",
+                    list.relay_urls.join("\n"),
+                    list.relays.join(", ")
+                ),
+                [APPROVE_LABEL, DECLINE_LABEL],
+                "the operator did not approve the NIP-65 relay list; nothing was signed",
+            ),
+            hkask_nostr_signer::DM_RELAYS_KIND => (
+                format!(
+                    "Publish NIP-17 DM inbox relay list ({} relay(s), kind:10050)?",
+                    list.relay_urls.len()
+                ),
+                format!(
+                    "DM inbox relays:\n{}\n\nPublishing to relays: {}",
+                    list.relay_urls.join("\n"),
+                    list.relays.join(", ")
+                ),
+                [APPROVE_LABEL, DECLINE_LABEL],
+                "the operator did not approve the DM relay list; nothing was signed",
+            ),
+            hkask_nostr_signer::NUTZAP_INFO_KIND => (
+                format!(
+                    "Publish NIP-61 nutzap info ({} mint(s), {} relay(s), kind:10019)?",
+                    list.mint_urls.len(),
+                    list.relay_urls.len()
+                ),
+                format!(
+                    "Mints: {}\nNutzap relays: {}\nP2PK pubkey: {}\nPublishing to relays: {}",
+                    list.mint_urls.join(", "),
+                    list.relay_urls.join(", "),
+                    list.p2pk_pubkey_hex.as_deref().unwrap_or(""),
+                    list.relays.join(", ")
+                ),
+                [APPROVE_LABEL, DECLINE_LABEL],
+                "the operator did not approve the nutzap info update; nothing was signed",
+            ),
+            _ => {
+                let label = if list.kind == hkask_nostr_signer::BOOKMARK_LIST_KIND {
+                    "bookmark list (NIP-51 kind:10003)"
+                } else {
+                    "mute list (NIP-51 kind:10000)"
+                };
+                (
+                    format!(
+                        "Publish updated Nostr {label} ({} event(s), {} pubkey(s))?",
+                        list.event_ids_hex.len(),
+                        list.pubkeys_hex.len()
+                    ),
+                    format!(
+                        "This replaces your {label} across relays.\nRelays: {}",
+                        list.relays.join(", ")
+                    ),
+                    [APPROVE_LABEL, DECLINE_LABEL],
+                    "the operator did not approve the list update; nothing was signed",
+                )
+            }
+        },
     }
 }
 

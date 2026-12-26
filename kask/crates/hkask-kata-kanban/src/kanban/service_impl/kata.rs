@@ -22,7 +22,10 @@
 //! the prompt methods — the contract is "produce a display summary for
 //! this stage", not "produce the authoritative kata questions".
 
-use super::*;
+use super::{KanbanError, KanbanService};
+use crate::kanban::{KataExperimentRecord, Task, TaskKataState};
+use hkask_types::WebID;
+use hkask_types::id::TaskId;
 
 /// One kata-state field update. `None` keeps the field; `focus_obstacle`'s
 /// double-Option distinguishes "keep" (`None`) from "clear"
