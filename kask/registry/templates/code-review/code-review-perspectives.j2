@@ -180,6 +180,13 @@ addyosmani five-axis where relevant.
   behavior before the edit (Feathers 2004)? If the change point had no
   tests and the edit changes behavior, flag the missing safety net.
   Detection prompt only; adjudication and severity stay in CR-1.
+- **Source adherence & false provenance (`kask/docs/architecture/core/source-driven-practice.md`):**
+  when the diff introduces non-trivial external API/protocol usage or cites a
+  reference model, check whether (a) the cited version/source resolves, (b) the
+  code actually obeys the cited authority rather than merely naming it (false
+  provenance), and (c) unverifiable API usage is explicitly marked `UNVERIFIED`.
+  Skip version-invariant local logic. Detection prompt only; adjudication and
+  severity stay in CR-1.
 
 ### C — Clarity (readability axis)
 - Names descriptive and consistent with project conventions? No `temp`/`data`/
@@ -325,8 +332,5 @@ Respond with a JSON object:
   the diff; absent predictions stop detection with `predictions_missing`.
 - A behavior-changing permission/approval/routing edit requires the owning
   skill's regression matrix to be read; an unchanged matrix is a raw finding.
-- The Feathers (2004) safety-net and Nygard (2018) integration checks are
-  detection prompts only; adjudication and severity stay in CR-1. Wondel's
-  `working-with-legacy-code` and `release-it` skills (MIT) are
-  implementation examples only.
+- The Feathers (2004) safety-net, Nygard (2018) integration, and source-adherence / false-provenance (`kask/docs/architecture/core/source-driven-practice.md`) checks are detection prompts only; adjudication and severity stay in CR-1. Wondel's `working-with-legacy-code` and `release-it` skills (MIT) are implementation examples only.
 - Handle missing variables gracefully.

@@ -1,7 +1,7 @@
 ---
 title: "zed-kask Documentation"
 audience: [developers, architects, agents, operators]
-last_updated: 2026-12-24
+last_updated: 2026-12-25
 version: "3.1.3"
 status: "Active"
 domain: "Cross-cutting"
@@ -21,7 +21,7 @@ mds_categories: [domain, composition, trust, lifecycle, curation]
 
 | Surface | Current inventory | Authority |
 | --- | ---: | --- |
-| Documentation corpus | **73 files: 72 Markdown + 1 YAML** | `find kask/docs -type f` |
+| Documentation corpus | **76 files: 75 Markdown + 1 YAML** | `find kask/docs -type f` |
 | MCP fleet | **12 workspace servers / 273 tools + external Ardia** | `kask/scripts/build/mcp-servers.txt`; `BUILT_IN_MCP_SERVERS`; `mcp-servers-external.txt`; `tool_surface_pin!` |
 | Embedded browser | **Ardia host + external `ardia mcp`** | `crates/zed_ardia_host/src/lib.rs`; `crates/zed/src/zed/app_menus.rs:61`; `crates/zed/src/zed.rs:418-423,618-636`; `kask/crates/kask_bridge/src/settings.rs:205-213` |
 | Skills | **72 skills / 9 core** | `.agents/skills/*/SKILL.md`; `crates/agent_skills/build.rs` |
@@ -32,7 +32,7 @@ mds_categories: [domain, composition, trust, lifecycle, curation]
 | Derived ontology registry | **335 derived concepts on `HEAD`** | `kask/crates/hkask-bridge-ontology/src/derived.rs` (335 top-level `DerivedConcept` entries) |
 | D-seam register | **D1–D146: 98 active + 14 removal; 34 retired** | [`DIVERGENCE.md`](../../DIVERGENCE.md); `check-d-seam-audit-ledger.sh` |
 
-**Corpus size (measured 2026-12-24):** 73 files total under `find kask/docs -type f | wc -l` — 72 Markdown documents plus the live `principle-constraints.yaml` inventory, three above the 70-file working target and under the fewer-than-80 cap.
+**Corpus size (measured 2026-12-25):** 76 files total under `find kask/docs -type f | wc -l` — 75 Markdown documents plus the live `principle-constraints.yaml` inventory, six above the 70-file working target and under the fewer-than-80 cap.
 `principle-constraints.yaml` is a live governance inventory consumed by
 `kask/scripts/check-principle-constraints.sh`, not a deletion candidate.
 Counts are current-state claims: re-run the named source or gate before
@@ -72,6 +72,7 @@ completed or stale plans are removed, with git history as the archive.
 | [`core/magna-carta.md`](architecture/core/magna-carta.md) | Four sovereignty principles and their `principle-constraints.yaml` enforcement ledger. |
 | [`core/magnifica-humanitas.md`](architecture/core/magnifica-humanitas.md) | Values charter grounding P1–P12 in human dignity. |
 | [`core/co-research-environment.md`](architecture/core/co-research-environment.md) | Thesis charter: identity, anatomy, lineage, and the collaboration test. |
+| [`core/source-driven-practice.md`](architecture/core/source-driven-practice.md) | Two-stratum pragmatic source-driven development contract (Stratum 1 reference models + Stratum 2 version-pinned APIs, conflict surfacing, retrieval safety). |
 | [`core/MDS.md`](architecture/core/MDS.md) | Five-category taxonomy, composition crates, and the 13-built-in registry (12 workspace packages plus external Ardia). |
 | [`DOCUMENTATION_STANDARDS.md`](architecture/DOCUMENTATION_STANDARDS.md) | Metadata, lifecycle, Mermaid alignment, citation, condensation, and writing standards. |
 
@@ -126,6 +127,7 @@ completed or stale plans are removed, with git history as the archive.
 | [`research/dunning-kruger-lens.md`](research/dunning-kruger-lens.md) | LOG-1-labeled abductive synthesis of metacognitive expertise asymmetry; hypothesis lens, not settled fact. |
 | [`research/sakanacode-loop-composition-reference-model.md`](research/sakanacode-loop-composition-reference-model.md) | Operator-elevated design authority for the agent-to-model loop recomposition. |
 | [`research/temporal-bitemporal-and-tbox-reference-models.md`](research/temporal-bitemporal-and-tbox-reference-models.md) | Temporal, bitemporal, and TBox-consistency models backing memory and ontology audit. |
+| [`research/source-driven-development-reference-models.md`](research/source-driven-development-reference-models.md) | Practitioner origin, homonym disambiguation, and four published engineering lineages behind pragmatic source-driven development. |
 | [`research/memory-audit.md`](research/memory-audit.md) | Frame-queue attribution, task-timing share, and the background-initializer confound in the opt-in memory audit. |
 | [`.agents/skills/patterns/SKILL.md`](../../.agents/skills/patterns/SKILL.md) | `patterns` skill — eight-pattern set, PD gates, measurement tiers, and routing benchmark. |
 

@@ -95,6 +95,7 @@ The current catalog is `.agents/skills/` (project) and the effective
 | Skill routing / capability gap | `skill-discovery`; decompose first with `task-breakdown` when useful |
 | Multi-agent coaching / boards | `kata-improvement`, `improv`, `kanban-task-management` |
 | Domain terms and relations | `onto_anchor`; blank/unmatched terms return `resolution: null` — state the limitation, proceed without an ontology tag, and never invent a definition or substitute category; legitimate exact SUMO matches remain traversable |
+| Reference-model & pinned API grounding | Follow `kask/docs/architecture/core/source-driven-practice.md` (Stratum 1 `zk-ref-open` / `onto_anchor`; Stratum 2 `Cargo.lock` / local crate source / official versioned docs) |
 | Deterministic computation / proof / scaffolding | `lisp_eval`, `lean_check`, `render_template`, `unfold_plan` |
 
 Curator/regulation: `pragmatic-cybernetics`, `pragmatic-semantics`, `metacognition`, `superforecasting`.

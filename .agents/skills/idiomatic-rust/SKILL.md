@@ -56,6 +56,13 @@ and the challenge bug-class checklist remain necessary. Before citing a lint as
 machine-checkable, confirm on the local toolchain that it fires — a lint that
 does not fire is not an oracle.
 
+**Pinned dependency source (Stratum 2).** When designing against external crate
+APIs, follow `kask/docs/architecture/core/source-driven-practice.md`: verify the
+pinned version in `Cargo.toml`/`Cargo.lock` and inspect local crate source via
+`go_to_definition` or `cargo doc` before consulting versioned `docs.rs` pages.
+Surface conflicts between crate docs and existing workspace conventions rather
+than silently choosing one.
+
 ## Tool availability preflight
 
 Before inquiry, confirm that `go_to_definition`, `get_code_actions`,
