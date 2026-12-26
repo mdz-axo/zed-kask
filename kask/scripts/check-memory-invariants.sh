@@ -20,7 +20,7 @@
 #         `store_batch_replacing_key_atomic`, `publish_corpus_batch`.
 #   MI-5  Every recall surface resets the decay clock: the bridge
 #         (kask_bridge/src/memory.rs) and the curator MCP server
-#         (hkask_mcp_curator.rs) each call `touch_recall` in production code.
+#         (hkask_mcp_curator.rs + tools_read.rs) each call `touch_recall` in production code.
 #   MI-6  Confidence is range-checked at the type (hkask-types visibility.rs).
 #   MI-7  Tagging floor: the schema's ontology column is NOT NULL with the
 #         is_tagged CHECK mirror, and no memory_links table remains.
@@ -70,6 +70,16 @@ test_module_line() {
          pending && /^#\[/ { next }
          pending && /^(pub[a-z(): ]+ )?mod / { print pending; exit }
          { pending = 0 }' "$1"
+}
+
+production_slice() {
+    local first_test
+    first_test="$(test_module_line "$1")"
+    if [ -n "$first_test" ] && [ "$first_test" -gt 0 ]; then
+        head -n "$first_test" "$1"
+    else
+        cat "$1"
+    fi
 }
 
 is_test_path() {
@@ -155,13 +165,12 @@ check_all() {
     done
     pass "MI-4 canonical-key validation at every MemoryStore entry"
 
-    # MI-5 — both recall surfaces reset the decay clock in production code.
+    # MI-5 — every recall surface resets the decay clock in production code.
     for file in kask/crates/kask_bridge/src/memory.rs \
-        kask/mcp-servers/hkask-mcp-curator/src/hkask_mcp_curator.rs; do
+        kask/mcp-servers/hkask-mcp-curator/src/hkask_mcp_curator.rs \
+        kask/mcp-servers/hkask-mcp-curator/src/tools_read.rs; do
         [ -f "$REPO_ROOT/$file" ] || fail "MI-5 missing recall surface: $file"
-        first_test="$(test_module_line "$REPO_ROOT/$file")"
-        first_test="${first_test:-0}"
-        head -n "$first_test" "$REPO_ROOT/$file" | grep -q '\.touch_recall(' \
+        production_slice "$REPO_ROOT/$file" | grep -q '\.touch_recall(' \
             || fail "MI-5 $file never resets the decay clock before its test module"
     done
     pass "MI-5 every recall surface resets the decay clock"
@@ -201,11 +210,9 @@ check_all() {
     # MI-9 — both recall surfaces order by relevance only; the co-occurrence
     # ranking and its table are gone from production code.
     for file in kask/crates/kask_bridge/src/memory.rs \
-        kask/mcp-servers/hkask-mcp-curator/src/hkask_mcp_curator.rs; do
+        kask/mcp-servers/hkask-mcp-curator/src/tools_read.rs; do
         [ -f "$REPO_ROOT/$file" ] || fail "MI-9 missing recall surface: $file"
-        first_test="$(test_module_line "$REPO_ROOT/$file")"
-        first_test="${first_test:-0}"
-        head -n "$first_test" "$REPO_ROOT/$file" | grep -q 'rank_by_relevance(' \
+        production_slice "$REPO_ROOT/$file" | grep -q 'rank_by_relevance(' \
             || fail "MI-9 $file does not order by rank_by_relevance before its test module"
     done
     hits="$(production_hits 'record_co_occurrence|\.connectedness\(|\b(FROM|INTO)[[:space:]]+memory_links\b' '')"
@@ -224,7 +231,8 @@ selftest() {
         kask/crates/hkask-types/src/visibility.rs \
         kask/crates/hkask-types/src/hmem_ontology.rs \
         kask/crates/kask_bridge/src/memory.rs \
-        kask/mcp-servers/hkask-mcp-curator/src/hkask_mcp_curator.rs; do
+        kask/mcp-servers/hkask-mcp-curator/src/hkask_mcp_curator.rs \
+        kask/mcp-servers/hkask-mcp-curator/src/tools_read.rs; do
         mkdir -p "$tmp/$(dirname "$rel")"
         cp "$REPO_ROOT/$rel" "$tmp/$rel"
     done
@@ -269,6 +277,10 @@ selftest() {
     expect_fail MI-5 "curator recall without a decay-clock reset"
     restore kask/mcp-servers/hkask-mcp-curator/src/hkask_mcp_curator.rs
 
+    sed -i 's/\.touch_recall(/.touch_recall_removed(/g' "$tmp/kask/mcp-servers/hkask-mcp-curator/src/tools_read.rs"
+    expect_fail MI-5 "curator tools_read recall without a decay-clock reset"
+    restore kask/mcp-servers/hkask-mcp-curator/src/tools_read.rs
+
     sed -i 's/(0.0..=1.0).contains(&value)/(0.0..=2.0).contains(\&value)/' "$tmp/kask/crates/hkask-types/src/visibility.rs"
     expect_fail MI-6 "confidence range widened"
     restore kask/crates/hkask-types/src/visibility.rs
@@ -299,9 +311,9 @@ selftest() {
     restore kask/crates/kask_bridge/src/memory.rs
 
     sed -i 's/hkask_memory::rank_by_relevance(/hkask_memory::rank_by_relevance_removed(/' \
-        "$tmp/kask/mcp-servers/hkask-mcp-curator/src/hkask_mcp_curator.rs"
+        "$tmp/kask/mcp-servers/hkask-mcp-curator/src/tools_read.rs"
     expect_fail MI-9 "curator recall without relevance-only ranking"
-    restore kask/mcp-servers/hkask-mcp-curator/src/hkask_mcp_curator.rs
+    restore kask/mcp-servers/hkask-mcp-curator/src/tools_read.rs
 
     printf 'fn retired() {\n    record_co_occurrence();\n}\n' > "$violator"
     expect_fail MI-9 "record_co_occurrence returns"
