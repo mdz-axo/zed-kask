@@ -11887,32 +11887,16 @@ pub fn open_remote_project_with_new_connection(
             None => return Ok((None, Vec::new())),
         };
 
-        let project = cx.update(|cx| {
-            project::Project::remote(
-                session,
-                app_state.client.clone(),
-                app_state.managed_resources.clone(),
-                app_state.user_store.clone(),
-                app_state.languages.clone(),
-                app_state.fs.clone(),
-                true,
-                cx,
-            )
-        });
-
-        let (workspace, items) = open_remote_project_inner(
-            project,
+        let _ = (
+            session,
             paths,
             workspace_id,
             serialized_workspace,
             app_state,
             window,
-            None,
-            None,
             cx,
-        )
-        .await?;
-        Ok((Some(workspace), items))
+        );
+        anyhow::bail!("remote editing is removed in zed-kask")
     })
 }
 

@@ -141,33 +141,23 @@ fn main() -> Result<(), anyhow::Error> {
 
 
             cx.spawn(async move |cx| {
-                let project = if let Some(ssh_target) = args.ssh {
-                    println!("Setting up SSH connection for {ssh_target}");
-                    let ssh_connection_options = SshConnectionOptions::parse_command_line(&ssh_target)?;
-
-                    let connection_options = remote::RemoteConnectionOptions::from(ssh_connection_options);
-                    let delegate = Arc::new(BenchmarkRemoteClient);
-                    let remote_connection = remote::connect(connection_options.clone(), delegate.clone(), cx).await.unwrap();
-
-                    let (_tx, rx) = oneshot::channel();
-                    let remote_client =  cx.update(|cx| remote::RemoteClient::new(ConnectionIdentifier::setup(), remote_connection, rx, delegate.clone(), cx )).await?.ok_or_else(|| anyhow!("ssh initialization returned None"))?;
-
-                    cx.update(|cx| Project::remote(remote_client,  client, node, user_store, registry, fs, false, cx))
-                } else {
+                let project = {
                     println!("Setting up local project");
-                    cx.update(|cx| Project::local(
-                    client,
-                    node,
-                    user_store,
-                    registry,
-                    fs,
-                    Some(Default::default()),
-                    project::LocalProjectFlags {
-                        init_worktree_trust: false,
-                        ..Default::default()
-                    },
-                    cx,
-                ))
+                    cx.update(|cx| {
+                        Project::local(
+                            client,
+                            node,
+                            user_store,
+                            registry,
+                            fs,
+                            Some(Default::default()),
+                            project::LocalProjectFlags {
+                                init_worktree_trust: false,
+                                ..Default::default()
+                            },
+                            cx,
+                        )
+                    })
                 };
                 println!("Loading worktrees");
                 let worktrees = project.update(cx, |this, cx| {
