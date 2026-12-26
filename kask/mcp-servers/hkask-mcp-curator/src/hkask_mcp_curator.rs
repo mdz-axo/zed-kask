@@ -710,7 +710,6 @@ hkask_mcp_server::mcp_server!(
     } = crate::ontology::annotate;
 );
 
-
 impl CuratorServer {
     pub fn tool_router() -> rmcp::handler::server::router::tool::ToolRouter<Self> {
         Self::read_router() + Self::write_router()

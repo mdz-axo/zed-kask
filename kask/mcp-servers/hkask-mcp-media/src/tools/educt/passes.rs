@@ -248,7 +248,8 @@ impl MediaServer {
                 &bundle.audio_path,
             )
             .await?;
-            let clip_input = crate::tools::processing::ffmpeg_input_path(&bundle.audio_path, &snapshot);
+            let clip_input =
+                crate::tools::processing::ffmpeg_input_path(&bundle.audio_path, &snapshot);
             let span = self
                 .ffmpeg
                 .clip(
@@ -760,9 +761,11 @@ impl MediaServer {
             // ffmpeg's protocol whitelist is file,pipe: a remote recording
             // is captured to a private local snapshot before probing and
             // rendering. The render record keeps the caller's source.
-            let snapshot =
-                crate::tools::processing::capture_remote_ffmpeg_input(&self.gallery_store, &media_path)
-                    .await?;
+            let snapshot = crate::tools::processing::capture_remote_ffmpeg_input(
+                &self.gallery_store,
+                &media_path,
+            )
+            .await?;
             let render_input = crate::tools::processing::ffmpeg_input_path(&media_path, &snapshot);
             let ffmpeg = self.require_ffmpeg()?;
             let audio = source_is_audio_only(ffmpeg, &render_input).await?;

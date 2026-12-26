@@ -46,7 +46,6 @@ pub fn missing_editor_socket_error() -> McpToolError {
     )
 }
 
-
 #[tool_router(router = publish_router, vis = "pub(super)")]
 impl NostrClientServer {
     #[tool(
