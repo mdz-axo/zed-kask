@@ -21,7 +21,7 @@ mds_categories: [domain, composition, trust, lifecycle, curation]
 
 | Surface | Current inventory | Authority |
 | --- | ---: | --- |
-| Documentation corpus | **76 files: 75 Markdown + 1 YAML** | `find kask/docs -type f` |
+| Documentation corpus | **77 files: 76 Markdown + 1 YAML** | `find kask/docs -type f` |
 | MCP fleet | **12 workspace servers / 273 tools + external Ardia** | `kask/scripts/build/mcp-servers.txt`; `BUILT_IN_MCP_SERVERS`; `mcp-servers-external.txt`; `tool_surface_pin!` |
 | Embedded browser | **Ardia host + external `ardia mcp`** | `crates/zed_ardia_host/src/lib.rs`; `crates/zed/src/zed/app_menus.rs:61`; `crates/zed/src/zed.rs:418-423,618-636`; `kask/crates/kask_bridge/src/settings.rs:205-213` |
 | Skills | **72 skills / 9 core** | `.agents/skills/*/SKILL.md`; `crates/agent_skills/build.rs` |
@@ -30,9 +30,9 @@ mds_categories: [domain, composition, trust, lifecycle, curation]
 | Diagram records | **81 current records / 81 unique IDs** | [`DIAGRAMS_INDEX.md`](DIAGRAMS_INDEX.md) |
 | Loop register | **21 current records (20 live + L20 retired); 4 historical-only IDs** | [`loop-register.md`](loop-register.md) |
 | Derived ontology registry | **335 derived concepts on `HEAD`** | `kask/crates/hkask-bridge-ontology/src/derived.rs` (335 top-level `DerivedConcept` entries) |
-| D-seam register | **D1–D146: 98 active + 14 removal; 34 retired** | [`DIVERGENCE.md`](../../DIVERGENCE.md); `check-d-seam-audit-ledger.sh` |
+| D-seam register | **D1–D147: 98 active + 15 removal; 34 retired** | [`DIVERGENCE.md`](../../DIVERGENCE.md); `check-d-seam-audit-ledger.sh` |
 
-**Corpus size (measured 2026-12-25):** 76 files total under `find kask/docs -type f | wc -l` — 75 Markdown documents plus the live `principle-constraints.yaml` inventory, six above the 70-file working target and under the fewer-than-80 cap.
+**Corpus size (measured 2026-12-26):** 77 files total under `find kask/docs -type f | wc -l` — 76 Markdown documents plus the live `principle-constraints.yaml` inventory, seven above the 70-file working target and under the fewer-than-80 cap.
 `principle-constraints.yaml` is a live governance inventory consumed by
 `kask/scripts/check-principle-constraints.sh`, not a deletion candidate.
 Counts are current-state claims: re-run the named source or gate before
@@ -171,7 +171,7 @@ seam register.
 
 **Current pass:** docs gates re-run on the 2026-12-24 tree; Phase 6 convergence returns true. Remaining warning-tier drift is listed below. Required checks:
 
-- [x] `bash kask/scripts/check-docs-count-gate.sh` — Document count is 73 (72 Markdown + 1 live `principle-constraints.yaml`), three above the 70-file working target and under the fewer-than-80 cap; measured 2026-12-24
+- [x] `bash kask/scripts/check-docs-count-gate.sh` — Document count is 77 (76 Markdown + 1 live `principle-constraints.yaml`), seven above the 70-file working target and under the fewer-than-80 cap; measured 2026-12-26
 - [x] frontmatter (72 files), citation sweep (1749 resolved, 0 rotted; 0 line-drift and 35 ambiguous-name warnings), citation anchors (128 annotated matched; 225 unannotated grandfathered)
 - [x] citation drift — 0 @sym mismatches (exit 0); 91 shifted-region and 36 ambiguous-name warnings on the current audit hash
 - [x] relative-link sweep — 415 repo-relative links checked, 0 broken (`file://` artifact references excluded as external local evidence)
