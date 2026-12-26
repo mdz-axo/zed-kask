@@ -62,9 +62,8 @@ check_boundary() {
             require "$file" "file\\.take\\(${ws}budget\\.max_compressed_bytes\\.saturating_add\\(1\\)${ws}\\)" 'compressed archive read must be bounded'
             require "$file" "entry\\.take\\(${ws}entry_limit\\.saturating_add\\(1\\)${ws}\\)" 'expanded archive entry read must be bounded'
             file="$kask/mcp-servers/hkask-mcp-corpus/src/backend"
-            require "$file/docx.rs" 'archive::read_compressed\(' 'DOCX compressed read must use the bound'
-            require "$file/docx.rs" 'archive::preflight_bytes\(' 'DOCX archive preflight is missing'
-            require "$file/pptx.rs" 'archive::preflight_path\(' 'PPTX archive preflight is missing'
+            require "$file/docx.rs" 'VerifiedZip::open_path\(' 'DOCX must open via bounded VerifiedZip'
+            require "$file/pptx.rs" 'VerifiedZip::open_path\(' 'PPTX must open via bounded VerifiedZip'
             require "$file/xlsx.rs" 'archive::preflight_path_if_zip\(' 'XLSX archive preflight is missing'
             ;;
         media-read)

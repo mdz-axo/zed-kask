@@ -478,19 +478,7 @@ mod tests {
         );
 
         // ZIP entry-count bomb (>4096 entries) -> budget error.
-        let bomb = NamedTempFile::new().expect("temp bomb");
-        {
-            let mut writer = zip::ZipWriter::new(bomb.reopen().expect("reopen"));
-            let options = zip::write::SimpleFileOptions::default()
-                .compression_method(zip::CompressionMethod::Stored);
-            for idx in 0..4_100 {
-                writer
-                    .start_file(format!("e/{idx}.txt"), options)
-                    .expect("start");
-                writer.write_all(b"x").expect("write");
-            }
-            writer.finish().expect("finish bomb");
-        }
+        let bomb = super::super::archive::write_entry_count_bomb();
         let err = PptxBackend
             .parse(bomb.path().to_str().expect("utf8 path"))
             .expect_err("entry-count bomb must fail");

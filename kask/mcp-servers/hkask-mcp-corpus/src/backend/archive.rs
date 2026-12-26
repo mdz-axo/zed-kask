@@ -332,6 +332,25 @@ fn budget_error(
 }
 
 #[cfg(test)]
+pub(super) fn write_entry_count_bomb() -> tempfile::NamedTempFile {
+    use std::io::Write;
+    let bomb = tempfile::NamedTempFile::new().expect("temp bomb");
+    {
+        let mut writer = zip::ZipWriter::new(bomb.reopen().expect("reopen"));
+        let options = zip::write::SimpleFileOptions::default()
+            .compression_method(zip::CompressionMethod::Stored);
+        for idx in 0..4_100 {
+            writer
+                .start_file(format!("e/{idx}.txt"), options)
+                .expect("start");
+            writer.write_all(b"x").expect("write");
+        }
+        writer.finish().expect("finish bomb");
+    }
+    bomb
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use std::io::Write;
