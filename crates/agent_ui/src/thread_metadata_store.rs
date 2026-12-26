@@ -19,7 +19,6 @@ use db::{
     },
     sqlez_macros::sql,
 };
-use fs::Fs;
 use futures::{FutureExt, future::Shared};
 use gpui::{AppContext as _, Entity, Global, Subscription, Task, TaskExt};
 pub use project::WorktreePaths;

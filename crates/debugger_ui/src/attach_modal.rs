@@ -5,7 +5,6 @@ use gpui::{AppContext, DismissEvent, Entity, EventEmitter, Focusable, Render, Ta
 use gpui::{Subscription, WeakEntity};
 use picker::{Picker, PickerDelegate};
 use project::Project;
-use rpc::proto;
 use task::ZedDebugConfig;
 use util::debug_panic;
 

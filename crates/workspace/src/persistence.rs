@@ -12,7 +12,7 @@ use chrono::{DateTime, NaiveDateTime, Utc};
 use fs::Fs;
 
 use anyhow::{Context as _, Result, bail};
-use collections::{HashMap, HashSet, IndexSet};
+use collections::{HashMap, IndexSet};
 use db::{
     kvp::KeyValueStore,
     query,
@@ -42,7 +42,6 @@ use uuid::Uuid;
 use crate::{
     WorkspaceId,
     path_list::{PathList, SerializedPathList},
-    persistence::model::RemoteConnectionKind,
 };
 
 use model::{
@@ -1179,14 +1178,6 @@ impl WorkspaceDb {
 
     pub fn has_workspace_for_roots<P: AsRef<Path>>(&self, worktree_roots: &[P]) -> bool {
         self.workspace_for_roots(worktree_roots).is_some()
-    }
-
-    pub(crate) fn remote_workspace_for_roots<P: AsRef<Path>>(
-        &self,
-        worktree_roots: &[P],
-        remote_project_id: RemoteConnectionId,
-    ) -> Option<SerializedWorkspace> {
-        self.workspace_for_roots_internal(worktree_roots, Some(remote_project_id))
     }
 
     pub(crate) fn workspace_for_roots_internal<P: AsRef<Path>>(
@@ -2674,6 +2665,7 @@ mod tests {
             read_multi_workspace_state,
         },
     };
+    use collections::HashSet;
     use gpui::TaskExt;
 
     use gpui::AppContext as _;

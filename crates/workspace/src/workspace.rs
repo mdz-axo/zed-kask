@@ -177,7 +177,6 @@ struct WindowTitleNeeds {
     file_path: bool,
     relative_path: bool,
     file_stem: bool,
-    remote: bool,
     app_name: bool,
     branch: bool,
 }
@@ -188,7 +187,6 @@ impl WindowTitleNeeds {
             file_path: template.contains("${filePath}"),
             relative_path: template.contains("${relativePath}"),
             file_stem: template.contains("${fileStem}"),
-            remote: template.contains("${remoteName}") || template.contains("${remoteHost}"),
             app_name: template.contains("${appName}"),
             branch: template.contains("${branch}"),
         }
@@ -1646,13 +1644,6 @@ pub enum OpenPathPromptMode {
 pub struct OpenPathPromptResult {
     pub paths: Vec<PathBuf>,
     pub open_in_new_window: bool,
-}
-
-enum WorkspaceLocation {
-    // Valid local paths or SSH project to serialize
-    Location(SerializedWorkspaceLocation, PathList),
-    // No valid location found to serialize
-    None,
 }
 
 type PromptForNewPath = Box<
@@ -8011,97 +8002,83 @@ impl Workspace {
             this.capture_dock_state(window, cx)
         }
 
-        match self.workspace_location(cx) {
-            WorkspaceLocation::Location(location, paths) => {
-                let mut bookmarks = self.project.update(cx, |project, cx| {
-                    project
-                        .bookmark_store()
-                        .read(cx)
-                        .all_serialized_bookmarks(cx)
+        let (location, paths) = self.workspace_location(cx);
+        let mut bookmarks = self.project.update(cx, |project, cx| {
+            project
+                .bookmark_store()
+                .read(cx)
+                .all_serialized_bookmarks(cx)
+        });
+
+        let mut breakpoints = self.project.update(cx, |project, cx| {
+            project
+                .breakpoint_store()
+                .read(cx)
+                .all_source_breakpoints(cx)
+        });
+        let user_toolchains = self
+            .project
+            .read(cx)
+            .user_toolchains(cx)
+            .unwrap_or_default();
+
+        let mut center_group = build_serialized_pane_group(&self.center.root, window, cx);
+        let mut docks = build_serialized_docks(self, window, cx);
+        if let Some(restoring_from) = self.restoring_from.borrow().clone() {
+            if self.restoring_workspace.get() {
+                center_group = restoring_from
+                    .center_group
+                    .with_panes_opened_while_restoring(center_group);
+                docks = restoring_from.docks;
+                add_saved_rows(&mut bookmarks, restoring_from.bookmarks, |bookmark| {
+                    bookmark.row
                 });
-
-                let mut breakpoints = self.project.update(cx, |project, cx| {
-                    project
-                        .breakpoint_store()
-                        .read(cx)
-                        .all_source_breakpoints(cx)
-                });
-                let user_toolchains = self
-                    .project
-                    .read(cx)
-                    .user_toolchains(cx)
-                    .unwrap_or_default();
-
-                let mut center_group = build_serialized_pane_group(&self.center.root, window, cx);
-                let mut docks = build_serialized_docks(self, window, cx);
-                if let Some(restoring_from) = self.restoring_from.borrow().clone() {
-                    if self.restoring_workspace.get() {
-                        center_group = restoring_from
-                            .center_group
-                            .with_panes_opened_while_restoring(center_group);
-                        docks = restoring_from.docks;
-                        add_saved_rows(&mut bookmarks, restoring_from.bookmarks, |bookmark| {
-                            bookmark.row
-                        });
-                    }
-                    add_saved_rows(&mut breakpoints, restoring_from.breakpoints, |breakpoint| {
-                        breakpoint.row
-                    });
-                }
-                let default_docks = (paths.is_empty()
-                    && location == SerializedWorkspaceLocation::Local)
-                    .then(|| docks.clone());
-                let window_bounds = Some(SerializedWindowBounds(window.window_bounds()));
-                let identity_paths_hint = self.project_group_key(cx).path_list().clone();
-                let recent_navigation_history = self.persisted_recent_navigation_history.clone();
-                let path_style = self.path_style(cx);
-
-                let serialized_workspace = SerializedWorkspace {
-                    id: database_id,
-                    location,
-                    paths,
-                    identity_paths: Some(identity_paths_hint),
-                    center_group,
-                    window_bounds,
-                    display: Default::default(),
-                    docks,
-                    centered_layout: self.centered_layout,
-                    session_id: self.session_id.clone(),
-                    bookmarks,
-                    breakpoints,
-                    window_id: Some(window.window_handle().window_id().as_u64()),
-                    user_toolchains,
-                    recent_navigation_history,
-                    path_style,
-                };
-
-                let db = WorkspaceDb::global(cx);
-                let kvp = db::kvp::KeyValueStore::global(cx);
-                cx.background_spawn(async move {
-                    if let Some(docks) = default_docks {
-                        persistence::write_default_dock_state(&kvp, docks)
-                            .await
-                            .log_err();
-                    }
-                    db.save_workspace(serialized_workspace).await;
-                })
             }
-            WorkspaceLocation::None => {
-                // Save dock state for empty non-local workspaces
-                let docks = build_serialized_docks(self, window, cx);
-                let kvp = db::kvp::KeyValueStore::global(cx);
-                cx.background_spawn(async move {
-                    persistence::write_default_dock_state(&kvp, docks)
-                        .await
-                        .log_err();
-                })
-            }
+            add_saved_rows(&mut breakpoints, restoring_from.breakpoints, |breakpoint| {
+                breakpoint.row
+            });
         }
+        let default_docks = (paths.is_empty() && location == SerializedWorkspaceLocation::Local)
+            .then(|| docks.clone());
+        let window_bounds = Some(SerializedWindowBounds(window.window_bounds()));
+        let identity_paths_hint = self.project_group_key(cx).path_list().clone();
+        let recent_navigation_history = self.persisted_recent_navigation_history.clone();
+        let path_style = self.path_style(cx);
+
+        let serialized_workspace = SerializedWorkspace {
+            id: database_id,
+            location,
+            paths,
+            identity_paths: Some(identity_paths_hint),
+            center_group,
+            window_bounds,
+            display: Default::default(),
+            docks,
+            centered_layout: self.centered_layout,
+            session_id: self.session_id.clone(),
+            bookmarks,
+            breakpoints,
+            window_id: Some(window.window_handle().window_id().as_u64()),
+            user_toolchains,
+            recent_navigation_history,
+            path_style,
+        };
+
+        let db = WorkspaceDb::global(cx);
+        let kvp = db::kvp::KeyValueStore::global(cx);
+        cx.background_spawn(async move {
+            if let Some(docks) = default_docks {
+                persistence::write_default_dock_state(&kvp, docks)
+                    .await
+                    .log_err();
+            }
+            db.save_workspace(serialized_workspace).await;
+        })
     }
 
-    fn workspace_location(&self, cx: &App) -> WorkspaceLocation {
+    fn workspace_location(&self, cx: &App) -> (SerializedWorkspaceLocation, PathList) {
         let paths = PathList::new(&self.root_paths(cx));
-        WorkspaceLocation::Location(SerializedWorkspaceLocation::Local, paths)
+        (SerializedWorkspaceLocation::Local, paths)
     }
 
     fn update_history(&self, cx: &mut App) {
@@ -9816,6 +9793,7 @@ impl PendingWorkspaceItems {
     }
 }
 
+#[cfg(test)]
 fn open_items(
     workspace: &mut Workspace,
     serialized_workspace: Option<SerializedWorkspace>,
@@ -13247,31 +13225,22 @@ mod tests {
         assert!(!default.file_path);
         assert!(!default.relative_path);
         assert!(!default.file_stem);
-        assert!(!default.remote);
         assert!(!default.app_name);
         assert!(!default.branch);
 
         let all = WindowTitleNeeds::from_template(
-            "${filePath} ${relativePath} ${fileStem} ${remoteName} ${remoteHost} ${appName} ${branch}",
+            "${filePath} ${relativePath} ${fileStem} ${appName} ${branch}",
         );
         assert!(all.file_path);
         assert!(all.relative_path);
         assert!(all.file_stem);
-        assert!(all.remote);
         assert!(all.app_name);
         assert!(all.branch);
-
-        // `remote` is shared between the two remote-* placeholders; either one
-        // flips the flag on its own.
-        assert!(WindowTitleNeeds::from_template("${remoteName}").remote);
-        assert!(WindowTitleNeeds::from_template("${remoteHost}").remote);
-        assert!(!WindowTitleNeeds::from_template("${projectName}").remote);
 
         // Substrings and unrelated text must not trigger the expensive path.
         let noise = WindowTitleNeeds::from_template("filePath relativePath remote ${projectName}");
         assert!(!noise.file_path);
         assert!(!noise.relative_path);
-        assert!(!noise.remote);
         assert!(!noise.branch);
     }
 

@@ -31,14 +31,13 @@ pub mod search_history;
 pub mod yarn;
 
 use dap::inline_value::{InlineValueLocation, VariableLookupKind, VariableScope};
-use itertools::{Either, Itertools};
+use itertools::Itertools;
 
 use crate::{
     bookmark_store::BookmarkStore,
     git_store::GitStore,
     lsp_store::{SymbolLocation, log_store::LogKind},
     project_search::SearchResultsHandle,
-    trusted_worktrees::{PathTrust, TrustedWorktrees},
     worktree_store::WorktreeIdCounter,
 };
 pub use agent_id::AgentId;
@@ -54,7 +53,7 @@ pub use worktree_store::{DeltaClone, WorktreePaths};
 
 use anyhow::{Context as _, Result, anyhow};
 use buffer_store::{BufferStore, BufferStoreEvent};
-use client::{Client, Collaborator, PendingEntitySubscription, TypedEnvelope, UserStore, proto};
+use client::{Client, Collaborator, TypedEnvelope, UserStore, proto};
 use clock::ReplicaId;
 
 use dap::{VariableReference, client::SessionId};
@@ -92,7 +91,6 @@ use language::{
 use lsp::{
     CodeActionKind, CompletionContext, CompletionItemKind, DocumentHighlightKind, InsertTextMode,
     LanguageServerBinary, LanguageServerId, LanguageServerName, LanguageServerSelector,
-    MessageActionItem,
 };
 pub use lsp_command::EditPredictionDefinition;
 use lsp_command::*;
@@ -102,10 +100,7 @@ pub use manifest_tree::ManifestProvidersStore;
 use parking_lot::Mutex;
 pub use prettier_store::PrettierStore;
 use project_settings::{ProjectSettings, SettingsObserver, SettingsObserverEvent};
-use rpc::{
-    AnyProtoClient, ErrorCode,
-    proto::{LanguageServerPromptResponse, REMOTE_SERVER_PROJECT_ID},
-};
+use rpc::{AnyProtoClient, ErrorCode};
 use search::{SearchInputKind, SearchQuery, SearchResult};
 use search_history::SearchHistory;
 use settings::{InvalidSettingsError, RegisterSetting, Settings, SettingsLocation, SettingsStore};
@@ -118,9 +113,8 @@ use std::{
     ffi::OsString,
     future::Future,
     mem,
-    ops::{Not as _, Range},
+    ops::Range,
     path::{Path, PathBuf},
-    pin::pin,
     str::{self, FromStr},
     sync::Arc,
     time::Duration,
@@ -304,7 +298,8 @@ enum ProjectClientState {
     Local,
     /// Multi-player mode but still a local project.
     Shared { remote_id: u64 },
-    /// Multi-player mode but working on a remote project.
+    /// Multi-player mode but working on a remote project (test-only until Phase 4 collab removal).
+    #[cfg_attr(not(any(test, feature = "test-support")), allow(dead_code))]
     Collab {
         sharing_has_stopped: bool,
         host_reconnected: bool,
@@ -1006,17 +1001,6 @@ impl Hover {
     pub fn is_empty(&self) -> bool {
         self.contents.iter().all(|block| block.text.is_empty())
     }
-}
-
-enum EntitySubscription {
-    Project(PendingEntitySubscription<Project>),
-    BufferStore(PendingEntitySubscription<BufferStore>),
-    GitStore(PendingEntitySubscription<GitStore>),
-    WorktreeStore(PendingEntitySubscription<WorktreeStore>),
-    LspStore(PendingEntitySubscription<LspStore>),
-    SettingsObserver(PendingEntitySubscription<SettingsObserver>),
-    DapStore(PendingEntitySubscription<DapStore>),
-    BreakpointStore(PendingEntitySubscription<BreakpointStore>),
 }
 
 #[derive(Debug, Clone)]
@@ -4500,12 +4484,6 @@ impl Project {
         });
     }
 
-    fn add_worktree(&mut self, worktree: &Entity<Worktree>, cx: &mut Context<Self>) {
-        self.worktree_store.update(cx, |worktree_store, cx| {
-            worktree_store.add(worktree, cx);
-        });
-    }
-
     pub fn set_active_path(&mut self, entry: Option<ProjectPath>, cx: &mut Context<Self>) {
         let new_active_entry = entry.and_then(|project_path| {
             let worktree = self.worktree_for_id(project_path.worktree_id, cx)?;
@@ -4862,154 +4840,6 @@ impl Project {
         })
     }
 
-    async fn handle_toast(
-        this: Entity<Self>,
-        envelope: TypedEnvelope<proto::Toast>,
-        mut cx: AsyncApp,
-    ) -> Result<()> {
-        this.update(&mut cx, |_, cx| {
-            cx.emit(Event::Toast {
-                notification_id: envelope.payload.notification_id.into(),
-                message: envelope.payload.message,
-                link: None,
-            });
-            Ok(())
-        })
-    }
-
-    async fn handle_global_skills_changed(
-        this: Entity<Self>,
-        _: TypedEnvelope<proto::GlobalSkillsChanged>,
-        mut cx: AsyncApp,
-    ) -> Result<()> {
-        this.update(&mut cx, |_, cx| cx.emit(Event::GlobalSkillsChanged));
-        Ok(())
-    }
-
-    async fn handle_resource_approval_request(
-        this: Entity<Self>,
-        envelope: TypedEnvelope<proto::ResourceApprovalRequest>,
-        mut cx: AsyncApp,
-    ) -> Result<proto::ResourceApprovalResponse> {
-        let request = serde_json::from_str(&envelope.payload.request_json)?;
-        let (response, receiver) = async_channel::bounded(1);
-        this.update(&mut cx, |_, cx| {
-            cx.emit(Event::ResourceApproval(ResourceApprovalRequest {
-                request,
-                response,
-            }));
-        });
-        drop(this);
-        Ok(proto::ResourceApprovalResponse {
-            allowed: receiver.recv().await.unwrap_or(false),
-        })
-    }
-
-    async fn handle_language_server_prompt_request(
-        this: Entity<Self>,
-        envelope: TypedEnvelope<proto::LanguageServerPromptRequest>,
-        mut cx: AsyncApp,
-    ) -> Result<proto::LanguageServerPromptResponse> {
-        let (tx, rx) = async_channel::bounded(1);
-        let actions: Vec<_> = envelope
-            .payload
-            .actions
-            .into_iter()
-            .map(|action| MessageActionItem {
-                title: action,
-                properties: Default::default(),
-            })
-            .collect();
-        this.update(&mut cx, |_, cx| {
-            cx.emit(Event::LanguageServerPrompt(
-                LanguageServerPromptRequest::new(
-                    proto_to_prompt(envelope.payload.level.context("Invalid prompt level")?),
-                    envelope.payload.message,
-                    actions.clone(),
-                    envelope.payload.lsp_name,
-                    tx,
-                ),
-            ));
-
-            anyhow::Ok(())
-        })?;
-
-        // We drop `this` to avoid holding a reference in this future for too
-        // long.
-        // If we keep the reference, we might not drop the `Project` early
-        // enough when closing a window and it will only get releases on the
-        // next `flush_effects()` call.
-        drop(this);
-
-        let mut rx = pin!(rx);
-        let answer = rx.next().await;
-
-        Ok(LanguageServerPromptResponse {
-            action_response: answer.and_then(|answer| {
-                actions
-                    .iter()
-                    .position(|action| *action == answer)
-                    .map(|index| index as u64)
-            }),
-        })
-    }
-
-    async fn handle_language_server_show_document_request(
-        project: Entity<Self>,
-        envelope: TypedEnvelope<proto::LanguageServerShowDocumentRequest>,
-        mut cx: AsyncApp,
-    ) -> Result<proto::Ack> {
-        let payload = envelope.payload;
-        let selection = payload.selection_start.zip(payload.selection_end).map(
-            |(selection_start, selection_end)| lsp::Range {
-                start: lsp::Position {
-                    line: selection_start.row,
-                    character: selection_start.column,
-                },
-                end: lsp::Position {
-                    line: selection_end.row,
-                    character: selection_end.column,
-                },
-            },
-        );
-        let uri = lsp::Uri::from_str(&payload.uri)
-            .with_context(|| format!("parsing show document uri {}", payload.uri))?;
-        let (tx, rx) = async_channel::bounded(1);
-        project.update(&mut cx, |_, cx| {
-            cx.emit(Event::LanguageServerShowDocument(
-                LanguageServerShowDocumentRequest {
-                    uri,
-                    external: payload.external,
-                    take_focus: payload.take_focus,
-                    selection,
-                    response_channel: tx,
-                },
-            ));
-        });
-        drop(project);
-
-        let success = rx.recv().await.unwrap_or(false);
-        anyhow::ensure!(
-            success,
-            "show document request for {} was not handled successfully",
-            payload.uri
-        );
-        Ok(proto::Ack {})
-    }
-
-    async fn handle_hide_toast(
-        this: Entity<Self>,
-        envelope: TypedEnvelope<proto::HideToast>,
-        mut cx: AsyncApp,
-    ) -> Result<()> {
-        this.update(&mut cx, |_, cx| {
-            cx.emit(Event::HideToast {
-                notification_id: envelope.payload.notification_id.into(),
-            });
-            Ok(())
-        })
-    }
-
     // Collab sends UpdateWorktree protos as messages
     async fn handle_update_worktree(
         this: Entity<Self>,
@@ -5026,76 +4856,6 @@ impl Project {
             }
             Ok(())
         })
-    }
-
-    async fn handle_update_buffer_from_remote_server(
-        this: Entity<Self>,
-        envelope: TypedEnvelope<proto::UpdateBuffer>,
-        cx: AsyncApp,
-    ) -> Result<proto::Ack> {
-        let buffer_store = this.read_with(&cx, |this, cx| {
-            if let Some(remote_id) = this.remote_id() {
-                let mut payload = envelope.payload.clone();
-                payload.project_id = remote_id;
-                cx.background_spawn(this.collab_client.request(payload))
-                    .detach_and_log_err(cx);
-            }
-            this.buffer_store.clone()
-        });
-        BufferStore::handle_update_buffer(buffer_store, envelope, cx).await
-    }
-
-    async fn handle_trust_worktrees(
-        this: Entity<Self>,
-        envelope: TypedEnvelope<proto::TrustWorktrees>,
-        mut cx: AsyncApp,
-    ) -> Result<proto::Ack> {
-        if this.read_with(&cx, |project, _| project.is_via_collab()) {
-            return Ok(proto::Ack {});
-        }
-
-        let trusted_worktrees = cx
-            .update(|cx| TrustedWorktrees::try_get_global(cx))
-            .context("missing trusted worktrees")?;
-        trusted_worktrees.update(&mut cx, |trusted_worktrees, cx| {
-            trusted_worktrees.trust(
-                &this.read(cx).worktree_store(),
-                envelope
-                    .payload
-                    .trusted_paths
-                    .into_iter()
-                    .filter_map(|proto_path| PathTrust::from_proto(proto_path))
-                    .collect(),
-                cx,
-            );
-        });
-        Ok(proto::Ack {})
-    }
-
-    async fn handle_restrict_worktrees(
-        this: Entity<Self>,
-        envelope: TypedEnvelope<proto::RestrictWorktrees>,
-        mut cx: AsyncApp,
-    ) -> Result<proto::Ack> {
-        if this.read_with(&cx, |project, _| project.is_via_collab()) {
-            return Ok(proto::Ack {});
-        }
-
-        let trusted_worktrees = cx
-            .update(|cx| TrustedWorktrees::try_get_global(cx))
-            .context("missing trusted worktrees")?;
-        trusted_worktrees.update(&mut cx, |trusted_worktrees, cx| {
-            let worktree_store = this.read(cx).worktree_store().downgrade();
-            let restricted_paths = envelope
-                .payload
-                .worktree_ids
-                .into_iter()
-                .map(WorktreeId::from_proto)
-                .map(PathTrust::Worktree)
-                .collect::<HashSet<_>>();
-            trusted_worktrees.restrict(worktree_store, restricted_paths, cx);
-        });
-        Ok(proto::Ack {})
     }
 
     // Goes from host to client.
@@ -6277,14 +6037,6 @@ impl Completion {
             return color_extractor::extract_color(&lsp_completion);
         }
         None
-    }
-}
-
-fn proto_to_prompt(level: proto::language_server_prompt_request::Level) -> gpui::PromptLevel {
-    match level {
-        proto::language_server_prompt_request::Level::Info(_) => gpui::PromptLevel::Info,
-        proto::language_server_prompt_request::Level::Warning(_) => gpui::PromptLevel::Warning,
-        proto::language_server_prompt_request::Level::Critical(_) => gpui::PromptLevel::Critical,
     }
 }
 

@@ -33,12 +33,11 @@ use dap::{
 use futures::channel::mpsc::UnboundedSender;
 use futures::channel::{mpsc, oneshot};
 use futures::{FutureExt, future::Shared};
-use futures::{SinkExt, StreamExt, TryStreamExt};
+use futures::{SinkExt, StreamExt};
 use gpui::{
     App, AppContext, AsyncApp, BackgroundExecutor, Context, Entity, EventEmitter, SharedString,
     Task, TaskExt, WeakEntity,
 };
-use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::any::TypeId;
 use std::collections::{BTreeMap, VecDeque};
@@ -702,7 +701,6 @@ pub struct Session {
     task_context: SharedTaskContext,
     memory: memory::Memory,
     quirks: SessionQuirks,
-    companion_port: Option<u16>,
 }
 
 trait CacheableCommand: Any + Send + Sync {
@@ -877,7 +875,6 @@ impl Session {
                 task_context,
                 memory: memory::Memory::new(),
                 quirks,
-                companion_port: None,
             }
         })
     }
@@ -3035,19 +3032,4 @@ impl Session {
     pub fn quirks(&self) -> SessionQuirks {
         self.quirks
     }
-}
-
-#[derive(Serialize, Deserialize, Debug)]
-#[serde(rename_all = "camelCase")]
-struct LaunchBrowserInCompanionParams {
-    server_port: u16,
-    params: HashMap<String, serde_json::Value>,
-    #[serde(flatten)]
-    other: HashMap<String, serde_json::Value>,
-}
-
-#[derive(Serialize, Deserialize, Debug)]
-#[serde(rename_all = "camelCase")]
-struct KillCompanionBrowserParams {
-    launch_id: u64,
 }

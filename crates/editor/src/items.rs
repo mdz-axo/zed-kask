@@ -24,7 +24,7 @@ use language::{
     language_settings::{FormatOnSave, LanguageSettings},
 };
 use lsp::DiagnosticSeverity;
-use multi_buffer::{BufferOffset, MultiBufferOffset, MultiBufferRow, PathKey};
+use multi_buffer::{BufferOffset, MultiBufferOffset, MultiBufferRow};
 use project::{
     File, Project, ProjectItem as _, ProjectPath,
     git_store::GitStore,
@@ -33,7 +33,6 @@ use project::{
     search::SearchQuery,
 };
 use rope::TextSummary;
-use rpc::proto::{self};
 use settings::Settings;
 use std::{
     any::{Any, TypeId},
@@ -49,13 +48,12 @@ use ui::{IconDecorationKind, prelude::*};
 use util::{
     ResultExt, TryFutureExt, debug_panic,
     paths::{PathExt, UrlExt as _},
-    rel_path::RelPath,
 };
 use workspace::item::{ItemSettings, SerializableItem, TabContentParams};
 use workspace::{
     ItemId, ItemNavHistory, OpenOptions, OpenVisible, ToolbarItemLocation, Workspace, WorkspaceId,
     invalid_item_view::InvalidItemView,
-    item::{FollowableItem, Item, ItemBufferKind, ItemEvent, ProjectItem, SaveOptions},
+    item::{Item, ItemBufferKind, ItemEvent, ProjectItem, SaveOptions},
     searchable::{
         Direction, FilteredSearchRange, SearchEvent, SearchToken, SearchableItem,
         SearchableItemHandle, SelectSearchOptions,
@@ -1810,20 +1808,6 @@ fn restore_serialized_buffer_contents(
     if let Some(entry) = buffer.peek_undo_stack() {
         buffer.forget_transaction(entry.transaction_id());
     }
-}
-
-fn serialize_path_key(path_key: &PathKey) -> proto::PathKey {
-    proto::PathKey {
-        sort_prefix: path_key.sort_prefix,
-        path: path_key.path.as_unix_str().to_owned(),
-    }
-}
-
-fn deserialize_path_key(path_key: proto::PathKey) -> Option<PathKey> {
-    Some(PathKey {
-        sort_prefix: path_key.sort_prefix,
-        path: RelPath::from_unix_str(&path_key.path).ok()?.into(),
-    })
 }
 
 fn chunk_search_range(
