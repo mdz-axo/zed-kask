@@ -333,7 +333,7 @@ pub struct FindSimilarRequest {
 pub struct ExtractRequest {
     pub url: String,
     /// Accepted value: `markdown`. PDF URLs extract their text layer
-    /// locally (pdf-extract); a scanned PDF with no text layer surfaces an
+    /// locally (pdftotext); a scanned PDF with no text layer surfaces an
     /// error naming the corpus OCR route — never successful Markdown, and
     /// raw PDF bytes are never returned as content.
     #[serde(default)]

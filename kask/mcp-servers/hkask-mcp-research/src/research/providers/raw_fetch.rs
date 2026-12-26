@@ -784,7 +784,7 @@ mod tests {
     }
 
     /// Build a minimal, structurally valid single-page PDF whose content
-    /// stream is `content_stream` — enough for pdf-extract's text-layer
+    /// stream is `content_stream` — enough for pdftotext's text-layer
     /// extraction (correct xref offsets computed at build time).
     fn minimal_pdf(content_stream: &str) -> Vec<u8> {
         let objects: Vec<String> = vec![

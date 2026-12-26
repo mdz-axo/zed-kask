@@ -49,9 +49,9 @@ const KASK_CREDENTIAL_NAMESPACE: &str = "kask://credentials";
 /// behind a wedged operation fails inside the same bounded window.
 const KEYCHAIN_READ_TIMEOUT_SECS: u64 = 5;
 
-/// Explicit stack budget for every keychain worker. The hosted debug build
-/// faulted inside async-std's timeout path while on the default stack; one
-/// named budget gives the sync, async, and test workers the same headroom.
+/// Explicit stack budget for every keychain worker (preserved from the
+/// earlier `async-std` timeout-path stack-fault headroom). One named budget
+/// gives the sync, async, dedicated Tokio, and test workers the same headroom.
 /// A real hosted launch remains the verifying oracle.
 const KEYCHAIN_WORKER_STACK_BYTES: usize = 8 * 1024 * 1024;
 
@@ -220,7 +220,7 @@ impl KeychainLane {
 
     /// Become the lane's holder, blocking the calling thread until every
     /// earlier waiter has taken its turn. Runs on a keychain operation's own
-    /// dedicated thread — never on an async-std worker.
+    /// dedicated thread — never on a shared async executor worker.
     ///
     /// Returns `None` when the caller cancelled first: a still-queued waiter
     /// exits on the dropped hand-off channel, and a waiter that already owns
@@ -348,9 +348,9 @@ impl Drop for LaneCancellation {
 /// keyring daemon's SIGKILL held the editor's credential plane until
 /// restart while fresh child processes read fine). The lane acquire is a
 /// plain blocking call on that dedicated thread: a blocking acquire
-/// inside the future's poll would pin an async-std executor worker
-/// (`async_std::task::block_on` runs the future on the global executor,
-/// not on the calling thread), and a burst of pinned workers starves the
+/// inside the future's poll would pin an async executor worker, and a burst
+/// of pinned workers starves the executor. Running the lane acquire on the
+/// dedicated OS worker thread keeps executor workers free.
 /// executor — measured live in this crate's test suite as multi-second
 /// hand-off stalls before this shape was adopted.
 ///
@@ -463,10 +463,10 @@ where
 
 /// Run `future` inside the process-wide keychain lane on a dedicated
 /// thread and answer over an async channel — the shape the async URL
-/// operations use, so a queued operation never parks an async-std worker
+/// operations use, so a queued operation never parks a caller executor worker
 /// (a parked worker fleet would starve the executor: the holder's own
 /// future could never be re-polled). The thread blocks on the lane,
-/// runs the future on the async-std runtime, and replies. Like the sync
+/// runs the future on the dedicated keychain Tokio runtime, and replies. Like the sync
 /// path, the operation is bounded by `timeout`'s remainder after the
 /// queue wait: a wedged call is dropped at its own budget and the lane
 /// hands to the next waiter — the detached-thread semantics could strand
@@ -644,14 +644,12 @@ fn environment_variable(name: &str) -> Result<String, std::env::VarError> {
 
 /// Block on an async future from sync context.
 ///
-/// `oo7` uses `async-std` for I/O (`zbus/async-io`). Its reactor must be
-/// driven by an `async-std` task executor — `futures::executor::block_on`
-/// does NOT drive the `async-std` reactor and will deadlock on the first
-/// I/O operation. We spawn a dedicated OS thread with an `async-std`
-/// runtime, run the future to completion there, and return the result.
-/// This is safe from any calling context (sync, tokio, GPUI background)
-/// because the `async-std` reactor runs on the dedicated thread, not the
-/// caller's thread.
+/// `oo7` uses Tokio for I/O (`zbus/tokio`). Its reactor must be driven by a
+/// Tokio runtime — `futures::executor::block_on` does NOT drive Tokio's
+/// reactor and will panic or stall on the first I/O operation. We spawn a
+/// dedicated OS thread that drives the future on [`KEYCHAIN_RUNTIME`], and
+/// return the result. This is safe from any calling context (sync, Tokio,
+/// GPUI `smol`) because [`KEYCHAIN_RUNTIME`] is isolated from caller executors.
 ///
 /// Test-only mechanism twin of [`block_on_laned_with_timeout`], which is
 /// the production path and adds the keychain lane.
@@ -1000,7 +998,8 @@ impl Keychain {
     // key-based methods above. Used by `KeychainCredentialsProvider` so ALL
     // credential URLs use the same oo7 schema for both sync and async callers.
 
-    /// Store a secret at an arbitrary URL; oo7 I/O runs on async-std's executor.
+    /// Store a secret at an arbitrary URL; oo7 I/O runs on the dedicated
+    /// keychain Tokio runtime.
     ///
     /// Deadline-bounded like every keychain operation (SEC-2 parity with
     /// the sync store path, `bounded_keychain_call`): a wedged portal
@@ -1434,8 +1433,8 @@ mod integration_tests {
 
     /// The async URL read's bounding mechanism: a spawned task that
     /// outlives the read deadline times out instead of hanging — the
-    /// wedged task is outlived on the async-std executor, matching the
-    /// sync path's detached-thread semantics.
+    /// wedged task is outlived on the dedicated keychain Tokio runtime,
+    /// matching the sync path's detached-thread semantics.
     #[test]
     fn async_url_read_outlives_a_wedged_call() {
         let verdict = run_on_worker_runtime(async {

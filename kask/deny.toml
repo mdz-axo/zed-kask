@@ -13,10 +13,9 @@
 # `cargo audit` reports 18 unique advisory IDs: 15 are covered by ignore
 # entries below; RUSTSEC-2026-0523/0524 (quinn-proto) and RUSTSEC-2026-0538
 # (quinn-udp) have no ignore entry and are lockfile-only triage, not matches
-# in the built graph. The zip ignore reasons were refreshed from 2.4.2 to
-# 2.6.1 (pptx-to-md); 8.6.0 (docx-rs) remains the other vulnerable copy and
-# calamine uses patched 9.9.0. Every ignore entry carries its own next
-# re-review (2027-03-17), enforced by
+# in the built graph. All 8 zip 2.6.1 / 8.6.0 ignores were retired in Wave 3
+# (2026-12-26) when corpus unified onto patched zip 9.9.0. Every ignore entry
+# carries its own next re-review (2027-03-17), enforced by
 # kask/scripts/check-deny-review-freshness.sh.
 
 [graph]
