@@ -722,7 +722,7 @@ pub fn run(hosted: bool) {
             Ok(trusted_paths) => trusted_paths,
             Err(e) => {
                 log::error!("Failed to do initial trusted worktrees fetch: {e:#}");
-                HashMap::default()
+                Default::default()
             }
         };
         trusted_worktrees::init(db_trusted_paths, cx);
@@ -4748,7 +4748,6 @@ struct RequestedPaths {
 impl RequestedPaths {
     fn of_request(request: &OpenRequest) -> Option<Self> {
         let opens_local_paths = request.kind.is_none()
-            && request.remote_connection.is_none()
             && (!request.open_paths.is_empty() || !request.diff_paths.is_empty());
         opens_local_paths.then(|| Self {
             paths: request.open_paths.clone(),
@@ -4882,7 +4881,7 @@ impl RequestedProject {
         let mut project_groups = Vec::new();
         for group in std::mem::take(&mut multi_workspace.state.project_groups) {
             let key = ProjectGroupKey::from(group.clone());
-            if key.host().is_some() || !self.opens(fs, key.path_list().paths()).await {
+            if !self.opens(fs, key.path_list().paths()).await {
                 project_groups.push(group);
             }
         }
@@ -5342,11 +5341,6 @@ fn handle_open_request(request: OpenRequest, app_state: Arc<AppState>, cx: &mut 
         return;
     }
 
-    if request.remote_connection.is_some() {
-        log::warn!("remote workspaces are no longer supported in zed-kask");
-        return;
-    }
-
     let mut task = None;
     let dev_container = request.dev_container;
     if !request.open_paths.is_empty() || !request.diff_paths.is_empty() {
@@ -5453,10 +5447,6 @@ pub(crate) async fn restore_or_create_workspace(
                     restore_multiworkspace(multi_workspace, app_state.clone(), cx)
                         .await
                         .map(|_| ())
-                }
-                SerializedWorkspaceLocation::Remote(_) => {
-                    log::warn!("skipping saved remote workspace (remote editing removed)");
-                    Ok(())
                 }
             };
 

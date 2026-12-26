@@ -460,119 +460,6 @@ async fn test_open_directory_in_empty_workspace_does_not_open_sidebar(cx: &mut T
 }
 
 #[gpui::test]
-async fn test_local_files_reuse_local_workspace_when_non_local_workspace_is_active(
-    cx: &mut TestAppContext,
-) {
-    init_test(cx);
-    let app_state = cx.update(AppState::test);
-    app_state
-        .fs
-        .as_fake()
-        .insert_tree(
-            path!("/"),
-            json!({
-                "local": { "inside.txt": "" },
-                "outside": { "loose.txt": "" },
-            }),
-        )
-        .await;
-    cx.update(|cx| {
-        cx.default_global::<ProjectItemRegistry>()
-            .build_project_item_for_path_fns
-            .push(|_, _, _, _| {
-                let build_item: WorkspaceItemBuilder =
-                    Box::new(|_, _, cx| cx.new(TestItem::new).boxed_clone());
-                Some(Task::ready(Ok((None, build_item))))
-            });
-    });
-
-    let remote_project = Project::test(FakeFs::new(cx.executor()), [], cx).await;
-    remote_project.update(cx, |project, _| project.mark_as_collab_for_testing());
-    let local_project = Project::test(app_state.fs.clone(), [path!("/local").as_ref()], cx).await;
-    let window =
-        cx.add_window(|window, cx| MultiWorkspace::test_new(remote_project.clone(), window, cx));
-    let (remote_workspace, local_workspace) = window
-        .update(cx, |multi_workspace, window, cx| {
-            multi_workspace.open_sidebar(cx);
-            let remote_workspace = multi_workspace.workspace().clone();
-            let local_workspace = multi_workspace.test_add_workspace(local_project, window, cx);
-            (remote_workspace, local_workspace)
-        })
-        .unwrap();
-
-    for (path, wait) in [
-        (path!("/outside/loose.txt"), false),
-        (path!("/local/inside.txt"), true),
-    ] {
-        window
-            .update(cx, |multi_workspace, window, cx| {
-                multi_workspace.activate(remote_workspace.clone(), None, window, cx);
-                window.activate_window();
-            })
-            .unwrap();
-        let result = cx
-            .update(|cx| {
-                open_paths(
-                    &[PathBuf::from(path)],
-                    app_state.clone(),
-                    OpenOptions {
-                        wait,
-                        ..Default::default()
-                    },
-                    cx,
-                )
-            })
-            .await
-            .unwrap();
-
-        assert_eq!(result.window, window, "{path}, wait: {wait}");
-        assert_eq!(result.workspace, local_workspace, "{path}, wait: {wait}");
-        assert_eq!(cx.windows().len(), 1);
-        assert!(matches!(result.opened_items.as_slice(), [Some(Ok(_))]));
-        window
-            .read_with(cx, |multi_workspace, _| {
-                assert_eq!(multi_workspace.workspace(), &local_workspace);
-            })
-            .unwrap();
-    }
-}
-
-#[gpui::test]
-async fn test_local_workspace_lookup_skips_collab_with_same_paths(cx: &mut TestAppContext) {
-    init_test(cx);
-
-    let fs = FakeFs::new(cx.executor());
-    fs.insert_tree(path!("/project"), json!({})).await;
-
-    let collab_project = Project::test(fs.clone(), [path!("/project").as_ref()], cx).await;
-    collab_project.update(cx, |project, _| project.mark_as_collab_for_testing());
-
-    let local_project = Project::test(fs, [path!("/project").as_ref()], cx).await;
-    let (multi_workspace, cx) = setup_multi_workspace(&[collab_project, local_project], cx);
-
-    let paths = PathList::new(&[PathBuf::from(path!("/project"))]);
-
-    let local_workspace =
-        multi_workspace.read_with(cx, |multi_workspace, _| multi_workspace.workspace().clone());
-    let workspace = multi_workspace
-        .update_in(cx, |multi_workspace, window, cx| {
-            multi_workspace.find_or_create_local_workspace(
-                paths,
-                None,
-                None,
-                OpenMode::Activate,
-                None,
-                window,
-                cx,
-            )
-        })
-        .await
-        .unwrap();
-
-    assert_eq!(workspace, local_workspace);
-}
-
-#[gpui::test]
 async fn test_project_group_keys_duplicate_not_added(cx: &mut TestAppContext) {
     init_test(cx);
     let fs = FakeFs::new(cx.executor());
@@ -744,9 +631,7 @@ async fn test_find_or_create_workspace_uses_project_group_key_when_paths_are_mis
         .update_in(cx, |mw, window, cx| {
             mw.find_or_create_workspace(
                 PathList::new(&[PathBuf::from("/wt-feature-a")]),
-                None,
                 Some(project_group_key.clone()),
-                |_options, _window, _cx| Task::ready(Ok(None)),
                 None,
                 OpenMode::Activate,
                 None,
@@ -1153,7 +1038,7 @@ async fn test_remove_unloaded_project_group_removes_its_row(cx: &mut TestAppCont
 
     let project_a = Project::test(fs, ["/project-a".as_ref()], cx).await;
     let key_a = project_a.read_with(cx, |project, cx| project.project_group_key(cx));
-    let key_b = ProjectGroupKey::new(None, PathList::new(&[PathBuf::from("/project-b")]));
+    let key_b = ProjectGroupKey::new(PathList::new(&[PathBuf::from("/project-b")]));
     let (multi_workspace, cx) = setup_multi_workspace(&[project_a], cx);
 
     multi_workspace.update(cx, |multi_workspace, _cx| {
@@ -1228,12 +1113,6 @@ async fn test_remove_project_group_replaces_unretained_active_workspace(cx: &mut
 
     let project_a = Project::test(fs, ["/project-a".as_ref()], cx).await;
     let key_a = project_a.read_with(cx, |project, cx| project.project_group_key(cx));
-    let remote_key = ProjectGroupKey::new(
-        Some(RemoteConnectionOptions::Mock(
-            remote::MockConnectionOptions { id: 1 },
-        )),
-        PathList::new(&[PathBuf::from("/remote/project")]),
-    );
     let (multi_workspace, cx) =
         cx.add_window_view(|window, cx| MultiWorkspace::test_new(project_a, window, cx));
     let workspace_a = multi_workspace.read_with(cx, |multi_workspace, _cx| {
@@ -1242,16 +1121,10 @@ async fn test_remove_project_group_replaces_unretained_active_workspace(cx: &mut
 
     multi_workspace.update(cx, |multi_workspace, cx| {
         multi_workspace.restore_project_groups(
-            vec![
-                SerializedProjectGroupState {
-                    key: key_a.clone(),
-                    expanded: true,
-                },
-                SerializedProjectGroupState {
-                    key: remote_key.clone(),
-                    expanded: true,
-                },
-            ],
+            vec![SerializedProjectGroupState {
+                key: key_a.clone(),
+                expanded: true,
+            }],
             cx,
         );
 
@@ -1261,8 +1134,8 @@ async fn test_remove_project_group_replaces_unretained_active_workspace(cx: &mut
         );
         assert_eq!(
             multi_workspace.project_group_keys(),
-            vec![key_a.clone(), remote_key.clone()],
-            "the remote project group should immediately follow the active local group"
+            vec![key_a.clone()],
+            "only the active local project group should be registered"
         );
     });
 
@@ -1285,12 +1158,11 @@ async fn test_remove_project_group_replaces_unretained_active_workspace(cx: &mut
                 .read(cx)
                 .root_paths(cx)
                 .is_empty(),
-            "an unloaded remote neighbor should fall back to an empty workspace"
+            "removing the only project group should fall back to an empty workspace"
         );
-        assert_eq!(
-            multi_workspace.project_group_keys(),
-            vec![remote_key],
-            "only the remote project group should remain"
+        assert!(
+            multi_workspace.project_group_keys().is_empty(),
+            "no project groups should remain"
         );
     });
 }
@@ -1535,10 +1407,7 @@ async fn test_open_project_closes_empty_workspace_but_not_non_empty_ones(cx: &mu
             assert_eq!(mw.workspace(), &workspace_a);
             assert_eq!(
                 mw.project_group_keys(),
-                vec![ProjectGroupKey::new(
-                    None,
-                    PathList::new(&[path!("/project_a")])
-                )]
+                vec![ProjectGroupKey::new(PathList::new(&[path!("/project_a")]))]
             );
         })
         .unwrap();
@@ -1576,143 +1445,13 @@ async fn test_open_project_closes_empty_workspace_but_not_non_empty_ones(cx: &mu
             assert_eq!(
                 mw.project_group_keys(),
                 vec![
-                    ProjectGroupKey::new(None, PathList::new(&[path!("/project_b")])),
-                    ProjectGroupKey::new(None, PathList::new(&[path!("/project_a")]))
+                    ProjectGroupKey::new(PathList::new(&[path!("/project_b")])),
+                    ProjectGroupKey::new(PathList::new(&[path!("/project_a")]))
                 ]
             );
         })
         .unwrap();
     assert!(workspace_a.read_with(cx, |workspace, _cx| workspace.session_id().is_some()),);
-}
-
-#[gpui::test]
-async fn test_close_workspace_with_remote_neighbor_does_not_create_local_workspace(
-    cx: &mut TestAppContext,
-) {
-    // Regression test: closing a workspace whose neighboring group is
-    // remote with no existing workspace should not create a local
-    // workspace with the remote paths.
-    init_test(cx);
-    let fs = FakeFs::new(cx.executor());
-    fs.insert_tree("/root_a", json!({ "file.txt": "" })).await;
-    let project_a = Project::test(fs, ["/root_a".as_ref()], cx).await;
-
-    let (multi_workspace, cx) =
-        cx.add_window_view(|window, cx| MultiWorkspace::test_new(project_a, window, cx));
-
-    multi_workspace.update(cx, |mw, cx| {
-        mw.open_sidebar(cx);
-    });
-    cx.run_until_parked();
-
-    // Add a mock-remote group with no workspace as the second group.
-    let remote_key = ProjectGroupKey::new(
-        Some(RemoteConnectionOptions::Mock(
-            remote::MockConnectionOptions { id: 1 },
-        )),
-        PathList::new(&[PathBuf::from("/remote/project")]),
-    );
-    multi_workspace.update(cx, |mw, _cx| {
-        mw.test_add_project_group(ProjectGroup {
-            key: remote_key.clone(),
-            workspaces: Vec::new(),
-            expanded: true,
-        });
-    });
-
-    let workspace_a = multi_workspace.read_with(cx, |mw, _cx| mw.workspace().clone());
-
-    // Close workspace A. The neighbor is the remote group with no workspace.
-    // The fix should skip find_or_create_local_workspace and fall through
-    // to creating an empty workspace instead.
-    multi_workspace
-        .update_in(cx, |mw, window, cx| {
-            mw.remove(
-                [workspace_a.clone()],
-                RemovalIntent::CloseProject,
-                window,
-                cx,
-            )
-        })
-        .await
-        .expect("close_workspace should succeed");
-
-    cx.run_until_parked();
-
-    multi_workspace.update(cx, |mw, cx| {
-        // The active workspace should NOT be a local workspace with the
-        // remote paths. It should be an empty workspace (no worktrees).
-        let workspaces: Vec<_> = mw.workspaces().cloned().collect();
-        for ws in &workspaces {
-            let key = ws.read(cx).project_group_key(cx);
-            assert!(
-                key.host().is_some()
-                    || key.path_list().paths() != [PathBuf::from("/remote/project")],
-                "remote neighbor should not have created a local workspace"
-            );
-        }
-    });
-}
-
-#[gpui::test]
-async fn test_remove_project_group_with_remote_neighbor_does_not_create_local_workspace(
-    cx: &mut TestAppContext,
-) {
-    // Regression test: removing a project group whose neighboring group is
-    // remote with no workspace should not create a local workspace with
-    // the remote paths.
-    init_test(cx);
-    let fs = FakeFs::new(cx.executor());
-    fs.insert_tree("/root_a", json!({ "file.txt": "" })).await;
-    let project_a = Project::test(fs, ["/root_a".as_ref()], cx).await;
-
-    let (multi_workspace, cx) =
-        cx.add_window_view(|window, cx| MultiWorkspace::test_new(project_a.clone(), window, cx));
-
-    multi_workspace.update(cx, |mw, cx| {
-        mw.open_sidebar(cx);
-    });
-    cx.run_until_parked();
-
-    let key_a = project_a.read_with(cx, |p, cx| p.project_group_key(cx));
-
-    // Add a mock-remote group with no workspace.
-    let remote_key = ProjectGroupKey::new(
-        Some(RemoteConnectionOptions::Mock(
-            remote::MockConnectionOptions { id: 1 },
-        )),
-        PathList::new(&[PathBuf::from("/remote/project")]),
-    );
-    multi_workspace.update(cx, |mw, _cx| {
-        mw.test_add_project_group(ProjectGroup {
-            key: remote_key.clone(),
-            workspaces: Vec::new(),
-            expanded: true,
-        });
-    });
-
-    // Remove the local group A. The neighbor is the remote group with no
-    // workspace. The fix should skip find_or_create_local_workspace and
-    // fall through to creating an empty workspace.
-    multi_workspace
-        .update_in(cx, |mw, window, cx| {
-            mw.remove_project_group(&key_a, window, cx)
-        })
-        .await
-        .expect("remove_project_group should succeed");
-
-    cx.run_until_parked();
-
-    multi_workspace.update(cx, |mw, cx| {
-        let workspaces: Vec<_> = mw.workspaces().cloned().collect();
-        for ws in &workspaces {
-            let key = ws.read(cx).project_group_key(cx);
-            assert!(
-                key.host().is_some() || key.path_list().paths() != [PathBuf::from("/remote/project")],
-                "remote neighbor should not have created a local workspace after remove_project_group"
-            );
-        }
-    });
 }
 
 #[gpui::test]
@@ -1852,35 +1591,3 @@ async fn test_nearest_retained_workspace(cx: &mut TestAppContext) {
     });
 }
 
-#[gpui::test]
-async fn test_nearest_retained_workspace_skips_disconnected_workspace(cx: &mut TestAppContext) {
-    init_test(cx);
-    let fs = FakeFs::new(cx.executor());
-    fs.insert_tree("/project-a", json!({})).await;
-    fs.insert_tree("/project-b", json!({})).await;
-
-    let project_a = Project::test(fs.clone(), ["/project-a".as_ref()], cx).await;
-    let project_b = Project::test(fs, ["/project-b".as_ref()], cx).await;
-    let key_a = project_a.read_with(cx, |project, cx| project.project_group_key(cx));
-    let (multi_workspace, cx) = setup_multi_workspace(&[project_a.clone(), project_b.clone()], cx);
-
-    project_b.update(cx, |project, cx| {
-        project.mark_as_collab_for_testing();
-        project.disconnected_from_host(cx);
-    });
-    cx.run_until_parked();
-
-    multi_workspace.update(cx, |multi_workspace, cx| {
-        let group_a_index = multi_workspace
-            .project_groups(cx)
-            .iter()
-            .position(|group| group.key == key_a)
-            .expect("project group A should exist");
-
-        assert_eq!(
-            multi_workspace.nearest_retained_workspace(group_a_index, &[], cx),
-            None,
-            "a disconnected workspace should not be selected as a fallback"
-        );
-    });
-}

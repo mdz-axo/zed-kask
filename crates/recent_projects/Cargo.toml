@@ -14,7 +14,7 @@ doctest = false
 
 [features]
 default = []
-test-support = ["remote/test-support", "project/test-support", "workspace/test-support"]
+test-support = ["project/test-support", "workspace/test-support"]
 
 [dependencies]
 anyhow.workspace = true
@@ -36,7 +36,6 @@ paths.workspace = true
 picker.workspace = true
 project.workspace = true
 release_channel.workspace = true
-remote.workspace = true
 semver.workspace = true
 serde_json.workspace = true
 settings.workspace = true
@@ -62,7 +61,6 @@ open_path_prompt = { workspace = true, features = ["test-support"] }
 picker = { workspace = true, features = ["test-support"] }
 project = { workspace = true, features = ["test-support"] }
 release_channel.workspace = true
-remote = { workspace = true, features = ["test-support"] }
 rpc.workspace = true
 serde_json.workspace = true
 settings = { workspace = true, features = ["test-support"] }

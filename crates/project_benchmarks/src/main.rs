@@ -1,10 +1,8 @@
 use std::{sync::Arc, time::Duration};
 
 use anyhow::anyhow;
-use askpass::EncryptedPassword;
 use clap::Parser;
 use client::{Client, UserStore};
-use futures::channel::oneshot;
 use gpui::AppContext as _;
 use gpui::TaskExt;
 use http_client::FakeHttpClient;
@@ -14,9 +12,6 @@ use project::{
     Project, RealFs,
     search::{SearchQuery, SearchResult},
 };
-use release_channel::ReleaseChannel;
-use remote::{ConnectionIdentifier, RemoteClientDelegate, SshConnectionOptions};
-use semver::Version;
 
 #[derive(Parser)]
 struct Args {
@@ -39,59 +34,8 @@ struct Args {
     /// Include gitignored files in the search.
     #[clap(long)]
     include_ignored: bool,
-    #[clap(long)]
-    ssh: Option<String>,
 }
 
-struct BenchmarkRemoteClient;
-impl RemoteClientDelegate for BenchmarkRemoteClient {
-    fn ask_password(
-        &self,
-        prompt: String,
-        tx: oneshot::Sender<EncryptedPassword>,
-        _cancellation: oneshot::Receiver<()>,
-        _cx: &mut gpui::AsyncApp,
-    ) {
-        eprintln!("SSH asking for password: {}", prompt);
-        match rpassword::prompt_password(&prompt) {
-            Ok(password) => match EncryptedPassword::try_from(password.as_ref()) {
-                Ok(encrypted) => {
-                    if tx.send(encrypted).is_err() {
-                        eprintln!("Failed to send password");
-                    }
-                }
-                Err(e) => eprintln!("Failed to encrypt password: {e}"),
-            },
-            Err(e) => eprintln!("Failed to read password: {e}"),
-        }
-    }
-
-    fn get_download_url(
-        &self,
-        _platform: remote::RemotePlatform,
-        _release_channel: ReleaseChannel,
-        _version: Option<Version>,
-        _cx: &mut gpui::AsyncApp,
-    ) -> gpui::Task<gpui::Result<Option<String>>> {
-        unimplemented!()
-    }
-
-    fn download_server_binary_locally(
-        &self,
-        _platform: remote::RemotePlatform,
-        _release_channel: ReleaseChannel,
-        _version: Option<Version>,
-        _cx: &mut gpui::AsyncApp,
-    ) -> gpui::Task<gpui::Result<std::path::PathBuf>> {
-        unimplemented!()
-    }
-
-    fn set_status(&self, status: Option<&str>, _: &mut gpui::AsyncApp) {
-        if let Some(status) = status {
-            println!("SSH status: {status}");
-        }
-    }
-}
 fn main() -> Result<(), anyhow::Error> {
     let args = Args::parse();
 

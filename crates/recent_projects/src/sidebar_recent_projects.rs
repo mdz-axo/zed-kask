@@ -14,11 +14,10 @@ use picker::{
 use ui::{ButtonLike, KeyBinding, ListItem, ListItemSpacing, Tooltip, prelude::*};
 use util::{ResultExt, paths::PathExt};
 use workspace::{
-    MultiWorkspace, OpenMode, ProjectGroupKey, RecentWorkspace, SerializedWorkspaceLocation,
-    Workspace, WorkspaceDb,
+    MultiWorkspace, OpenMode, ProjectGroupKey, RecentWorkspace, Workspace, WorkspaceDb,
 };
 
-use crate::{highlights_for_path, icon_for_remote_connection};
+use crate::highlights_for_path;
 
 pub struct SidebarRecentProjects {
     pub picker: Entity<Picker<SidebarRecentProjectsDelegate>>,
@@ -44,7 +43,6 @@ impl SidebarRecentProjects {
                 workspaces: Vec::new(),
                 filtered_workspaces: Vec::new(),
                 selected_index: 0,
-                has_any_non_local_projects: false,
                 focus_handle: cx.focus_handle(),
             };
 
@@ -115,15 +113,11 @@ pub struct SidebarRecentProjectsDelegate {
     workspaces: Vec<RecentWorkspace>,
     filtered_workspaces: Vec<StringMatch>,
     selected_index: usize,
-    has_any_non_local_projects: bool,
     focus_handle: FocusHandle,
 }
 
 impl SidebarRecentProjectsDelegate {
     pub fn set_workspaces(&mut self, workspaces: Vec<RecentWorkspace>) {
-        self.has_any_non_local_projects = workspaces
-            .iter()
-            .any(|workspace| !matches!(workspace.location, SerializedWorkspaceLocation::Local));
         self.workspaces = workspaces;
     }
 }
@@ -231,25 +225,18 @@ impl PickerDelegate for SidebarRecentProjectsDelegate {
             return;
         }
 
-        match &recent_workspace.location {
-            SerializedWorkspaceLocation::Local => {
-                if let Some(handle) = window.window_handle().downcast::<MultiWorkspace>() {
-                    let paths = recent_workspace.paths.paths().to_vec();
-                    cx.defer(move |cx| {
-                        if let Some(task) = handle
-                            .update(cx, |multi_workspace, window, cx| {
-                                multi_workspace.open_project(paths, OpenMode::Activate, window, cx)
-                            })
-                            .log_err()
-                        {
-                            task.detach_and_log_err(cx);
-                        }
-                    });
+        if let Some(handle) = window.window_handle().downcast::<MultiWorkspace>() {
+            let paths = recent_workspace.paths.paths().to_vec();
+            cx.defer(move |cx| {
+                if let Some(task) = handle
+                    .update(cx, |multi_workspace, window, cx| {
+                        multi_workspace.open_project(paths, OpenMode::Activate, window, cx)
+                    })
+                    .log_err()
+                {
+                    task.detach_and_log_err(cx);
                 }
-            }
-            SerializedWorkspaceLocation::Remote(_) => {
-                log::warn!("remote workspaces are no longer supported in zed-kask");
-            }
+            });
         }
         cx.emit(DismissEvent);
     }
@@ -281,17 +268,7 @@ impl PickerDelegate for SidebarRecentProjectsDelegate {
             .map(|p| p.compact().to_string_lossy().to_string())
             .collect();
 
-        let tooltip_path: SharedString = match &workspace.location {
-            SerializedWorkspaceLocation::Remote(options) => {
-                let host = options.display_name();
-                if ordered_paths.len() == 1 {
-                    format!("{} ({})", ordered_paths[0], host).into()
-                } else {
-                    format!("{}\n({})", ordered_paths.join("\n"), host).into()
-                }
-            }
-            _ => ordered_paths.join("\n").into(),
-        };
+        let tooltip_path: SharedString = ordered_paths.join("\n").into();
 
         let mut path_start_offset = 0;
         let match_labels: Vec<_> = workspace
@@ -310,24 +287,12 @@ impl PickerDelegate for SidebarRecentProjectsDelegate {
             })
             .collect();
 
-        let prefix = match &workspace.location {
-            SerializedWorkspaceLocation::Remote(options) => {
-                Some(SharedString::from(options.display_name()))
-            }
-            _ => None,
-        };
-
         let highlighted_match = HighlightedMatchWithPaths {
-            prefix,
+            prefix: None,
             match_label: HighlightedMatch::join(match_labels.into_iter(), ", "),
             paths: Vec::new(),
             active: false,
         };
-
-        let icon = icon_for_remote_connection(match &workspace.location {
-            SerializedWorkspaceLocation::Local => None,
-            SerializedWorkspaceLocation::Remote(options) => Some(options),
-        });
 
         Some(
             ListItem::new(ix)
@@ -340,9 +305,6 @@ impl PickerDelegate for SidebarRecentProjectsDelegate {
                         .min_w_0()
                         .gap_3()
                         .flex_grow_1()
-                        .when(self.has_any_non_local_projects, |this| {
-                            this.child(Icon::new(icon).color(Color::Muted))
-                        })
                         .child(highlighted_match.render(window, cx)),
                 )
                 .tooltip(move |_, cx| {

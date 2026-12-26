@@ -17,12 +17,8 @@ pub fn global_skills_are_remote(project: &Project) -> bool {
     project.is_via_remote_server()
 }
 
-fn remote_server_client(project: &Entity<Project>, cx: &App) -> Result<AnyProtoClient> {
-    let remote_client = project
-        .read(cx)
-        .remote_client()
-        .context("project has no remote server")?;
-    Ok(remote_client.read(cx).proto_client())
+fn remote_server_client(_project: &Entity<Project>, _cx: &App) -> Result<AnyProtoClient> {
+    Err(anyhow!("remote editing is removed in zed-kask"))
 }
 
 pub fn load_remote_global_skills(

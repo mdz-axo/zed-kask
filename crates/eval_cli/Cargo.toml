@@ -38,11 +38,6 @@ language_models.workspace = true
 languages = { workspace = true, features = ["load-grammars"] }
 managed_resources.workspace = true
 paths.workspace = true
-# Feature-propagation-only dep until `crates/remote` is removed in Phase 3:
-# `remote/test-support` exposes `RemoteConnectionOptions::Mock`, whose match
-# arms in `project`/`workspace`/`recent_projects` are gated on their own
-# `test-support` features.
-recent_projects = { workspace = true, features = ["test-support"] }
 project.workspace = true
 prompt_store.workspace = true
 release_channel.workspace = true
@@ -55,5 +50,4 @@ theme.workspace = true
 theme_settings.workspace = true
 util.workspace = true
 
-[package.metadata.cargo-machete]
-ignored = ["recent_projects"]
+

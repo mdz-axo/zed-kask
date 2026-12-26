@@ -15,7 +15,6 @@ use project::Project;
 use project::git_store::Repository;
 use project::project_settings::ProjectSettings;
 use project::trusted_worktrees::{PathTrust, TrustedWorktrees};
-use remote::RemoteConnectionOptions;
 use settings::Settings;
 use ui::prelude::*;
 use workspace::{
@@ -789,7 +788,6 @@ fn create_worktree_workspace_inner(
         workspace.capture_state_for_worktree_switch(window, fallback_focused_dock, cx);
     let workspace_handle = workspace.weak_handle();
     let window_handle = window.window_handle().downcast::<MultiWorkspace>();
-    let remote_connection_options = project.read(cx).remote_connection_options(cx).cloned();
 
     let (git_repos, non_git_paths) = classify_worktrees(project.read(cx), cx);
 
@@ -802,25 +800,6 @@ fn create_worktree_workspace_inner(
             cx,
         );
         return Task::ready(Err(anyhow!("No git repositories found in the project")));
-    }
-
-    if remote_connection_options.is_some() {
-        let is_disconnected = project
-            .read(cx)
-            .remote_client()
-            .is_some_and(|client| client.read(cx).is_disconnected());
-        if is_disconnected {
-            let toast_workspace = cx.entity();
-            show_error_toast(
-                toast_workspace,
-                "worktree create",
-                anyhow!("Cannot create worktree: remote connection is not active"),
-                cx,
-            );
-            return Task::ready(Err(anyhow!(
-                "Cannot create worktree: remote connection is not active"
-            )));
-        }
     }
 
     let worktree_name = action.worktree_name.clone();
@@ -863,7 +842,6 @@ fn create_worktree_workspace_inner(
             previous_state,
             workspace_handle.clone(),
             window_handle,
-            remote_connection_options,
             activate,
             &mut cx,
         )
@@ -924,7 +902,6 @@ pub fn handle_switch_worktree(
         workspace.capture_state_for_worktree_switch(window, fallback_focused_dock, cx);
     let workspace_handle = workspace.weak_handle();
     let window_handle = window.window_handle().downcast::<MultiWorkspace>();
-    let remote_connection_options = project.read(cx).remote_connection_options(cx).cloned();
 
     let (git_repos, non_git_paths) = classify_worktrees(project.read(cx), cx);
 
@@ -947,7 +924,6 @@ pub fn handle_switch_worktree(
             previous_state,
             workspace_handle.clone(),
             window_handle,
-            remote_connection_options,
             &mut cx,
         )
         .await;
@@ -977,7 +953,6 @@ async fn do_create_worktree(
     previous_state: PreviousWorkspaceState,
     workspace: WeakEntity<Workspace>,
     window_handle: Option<gpui::WindowHandle<MultiWorkspace>>,
-    remote_connection_options: Option<RemoteConnectionOptions>,
     activate: bool,
     cx: &mut AsyncWindowContext,
 ) -> anyhow::Result<CreatedWorktreeWorkspace> {
@@ -1071,13 +1046,7 @@ async fn do_create_worktree(
     // Zed created it before deleting it from disk. Failures are non-fatal:
     // the worktree just won't be eligible for automatic archival.
     for (repo, path) in creation_pairs {
-        crate::created_worktrees::record_created_worktree_for_repo(
-            &repo,
-            &path,
-            remote_connection_options.as_ref(),
-            cx,
-        )
-        .await;
+        crate::created_worktrees::record_created_worktree_for_repo(&repo, &path, cx).await;
     }
 
     // `path_remapping` has one entry per source git repo, while `created_paths`
@@ -1098,7 +1067,6 @@ async fn do_create_worktree(
         previous_state,
         workspace,
         window_handle,
-        remote_connection_options,
         WorktreeOperation::Create,
         activate,
         cx,
@@ -1127,7 +1095,6 @@ async fn do_switch_worktree(
     previous_state: PreviousWorkspaceState,
     workspace: WeakEntity<Workspace>,
     window_handle: Option<gpui::WindowHandle<MultiWorkspace>>,
-    remote_connection_options: Option<RemoteConnectionOptions>,
     cx: &mut AsyncWindowContext,
 ) -> anyhow::Result<Entity<Workspace>> {
     let path_remapping: Vec<(PathBuf, PathBuf)> = git_repo_work_dirs
@@ -1146,7 +1113,6 @@ async fn do_switch_worktree(
         previous_state,
         workspace,
         window_handle,
-        remote_connection_options,
         WorktreeOperation::Switch,
         // Switching is always an explicit, foreground user action.
         true,
@@ -1166,7 +1132,6 @@ async fn open_worktree_workspace(
     previous_state: PreviousWorkspaceState,
     workspace: WeakEntity<Workspace>,
     window_handle: Option<gpui::WindowHandle<MultiWorkspace>>,
-    remote_connection_options: Option<RemoteConnectionOptions>,
     operation: WorktreeOperation,
     activate: bool,
     cx: &mut AsyncWindowContext,
@@ -1217,13 +1182,7 @@ async fn open_worktree_workspace(
 
             let task = multi_workspace.find_or_create_workspace(
                 path_list,
-                remote_connection_options,
                 None,
-                move |_connection_options, _window, _cx| {
-                    gpui::Task::ready(Err(anyhow::anyhow!(
-                        "remote editing is removed in zed-kask"
-                    )))
-                },
                 init,
                 OpenMode::Add,
                 source_for_transfer.clone(),
@@ -1610,7 +1569,7 @@ mod tests {
     async fn test_linked_worktree_inherits_trust_from_main_worktree(cx: &mut TestAppContext) {
         init_test(cx);
         cx.update(|cx| {
-            project::trusted_worktrees::init(collections::HashMap::default(), cx);
+            project::trusted_worktrees::init(collections::HashSet::default(), cx);
         });
 
         let fs = FakeFs::new(cx.background_executor.clone());
@@ -1722,7 +1681,7 @@ mod tests {
         init_test(cx);
         cx.update(|cx| {
             cx.set_global(db::AppDatabase::test_new());
-            project::trusted_worktrees::init(collections::HashMap::default(), cx);
+            project::trusted_worktrees::init(collections::HashSet::default(), cx);
         });
 
         let fs = FakeFs::new(cx.background_executor.clone());

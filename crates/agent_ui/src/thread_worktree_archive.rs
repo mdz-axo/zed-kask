@@ -11,7 +11,6 @@ use project::{
     git_store::{Repository, resolve_git_worktree_to_main_repo, worktrees_directory_for_repo},
     project_settings::ProjectSettings,
 };
-use remote::RemoteConnectionOptions;
 use settings::Settings;
 use util::{ResultExt, paths::PathStyle};
 use workspace::{AppState, MultiWorkspace, Workspace};
@@ -49,10 +48,6 @@ pub struct RootPlan {
     /// The branch the worktree was on, so it can be restored later.
     /// `None` if the worktree was in detached HEAD state.
     pub branch_name: Option<String>,
-    /// Remote connection options for the project that owns this worktree,
-    /// used to create temporary remote projects when the main repo isn't
-    /// loaded in any open workspace.
-    pub remote_connection: Option<RemoteConnectionOptions>,
     /// The creation time of the worktree's git metadata directory that was
     /// recorded when Zed created the worktree. [`remove_root`] re-stats the
     /// directory and refuses to delete anything if the time has changed,
@@ -111,7 +106,6 @@ fn worktrees_base_for_repo(
 /// cannot be archived to disk) or if no open project has it loaded.
 pub fn build_root_plan(
     path: &Path,
-    remote_connection: Option<&RemoteConnectionOptions>,
     workspaces: &[Entity<Workspace>],
     cx: &App,
 ) -> Option<RootPlan> {
@@ -121,11 +115,6 @@ pub fn build_root_plan(
         .iter()
         .filter_map(|workspace| {
             let project = workspace.read(cx).project().clone();
-            if project.read(cx).remote_connection_identity(cx)
-                != remote_connection.map(|o| o.identity())
-            {
-                return None;
-            }
             let worktree = project
                 .read(cx)
                 .visible_worktrees(cx)
@@ -144,14 +133,6 @@ pub fn build_root_plan(
 
     let linked_repo = workspaces
         .iter()
-        .filter(|workspace| {
-            workspace
-                .read(cx)
-                .project()
-                .read(cx)
-                .remote_connection_identity(cx)
-                == remote_connection.map(|o| o.identity())
-        })
         .flat_map(|workspace| {
             workspace
                 .read(cx)
@@ -188,8 +169,7 @@ pub fn build_root_plan(
     // created under the same directory layout. The recorded creation time
     // is re-verified against the filesystem in [`remove_root`] before
     // anything is deleted.
-    let recorded_created_at =
-        git_ui_core::created_worktrees::recorded_created_at(&path, remote_connection, cx)?;
+    let recorded_created_at = git_ui_core::created_worktrees::recorded_created_at(&path, cx)?;
 
     let branch_name = linked_snapshot
         .branch
@@ -202,7 +182,6 @@ pub fn build_root_plan(
         affected_projects,
         worktree_repo: repo,
         branch_name,
-        remote_connection: remote_connection.cloned(),
         recorded_created_at,
     })
 }
@@ -241,15 +220,9 @@ pub async fn remove_root(root: RootPlan, cx: &mut AsyncApp) -> Result<()> {
     // user later creates a new worktree at the same path outside Zed, a
     // leftover record would only be saved by the creation time check, so
     // remove it eagerly.
-    cx.update(|cx| {
-        git_ui_core::created_worktrees::forget_created_worktree(
-            &root.root_path,
-            root.remote_connection.as_ref(),
-            cx,
-        )
-    })
-    .await
-    .log_err();
+    cx.update(|cx| git_ui_core::created_worktrees::forget_created_worktree(&root.root_path, cx))
+        .await
+        .log_err();
 
     Ok(())
 }
@@ -287,11 +260,7 @@ async fn verify_created_by_zed(root: &RootPlan, cx: &mut AsyncApp) -> Result<()>
         Some(created_at) if created_at == root.recorded_created_at => Ok(()),
         Some(_) => {
             cx.update(|cx| {
-                git_ui_core::created_worktrees::forget_created_worktree(
-                    &root.root_path,
-                    root.remote_connection.as_ref(),
-                    cx,
-                )
+                git_ui_core::created_worktrees::forget_created_worktree(&root.root_path, cx)
             })
             .await
             .log_err();
@@ -315,9 +284,7 @@ async fn remove_root_after_worktree_removal(
         }
     }
 
-    let (repo, project) =
-        find_or_create_repository(&root.main_repo_path, root.remote_connection.as_ref(), cx)
-            .await?;
+    let (repo, project) = find_or_create_repository(&root.main_repo_path, cx).await?;
 
     // `Repository::remove_worktree` with `force = true` deletes the working
     // directory before running `git worktree remove --force`, so there's no
@@ -344,38 +311,24 @@ async fn remove_root_after_worktree_removal(
 /// `Repository` entities can only be obtained through a `Project` because
 /// `GitStore` (which creates and manages `Repository` entities) is owned by
 /// `Project`. When no open workspace contains the repo we need, we spin up a
-/// headless project just to get a `Repository` handle. For local paths this is
-/// a `Project::local`; for remote paths we build a `Project::remote` through
-/// the connection pool (reusing the existing SSH transport), which requires
-/// the caller to pass the matching `RemoteConnectionOptions` so we only match
-/// and fall back onto projects that share the same remote identity. The
-/// caller keeps the returned `Entity<Project>` alive for the duration of the
-/// git operations, then drops it.
+/// headless local project (`Project::local`) just to get a `Repository` handle.
+/// The caller keeps the returned `Entity<Project>` alive for the duration of
+/// the git operations, then drops it.
 ///
 /// Future improvement: decoupling `GitStore` from `Project` so that
 /// `Repository` entities can be created standalone would eliminate this
 /// temporary-project workaround.
 async fn find_or_create_repository(
     repo_path: &Path,
-    remote_connection: Option<&RemoteConnectionOptions>,
     cx: &mut AsyncApp,
 ) -> Result<(Entity<Repository>, Entity<Project>)> {
     let repo_path_owned = repo_path.to_path_buf();
-    let remote_connection_owned = remote_connection.cloned();
 
-    // First, try to find a live repository in any open workspace whose
-    // remote connection matches (so a local `/project` and a remote
-    // `/project` are not confused).
     let live_repo = cx.update(|cx| {
         all_open_workspaces(cx)
             .into_iter()
             .filter_map(|workspace| {
                 let project = workspace.read(cx).project().clone();
-                if project.read(cx).remote_connection_identity(cx)
-                    != remote_connection_owned.as_ref().map(|o| o.identity())
-                {
-                    return None;
-                }
 
                 Some((
                     project
@@ -400,22 +353,18 @@ async fn find_or_create_repository(
     let app_state =
         current_app_state(cx).context("no app state available for temporary project")?;
 
-    let temp_project = if remote_connection_owned.is_some() {
-        anyhow::bail!("remote editing is removed in zed-kask");
-    } else {
-        cx.update(|cx| {
-            Project::local(
-                app_state.client.clone(),
-                app_state.managed_resources.clone(),
-                app_state.user_store.clone(),
-                app_state.languages.clone(),
-                app_state.fs.clone(),
-                None,
-                LocalProjectFlags::default(),
-                cx,
-            )
-        })
-    };
+    let temp_project = cx.update(|cx| {
+        Project::local(
+            app_state.client.clone(),
+            app_state.managed_resources.clone(),
+            app_state.user_store.clone(),
+            app_state.languages.clone(),
+            app_state.fs.clone(),
+            None,
+            LocalProjectFlags::default(),
+            cx,
+        )
+    });
 
     let repo_path_for_worktree = repo_path.to_path_buf();
     let create_worktree = temp_project.update(cx, |project, cx| {
@@ -564,10 +513,9 @@ pub async fn persist_worktree_state(root: &RootPlan, cx: &mut AsyncApp) -> Resul
     // This is fatal: without the ref, git gc will eventually collect the
     // WIP commits and a later restore will silently fail.
     let ref_name = archived_worktree_ref_name(archived_worktree_id);
-    let (main_repo, _temp_project) =
-        find_or_create_repository(&root.main_repo_path, root.remote_connection.as_ref(), cx)
-            .await
-            .context("could not open main repo to create archive ref")?;
+    let (main_repo, _temp_project) = find_or_create_repository(&root.main_repo_path, cx)
+        .await
+        .context("could not open main repo to create archive ref")?;
     let rx = main_repo.update(cx, |repo, _cx| {
         repo.update_ref(ref_name.clone(), unstaged_commit_hash.clone())
     });
@@ -589,7 +537,7 @@ pub async fn persist_worktree_state(root: &RootPlan, cx: &mut AsyncApp) -> Resul
 pub async fn rollback_persist(archived_worktree_id: i64, root: &RootPlan, cx: &mut AsyncApp) {
     // Delete the git ref on main repo
     if let Ok((main_repo, _temp_project)) =
-        find_or_create_repository(&root.main_repo_path, root.remote_connection.as_ref(), cx).await
+        find_or_create_repository(&root.main_repo_path, cx).await
     {
         let ref_name = archived_worktree_ref_name(archived_worktree_id);
         let rx = main_repo.update(cx, |repo, _cx| repo.delete_ref(ref_name));
@@ -620,11 +568,9 @@ pub async fn rollback_persist(archived_worktree_id: i64, root: &RootPlan, cx: &m
 /// unstaged state from the WIP commit trees.
 pub async fn restore_worktree_via_git(
     row: &ArchivedGitWorktree,
-    remote_connection: Option<&RemoteConnectionOptions>,
     cx: &mut AsyncApp,
 ) -> Result<PathBuf> {
-    let (main_repo, _temp_project) =
-        find_or_create_repository(&row.main_repo_path, remote_connection, cx).await?;
+    let (main_repo, _temp_project) = find_or_create_repository(&row.main_repo_path, cx).await?;
 
     let worktree_path = &row.worktree_path;
     let app_state = current_app_state(cx).context("no app state available")?;
@@ -655,15 +601,13 @@ pub async fn restore_worktree_via_git(
         true
     };
 
-    let (wt_repo, _temp_wt_project) =
-        match find_or_create_repository(worktree_path, remote_connection, cx).await {
-            Ok(result) => result,
-            Err(error) => {
-                remove_new_worktree_on_error(created_new_worktree, &main_repo, worktree_path, cx)
-                    .await;
-                return Err(error);
-            }
-        };
+    let (wt_repo, _temp_wt_project) = match find_or_create_repository(worktree_path, cx).await {
+        Ok(result) => result,
+        Err(error) => {
+            remove_new_worktree_on_error(created_new_worktree, &main_repo, worktree_path, cx).await;
+            return Err(error);
+        }
+    };
 
     if let Some(branch_name) = &row.branch_name {
         // Attempt to check out the branch the worktree was previously on.
@@ -771,7 +715,6 @@ pub async fn restore_worktree_via_git(
         git_ui_core::created_worktrees::record_created_worktree_for_repo(
             &wt_repo,
             worktree_path,
-            remote_connection,
             cx,
         )
         .await;
@@ -796,14 +739,9 @@ async fn remove_new_worktree_on_error(
 
 /// Deletes the git ref and DB records for a single archived worktree.
 /// Used when an archived worktree is no longer referenced by any thread.
-pub async fn cleanup_archived_worktree_record(
-    row: &ArchivedGitWorktree,
-    remote_connection: Option<&RemoteConnectionOptions>,
-    cx: &mut AsyncApp,
-) {
+pub async fn cleanup_archived_worktree_record(row: &ArchivedGitWorktree, cx: &mut AsyncApp) {
     // Delete the git ref from the main repo
-    if let Ok((main_repo, _temp_project)) =
-        find_or_create_repository(&row.main_repo_path, remote_connection, cx).await
+    if let Ok((main_repo, _temp_project)) = find_or_create_repository(&row.main_repo_path, cx).await
     {
         let ref_name = archived_worktree_ref_name(row.id);
         let rx = main_repo.update(cx, |repo, _cx| repo.delete_ref(ref_name));
@@ -833,11 +771,6 @@ pub async fn cleanup_archived_worktree_record(
 /// deletes the git ref and DB records.
 pub async fn cleanup_thread_archived_worktrees(thread_id: ThreadId, cx: &mut AsyncApp) {
     let store = cx.update(|cx| ThreadMetadataStore::global(cx));
-    let remote_connection = store.read_with(cx, |store, _cx| {
-        store
-            .entry(thread_id)
-            .and_then(|t| t.remote_connection.clone())
-    });
 
     let archived_worktrees = store
         .read_with(cx, |store, cx| {
@@ -875,7 +808,7 @@ pub async fn cleanup_thread_archived_worktrees(thread_id: ThreadId, cx: &mut Asy
         match still_referenced {
             Ok(true) => {}
             Ok(false) => {
-                cleanup_archived_worktree_record(row, remote_connection.as_ref(), cx).await;
+                cleanup_archived_worktree_record(row, cx).await;
             }
             Err(error) => {
                 log::error!(
@@ -964,7 +897,7 @@ mod tests {
         worktree_path: &Path,
         cx: &mut TestAppContext,
     ) {
-        crate::test_support::record_zed_created_worktree(fs, worktree_path, None, cx).await
+        crate::test_support::record_zed_created_worktree(fs, worktree_path, cx).await
     }
 
     #[gpui::test]
@@ -994,12 +927,7 @@ mod tests {
 
         // The main worktree should NOT produce a root plan.
         workspace.read_with(cx, |_workspace, cx| {
-            let plan = build_root_plan(
-                Path::new("/project"),
-                None,
-                std::slice::from_ref(&workspace),
-                cx,
-            );
+            let plan = build_root_plan(Path::new("/project"), std::slice::from_ref(&workspace), cx);
             assert!(
                 plan.is_none(),
                 "build_root_plan should return None for a main worktree",
@@ -1062,7 +990,6 @@ mod tests {
             // The linked worktree SHOULD produce a root plan.
             let plan = build_root_plan(
                 Path::new("/worktrees/project/feature/project"),
-                None,
                 std::slice::from_ref(&workspace),
                 cx,
             );
@@ -1078,12 +1005,8 @@ mod tests {
             assert_eq!(plan.main_repo_path, PathBuf::from("/project"));
 
             // The main worktree should still return None.
-            let main_plan = build_root_plan(
-                Path::new("/project"),
-                None,
-                std::slice::from_ref(&workspace),
-                cx,
-            );
+            let main_plan =
+                build_root_plan(Path::new("/project"), std::slice::from_ref(&workspace), cx);
             assert!(
                 main_plan.is_none(),
                 "build_root_plan should return None for the main worktree \
@@ -1144,7 +1067,6 @@ mod tests {
         workspace.read_with(cx, |_workspace, cx| {
             let plan = build_root_plan(
                 Path::new("/external-worktree"),
-                None,
                 std::slice::from_ref(&workspace),
                 cx,
             );
@@ -1213,7 +1135,6 @@ mod tests {
         workspace.read_with(cx, |_workspace, cx| {
             let plan = build_root_plan(
                 Path::new("/worktrees/project/feature/project"),
-                None,
                 std::slice::from_ref(&workspace),
                 cx,
             );
@@ -1318,7 +1239,6 @@ mod tests {
             // Worktree inside the custom managed directory SHOULD be archivable.
             let plan = build_root_plan(
                 Path::new("/custom-worktrees/project/feature/project"),
-                None,
                 std::slice::from_ref(&workspace),
                 cx,
             );
@@ -1332,7 +1252,6 @@ mod tests {
             // because the setting points elsewhere.
             let plan = build_root_plan(
                 Path::new("/worktrees/project/feature2/project"),
-                None,
                 std::slice::from_ref(&workspace),
                 cx,
             );
@@ -1400,7 +1319,6 @@ mod tests {
             .read_with(cx, |_workspace, cx| {
                 build_root_plan(
                     Path::new("/worktrees/project/feature/project"),
-                    None,
                     std::slice::from_ref(&workspace),
                     cx,
                 )
@@ -1481,7 +1399,6 @@ mod tests {
             .read_with(cx, |_workspace, cx| {
                 build_root_plan(
                     Path::new("/worktrees/project/feature/project"),
-                    None,
                     std::slice::from_ref(&workspace),
                     cx,
                 )
@@ -1551,7 +1468,6 @@ mod tests {
         cx.update(|cx| {
             git_ui_core::created_worktrees::record_created_worktree(
                 worktree_path,
-                None,
                 actual_created_at + Duration::from_secs(1),
                 cx,
             )
@@ -1584,7 +1500,6 @@ mod tests {
             .read_with(cx, |_workspace, cx| {
                 build_root_plan(
                     Path::new("/worktrees/project/feature/project"),
-                    None,
                     std::slice::from_ref(&workspace),
                     cx,
                 )
@@ -1613,11 +1528,10 @@ mod tests {
         // attempts skip the worktree entirely.
         workspace.read_with(cx, |_workspace, cx| {
             assert!(
-                git_ui_core::created_worktrees::recorded_created_at(worktree_path, None, cx)
-                    .is_none(),
+                git_ui_core::created_worktrees::recorded_created_at(worktree_path, cx).is_none(),
                 "stale created-worktree record should be removed"
             );
-            let plan = build_root_plan(worktree_path, None, std::slice::from_ref(&workspace), cx);
+            let plan = build_root_plan(worktree_path, std::slice::from_ref(&workspace), cx);
             assert!(
                 plan.is_none(),
                 "build_root_plan should return None after the stale record is removed"
@@ -1682,7 +1596,6 @@ mod tests {
             .read_with(cx, |_workspace, cx| {
                 build_root_plan(
                     Path::new("/worktrees/project/feature/project"),
-                    None,
                     std::slice::from_ref(&workspace),
                     cx,
                 )

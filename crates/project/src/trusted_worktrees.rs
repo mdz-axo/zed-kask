@@ -43,7 +43,6 @@ use client::ProjectId;
 use collections::{HashMap, HashSet};
 use fs::Fs;
 use gpui::{App, AppContext as _, Context, Entity, EventEmitter, Global, Task, WeakEntity};
-use remote::RemoteConnectionIdentity;
 use rpc::{AnyProtoClient, proto};
 use settings::{Settings as _, WorktreeId};
 use std::{
@@ -101,10 +100,9 @@ fn starts_with_ignoring_ascii_case(path: &Path, prefix: &Path) -> bool {
     })
 }
 
-/// An initialization call to set up trust global for a particular project (remote or local).
+/// An initialization call to set up trust global for a local project.
 pub fn track_worktree_trust(
     worktree_store: Entity<WorktreeStore>,
-    remote_host: Option<RemoteConnectionIdentity<'static>>,
     downstream_client: Option<(AnyProtoClient, ProjectId)>,
     upstream_client: Option<(AnyProtoClient, ProjectId)>,
     cx: &mut App,
@@ -114,7 +112,6 @@ pub fn track_worktree_trust(
             trusted_worktrees.update(cx, |trusted_worktrees, cx| {
                 trusted_worktrees.add_worktree_store(
                     worktree_store.clone(),
-                    remote_host,
                     downstream_client,
                     upstream_client.clone(),
                     cx,
@@ -185,7 +182,6 @@ pub struct TrustedWorktreesStore {
 struct StoreData {
     upstream_client: Option<(AnyProtoClient, ProjectId)>,
     downstream_client: Option<(AnyProtoClient, ProjectId)>,
-    host: Option<RemoteConnectionIdentity<'static>>,
 }
 
 /// A unit of trust consideration inside a particular host:
@@ -237,7 +233,7 @@ pub enum TrustedWorktreesEvent {
 impl EventEmitter<TrustedWorktreesEvent> for TrustedWorktreesStore {}
 
 type TrustedPaths = HashMap<WeakEntity<WorktreeStore>, HashSet<PathTrust>>;
-pub type DbTrustedPaths = HashMap<Option<RemoteConnectionIdentity<'static>>, HashSet<PathBuf>>;
+pub type DbTrustedPaths = HashSet<PathBuf>;
 
 impl TrustedWorktreesStore {
     fn new(db_trusted_paths: DbTrustedPaths) -> Self {
@@ -479,10 +475,7 @@ impl TrustedWorktreesStore {
         cx: &mut Context<Self>,
     ) -> Task<()> {
         let worktree_store = worktree_store.downgrade();
-        let is_local_store = self
-            .worktree_stores
-            .get(&worktree_store)
-            .is_some_and(|store_data| store_data.host.is_none());
+        let is_local_store = self.worktree_stores.contains_key(&worktree_store);
         let store_has_grant = self
             .trusted_paths
             .get(&worktree_store)
@@ -501,9 +494,7 @@ impl TrustedWorktreesStore {
         }
         let mismatched_paths = self
             .db_trusted_paths
-            .get(&None)
-            .into_iter()
-            .flatten()
+            .iter()
             .filter(|path| {
                 !worktree_abs_path.starts_with(path)
                     && starts_with_ignoring_ascii_case(worktree_abs_path, path)
@@ -528,9 +519,7 @@ impl TrustedWorktreesStore {
                 }
             }
             this.update(cx, |this, _| {
-                let Some(local_paths) = this.db_trusted_paths.get_mut(&None) else {
-                    return;
-                };
+                let local_paths = &mut this.db_trusted_paths;
                 for (respelled, path) in respelled_paths {
                     // Skip the paths whose trust got cleared meanwhile.
                     if local_paths.contains(&path) {
@@ -706,45 +695,36 @@ impl TrustedWorktreesStore {
 
     pub fn schedule_serialization<S>(&mut self, cx: &mut Context<Self>, serialize: S)
     where
-        S: FnOnce(
-                HashMap<Option<RemoteConnectionIdentity<'static>>, HashSet<PathBuf>>,
-                &App,
-            ) -> Task<()>
-            + 'static,
+        S: FnOnce(DbTrustedPaths, &App) -> Task<()> + 'static,
     {
         self.worktree_trust_serialization = serialize(self.trusted_paths_for_serialization(cx), cx);
     }
 
-    fn trusted_paths_for_serialization(
-        &mut self,
-        cx: &mut Context<Self>,
-    ) -> HashMap<Option<RemoteConnectionIdentity<'static>>, HashSet<PathBuf>> {
-        let new_trusted_paths = self
-            .trusted_paths
-            .iter()
-            .filter_map(|(worktree_store, paths)| {
-                let host = self.worktree_stores.get(&worktree_store)?.host.clone();
-                let abs_paths = paths
-                    .iter()
-                    .flat_map(|path| match path {
-                        PathTrust::Worktree(worktree_id) => worktree_store
+    fn trusted_paths_for_serialization(&mut self, cx: &mut Context<Self>) -> DbTrustedPaths {
+        let mut new_trusted_paths = std::mem::take(&mut self.db_trusted_paths);
+        for (worktree_store, paths) in &self.trusted_paths {
+            if !self.worktree_stores.contains_key(worktree_store) {
+                continue;
+            }
+            for path in paths {
+                match path {
+                    PathTrust::Worktree(worktree_id) => {
+                        if let Some(abs_path) = worktree_store
                             .upgrade()
                             .and_then(|worktree_store| {
                                 worktree_store.read(cx).worktree_for_id(*worktree_id, cx)
                             })
-                            .map(|worktree| worktree.read(cx).abs_path().to_path_buf()),
-                        PathTrust::AbsPath(abs_path) => Some(abs_path.clone()),
-                    })
-                    .collect::<HashSet<_>>();
-                Some((host, abs_paths))
-            })
-            .chain(self.db_trusted_paths.drain())
-            .fold(HashMap::default(), |mut acc, (host, paths)| {
-                acc.entry(host)
-                    .or_insert_with(HashSet::default)
-                    .extend(paths);
-                acc
-            });
+                            .map(|worktree| worktree.read(cx).abs_path().to_path_buf())
+                        {
+                            new_trusted_paths.insert(abs_path);
+                        }
+                    }
+                    PathTrust::AbsPath(abs_path) => {
+                        new_trusted_paths.insert(abs_path.clone());
+                    }
+                }
+            }
+        }
 
         self.db_trusted_paths = new_trusted_paths.clone();
         new_trusted_paths
@@ -753,7 +733,6 @@ impl TrustedWorktreesStore {
     fn add_worktree_store(
         &mut self,
         worktree_store: Entity<WorktreeStore>,
-        remote_host: Option<RemoteConnectionIdentity<'static>>,
         downstream_client: Option<(AnyProtoClient, ProjectId)>,
         upstream_client: Option<(AnyProtoClient, ProjectId)>,
         cx: &mut Context<Self>,
@@ -764,16 +743,18 @@ impl TrustedWorktreesStore {
         self.worktree_stores.insert(
             weak_worktree_store.clone(),
             StoreData {
-                host: remote_host.clone(),
                 downstream_client,
                 upstream_client,
             },
         );
 
         let mut new_trusted_paths = HashSet::default();
-        if let Some(db_trusted_paths) = self.db_trusted_paths.get(&remote_host) {
-            new_trusted_paths.extend(db_trusted_paths.clone().into_iter().map(PathTrust::AbsPath));
-        }
+        new_trusted_paths.extend(
+            self.db_trusted_paths
+                .iter()
+                .cloned()
+                .map(PathTrust::AbsPath),
+        );
         if let Some(trusted_paths) = self.trusted_paths.remove(&weak_worktree_store) {
             new_trusted_paths.extend(trusted_paths);
         }

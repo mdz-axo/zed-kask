@@ -7855,8 +7855,8 @@ mod tests {
                 assert_eq!(
                     mw.project_group_keys(),
                     vec![
-                        ProjectGroupKey::new(None, PathList::new(&[dir2])),
-                        ProjectGroupKey::new(None, PathList::new(&[dir1])),
+                        ProjectGroupKey::new(PathList::new(&[dir2])),
+                        ProjectGroupKey::new(PathList::new(&[dir1])),
                     ]
                 );
                 assert_eq!(mw.workspaces().count(), 1);
@@ -7868,7 +7868,7 @@ mod tests {
             .read_with(cx, |mw, _| {
                 assert_eq!(
                     mw.project_group_keys(),
-                    vec![ProjectGroupKey::new(None, PathList::new(&[dir3]))]
+                    vec![ProjectGroupKey::new(PathList::new(&[dir3]))]
                 );
                 assert_eq!(mw.workspaces().count(), 1);
             })
@@ -8205,8 +8205,8 @@ mod tests {
             .expect("failed to add root_c");
         cx.run_until_parked();
 
-        let key_b = ProjectGroupKey::new(None, PathList::new(&[path!("/root_b")]));
-        let key_c = ProjectGroupKey::new(None, PathList::new(&[path!("/root_c")]));
+        let key_b = ProjectGroupKey::new(PathList::new(&[path!("/root_b")]));
+        let key_c = ProjectGroupKey::new(PathList::new(&[path!("/root_c")]));
 
         // Make root_a the active workspace so it's the one eagerly restored.
         window
@@ -8331,7 +8331,7 @@ mod tests {
         window.update(cx, |mw, _, cx| mw.open_sidebar(cx)).unwrap();
         cx.background_executor.run_until_parked();
 
-        let project_key = ProjectGroupKey::new(None, PathList::new(&[path!("/my-project")]));
+        let project_key = ProjectGroupKey::new(PathList::new(&[path!("/my-project")]));
         let keys = window
             .read_with(cx, |mw, _| mw.project_group_keys())
             .unwrap();
@@ -9527,8 +9527,8 @@ mod tests {
             })
             .unwrap();
         cx.run_until_parked();
-        let project_key = ProjectGroupKey::new(None, PathList::new(&[path!("/project")]));
-        let other_key = ProjectGroupKey::new(None, PathList::new(&[path!("/other")]));
+        let project_key = ProjectGroupKey::new(PathList::new(&[path!("/project")]));
+        let other_key = ProjectGroupKey::new(PathList::new(&[path!("/other")]));
         let sidebar_projects = |cx: &TestAppContext| {
             cx.windows()
                 .into_iter()

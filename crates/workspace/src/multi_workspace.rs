@@ -8,7 +8,6 @@ use gpui::{
 };
 pub use project::ProjectGroupKey;
 use project::{DisableAiSettings, Project, WorktreePaths};
-use remote::RemoteConnectionOptions;
 use settings::Settings;
 pub use settings::SidebarSide;
 use std::cell::Cell;
@@ -629,14 +628,7 @@ impl MultiWorkspace {
             move |this, _project, event, _window, cx| match event {
                 project::Event::WorktreePathsChanged { old_worktree_paths } => {
                     if let Some(workspace) = workspace.upgrade() {
-                        let host = workspace
-                            .read(cx)
-                            .project()
-                            .read(cx)
-                            .remote_connection_options(cx)
-                            .cloned();
-                        let old_key =
-                            ProjectGroupKey::from_worktree_paths(old_worktree_paths, host);
+                        let old_key = ProjectGroupKey::from_worktree_paths(old_worktree_paths);
                         this.handle_project_group_key_change(
                             &workspace,
                             &old_key,
@@ -1168,81 +1160,41 @@ impl MultiWorkspace {
         })
     }
 
-    /// Finds an existing workspace whose root paths and host exactly match.
-    pub fn workspace_for_paths(
-        &self,
-        path_list: &PathList,
-        host: Option<&RemoteConnectionOptions>,
-        cx: &App,
-    ) -> Option<Entity<Workspace>> {
+    /// Finds an existing workspace whose root paths exactly match.
+    pub fn workspace_for_paths(&self, path_list: &PathList, cx: &App) -> Option<Entity<Workspace>> {
         self.workspaces()
             .find(|workspace| {
                 let workspace = workspace.read(cx);
-                workspace.project().read(cx).remote_connection_options(cx) == host
-                    && PathList::new(&workspace.root_paths(cx)) == *path_list
+                PathList::new(&workspace.root_paths(cx)) == *path_list
             })
             .cloned()
     }
 
-    /// Finds an existing workspace whose paths match, or creates a new one.
-    ///
-    /// For local projects (`host` is `None`), this delegates to
-    /// [`Self::find_or_create_local_workspace`]. For remote projects, it
-    /// tries an exact path match and, if no existing workspace is found,
-    /// calls `connect_remote` to establish a connection and creates a new
-    /// remote workspace.
-    ///
-    /// The `connect_remote` closure is responsible for any user-facing
-    /// connection UI (e.g. password prompts). It receives the connection
-    /// options and should return a [`Task`] that resolves to the
-    /// [`RemoteClient`] session, or `None` if the connection was
-    /// cancelled.
+    /// Finds an existing workspace whose paths match, or creates a new local one.
     pub fn find_or_create_workspace(
         &mut self,
         paths: PathList,
-        host: Option<RemoteConnectionOptions>,
         provisional_project_group_key: Option<ProjectGroupKey>,
-        connect_remote: impl FnOnce(
-            RemoteConnectionOptions,
-            &mut Window,
-            &mut Context<Self>,
-        ) -> Task<Result<Option<Entity<remote::RemoteClient>>>>
-        + 'static,
         init: Option<Box<dyn FnOnce(&mut Workspace, &mut Window, &mut Context<Workspace>) + Send>>,
         open_mode: OpenMode,
         source_workspace: Option<WeakEntity<Workspace>>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Task<Result<Entity<Workspace>>> {
-        if let Some(workspace) = self.workspace_for_paths(&paths, host.as_ref(), cx) {
+        if let Some(workspace) = self.workspace_for_paths(&paths, cx) {
             self.activate(workspace.clone(), source_workspace, window, cx);
             return Task::ready(Ok(workspace));
         }
 
-        let Some(connection_options) = host else {
-            return self.find_or_create_local_workspace(
-                paths,
-                provisional_project_group_key,
-                init,
-                open_mode,
-                source_workspace,
-                window,
-                cx,
-            );
-        };
-
-        let _ = (
-            connection_options,
-            connect_remote,
+        self.find_or_create_local_workspace(
             paths,
             provisional_project_group_key,
+            init,
+            open_mode,
             source_workspace,
             window,
             cx,
-        );
-        Task::ready(Err(anyhow::anyhow!(
-            "remote editing is removed in zed-kask"
-        )))
+        )
     }
 
     /// Finds an existing workspace in this multi-workspace whose paths match,
@@ -1922,7 +1874,6 @@ impl MultiWorkspace {
                         .find(|workspace| workspace.read(cx).project_group_key(cx) == group_key);
                     if intent == RemovalIntent::KeepProject
                         && same_group.is_none()
-                        && group_key.host().is_none()
                         && !group_key.path_list().is_empty()
                     {
                         reopen_key = Some(group_key.clone());
@@ -1936,9 +1887,9 @@ impl MultiWorkspace {
                         })
                         .unwrap_or_else(|| {
                             if reopen_key.is_none() {
-                                reopen_key = adjacent_key.clone().filter(|key| {
-                                    key.host().is_none() && !key.path_list().is_empty()
-                                });
+                                reopen_key = adjacent_key
+                                    .clone()
+                                    .filter(|key| !key.path_list().is_empty());
                             }
                             let app_state = displayed_workspace.read(cx).app_state().clone();
                             let project = Project::local(

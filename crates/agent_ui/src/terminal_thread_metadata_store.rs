@@ -12,7 +12,6 @@ use db::{
 };
 use futures::{FutureExt, future::Shared};
 use gpui::{AppContext as _, Entity, Global, Task};
-use remote::RemoteConnectionOptions;
 use ui::{App, Context, SharedString};
 use util::ResultExt as _;
 use workspace::PathList;
@@ -54,7 +53,6 @@ pub struct TerminalThreadMetadata {
     pub custom_title: Option<SharedString>,
     pub created_at: DateTime<Utc>,
     pub worktree_paths: WorktreePaths,
-    pub remote_connection: Option<RemoteConnectionOptions>,
     pub working_directory: Option<PathBuf>,
 }
 
@@ -233,45 +231,32 @@ impl TerminalThreadMetadataStore {
     pub fn entries_for_path<'a>(
         &'a self,
         path_list: &PathList,
-        remote_connection: Option<&'a RemoteConnectionOptions>,
     ) -> impl Iterator<Item = &'a TerminalThreadMetadata> + 'a {
         self.terminals_by_paths
             .get(path_list)
             .into_iter()
             .flatten()
             .filter_map(|id| self.terminals.get(id))
-            .filter(move |terminal| {
-                terminal.remote_connection.as_ref().map(|o| o.identity())
-                    == remote_connection.map(|o| o.identity())
-            })
     }
 
     pub fn entries_for_main_worktree_path<'a>(
         &'a self,
         path_list: &PathList,
-        remote_connection: Option<&'a RemoteConnectionOptions>,
     ) -> impl Iterator<Item = &'a TerminalThreadMetadata> + 'a {
         self.terminals_by_main_paths
             .get(path_list)
             .into_iter()
             .flatten()
             .filter_map(|id| self.terminals.get(id))
-            .filter(move |terminal| {
-                terminal.remote_connection.as_ref().map(|o| o.identity())
-                    == remote_connection.map(|o| o.identity())
-            })
     }
 
     pub fn path_is_referenced_by_terminal(
         &self,
         terminal_id: Option<TerminalId>,
         path: &Path,
-        remote_connection: Option<&RemoteConnectionOptions>,
     ) -> bool {
         self.entries().any(|terminal| {
             Some(terminal.terminal_id) != terminal_id
-                && terminal.remote_connection.as_ref().map(|o| o.identity())
-                    == remote_connection.map(|o| o.identity())
                 && terminal
                     .folder_paths()
                     .paths()
@@ -307,7 +292,6 @@ impl TerminalThreadMetadataStore {
     pub fn change_worktree_paths(
         &mut self,
         current_folder_paths: &PathList,
-        remote_connection: Option<&RemoteConnectionOptions>,
         mutate: impl Fn(&mut WorktreePaths),
         cx: &mut Context<Self>,
     ) {
@@ -316,12 +300,6 @@ impl TerminalThreadMetadataStore {
             .get(current_folder_paths)
             .into_iter()
             .flatten()
-            .filter(|id| {
-                self.terminals.get(id).is_some_and(|terminal| {
-                    terminal.remote_connection.as_ref().map(|o| o.identity())
-                        == remote_connection.map(|o| o.identity())
-                })
-            })
             .copied()
             .collect();
 
@@ -518,8 +496,9 @@ impl TerminalThreadMetadataDb {
         self.select::<TerminalThreadMetadata>(
             "SELECT terminal_id, title, custom_title, created_at, \
             working_directory, folder_paths, folder_paths_order, main_worktree_paths, \
-            main_worktree_paths_order, remote_connection, delta_clones \
+            main_worktree_paths_order, delta_clones \
             FROM sidebar_terminal_threads \
+            WHERE remote_connection IS NULL \
             ORDER BY created_at DESC",
         )?()
     }
@@ -546,12 +525,7 @@ impl TerminalThreadMetadataDb {
             } else {
                 (Some(main_serialized.paths), Some(main_serialized.order))
             };
-        let remote_connection = row
-            .remote_connection
-            .as_ref()
-            .map(serde_json::to_string)
-            .transpose()
-            .context("serialize terminal thread remote connection")?;
+        let remote_connection: Option<String> = None;
         let delta_clones = row.worktree_paths.serialized_delta_clones();
 
         self.write(move |conn| {
@@ -613,15 +587,7 @@ impl Column for TerminalThreadMetadata {
             Column::column(statement, next)?;
         let (main_worktree_paths_order_str, next): (Option<String>, i32) =
             Column::column(statement, next)?;
-        let (remote_connection_json, next): (Option<String>, i32) =
-            Column::column(statement, next)?;
         let (delta_clones, next): (Option<String>, i32) = Column::column(statement, next)?;
-
-        let remote_connection = remote_connection_json
-            .as_deref()
-            .map(serde_json::from_str::<RemoteConnectionOptions>)
-            .transpose()
-            .context("deserialize terminal thread remote connection")?;
 
         let worktree_paths = worktree_paths_from_columns((
             folder_paths_str,
@@ -640,7 +606,6 @@ impl Column for TerminalThreadMetadata {
                     .map(SharedString::from),
                 created_at: DateTime::parse_from_rfc3339(&created_at)?.with_timezone(&Utc),
                 worktree_paths,
-                remote_connection,
                 working_directory: working_directory.map(PathBuf::from),
             },
             next,
@@ -673,7 +638,6 @@ mod tests {
             custom_title: None,
             created_at: now,
             worktree_paths,
-            remote_connection: None,
             working_directory: None,
         }
     }
@@ -770,7 +734,6 @@ mod tests {
             store.update(cx, |store, cx| {
                 store.change_worktree_paths(
                     &folder_paths,
-                    None,
                     |paths| {
                         paths.add_path(
                             Path::new("/projects/source"),
@@ -820,7 +783,6 @@ mod tests {
             TerminalThreadMetadataStore::global(cx).update(cx, |store, cx| {
                 store.change_worktree_paths(
                     &old_folder_paths,
-                    None,
                     |paths| {
                         paths.add_path(new_main_path, new_folder_path);
                         paths.remove_folder_path(Path::new("/repo-feature"));
@@ -833,15 +795,10 @@ mod tests {
         cx.update(|cx| {
             let store = TerminalThreadMetadataStore::global(cx);
             let store = store.read(cx);
-            assert!(
-                store
-                    .entries_for_path(&old_folder_paths, None)
-                    .next()
-                    .is_none()
-            );
+            assert!(store.entries_for_path(&old_folder_paths).next().is_none());
             assert_eq!(
                 store
-                    .entries_for_path(&new_folder_paths, None)
+                    .entries_for_path(&new_folder_paths)
                     .map(|entry| entry.terminal_id)
                     .collect::<Vec<_>>(),
                 vec![terminal_id]

@@ -1069,7 +1069,6 @@ impl WorktreePickerDelegate {
             return Vec::new();
         }
         let (_, non_git_paths) = classify_worktrees(self.project.read(cx), cx);
-        let host = self.project.read(cx).remote_connection_options(cx).cloned();
         let switch_targets = self
             .all_worktrees
             .iter()
@@ -1077,7 +1076,6 @@ impl WorktreePickerDelegate {
             .filter_map(|git_worktree| {
                 multi_workspace.workspace_for_paths(
                     &PathList::new(&switch_worktree_paths(&git_worktree.path, &non_git_paths)),
-                    host.as_ref(),
                     cx,
                 )
             })
