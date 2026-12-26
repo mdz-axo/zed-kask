@@ -661,7 +661,6 @@ pub struct ThreadView {
     pub plan_expanded: bool,
     pub queue_expanded: bool,
     pub editor_expanded: bool,
-    pub should_be_following: bool,
     pub editing_message: Option<usize>,
     pub message_queue: MessageQueue,
     pub turn_fields: TurnFields,
@@ -1266,7 +1265,6 @@ impl ThreadView {
             plan_expanded: false,
             queue_expanded: true,
             editor_expanded: false,
-            should_be_following: false,
             editing_message: None,
             message_queue: MessageQueue::default(),
             turn_fields: TurnFields::default(),
@@ -1709,15 +1707,6 @@ impl ThreadView {
             }
         }
         cx.notify();
-    }
-
-    pub(crate) fn sync_follow_agent_state(&mut self, cx: &mut Context<Self>) {
-        self.should_be_following = self
-            .workspace
-            .update(cx, |workspace, _| {
-                workspace.is_being_followed(CollaboratorId::Agent)
-            })
-            .unwrap_or_default();
     }
 
     pub(crate) fn report_activity_completion(
@@ -2293,14 +2282,6 @@ impl ThreadView {
         // was paused by a manual stop.
         self.message_queue.resume();
 
-        if self.should_be_following {
-            self.workspace
-                .update(cx, |workspace, cx| {
-                    workspace.follow(CollaboratorId::Agent, window, cx);
-                })
-                .ok();
-        }
-
         let contents_task = cx.spawn_in(window, async move |_this, cx| {
             let (contents, tracked_buffers) = contents.await?;
 
@@ -2479,7 +2460,6 @@ impl ThreadView {
                 match res {
                     Ok(Some(SubmissionResponse::LegacyCompleted(_))) => {
                         this.current_submission.take();
-                        this.sync_follow_agent_state(cx);
                     }
                     Ok(Some(SubmissionResponse::Accepted(_))) => {}
                     Ok(None) => {}
@@ -3111,9 +3091,6 @@ impl ThreadView {
 
         let cancelled = self.thread.update(cx, |thread, cx| thread.cancel(cx));
 
-        let workspace = self.workspace.clone();
-
-        let should_be_following = self.should_be_following;
         let contents_task = cx.spawn_in(window, async move |this, cx| {
             if let Err(error) = cancelled.await {
                 this.update(cx, |this, cx| {
@@ -3123,13 +3100,6 @@ impl ThreadView {
                 })
                 .log_err();
                 return Err(error);
-            }
-            if should_be_following {
-                workspace
-                    .update_in(cx, |workspace, window, cx| {
-                        workspace.follow(CollaboratorId::Agent, window, cx);
-                    })
-                    .ok();
             }
 
             Ok(Some((entry.content, entry.tracked_buffers)))
@@ -3387,19 +3357,12 @@ impl ThreadView {
         session_id: acp_v2::SessionId,
         request_id: PermissionRequestId,
         outcome: SelectedPermissionOutcome,
-        window: &mut Window,
+        _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         self.conversation.update(cx, |conversation, cx| {
             conversation.authorize_permission_request(session_id, request_id, outcome, cx);
         });
-        if self.should_be_following {
-            self.workspace
-                .update(cx, |workspace, cx| {
-                    workspace.follow(CollaboratorId::Agent, window, cx);
-                })
-                .ok();
-        }
         cx.notify();
     }
 
@@ -3445,20 +3408,13 @@ impl ThreadView {
     pub fn authorize_pending_tool_call(
         &mut self,
         kind: acp_v2::PermissionOptionKind,
-        window: &mut Window,
+        _window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<()> {
         let session_id = self.thread.read(cx).session_id().clone();
         self.conversation.update(cx, |conversation, cx| {
             conversation.authorize_pending_tool_call(&session_id, kind, cx)
         })?;
-        if self.should_be_following {
-            self.workspace
-                .update(cx, |workspace, cx| {
-                    workspace.follow(CollaboratorId::Agent, window, cx);
-                })
-                .ok();
-        }
         cx.notify();
         Some(())
     }
@@ -3789,19 +3745,12 @@ impl ThreadView {
         session_id: acp_v2::SessionId,
         request_id: PermissionRequestId,
         is_allow: bool,
-        window: &mut Window,
+        _window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<()> {
         self.conversation.update(cx, |conversation, cx| {
             conversation.authorize_with_granularity(session_id, request_id, is_allow, cx)
         })?;
-        if self.should_be_following {
-            self.workspace
-                .update(cx, |workspace, cx| {
-                    workspace.follow(CollaboratorId::Agent, window, cx);
-                })
-                .ok();
-        }
         cx.notify();
         Some(())
     }
@@ -3877,35 +3826,6 @@ impl ThreadView {
         self.thread_error_markdown = None;
         self.token_limit_callout_dismissed = true;
         cx.notify();
-    }
-
-    fn is_following(&self, cx: &App) -> bool {
-        match self.thread.read(cx).status() {
-            ThreadStatus::Generating => self
-                .workspace
-                .read_with(cx, |workspace, _| {
-                    workspace.is_being_followed(CollaboratorId::Agent)
-                })
-                .unwrap_or(false),
-            _ => self.should_be_following,
-        }
-    }
-
-    fn toggle_following(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let following = self.is_following(cx);
-
-        self.should_be_following = !following;
-        self.workspace
-            .update(cx, |workspace, cx| {
-                if following {
-                    workspace.unfollow(CollaboratorId::Agent, window, cx);
-                } else {
-                    workspace.follow(CollaboratorId::Agent, window, cx);
-                }
-            })
-            .ok();
-
-        telemetry::event!("Follow Agent Selected", following = !following);
     }
 
     fn callout_border_position(&self) -> CalloutBorderPosition {
@@ -5667,7 +5587,6 @@ impl ThreadView {
                                     .flex_wrap()
                                     .gap_0p5()
                                     .child(self.render_add_context_button(cx))
-                                    .child(self.render_follow_toggle(cx))
                                     .map(|this| match &self.config_options_view {
                                         Some(config_view) => this
                                             .children(config_view.read(cx).response_controls(cx)),
@@ -7207,45 +7126,6 @@ impl ThreadView {
                     editor.insert_skill_crease(&skill, window, cx);
                 });
             })
-    }
-
-    fn render_follow_toggle(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let following = self.is_following(cx);
-
-        let tooltip_label = if following {
-            if self.agent_id.as_ref() == agent::ZED_AGENT_ID.as_ref() {
-                format!("Stop Following the {}", self.agent_id)
-            } else {
-                format!("Stop Following {}", self.agent_id)
-            }
-        } else {
-            if self.agent_id.as_ref() == agent::ZED_AGENT_ID.as_ref() {
-                format!("Follow the {}", self.agent_id)
-            } else {
-                format!("Follow {}", self.agent_id)
-            }
-        };
-
-        IconButton::new("follow-agent", IconName::Crosshair)
-            .icon_size(IconSize::Small)
-            .icon_color(Color::Muted)
-            .toggle_state(following)
-            .selected_icon_color(Some(Color::Custom(cx.theme().players().agent().cursor)))
-            .tooltip(move |_window, cx| {
-                if following {
-                    Tooltip::for_action(tooltip_label.clone(), &Follow, cx)
-                } else {
-                    Tooltip::with_meta(
-                        tooltip_label.clone(),
-                        Some(&Follow),
-                        "Track the agent's location as it reads and edits files.",
-                        cx,
-                    )
-                }
-            })
-            .on_click(cx.listener(move |this, _, window, cx| {
-                this.toggle_following(window, cx);
-            }))
     }
 }
 

@@ -236,11 +236,6 @@ impl Editor {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<()> {
-        if self.leader_id.is_some() {
-            self.discard_edit_prediction(EditPredictionDiscardReason::Ignored, cx);
-            return None;
-        }
-
         let cursor = self.selections.newest_anchor().head();
         let (buffer, cursor_buffer_position) =
             self.buffer.read(cx).text_anchor_for_position(cursor, cx)?;
@@ -1606,7 +1601,7 @@ impl Editor {
         cx: &App,
     ) -> bool {
         maybe!({
-            if self.read_only(cx) || self.leader_id.is_some() {
+            if self.read_only(cx) {
                 return Some(false);
             }
             let provider = self.edit_prediction_provider()?;

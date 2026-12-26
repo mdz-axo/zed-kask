@@ -5,12 +5,11 @@ use crate::{
 };
 use async_compression::futures::bufread::GzipEncoder;
 use collections::{BTreeMap, HashSet};
-use extension::{ExtensionHostProxy, LibManifestEntry};
+use extension::ExtensionHostProxy;
 use fs::{FakeFs, Fs, RealFs, RemoveOptions};
 use futures::{AsyncReadExt, FutureExt, StreamExt, io::BufReader};
 use gpui::{
-    AppContext as _, BackgroundExecutor, BorrowAppContext as _, Entity, EntityId, TaskExt,
-    TestAppContext,
+    AppContext as _, BackgroundExecutor, BorrowAppContext as _, Entity, TaskExt, TestAppContext,
 };
 use http_client::{FakeHttpClient, Response};
 use language::{
