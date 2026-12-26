@@ -43,8 +43,8 @@ Utility tools (`scenario_status` and the `*_status` / `ping` family) may return 
 
 ## Initial and target condition
 
-- **Initial:** a server name from the operator's sweep order (scenarios → kata-kanban → media → remaining; reorder only with a stated connectedness rationale); the source tree at `kask/mcp-servers/<server>/`; the live surface via `list_mcp_tools`; any saved inventory artifact.
-- **Target:** a findings artifact for the server where enumerated tool count == reviewed count (per server and total, `lisp_eval`-reconciled), every finding cites tool + file:line verified by `kask/scripts/check-mcp-review-citations.sh`, efficiency numbers come from measured invocations with the harness named (a blocked axis is recorded as a harness-gap finding, never an asserted number), every tool carries an anchor + fidelity label (or a flagged default), and every finding routes to a named actuator.
+- **Initial condition:** a server name from the operator's sweep order (scenarios → kata-kanban → media → remaining; reorder only with a stated connectedness rationale); the source tree at `kask/mcp-servers/<server>/`; the live surface via `list_mcp_tools`; any saved inventory artifact.
+- **Target condition:** a findings artifact for the server where enumerated tool count == reviewed count (per server and total, `lisp_eval`-reconciled), every finding cites tool + file:line verified by `kask/scripts/check-mcp-review-citations.sh`, efficiency numbers come from measured invocations with the harness named (a blocked axis is recorded as a harness-gap finding, never an asserted number), every tool carries an anchor + fidelity label (or a flagged default), and every finding routes to a named actuator.
 
 ## When to Use
 
@@ -219,7 +219,7 @@ One pass per tool per cycle. For each tool:
     the findings artifact and run `F22` over its path, its
     `citation_check.exit_code`, and the recorded F21 critic pass. A missing
     artifact, nonzero citation exit, or absent/failed critic pass returns
-    `findings_not_accepted`; stop without editing. Detection and acceptance
+    `false`; stop without editing. Detection and acceptance
     must precede correction even when both happen in one run.
 
     Form:

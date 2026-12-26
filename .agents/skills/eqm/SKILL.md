@@ -9,7 +9,7 @@ audience: user
 Measurement instrument for forecast-rationale quality, grounded in Karvetski,
 Huang, Kučinskas et al. (2026, arXiv:2606.30987), "Measuring Judgment Quality in Natural-Language
 Explanations: Evidence from Forecasting Tournaments" — Forecasting Research
-Institute. The paper defines the EQM instrument — 60 theory-guided marker patterns across six families; the reference catalog carries all 60 verbatim from Appendix A.4; the live `market_score_rationale` tool scores the predictive 12 using the decision model (`kask.models.decision_model` — one typed score question per marker, answered with calibrated per-level probabilities, never text). Aggregate only complete tool results to forecast- and forecaster-level composites,
+Institute. The paper defines the EQM instrument — 60 theory-guided marker patterns across six families; the reference catalog carries all 60 verbatim from Appendix A.4; the live `market_score_rationale` tool scores the predictive 12 using the decision model (`kask.models.decision_model` — one typed score question per marker, answered with calibrated per-level probabilities, never text). Aggregates only complete tool results to forecast- and forecaster-level composites,
 validates against realized outcomes, and emits calibration feedback.
 
 ## Goal responsibilities

@@ -48,10 +48,10 @@ itself; it routes to the owners and carries the cycle's memory.
 
 ## Initial and target condition
 
-- **Initial:** funded question(s) on the Open Questions board (the PI has moved
+- **Initial condition:** funded question(s) on the Open Questions board (the PI has moved
   them to `ready`), operator authority to run one session-chaired cycle, and the
   recall context assembled at ORIENT.
-- **Target:** every funded question of the cycle reaches a resolution record
+- **Target condition:** every funded question of the cycle reaches a resolution record
   (adopt / fossil / answer) or a typed stop, with a grounding-verified study
   report on the question's board card; nothing routed to spend without the
   funding gate; every prediction's confidence recorded pre-seal.

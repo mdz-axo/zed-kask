@@ -114,7 +114,7 @@ The full record:
   is a bounded-removal candidate (the D90/D114/D116/D117 class) rather than
   a permanent merge burden.
 
-**Operator checkpoint (UR-3).** A completed record is a recommendation until
+**Operator checkpoint (UR-0).** A completed record is a recommendation until
 the operator rules on it. For every full record, present the purpose, current
 authority, upstream evidence, counterexample, and decision, then record
 `survival_confirmation` — the operator's ruling and date — on the record. An

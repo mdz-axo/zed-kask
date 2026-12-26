@@ -173,7 +173,7 @@ impl OntoAnchorToolOutput {
 impl From<OntoAnchorToolOutput> for LanguageModelToolResultContent {
     fn from(value: OntoAnchorToolOutput) -> Self {
         serde_json::to_string_pretty(&value)
-            .unwrap_or_else(|_| "null".into())
+            .unwrap_or_else(|error| format!("Onto anchor result serialization failed: {error}"))
             .into()
     }
 }

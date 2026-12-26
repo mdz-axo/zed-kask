@@ -14,17 +14,17 @@ Use for work that changes code, configuration, scripts or documentation, includi
 - Work is delegated to a sub-agent and needs disjoint write boundaries, named checks and evidence inspection rather than a completion report taken on trust.
 - A change replaces existing behavior and the obsolete paths must be removed in the same pass.
 
-## Authority and reference models
+## Reference models
 
 The user is the product manager and principal investigator: they hold the question, functional decisions, judgment and veto. The agent owns technical implementation and trade-offs. See `kask/docs/architecture/core/co-research-environment.md` and the Division of Responsibilities. The intake counterpart is the `product-manager` skill: a request that arrives underspecified is structured through product-manager's intake contract (requirement, spec provenance, 2–4 observable criteria, binding constraints and standing rules, gated by `PMB-1`) before this skill's fit-and-implement loop consumes it.
 
 Requirements engineering supplies spec recovery and traceability; PMI program-management practice supplies dependency and shared-work coordination; the Scrum Guide 2020 Definition of Done supplies the requirement for usable, checked work. These are operating disciplines, not scores computed from an agent's own lists.
 
-## Loop contract
+## Initial and target condition
 
-- **Initial:** the user's requirement as stated in their instructions and relevant specifications, with the current tree state known — working tree, affected callers, other streams' in-flight files.
-- **Target:** the requirement implemented and verified through the real capability — machine checks green or their failures honestly reported, obsolete paths removed in the same change, and the functional outcome handed back with evidence; uncommitted work is named as uncommitted and judgment stays with the human.
-- **Check:** pass is every machine check named for the change running green; a red check is reported with its command and output rather than assumed away.
+- **Initial condition:** the user's requirement as stated in their instructions and relevant specifications, with the current tree state known — working tree, affected callers, other streams' in-flight files.
+- **Target condition:** the requirement implemented and verified through the real capability — machine checks green or their failures honestly reported, obsolete paths removed in the same change, and the functional outcome handed back with evidence; uncommitted work is named as uncommitted and judgment stays with the human.
+- **Check & bound:** pass is every machine check named for the change running green; a red check is reported with its command and output rather than assumed away. **Bound:** verification is bounded at 2 rounds — no new evidence at round 2 is a stop, not a retry.
 
 ## D/P labelling
 

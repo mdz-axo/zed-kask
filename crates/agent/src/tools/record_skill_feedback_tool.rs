@@ -53,7 +53,7 @@ impl AgentTool for RecordSkillFeedbackTool {
     const NAME: &'static str = "record_skill_feedback";
 
     fn kind() -> acp::ToolKind {
-        acp::ToolKind::Fetch
+        acp::ToolKind::Other
     }
 
     fn initial_title(
@@ -87,8 +87,9 @@ impl AgentTool for RecordSkillFeedbackTool {
                 .as_deref()
                 .map(str::trim)
                 .filter(|reference| !reference.is_empty());
+            let canonical_skill = agent_skills::canonical_skill_name(&input.skill_id);
             crate::record_operator_feedback(
-                &input.skill_id,
+                canonical_skill,
                 input.accepted,
                 input.note.as_deref(),
                 verdict_ref,
@@ -102,8 +103,7 @@ impl AgentTool for RecordSkillFeedbackTool {
                 .map(|reference| format!(" Verdict reference: {reference}."))
                 .unwrap_or_default();
             Ok(format!(
-                "Recorded model-reported operator feedback: output of {} was {disposition}.{grounding}",
-                input.skill_id
+                "Recorded model-reported operator feedback: output of {canonical_skill} was {disposition}.{grounding}",
             ))
         })
     }
