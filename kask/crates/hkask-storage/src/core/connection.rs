@@ -8,7 +8,7 @@
 //!
 //! ```text
 //! Database::open(path, passphrase)  →  validates passphrase, no SQLite connection
-//! Database::sqlite_pool()           →  creates r2d2 pool with encryption + WAL + schema
+//! Database::sqlite_pool()           →  creates SqlitePool with encryption + WAL + schema
 //! ```rust,no_run
 //!
 //! `open()` handles file infrastructure. `sqlite_pool()` handles everything
@@ -269,7 +269,7 @@ fn immutable_sqlite_uri(path: &str) -> String {
 /// One pool per database file per process.
 ///
 /// A `Database` facade is cheap, but each `sqlite_pool()` used to build an
-/// independent r2d2 pool. Two pools on one file in one process are not just
+/// independent SQLite pool. Two pools on one file in one process are not just
 /// waste: they are the enabling condition for the 2026-12-06 curator
 /// corruption, because process-level POSIX lock state and WAL ownership are
 /// shared across pools in ways independent pool creation cannot see.
@@ -1014,9 +1014,8 @@ impl QuiescedDatabase {
 }
 
 /// How long the exclusive (maintenance) lease waits for a shared lease to
-/// release before reporting failure. r2d2 establishes connections on worker
-/// threads and drops idle pooled connections asynchronously relative to the
-/// caller, and SQLCipher's KDF can hold a worker for seconds; a single
+/// release before reporting failure. Another thread or process may be in the
+/// middle of closing its connection or finishing a SQLCipher KDF; a single
 /// non-blocking probe can therefore observe EWOULDBLOCK while no consumer is
 /// logically open. Waiting converts that recoverable race into a bounded
 /// wait instead of a spurious rotation failure.

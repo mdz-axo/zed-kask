@@ -300,8 +300,8 @@ THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES WITH RE
 
 ## Overview of licenses:
 
-* Apache License 2.0 (914)
-* MIT License (402)
+* Apache License 2.0 (912)
+* MIT License (401)
 * Unicode License v3 (24)
 * Mozilla Public License 2.0 (19)
 * BSD 3-Clause "New" or "Revised" License (18)
@@ -6458,8 +6458,6 @@ Software.
 * [pretty_assertions 1.4.1]( https://github.com/rust-pretty-assertions/rust-pretty-assertions )
 * [quick-error 1.2.3]( http://github.com/tailhook/quick-error )
 * [quick-error 2.0.1]( http://github.com/tailhook/quick-error )
-* [r2d2 0.8.10]( https://github.com/sfackler/r2d2 )
-* [scheduled-thread-pool 0.2.7]( https://github.com/sfackler/scheduled-thread-pool )
 * [serde-transcode 1.2.0]( https://github.com/sfackler/serde-transcode )
 * [serde_spanned 0.6.9]( https://github.com/toml-rs/toml )
 * [streaming-iterator 0.1.9]( https://github.com/sfackler/streaming-iterator )
@@ -26680,37 +26678,6 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
-
-
---------------------------------------------------------------------------------
-
-#### MIT License
-
-##### Used by:
-
-* [r2d2_sqlite 0.25.0]( https://github.com/ivanceras/r2d2-sqlite )
-
-The MIT License (MIT)
-
-Copyright (c) 2015 Jovansonlee Cesar
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
 
 
 --------------------------------------------------------------------------------

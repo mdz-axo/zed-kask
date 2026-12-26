@@ -1,6 +1,6 @@
 //! SqliteDriver — rusqlite-backed DatabaseDriver implementation.
 //!
-//! Uses `r2d2` connection pooling with WAL mode for concurrent read access.
+//! Uses [`crate::SqlitePool`] connection pooling with WAL mode for concurrent read access.
 //! SQLCipher encryption is handled at the connection level (PRAGMA key)
 //! via the pool's connection initializer.
 
@@ -18,8 +18,8 @@ use std::sync::Arc;
 /// contention fails immediately with `SQLITE_BUSY` instead of retrying.
 /// This caused `r2d2: database is locked` errors on per-agent databases.
 ///
-/// Call this on every raw `rusqlite::Connection` or in every r2d2
-/// `with_init` closure before schema operations.
+/// Call this on every raw `rusqlite::Connection` or in every `SqlitePool`
+/// `init` closure before schema operations.
 pub const WAL_PRAGMA_BATCH: &str =
     "PRAGMA busy_timeout = 5000; PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;";
 

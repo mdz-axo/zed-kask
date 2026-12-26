@@ -38,8 +38,7 @@ pub enum SqlitePoolError {
         source: rusqlite::Error,
     },
     #[error(
-        "{path}: timed out after {}s waiting for a pooled connection (max_size={max_size})",
-        timeout.as_secs()
+        "{path}: timed out after {timeout:?} waiting for a pooled connection (max_size={max_size})"
     )]
     Timeout {
         path: String,
@@ -52,7 +51,7 @@ pub enum SqlitePoolError {
 
 /// SQLite's connection is dropped before its optional maintenance lease
 /// (Rust drops struct fields in declaration order).
-pub struct LeasedSqliteConnection {
+struct LeasedSqliteConnection {
     connection: rusqlite::Connection,
     _lease: Option<Arc<std::fs::File>>,
 }
@@ -88,10 +87,12 @@ struct SqlitePoolInner {
     path_label: String,
     flags: rusqlite::OpenFlags,
     init: Option<Box<InitHook>>,
-    lease: Option<Arc<std::fs::File>>,
     max_size: u32,
     connection_timeout: Duration,
+    /// Declared before `lease` so idle SQLite connections drop before the
+    /// pool-level maintenance lease handle.
     state: Mutex<PoolState>,
+    lease: Option<Arc<std::fs::File>>,
     available: Condvar,
 }
 
@@ -177,11 +178,6 @@ impl SqlitePool {
         Self::builder().memory().max_size(1).build()
     }
 
-    /// Build a file-backed pool with default flags and `max_size(8)`.
-    pub fn file(path: impl AsRef<Path>) -> Result<Self, SqlitePoolError> {
-        Self::builder().file(path).build()
-    }
-
     /// Maximum number of concurrent connections allowed by this pool.
     pub fn max_size(&self) -> u32 {
         self.inner.max_size
@@ -228,7 +224,7 @@ impl SqlitePool {
                 });
             }
             let remaining = deadline.saturating_duration_since(now);
-            let (guard, wait_res) = self
+            let (guard, _) = self
                 .inner
                 .available
                 .wait_timeout(state, remaining)
@@ -236,18 +232,6 @@ impl SqlitePool {
                     path: self.inner.path_label.clone(),
                 })?;
             state = guard;
-
-            if wait_res.timed_out()
-                && state.idle.is_empty()
-                && state.total >= self.inner.max_size as usize
-                && Instant::now() >= deadline
-            {
-                return Err(SqlitePoolError::Timeout {
-                    path: self.inner.path_label.clone(),
-                    timeout: self.inner.connection_timeout,
-                    max_size: self.inner.max_size,
-                });
-            }
         }
     }
 }
