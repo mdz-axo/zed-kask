@@ -8025,7 +8025,6 @@ dependencies = [
  "nostr-sdk",
  "regex",
  "rmcp",
- "rustls-pemfile",
  "serde",
  "serde_json",
  "tempfile",
