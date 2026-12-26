@@ -1,4 +1,4 @@
-4509
+4542
 # Duplication-cluster ratchet (simplification program, Phase 1.2).
 # Metric: jscpd 5.4.0 --min-tokens 70 statistics.total.clones
 # over kask/ + fork-diverged files vs the scan base pinned in
@@ -7,3 +7,7 @@
 # removals and in the upstream-merge commit (together with the scan-base pin).
 # 2026-12-25: tightened 4518 -> 4509 after deduplicating WalletEngine::from_parts
 # (hkask-mcp-wallet/src/engine.rs) and SignNostr* dispatch (kask_bridge/src/inference_ipc_server.rs).
+# 2026-12-26 (D147): 4509 -> 4542 — removing pet*, audio, google_ai, and wasm features
+# touched previously untouched upstream files (e.g. languages/src/python.rs,
+# settings_ui/src/page_data.rs), adding their pre-existing code to the scan set
+# (net -52,610 lines; zero new duplication introduced).
