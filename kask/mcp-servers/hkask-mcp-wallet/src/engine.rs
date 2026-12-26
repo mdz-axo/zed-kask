@@ -746,22 +746,14 @@ impl WalletEngine {
         .map_err(|e| WalletError::Locked(format!("failed to open SQLCipher wallet DB: {e}")))?;
 
         let ledger = WalletLedger::open_encrypted(&config.db_path, &passphrase)?;
-        let default_p2pk = derive_nip61_p2pk_key(&seed);
-
-        Ok(Self {
+        Ok(Self::from_parts(
             config,
+            db,
+            ledger,
+            seed,
             approval,
             connector_factory,
-            localstore: Arc::new(db),
-            ledger: Arc::new(ledger),
-            seed,
-            p2pk_signing_keys: vec![default_p2pk],
-            wallets: RwLock::new(HashMap::new()),
-            db_unlocked: true,
-            approval_hmac_key: None,
-            consumed_approvals: std::sync::Mutex::new(std::collections::HashMap::new()),
-            operation_lock: Arc::new(Mutex::new(())),
-        })
+        ))
     }
 
     /// Construct an in-memory `WalletEngine` for deterministic tests.
@@ -775,8 +767,26 @@ impl WalletEngine {
             .await
             .map_err(|e| WalletError::Locked(format!("failed to open in-memory DB: {e}")))?;
         let ledger = WalletLedger::open_in_memory()?;
+        Ok(Self::from_parts(
+            config,
+            db,
+            ledger,
+            seed,
+            approval,
+            connector_factory,
+        ))
+    }
+
+    fn from_parts(
+        config: WalletConfig,
+        db: WalletSqlcipherDb,
+        ledger: WalletLedger,
+        seed: Zeroizing<[u8; 64]>,
+        approval: Arc<dyn ApprovalPort>,
+        connector_factory: Arc<dyn ConnectorFactory>,
+    ) -> Self {
         let default_p2pk = derive_nip61_p2pk_key(&seed);
-        Ok(Self {
+        Self {
             config,
             approval,
             connector_factory,
@@ -789,7 +799,7 @@ impl WalletEngine {
             approval_hmac_key: None,
             consumed_approvals: std::sync::Mutex::new(std::collections::HashMap::new()),
             operation_lock: Arc::new(Mutex::new(())),
-        })
+        }
     }
 
     /// Enable editor-held receipt verification for this engine. The key is

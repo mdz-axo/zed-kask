@@ -1,10 +1,9 @@
-4518
+4509
 # Duplication-cluster ratchet (simplification program, Phase 1.2).
 # Metric: jscpd 5.4.0 --min-tokens 70 statistics.total.clones
 # over kask/ + fork-diverged files vs the scan base pinned in
 # duplication-scan-base.txt. The scan reads the shared working tree.
 # Bump in the same commit as the addition that justifies it; refresh after
 # removals and in the upstream-merge commit (together with the scan-base pin).
-# 2026-12-25: tightened 4526 -> 4518 after core kask/crates debt repayment
-# commit 278c6b11b1 (F001-F007: wallet_approval restore-policy & handler dedupe,
-# experimentation budget SQL/migrations, mcp_server! @struct arm, runtime env helpers).
+# 2026-12-25: tightened 4518 -> 4509 after deduplicating WalletEngine::from_parts
+# (hkask-mcp-wallet/src/engine.rs) and SignNostr* dispatch (kask_bridge/src/inference_ipc_server.rs).

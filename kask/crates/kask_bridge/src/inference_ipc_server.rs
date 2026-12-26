@@ -1190,129 +1190,28 @@ async fn dispatch(
 ) -> InferenceOutcome {
     let params = request.params;
 
+    if let Some(admitted) = admit_nostr_sign(&request.method, &params) {
+        return dispatch_nostr_sign(nostr_sign_tx, params.tool_grant, admitted).await;
+    }
+
     match request.method {
-        // ── Nostr signing (D106 / D109 / D112 / D113) ───────────────────
-        InferenceMethod::SignNostrNote => {
-            let admitted = crate::nostr_signing::admit_note(
-                params.tool_grant.as_deref(),
-                params.nostr_content.as_deref(),
-                params.nostr_created_at,
-                params.nostr_relays.clone().unwrap_or_default(),
-                params.nostr_imeta.clone(),
-                params.nostr_quote.clone(),
-                params.nostr_pow_bits,
-            );
-            dispatch_nostr_sign(nostr_sign_tx, params.tool_grant, admitted).await
-        }
-        InferenceMethod::SignBlossomUpload => {
-            let admitted = crate::nostr_signing::admit_blossom_upload(
-                params.tool_grant.as_deref(),
-                params.nostr_created_at,
-                params.blossom_expiration,
-                params.blossom_server_domains.clone(),
-                params.nostr_relays.clone().unwrap_or_default(),
-                params.blossom_blobs.clone(),
-            );
-            dispatch_nostr_sign(nostr_sign_tx, params.tool_grant, admitted).await
-        }
-        InferenceMethod::SignNostrZapRequest => {
-            let admitted = crate::nostr_signing::admit_zap_request(
-                params.tool_grant.as_deref(),
-                params.nostr_zap_request.as_ref(),
-            );
-            dispatch_nostr_sign(nostr_sign_tx, params.tool_grant, admitted).await
-        }
-        InferenceMethod::SignNostrNutzap => {
-            let admitted = crate::nostr_signing::admit_nutzap(
-                params.tool_grant.as_deref(),
-                params.nostr_nutzap.as_ref(),
-            );
-            dispatch_nostr_sign(nostr_sign_tx, params.tool_grant, admitted).await
-        }
-        InferenceMethod::SignNostrReaction => {
-            let admitted = crate::nostr_signing::admit_reaction(
-                params.tool_grant.as_deref(),
-                params.nostr_reaction.as_ref(),
-            );
-            dispatch_nostr_sign(nostr_sign_tx, params.tool_grant, admitted).await
-        }
-        InferenceMethod::SignNostrReply => {
-            let admitted = crate::nostr_signing::admit_reply(
-                params.tool_grant.as_deref(),
-                params.nostr_reply.as_ref(),
-            );
-            dispatch_nostr_sign(nostr_sign_tx, params.tool_grant, admitted).await
-        }
-        InferenceMethod::SignNostrDeletion => {
-            let admitted = crate::nostr_signing::admit_deletion(
-                params.tool_grant.as_deref(),
-                params.nostr_deletion.as_ref(),
-            );
-            dispatch_nostr_sign(nostr_sign_tx, params.tool_grant, admitted).await
-        }
-        InferenceMethod::SignNostrRepost => {
-            let admitted = crate::nostr_signing::admit_repost(
-                params.tool_grant.as_deref(),
-                params.nostr_repost.as_ref(),
-            );
-            dispatch_nostr_sign(nostr_sign_tx, params.tool_grant, admitted).await
-        }
-        InferenceMethod::SignNostrFollows => {
-            let admitted = crate::nostr_signing::admit_follows(
-                params.tool_grant.as_deref(),
-                params.nostr_follows.as_ref(),
-            );
-            dispatch_nostr_sign(nostr_sign_tx, params.tool_grant, admitted).await
-        }
-        InferenceMethod::SignNostrArticle => {
-            let admitted = crate::nostr_signing::admit_article(
-                params.tool_grant.as_deref(),
-                params.nostr_article.as_ref(),
-            );
-            dispatch_nostr_sign(nostr_sign_tx, params.tool_grant, admitted).await
-        }
-        InferenceMethod::SignNostrProfile => {
-            let admitted = crate::nostr_signing::admit_profile(
-                params.tool_grant.as_deref(),
-                params.nostr_profile.as_ref(),
-            );
-            dispatch_nostr_sign(nostr_sign_tx, params.tool_grant, admitted).await
-        }
-        InferenceMethod::SignNostrHighlight => {
-            let admitted = crate::nostr_signing::admit_highlight(
-                params.tool_grant.as_deref(),
-                params.nostr_highlight.as_ref(),
-            );
-            dispatch_nostr_sign(nostr_sign_tx, params.tool_grant, admitted).await
-        }
-        InferenceMethod::SignNostrGitNip34 => {
-            let admitted = crate::nostr_signing::admit_nip34_git(
-                params.tool_grant.as_deref(),
-                params.nostr_git_nip34.as_ref(),
-                &[],
-            );
-            dispatch_nostr_sign(nostr_sign_tx, params.tool_grant, admitted).await
-        }
-        InferenceMethod::SignNostrKanban => {
-            let admitted = crate::nostr_signing::admit_nip100_kanban(
-                params.tool_grant.as_deref(),
-                params.nostr_kanban.as_ref(),
-            );
-            dispatch_nostr_sign(nostr_sign_tx, params.tool_grant, admitted).await
-        }
-        InferenceMethod::SignNostrWon => {
-            let admitted = crate::nostr_signing::admit_won(
-                params.tool_grant.as_deref(),
-                params.nostr_won.as_ref(),
-            );
-            dispatch_nostr_sign(nostr_sign_tx, params.tool_grant, admitted).await
-        }
-        InferenceMethod::SignNostrList => {
-            let admitted = crate::nostr_signing::admit_list(
-                params.tool_grant.as_deref(),
-                params.nostr_list.as_ref(),
-            );
-            dispatch_nostr_sign(nostr_sign_tx, params.tool_grant, admitted).await
+        InferenceMethod::SignNostrNote
+        | InferenceMethod::SignBlossomUpload
+        | InferenceMethod::SignNostrZapRequest
+        | InferenceMethod::SignNostrNutzap
+        | InferenceMethod::SignNostrReaction
+        | InferenceMethod::SignNostrReply
+        | InferenceMethod::SignNostrDeletion
+        | InferenceMethod::SignNostrRepost
+        | InferenceMethod::SignNostrFollows
+        | InferenceMethod::SignNostrArticle
+        | InferenceMethod::SignNostrProfile
+        | InferenceMethod::SignNostrHighlight
+        | InferenceMethod::SignNostrGitNip34
+        | InferenceMethod::SignNostrKanban
+        | InferenceMethod::SignNostrWon
+        | InferenceMethod::SignNostrList => {
+            unreachable!("handled by admit_nostr_sign above")
         }
 
         // ── Wallet spend approval & NWC queries (D110) ───────
@@ -1408,6 +1307,75 @@ fn inference_result_outcome(result: Result<InferenceResult, InferenceError>) -> 
             error: InferenceErrorPayload::from(error),
         },
     }
+}
+
+fn admit_nostr_sign(
+    method: &InferenceMethod,
+    params: &hkask_ipc_wire::inference_ipc::InferenceParams,
+) -> Option<Result<crate::nostr_signing::NostrSignOperation, InferenceErrorPayload>> {
+    let grant = params.tool_grant.as_deref();
+    Some(match method {
+        InferenceMethod::SignNostrNote => crate::nostr_signing::admit_note(
+            grant,
+            params.nostr_content.as_deref(),
+            params.nostr_created_at,
+            params.nostr_relays.clone().unwrap_or_default(),
+            params.nostr_imeta.clone(),
+            params.nostr_quote.clone(),
+            params.nostr_pow_bits,
+        ),
+        InferenceMethod::SignBlossomUpload => crate::nostr_signing::admit_blossom_upload(
+            grant,
+            params.nostr_created_at,
+            params.blossom_expiration,
+            params.blossom_server_domains.clone(),
+            params.nostr_relays.clone().unwrap_or_default(),
+            params.blossom_blobs.clone(),
+        ),
+        InferenceMethod::SignNostrZapRequest => {
+            crate::nostr_signing::admit_zap_request(grant, params.nostr_zap_request.as_ref())
+        }
+        InferenceMethod::SignNostrNutzap => {
+            crate::nostr_signing::admit_nutzap(grant, params.nostr_nutzap.as_ref())
+        }
+        InferenceMethod::SignNostrReaction => {
+            crate::nostr_signing::admit_reaction(grant, params.nostr_reaction.as_ref())
+        }
+        InferenceMethod::SignNostrReply => {
+            crate::nostr_signing::admit_reply(grant, params.nostr_reply.as_ref())
+        }
+        InferenceMethod::SignNostrDeletion => {
+            crate::nostr_signing::admit_deletion(grant, params.nostr_deletion.as_ref())
+        }
+        InferenceMethod::SignNostrRepost => {
+            crate::nostr_signing::admit_repost(grant, params.nostr_repost.as_ref())
+        }
+        InferenceMethod::SignNostrFollows => {
+            crate::nostr_signing::admit_follows(grant, params.nostr_follows.as_ref())
+        }
+        InferenceMethod::SignNostrArticle => {
+            crate::nostr_signing::admit_article(grant, params.nostr_article.as_ref())
+        }
+        InferenceMethod::SignNostrProfile => {
+            crate::nostr_signing::admit_profile(grant, params.nostr_profile.as_ref())
+        }
+        InferenceMethod::SignNostrHighlight => {
+            crate::nostr_signing::admit_highlight(grant, params.nostr_highlight.as_ref())
+        }
+        InferenceMethod::SignNostrGitNip34 => {
+            crate::nostr_signing::admit_nip34_git(grant, params.nostr_git_nip34.as_ref(), &[])
+        }
+        InferenceMethod::SignNostrKanban => {
+            crate::nostr_signing::admit_nip100_kanban(grant, params.nostr_kanban.as_ref())
+        }
+        InferenceMethod::SignNostrWon => {
+            crate::nostr_signing::admit_won(grant, params.nostr_won.as_ref())
+        }
+        InferenceMethod::SignNostrList => {
+            crate::nostr_signing::admit_list(grant, params.nostr_list.as_ref())
+        }
+        _ => return None,
+    })
 }
 
 async fn dispatch_nostr_sign(
