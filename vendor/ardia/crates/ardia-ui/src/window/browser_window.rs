@@ -5452,7 +5452,9 @@ impl BrowserWindowView {
             .map(|tab| tab.display_title())
             .unwrap_or_else(|| "Ardia".to_owned());
         if title != self.title {
-            window.set_window_title(&title);
+            if self.owns_window {
+                window.set_window_title(&title);
+            }
             self.title = title;
         }
     }

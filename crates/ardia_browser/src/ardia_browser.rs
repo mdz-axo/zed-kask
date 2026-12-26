@@ -266,7 +266,8 @@ impl ArdiaBrowserView {
         cx: &mut Context<Self>,
     ) -> Self {
         // Register the containing window for engine startup and refreshes, but construct
-        // the view in embedded mode so Ardia-window loss closes only this panel item.
+        // the view in embedded mode so Ardia leaves host window ownership (closing and title)
+        // with Zed.
         host.register_gpui_window(window_id.clone(), window.window_handle());
         let browser =
             cx.new(|cx| BrowserWindowView::new_embedded(host, window_id.clone(), window, cx));
@@ -1106,6 +1107,77 @@ mod tests {
             "reopening the panel must reuse the replacement Ardia window"
         );
         assert!(snapshot.window(replacement_window_id.as_str()).is_some());
+    }
+
+    #[gpui::test]
+    async fn embedded_browser_preserves_containing_window_title(cx: &mut TestAppContext) {
+        let (host, window_id, _engine) = test_host();
+        let store = host.store().clone();
+        let tab_id = store
+            .snapshot()
+            .window(window_id.as_str())
+            .and_then(|window| window.active_tab().cloned())
+            .expect("active tab");
+        store
+            .dispatch(Action::UpdatePage {
+                tab: tab_id.clone(),
+                update: ardia_state::PageUpdate {
+                    title: Some("Example Domain".into()),
+                    ..Default::default()
+                },
+            })
+            .expect("set browser tab title");
+
+        init_settings_test(cx);
+        let window = cx.add_window(|window, cx| {
+            window.set_window_title("zed-kask — workspace");
+            ArdiaBrowserView::new(host, window_id, window, cx)
+        });
+        let cx = &mut VisualTestContext::from_window(window.into(), cx);
+        cx.run_until_parked();
+
+        assert_eq!(
+            cx.window_title().as_deref(),
+            Some("zed-kask — workspace"),
+            "embedded browser must not overwrite the containing Zed window title"
+        );
+        let browser_title = window
+            .read_with(cx, |view, cx| {
+                view.browser()
+                    .expect("ready browser")
+                    .read(cx)
+                    .title()
+                    .to_string()
+            })
+            .expect("read browser title");
+        assert_eq!(browser_title, "Example Domain");
+
+        store
+            .dispatch(Action::UpdatePage {
+                tab: tab_id,
+                update: ardia_state::PageUpdate {
+                    title: Some("Second Page".into()),
+                    ..Default::default()
+                },
+            })
+            .expect("update browser tab title after mount");
+        cx.run_until_parked();
+
+        assert_eq!(
+            cx.window_title().as_deref(),
+            Some("zed-kask — workspace"),
+            "live page title updates must not overwrite the containing Zed window title"
+        );
+        let updated_browser_title = window
+            .read_with(cx, |view, cx| {
+                view.browser()
+                    .expect("ready browser")
+                    .read(cx)
+                    .title()
+                    .to_string()
+            })
+            .expect("read updated browser title");
+        assert_eq!(updated_browser_title, "Second Page");
     }
 
     #[gpui::test]
