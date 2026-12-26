@@ -41,7 +41,6 @@ members = [
     "crates/debugger_tools",
     "crates/debugger_ui",
     "crates/deepseek",
-    "crates/dev_container",
     "crates/kanban_panel",
     "crates/hkask-panel-ui",
     "crates/diagnostics",
@@ -160,9 +159,6 @@ members = [
     "crates/refineable/derive_refineable",
     "crates/release_channel",
     "crates/remote",
-    "crates/remote_connection",
-    "crates/remote_server",
-    "crates/remote_server_download",
     "crates/reqwest_client",
     "crates/rope",
     "crates/rpc",
@@ -378,7 +374,6 @@ debugger_tools = { path = "crates/debugger_tools" }
 debugger_ui = { path = "crates/debugger_ui" }
 deepseek = { path = "crates/deepseek" }
 derive_refineable = { path = "crates/refineable/derive_refineable" }
-dev_container = { path = "crates/dev_container" }
 
 kanban_panel = { path = "crates/kanban_panel" }
 hkask_panel_ui = { path = "crates/hkask-panel-ui", package = "hkask-panel-ui" }
@@ -511,9 +506,6 @@ recent_projects = { path = "crates/recent_projects" }
 refineable = { path = "crates/refineable" }
 release_channel = { path = "crates/release_channel" }
 remote = { path = "crates/remote" }
-remote_connection = { path = "crates/remote_connection" }
-remote_server = { path = "crates/remote_server" }
-remote_server_download = { path = "crates/remote_server_download" }
 reqwest_client = { path = "crates/reqwest_client" }
 rodio = { git = "https://github.com/RustAudio/rodio", rev = "3ee9745862279ce1d18db593155016e7ce024aeb", default-features = false, features = ["wav", "mp3", "flac", "vorbis", "mp4", "playback", "wav_output", "recording"] }
 rope = { path = "crates/rope" }
@@ -996,7 +988,6 @@ rustls-pemfile = "2"
 which = "8"
 windows-core = "0.62"
 windows-registry = "0.6.0"
-yaml-rust2 = { version = "0.8", default-features = false }
 yawc = { version = "0.4", default-features = false }
 zeroize = "1.8"
 zstd = { version = "0.13", default-features = false, features = ["legacy", "arrays"] }

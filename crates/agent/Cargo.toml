@@ -127,14 +127,6 @@ serde_json_lenient.workspace = true
 settings = { workspace = true, "features" = ["test-support"] }
 smol.workspace = true
 
-# Feature-propagation-only dev-dep: not `use`d in source. `project`'s
-# `test-support` above pulls in `remote/test-support`, which exposes
-# `RemoteConnectionOptions::Mock`. The match arm handling that variant in
-# `remote_connection` is gated on `remote_connection`'s own `test-support`, so
-# both must be on together or the match is non-exhaustive (E0004) whenever this
-# crate's dev-deps are in the graph.
-remote_connection = { workspace = true, "features" = ["test-support"] }
-
 theme = { workspace = true, "features" = ["test-support"] }
 theme_settings.workspace = true
 
@@ -142,9 +134,6 @@ unindent.workspace = true
 
 zed_credentials_provider = { workspace = true, features = ["test-support"] }
 zlog.workspace = true
-
-[package.metadata.cargo-machete]
-ignored = ["remote_connection"]
 
 [[bench]]
 name = "lisp_eval_tool_path"

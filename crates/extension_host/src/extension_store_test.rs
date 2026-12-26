@@ -4380,3 +4380,91 @@ impl Extension for FakeExtension {
         anyhow::bail!("not supported by FakeExtension")
     }
 }
+
+#[gpui::test]
+async fn test_local_extension_registry_fetches_lsp_mcp_and_theme_without_remote(
+    cx: &mut TestAppContext,
+) {
+    init_test(cx);
+    let fs = FakeFs::new(cx.executor());
+    let payload = json!({
+        "data": [
+            {
+                "id": "rust-lsp-ext",
+                "name": "Rust LSP",
+                "version": "1.0.0",
+                "description": "Language server extension",
+                "authors": ["zed"],
+                "repository": "https://example.com/rust-lsp",
+                "schema_version": 1,
+                "wasm_api_version": null,
+                "published_at": "2026-01-01T00:00:00Z",
+                "download_count": 100,
+                "provides": ["language-servers"]
+            },
+            {
+                "id": "mcp-ext",
+                "name": "MCP Context Server",
+                "version": "1.0.0",
+                "description": "MCP server extension",
+                "authors": ["zed"],
+                "repository": "https://example.com/mcp",
+                "schema_version": 1,
+                "wasm_api_version": null,
+                "published_at": "2026-01-01T00:00:00Z",
+                "download_count": 50,
+                "provides": ["context-servers"]
+            },
+            {
+                "id": "theme-ext",
+                "name": "Custom Theme",
+                "version": "1.0.0",
+                "description": "Theme extension",
+                "authors": ["zed"],
+                "repository": "https://example.com/theme",
+                "schema_version": 1,
+                "wasm_api_version": null,
+                "published_at": "2026-01-01T00:00:00Z",
+                "download_count": 75,
+                "provides": ["themes"]
+            }
+        ]
+    });
+    let body = serde_json::to_string(&payload).unwrap();
+    let http_client = FakeHttpClient::create(move |request| {
+        let body = body.clone();
+        async move {
+            assert!(
+                request.uri().path().ends_with("/extensions"),
+                "unexpected extension registry path: {}",
+                request.uri()
+            );
+            Ok(Response::builder().status(200).body(body.into()).unwrap())
+        }
+    });
+
+    let store = cx.new(|cx| {
+        ExtensionStore::new(
+            PathBuf::from("/extensions"),
+            None,
+            Arc::new(ExtensionHostProxy::new()),
+            fs,
+            http_client.clone(),
+            http_client,
+            None,
+            managed_resources(cx),
+            cx,
+        )
+    });
+    cx.run_until_parked();
+
+    let fetched = store
+        .update(cx, |store, cx| store.fetch_extensions(None, None, cx))
+        .await
+        .unwrap();
+    let ids: Vec<&str> = fetched.iter().map(|ext| ext.id.as_ref()).collect();
+    assert_eq!(ids, vec!["rust-lsp-ext", "mcp-ext", "theme-ext"]);
+    store.read_with(cx, |store, _| {
+        assert!(store.remote_clients.is_empty());
+    });
+}

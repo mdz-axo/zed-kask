@@ -15,7 +15,6 @@ use futures::{FutureExt, StreamExt};
 use git_ui::multi_diff_view::MultiDiffView;
 use git_ui_core::file_diff_view::FileDiffView;
 use gpui::{App, AsyncApp, Global, TaskExt, WindowHandle};
-use recent_projects::{RemoteSettings, navigate_to_positions, open_remote_project};
 use remote::{RemoteConnectionOptions, WslConnectionOptions};
 use settings::Settings;
 use std::path::{Path, PathBuf};
@@ -211,12 +210,6 @@ impl OpenRequest {
         Ok(this)
     }
 
-    fn parse_file_path(&mut self, file: &str) {
-        if let Some(decoded) = urlencoding::decode(file).log_err() {
-            self.open_paths.push(decoded.into_owned())
-        }
-    }
-
     fn parse_local_file_path(&mut self, file: &str) {
         if let Some(decoded) = urlencoding::decode(file).log_err() {
             self.open_paths
@@ -308,27 +301,8 @@ impl OpenRequest {
             Some(urlencoding::decode(url.username())?.into_owned())
         };
         let port = url.port();
-        // Refuse earlier local paths; earlier ssh paths are left to the connection check below.
-        anyhow::ensure!(
-            self.open_paths.is_empty() || self.remote_connection.is_some(),
-            "cannot open both local and ssh paths"
-        );
-        let mut connection_options =
-            RemoteSettings::get_global(cx).connection_options_for(host, port, username);
-        if let Some(password) = url.password() {
-            connection_options.password = Some(urlencoding::decode(password)?.into_owned());
-        }
-
-        let connection_options = RemoteConnectionOptions::Ssh(connection_options);
-        if let Some(ssh_connection) = &self.remote_connection {
-            anyhow::ensure!(
-                *ssh_connection == connection_options,
-                "cannot open multiple different remote connections"
-            );
-        }
-        self.remote_connection = Some(connection_options);
-        self.parse_file_path(url.path());
-        Ok(())
+        let _ = (host, username, port, cx);
+        anyhow::bail!("ssh:// remote workspaces are removed in zed-kask")
     }
 }
 
@@ -583,6 +557,38 @@ pub async fn open_paths_with_positions(
     Ok((multi_workspace, items))
 }
 
+fn navigate_to_positions(
+    window: &WindowHandle<MultiWorkspace>,
+    items: impl IntoIterator<Item = Option<Box<dyn workspace::item::ItemHandle>>>,
+    positions: &[PathWithPosition],
+    cx: &mut AsyncApp,
+) {
+    for (item, path) in items.into_iter().zip(positions) {
+        let Some(item) = item else {
+            continue;
+        };
+        let Some(row) = path.row else {
+            continue;
+        };
+        if let Some(active_editor) = item.downcast::<editor::Editor>() {
+            window
+                .update(cx, |_, window, cx| {
+                    active_editor.update(cx, |editor, cx| {
+                        let row = row.saturating_sub(1);
+                        let col = path.column.unwrap_or(0).saturating_sub(1);
+                        let Some(buffer) = editor.buffer().read(cx).as_singleton() else {
+                            return;
+                        };
+                        let buffer_snapshot = buffer.read(cx).snapshot();
+                        let point = buffer_snapshot.point_from_external_input(row, col);
+                        editor.go_to_singleton_buffer_point(point, window, cx);
+                    });
+                })
+                .ok();
+        }
+    }
+}
+
 pub async fn handle_cli_connection(
     (mut requests, responses): (
         mpsc::UnboundedReceiver<CliRequest>,
@@ -610,11 +616,9 @@ pub async fn handle_cli_request(
             diff_paths,
             diff_all,
             wait,
-            wsl,
             mut open_behavior,
             env,
             user_data_dir: _,
-            dev_container,
             cwd,
         } => {
             if !urls.is_empty() {
@@ -624,8 +628,8 @@ pub async fn handle_cli_request(
                             urls,
                             diff_paths,
                             diff_all,
-                            dev_container,
-                            wsl,
+                            dev_container: false,
+                            wsl: None,
                             open_behavior: Some(open_behavior),
                         },
                         cx,
@@ -681,7 +685,7 @@ pub async fn handle_cli_request(
                 open_behavior,
                 responses.as_ref(),
                 wait,
-                dev_container,
+                false,
                 app_state.clone(),
                 env,
                 cwd,
@@ -943,26 +947,8 @@ async fn open_workspaces(
                     errored = true
                 }
             }
-            SerializedWorkspaceLocation::Remote(mut connection) => {
-                let app_state = app_state.clone();
-                if let RemoteConnectionOptions::Ssh(options) = &mut connection {
-                    cx.update(|cx| {
-                        RemoteSettings::get_global(cx)
-                            .fill_connection_options_from_settings(options)
-                    });
-                }
-                cx.spawn(async move |cx| {
-                    open_remote_project(
-                        connection,
-                        workspace_paths.paths().to_vec(),
-                        app_state,
-                        open_options,
-                        cx,
-                    )
-                    .await
-                    .log_err();
-                })
-                .detach();
+            SerializedWorkspaceLocation::Remote(_) => {
+                log::warn!("remote workspaces are no longer supported in zed-kask");
             }
         }
     }
@@ -2754,12 +2740,10 @@ mod tests {
             urls: vec![],
             diff_paths: vec![],
             diff_all: false,
-            wsl: None,
             wait: false,
             open_behavior,
             env: None,
             user_data_dir: None,
-            dev_container: false,
             cwd: None,
         }
     }
@@ -2773,12 +2757,10 @@ mod tests {
             urls,
             diff_paths: vec![],
             diff_all: false,
-            wsl: None,
             wait: false,
             open_behavior,
             env: None,
             user_data_dir: None,
-            dev_container: false,
             cwd: None,
         }
     }

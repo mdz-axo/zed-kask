@@ -1219,13 +1219,10 @@ async fn open_worktree_workspace(
                 path_list,
                 remote_connection_options,
                 None,
-                move |connection_options, window, cx| {
-                    remote_connection::connect_with_modal(
-                        &active_workspace,
-                        connection_options,
-                        window,
-                        cx,
-                    )
+                move |_connection_options, _window, _cx| {
+                    gpui::Task::ready(Err(anyhow::anyhow!(
+                        "remote editing is removed in zed-kask"
+                    )))
                 },
                 init,
                 OpenMode::Add,
@@ -1237,7 +1234,7 @@ async fn open_worktree_workspace(
         })?;
 
     let result = workspace_task.await;
-    remote_connection::dismiss_connection_modal(&modal_workspace, cx);
+    let _ = modal_workspace;
     let new_workspace = result?;
 
     let panels_task = new_workspace.update(cx, |workspace, _cx| workspace.take_panels_task());

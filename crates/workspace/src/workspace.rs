@@ -13,13 +13,11 @@ pub mod pane_group;
 pub mod path_list {
     pub use util::path_list::{PathList, SerializedPathList};
 }
+pub mod focus_follows_mouse;
 pub mod path_link;
 mod persistence;
 pub mod searchable;
 pub mod security_modal;
-pub mod shared_screen;
-pub use shared_screen::SharedScreen;
-pub mod focus_follows_mouse;
 mod status_bar;
 pub mod tasks;
 mod theme_preview;
@@ -5797,21 +5795,6 @@ impl Workspace {
         item
     }
 
-    pub fn open_shared_screen(
-        &mut self,
-        peer_id: PeerId,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if let Some(shared_screen) =
-            self.shared_screen_for_peer(peer_id, &self.active_pane, window, cx)
-        {
-            self.active_pane.update(cx, |pane, cx| {
-                pane.add_item(Box::new(shared_screen), false, true, None, window, cx)
-            });
-        }
-    }
-
     pub fn auto_watch_state(&self) -> &AutoWatch {
         &self.auto_watch
     }
@@ -5840,10 +5823,6 @@ impl Workspace {
         } else {
             let watched_peer = self.next_watched_peer(cx);
             self.auto_watch = AutoWatch::Active { watched_peer };
-
-            if let Some(peer_id) = watched_peer {
-                self.open_shared_screen(peer_id, window, cx);
-            }
         }
 
         cx.notify();
@@ -5852,7 +5831,7 @@ impl Workspace {
     fn handle_auto_watch_video_tracks_changed(
         &mut self,
         peer_id: PeerId,
-        window: &mut Window,
+        _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let AutoWatch::Active { watched_peer } = self.auto_watch else {
@@ -5875,16 +5854,12 @@ impl Workspace {
             self.auto_watch = AutoWatch::Active {
                 watched_peer: next_watched_peer,
             };
-
-            if let Some(next_watched_peer) = next_watched_peer {
-                self.open_shared_screen(next_watched_peer, window, cx);
-            }
         }
     }
 
     fn handle_auto_watch_local_share_stopped(
         &mut self,
-        window: &mut Window,
+        _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let AutoWatch::Paused = self.auto_watch else {
@@ -5893,10 +5868,6 @@ impl Workspace {
 
         let watched_peer = self.next_watched_peer(cx);
         self.auto_watch = AutoWatch::Active { watched_peer };
-
-        if let Some(peer_id) = watched_peer {
-            self.open_shared_screen(peer_id, window, cx);
-        }
     }
 
     pub fn activate_item(
@@ -7777,23 +7748,8 @@ impl Workspace {
             {
                 item_to_activate = Some((item.location, item.view.boxed_clone()));
             }
-        } else if let Some(shared_screen) =
-            self.shared_screen_for_peer(peer_id, &state.center_pane, window, cx)
-        {
-            item_to_activate = Some((None, Box::new(shared_screen)));
         }
         item_to_activate
-    }
-
-    fn shared_screen_for_peer(
-        &self,
-        peer_id: PeerId,
-        pane: &Entity<Pane>,
-        window: &mut Window,
-        cx: &mut App,
-    ) -> Option<Entity<SharedScreen>> {
-        self.active_call()?
-            .create_shared_screen(peer_id, pane, window, cx)
     }
 
     pub fn on_window_activation_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -9718,13 +9674,6 @@ pub trait AnyActiveCall {
         _: &mut Context<Workspace>,
         _: Box<dyn Fn(&mut Workspace, &ActiveCallEvent, &mut Window, &mut Context<Workspace>)>,
     ) -> Subscription;
-    fn create_shared_screen(
-        &self,
-        _: PeerId,
-        _: &Entity<Pane>,
-        _: &mut Window,
-        _: &mut App,
-    ) -> Option<Entity<SharedScreen>>;
     fn peer_ids_with_video_tracks(&self, _: &App) -> Vec<PeerId>;
 }
 

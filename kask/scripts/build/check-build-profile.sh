@@ -204,13 +204,8 @@ expect_wrapper_args -- --profile=dev -p kask_bridge
 # D52-1: attached package spellings must not fall through to --workspace.
 expect_wrapper_args -- --package=kask_bridge
 expect_wrapper_args -- -pkask_bridge
-# The bare workspace case must carry --exclude remote_server: under
-# --all-features its debug-embed feature request unifies into the host
-# rust-embed-impl and breaks dev-profile derives elsewhere in the graph
-# (E0599). script/clippy appends the exclusion itself; this expectation
-# pins it so it cannot silently regress. The -p/--package cases above pin
-# the inverse — the exclusion must stay workspace-only.
-expect_wrapper_args --workspace --exclude remote_server --exclude gpui --exclude gpui_linux --exclude gpui_wgpu --exclude gpui_platform --
+# The bare workspace case excludes the vendored Ardia GPUI baseline (D143).
+expect_wrapper_args --workspace --exclude gpui --exclude gpui_linux --exclude gpui_wgpu --exclude gpui_platform --
 
 rc=0
 run_stubbed_wrapper 42 -p hkask-mcp || rc=$?

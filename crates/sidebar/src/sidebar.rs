@@ -873,7 +873,10 @@ fn connect_remote(
     window: &mut Window,
     cx: &mut Context<MultiWorkspace>,
 ) -> gpui::Task<anyhow::Result<Option<Entity<remote::RemoteClient>>>> {
-    remote_connection::connect_with_modal(&modal_workspace, connection_options, window, cx)
+    let _ = (modal_workspace, connection_options, window, cx);
+    gpui::Task::ready(Err(anyhow::anyhow!(
+        "remote editing is removed in zed-kask"
+    )))
 }
 
 // Per-project-group cache of the remote default branch, used to populate the
@@ -1517,9 +1520,9 @@ impl Sidebar {
             )
         });
 
-        cx.spawn_in(window, async move |_this, cx| {
+        cx.spawn_in(window, async move |_this, _cx| {
             let result = task.await;
-            remote_connection::dismiss_connection_modal(&modal_workspace, cx);
+            let _ = modal_workspace;
             result?;
             anyhow::Ok(())
         })
@@ -4328,9 +4331,7 @@ impl Sidebar {
 
         cx.spawn_in(window, async move |this, cx| {
             let result = open_task.await;
-            // Dismiss the modal as soon as the open attempt completes so
-            // failures or cancellations do not leave a stale connection modal behind.
-            remote_connection::dismiss_connection_modal(&modal_workspace, cx);
+            let _ = modal_workspace;
 
             if result.is_err() {
                 this.update(cx, |this, _cx| {
@@ -4931,7 +4932,7 @@ impl Sidebar {
 
         cx.spawn_in(window, async move |this, cx| {
             let result = open_task.await;
-            remote_connection::dismiss_connection_modal(&modal_workspace, cx);
+            let _ = modal_workspace;
             let workspace = result?;
             this.update_in(cx, |this, window, cx| {
                 this.activate_terminal_in_workspace(&workspace, metadata, false, window, cx);
@@ -5246,7 +5247,7 @@ impl Sidebar {
 
         cx.spawn_in(window, async move |this, cx| {
             let result = open_task.await;
-            remote_connection::dismiss_connection_modal(&modal_workspace, cx);
+            let _ = modal_workspace;
             let workspace = result?;
             Self::wait_for_archive_workspace_metadata(&workspace, cx).await;
 

@@ -7747,4 +7747,70 @@ mod tests {
             );
         });
     }
+
+    #[gpui::test]
+    async fn test_trusted_worktrees_local_load_never_promotes_remote_rows() {
+        let db = WorkspaceDb::open_test_db("test_trusted_worktrees_local_isolation").await;
+        db.write(|conn| {
+            conn.exec(
+                "INSERT INTO trusted_worktrees (absolute_path, connection_kind, host, user, port)
+                 VALUES
+                    ('/local/repo', NULL, NULL, NULL, NULL),
+                    ('/ssh/repo', 'ssh', 'server', 'user', 2222),
+                    ('/wsl/repo', 'wsl', 'Ubuntu', 'user', NULL),
+                    ('/docker/repo', 'docker', 'container-1', 'vscode', NULL);",
+            )
+            .unwrap()()
+            .unwrap();
+        })
+        .await;
+
+        let fetched = db.fetch_trusted_worktrees().unwrap();
+        let local_paths = fetched.get(&None).cloned().unwrap_or_default();
+        assert_eq!(
+            local_paths,
+            HashSet::from_iter([PathBuf::from("/local/repo")])
+        );
+        assert!(!local_paths.contains(&PathBuf::from("/ssh/repo")));
+        assert!(!local_paths.contains(&PathBuf::from("/wsl/repo")));
+        assert!(!local_paths.contains(&PathBuf::from("/docker/repo")));
+    }
+
+    #[gpui::test]
+    async fn test_last_session_workspaces_never_classify_remote_rows_as_local(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let db = WorkspaceDb::open_test_db("test_session_remote_vs_local_isolation").await;
+        let fs = fs::FakeFs::new(cx.executor());
+        fs.insert_tree("/local/ws", serde_json::json!({})).await;
+        fs.insert_tree("/remote/ws", serde_json::json!({})).await;
+
+        db.write(|conn| {
+            conn.exec(
+                "INSERT INTO remote_connections (id, kind, host, port, user)
+                 VALUES (1, 'ssh', 'server', 2222, 'user');
+                 INSERT INTO workspaces (workspace_id, paths, paths_order, session_id, remote_connection_id)
+                 VALUES
+                    (1, '/local/ws', '0', 'sess-1', NULL),
+                    (2, '/remote/ws', '0', 'sess-1', 1);",
+            )
+            .unwrap()()
+            .unwrap();
+        })
+        .await;
+
+        let locations = db
+            .last_session_workspace_locations("sess-1", None, fs.as_ref())
+            .await
+            .unwrap();
+        let local_paths: Vec<PathList> = locations
+            .iter()
+            .filter(|ws| ws.location == SerializedWorkspaceLocation::Local)
+            .map(|ws| ws.paths.clone())
+            .collect();
+        assert_eq!(
+            local_paths,
+            vec![PathList::new(&[PathBuf::from("/local/ws")])]
+        );
+    }
 }

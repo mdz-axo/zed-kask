@@ -2,7 +2,6 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
-use anyhow::Context as _;
 use collections::{HashMap, HashSet};
 use fs::Fs;
 use futures::{
@@ -35,7 +34,7 @@ use util::{
 };
 use workspace::{
     ModalView, MultiWorkspace, MultiWorkspaceEvent, OpenMode, RemovalIntent, Workspace,
-    dock::DockPosition, notifications::DetachAndPromptErr,
+    dock::DockPosition,
 };
 
 use crate::notifications::show_error_toast;
@@ -2694,136 +2693,9 @@ pub fn open_worktree_paths_in_new_window(
     window: &mut Window,
     cx: &mut Context<Workspace>,
 ) {
-    let is_remote = !workspace.project().read(cx).is_local();
-
-    if is_remote {
-        let connection_options = workspace
-            .project()
-            .read(cx)
-            .remote_connection_options(cx)
-            .cloned();
-        let app_state = workspace.app_state().clone();
-        let workspace_handle = workspace.weak_handle();
-        cx.spawn_in(window, async move |_, cx| {
-            if let Some(connection_options) = connection_options {
-                open_remote_worktree(connection_options, paths, app_state, workspace_handle, cx)
-                    .await?;
-            }
-            anyhow::Ok(())
-        })
-        .detach_and_log_err(cx);
-    } else {
-        workspace
-            .open_workspace_for_paths(OpenMode::NewWindow, paths, window, cx)
-            .detach_and_log_err(cx);
-    }
-}
-
-pub async fn open_remote_worktree(
-    connection_options: remote::RemoteConnectionOptions,
-    paths: Vec<PathBuf>,
-    app_state: Arc<workspace::AppState>,
-    workspace: gpui::WeakEntity<Workspace>,
-    cx: &mut gpui::AsyncWindowContext,
-) -> anyhow::Result<()> {
-    let connect_task = workspace.update_in(cx, |workspace, window, cx| {
-        workspace.toggle_modal(window, cx, |window, cx| {
-            remote_connection::RemoteConnectionModal::new(
-                &connection_options,
-                Vec::new(),
-                window,
-                cx,
-            )
-        });
-
-        let prompt = workspace
-            .active_modal::<remote_connection::RemoteConnectionModal>(cx)
-            .expect("Modal just created")
-            .read(cx)
-            .prompt
-            .clone();
-
-        remote_connection::connect(
-            remote::remote_client::ConnectionIdentifier::setup(),
-            connection_options.clone(),
-            prompt,
-            window,
-            cx,
-        )
-        .prompt_err("Failed to connect", window, cx, |_, _, _| None)
-    })?;
-
-    let session = connect_task.await;
-
     workspace
-        .update_in(cx, |workspace, _window, cx| {
-            if let Some(prompt) =
-                workspace.active_modal::<remote_connection::RemoteConnectionModal>(cx)
-            {
-                prompt.update(cx, |prompt, cx| prompt.finished(cx))
-            }
-        })
-        .ok();
-
-    let Some(Some(session)) = session else {
-        return Ok(());
-    };
-
-    let new_project = cx.update(|_, cx| {
-        project::Project::remote(
-            session,
-            app_state.client.clone(),
-            app_state.managed_resources.clone(),
-            app_state.user_store.clone(),
-            app_state.languages.clone(),
-            app_state.fs.clone(),
-            true,
-            cx,
-        )
-    })?;
-
-    let workspace_position = cx
-        .update(|_, cx| {
-            workspace::remote_workspace_position_from_db(connection_options.clone(), &paths, cx)
-        })?
-        .await
-        .context("fetching workspace position from db")?;
-
-    let mut options =
-        cx.update(|_, cx| (app_state.build_window_options)(workspace_position.display, cx))?;
-    options.window_bounds = workspace_position.window_bounds;
-
-    let centered_layout = workspace_position.centered_layout;
-    let app_state_for_window = app_state.clone();
-    let project_for_window = new_project.clone();
-    let new_window = cx.open_window(options, move |window, cx| {
-        let workspace = cx.new(|cx| {
-            let mut workspace = Workspace::new(
-                None,
-                project_for_window.clone(),
-                app_state_for_window.clone(),
-                window,
-                cx,
-            );
-            workspace.centered_layout = centered_layout;
-            workspace
-        });
-        cx.new(|cx| MultiWorkspace::new(workspace, window, cx))
-    })?;
-
-    workspace::open_remote_project_with_existing_connection(
-        connection_options,
-        new_project,
-        paths,
-        app_state,
-        new_window,
-        None,
-        None,
-        cx,
-    )
-    .await?;
-
-    Ok(())
+        .open_workspace_for_paths(OpenMode::NewWindow, paths, window, cx)
+        .detach_and_log_err(cx);
 }
 
 #[cfg(test)]

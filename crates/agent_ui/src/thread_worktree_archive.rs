@@ -400,33 +400,8 @@ async fn find_or_create_repository(
     let app_state =
         current_app_state(cx).context("no app state available for temporary project")?;
 
-    // For remote paths, create a fresh RemoteClient through the connection
-    // pool (reusing the existing SSH transport) and build a temporary
-    // remote project. Each RemoteClient gets its own server-side headless
-    // project, so there are no RPC routing conflicts with other projects.
-    let temp_project = if let Some(connection) = remote_connection_owned {
-        let remote_client = cx
-            .update(|cx| {
-                if !remote::has_active_connection(&connection, cx) {
-                    anyhow::bail!("cannot open repository on disconnected remote machine");
-                }
-                Ok(remote_connection::connect_reusing_pool(connection, cx))
-            })?
-            .await?
-            .context("remote connection was canceled")?;
-
-        cx.update(|cx| {
-            Project::remote(
-                remote_client,
-                app_state.client.clone(),
-                app_state.managed_resources.clone(),
-                app_state.user_store.clone(),
-                app_state.languages.clone(),
-                app_state.fs.clone(),
-                false,
-                cx,
-            )
-        })
+    let temp_project = if remote_connection_owned.is_some() {
+        anyhow::bail!("remote editing is removed in zed-kask");
     } else {
         cx.update(|cx| {
             Project::local(
