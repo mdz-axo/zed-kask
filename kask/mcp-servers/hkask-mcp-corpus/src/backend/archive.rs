@@ -186,6 +186,23 @@ impl VerifiedZip {
             .collect()
     }
 
+    /// Read an optional verified entry as UTF-8 text. Returns `Ok(None)` when
+    /// the entry does not exist in the archive, while surfacing corrupt or
+    /// non-UTF-8 entries as `BackendError::Parse`.
+    pub(super) fn read_optional_entry_utf8(
+        &mut self,
+        name: &str,
+    ) -> Result<Option<String>, BackendError> {
+        let present = self
+            .archive
+            .file_names()
+            .any(|entry| entry.as_deref().ok() == Some(name));
+        if !present {
+            return Ok(None);
+        }
+        self.read_entry_utf8(name).map(Some)
+    }
+
     /// Read a verified entry as UTF-8 text under the per-entry byte cap.
     pub(super) fn read_entry_utf8(&mut self, name: &str) -> Result<String, BackendError> {
         let entry = self
@@ -234,6 +251,21 @@ pub(super) fn push_xml_ref(out: &mut String, reference: &quick_xml::events::Byte
     {
         out.push_str(resolved);
     }
+}
+
+/// Extract a normalized XML attribute value by local name.
+pub(super) fn attr_val(
+    e: &quick_xml::events::BytesStart<'_>,
+    target_local: &[u8],
+) -> Option<String> {
+    for attr in e.attributes().flatten() {
+        if attr.key.local_name().as_ref() == target_local
+            && let Ok(val) = attr.normalized_value(quick_xml::XmlVersion::Implicit1_0)
+        {
+            return Some(val.into_owned());
+        }
+    }
+    None
 }
 
 /// Read a compressed Office file without allowing a race past the cap.

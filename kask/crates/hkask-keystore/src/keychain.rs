@@ -367,27 +367,44 @@ where
     block_on_laned_with_timeout_on(lane(), future, timeout)
 }
 
-/// Run `future` to completion on an isolated current-thread Tokio runtime
-/// inside the dedicated keychain worker thread.
+/// Process-wide dedicated Tokio runtime for `oo7` / `zbus` keychain I/O.
 ///
-/// Building a per-worker current-thread runtime keeps `hkask-keystore`
-/// completely isolated from whatever executor the caller uses (GPUI `smol`,
-/// a multi-thread Tokio runtime, or a synchronous thread).
+/// Must outlive individual operations because `KEYRING_EPOCH` caches an
+/// `Arc<oo7::Keyring>` whose `zbus::Connection` spawns a background socket
+/// reader task bound to the runtime that created it. Dropping a per-call
+/// runtime would tear down that background task and leave subsequent cached
+/// calls hanging. Using a dedicated 1-worker runtime keeps `hkask-keystore`
+/// completely isolated from caller executors (GPUI `smol`, sync threads, or
+/// unrelated Tokio runtimes) while keeping `zbus`'s reactor alive for the
+/// process lifetime.
+static KEYCHAIN_RUNTIME: std::sync::OnceLock<tokio::runtime::Runtime> = std::sync::OnceLock::new();
+
+fn keychain_runtime() -> &'static tokio::runtime::Runtime {
+    KEYCHAIN_RUNTIME.get_or_init(|| {
+        tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(1)
+            .thread_name("hkask-keystore-tokio")
+            .thread_stack_size(KEYCHAIN_WORKER_STACK_BYTES)
+            .enable_all()
+            .build()
+            .expect("keychain dedicated tokio runtime")
+    })
+}
+
+/// Run `future` to completion on the process-wide dedicated keychain Tokio
+/// runtime.
 fn run_on_worker_runtime<F: std::future::Future>(future: F) -> F::Output {
-    tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-        .expect("keychain worker tokio current-thread runtime")
-        .block_on(future)
+    keychain_runtime().block_on(future)
 }
 
 /// Executor-agnostic async sleep for the rare `Busy` retry backoff on
-/// `retrieve_by_url_async`. Never relies on an ambient Tokio timer reactor, so
-/// callers running on GPUI's `smol` executor never panic.
+/// `retrieve_by_url_async`. Spawns the timer on [`KEYCHAIN_RUNTIME`] and
+/// resolves over a `tokio::sync::oneshot` so callers running on GPUI's `smol`
+/// executor never require an ambient Tokio reactor.
 async fn sleep_executor_agnostic(duration: std::time::Duration) {
     let (tx, rx) = tokio::sync::oneshot::channel();
-    std::thread::spawn(move || {
-        std::thread::sleep(duration);
+    keychain_runtime().spawn(async move {
+        tokio::time::sleep(duration).await;
         let _ = tx.send(());
     });
     let _ = rx.await;

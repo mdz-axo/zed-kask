@@ -11,7 +11,7 @@ use hkask_types::document::{Block, DocStructure, Page};
 use quick_xml::Reader;
 use quick_xml::events::Event;
 
-use super::archive::{VerifiedZip, push_xml_ref};
+use super::archive::{VerifiedZip, attr_val, push_xml_ref};
 use super::{BackendError, DocumentBackend};
 
 /// DOCX document backend.
@@ -60,13 +60,21 @@ fn parse_document_xml(xml: &str, path: &str) -> Result<Vec<Block>, BackendError>
 
     let mut blocks: Vec<Block> = Vec::new();
     let mut in_body = false;
+    let mut fallback_depth: usize = 0;
     let mut table_stack: Vec<ActiveTable> = Vec::new();
-    let mut current_para: Option<ActiveParagraph> = None;
+    let mut para_stack: Vec<ActiveParagraph> = Vec::new();
 
     loop {
         match reader.read_event() {
             Ok(Event::Start(ref e)) => {
                 let local = e.local_name();
+                if local.as_ref() == b"Fallback" {
+                    fallback_depth += 1;
+                    continue;
+                }
+                if fallback_depth > 0 {
+                    continue;
+                }
                 match local.as_ref() {
                     b"body" => in_body = true,
                     b"tbl" if in_body => {
@@ -87,7 +95,7 @@ fn parse_document_xml(xml: &str, path: &str) -> Result<Vec<Block>, BackendError>
                         }
                     }
                     b"p" if in_body => {
-                        current_para = Some(ActiveParagraph {
+                        para_stack.push(ActiveParagraph {
                             style: None,
                             text: String::new(),
                             in_ppr: false,
@@ -95,12 +103,12 @@ fn parse_document_xml(xml: &str, path: &str) -> Result<Vec<Block>, BackendError>
                         });
                     }
                     b"pPr" if in_body => {
-                        if let Some(p) = current_para.as_mut() {
+                        if let Some(p) = para_stack.last_mut() {
                             p.in_ppr = true;
                         }
                     }
                     b"pStyle" if in_body => {
-                        if let Some(p) = current_para.as_mut()
+                        if let Some(p) = para_stack.last_mut()
                             && p.in_ppr
                             && let Some(val) = attr_val(e, b"val")
                         {
@@ -108,28 +116,28 @@ fn parse_document_xml(xml: &str, path: &str) -> Result<Vec<Block>, BackendError>
                         }
                     }
                     b"t" if in_body => {
-                        if let Some(p) = current_para.as_mut() {
+                        if let Some(p) = para_stack.last_mut() {
                             p.in_text = true;
                         }
                     }
                     b"tab" if in_body => {
-                        if let Some(p) = current_para.as_mut() {
+                        if let Some(p) = para_stack.last_mut() {
                             p.text.push('\t');
                         }
                     }
                     b"br" | b"cr" if in_body => {
-                        if let Some(p) = current_para.as_mut() {
+                        if let Some(p) = para_stack.last_mut() {
                             p.text.push('\n');
                         }
                     }
                     _ => {}
                 }
             }
-            Ok(Event::Empty(ref e)) if in_body => {
+            Ok(Event::Empty(ref e)) if in_body && fallback_depth == 0 => {
                 let local = e.local_name();
                 match local.as_ref() {
                     b"pStyle" => {
-                        if let Some(p) = current_para.as_mut()
+                        if let Some(p) = para_stack.last_mut()
                             && p.in_ppr
                             && let Some(val) = attr_val(e, b"val")
                         {
@@ -137,28 +145,36 @@ fn parse_document_xml(xml: &str, path: &str) -> Result<Vec<Block>, BackendError>
                         }
                     }
                     b"tab" => {
-                        if let Some(p) = current_para.as_mut() {
+                        if let Some(p) = para_stack.last_mut() {
                             p.text.push('\t');
                         }
                     }
                     b"br" | b"cr" => {
-                        if let Some(p) = current_para.as_mut() {
+                        if let Some(p) = para_stack.last_mut() {
                             p.text.push('\n');
                         }
                     }
                     _ => {}
                 }
             }
-            Ok(Event::Text(ref e)) if in_body => {
-                if let Some(p) = current_para.as_mut()
+            Ok(Event::Text(ref e)) if in_body && fallback_depth == 0 => {
+                if let Some(p) = para_stack.last_mut()
                     && p.in_text
                     && let Ok(decoded) = e.decode()
                 {
                     p.text.push_str(decoded.as_ref());
                 }
             }
-            Ok(Event::GeneralRef(ref e)) if in_body => {
-                if let Some(p) = current_para.as_mut()
+            Ok(Event::CData(ref e)) if in_body && fallback_depth == 0 => {
+                if let Some(p) = para_stack.last_mut()
+                    && p.in_text
+                    && let Ok(decoded) = std::str::from_utf8(e.as_ref())
+                {
+                    p.text.push_str(decoded);
+                }
+            }
+            Ok(Event::GeneralRef(ref e)) if in_body && fallback_depth == 0 => {
+                if let Some(p) = para_stack.last_mut()
                     && p.in_text
                 {
                     push_xml_ref(&mut p.text, e);
@@ -166,27 +182,46 @@ fn parse_document_xml(xml: &str, path: &str) -> Result<Vec<Block>, BackendError>
             }
             Ok(Event::End(ref e)) => {
                 let local = e.local_name();
+                if local.as_ref() == b"Fallback" {
+                    fallback_depth = fallback_depth.saturating_sub(1);
+                    continue;
+                }
+                if fallback_depth > 0 {
+                    continue;
+                }
                 match local.as_ref() {
                     b"body" => in_body = false,
                     b"t" if in_body => {
-                        if let Some(p) = current_para.as_mut() {
+                        if let Some(p) = para_stack.last_mut() {
                             p.in_text = false;
                         }
                     }
                     b"pPr" if in_body => {
-                        if let Some(p) = current_para.as_mut() {
+                        if let Some(p) = para_stack.last_mut() {
                             p.in_ppr = false;
                         }
                     }
                     b"p" if in_body => {
-                        if let Some(para) = current_para.take() {
-                            if let Some(tbl) = table_stack.last_mut()
+                        if let Some(para) = para_stack.pop() {
+                            if let Some(outer) = para_stack.last_mut() {
+                                // Nested paragraph (e.g. inside w:txbxContent):
+                                // preserve both outer and inner text without
+                                // clobbering the outer paragraph.
+                                if !para.text.trim().is_empty() {
+                                    if !outer.text.is_empty() {
+                                        outer.text.push('\n');
+                                    }
+                                    outer.text.push_str(&para.text);
+                                }
+                            } else if let Some(tbl) = table_stack.last_mut()
                                 && let Some(cell) = tbl.current_cell.as_mut()
                             {
-                                if !cell.is_empty() {
-                                    cell.push('\n');
+                                if !para.text.trim().is_empty() {
+                                    if !cell.is_empty() {
+                                        cell.push('\n');
+                                    }
+                                    cell.push_str(&para.text);
                                 }
-                                cell.push_str(&para.text);
                             } else if !para.text.trim().is_empty() {
                                 if let Some(level) = heading_level_from_style(para.style.as_deref())
                                 {
@@ -250,17 +285,6 @@ fn parse_document_xml(xml: &str, path: &str) -> Result<Vec<Block>, BackendError>
     }
 
     Ok(blocks)
-}
-
-fn attr_val(e: &quick_xml::events::BytesStart<'_>, target_local: &[u8]) -> Option<String> {
-    for attr in e.attributes().flatten() {
-        if attr.key.local_name().as_ref() == target_local
-            && let Ok(val) = attr.normalized_value(quick_xml::XmlVersion::Implicit1_0)
-        {
-            return Some(val.into_owned());
-        }
-    }
-    None
 }
 
 /// Map a DOCX style ID to a heading level (1–6).
@@ -480,5 +504,32 @@ mod tests {
             err.to_string().contains("entry count budget exceeded"),
             "unexpected error: {err}"
         );
+    }
+
+    #[test]
+    fn docx_preserves_outer_paragraph_around_nested_textbox_and_skips_mc_fallback() {
+        let body = r#"
+          <w:p>
+            <w:r><w:t>Before </w:t></w:r>
+            <mc:AlternateContent xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006">
+              <mc:Choice Requires="wps">
+                <w:r><w:drawing><w:txbxContent><w:p><w:r><w:t>BoxText</w:t></w:r></w:p></w:txbxContent></w:drawing></w:r>
+              </mc:Choice>
+              <mc:Fallback>
+                <w:r><w:pict><w:txbxContent><w:p><w:r><w:t>DuplicateFallback</w:t></w:r></w:p></w:txbxContent></w:pict></w:r>
+              </mc:Fallback>
+            </mc:AlternateContent>
+            <w:r><w:t> After</w:t></w:r>
+          </w:p>
+        "#;
+        let file = write_docx_fixture(body);
+        let doc = DocxBackend
+            .parse(file.path().to_str().expect("utf8 path"))
+            .expect("nested textbox docx parses");
+        let text = doc.pages[0].blocks[0].text();
+        assert!(text.contains("Before"), "{text:?}");
+        assert!(text.contains("BoxText"), "{text:?}");
+        assert!(text.contains("After"), "{text:?}");
+        assert!(!text.contains("DuplicateFallback"), "{text:?}");
     }
 }

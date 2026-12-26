@@ -303,18 +303,24 @@ async fn run_pdf_command_bytes(
         };
         let read_stdout = async move {
             let mut out = Vec::new();
-            stdout
+            let mut reader = stdout;
+            (&mut reader)
                 .take(max_output_bytes.saturating_add(1) as u64)
                 .read_to_end(&mut out)
                 .await?;
+            // Drain any remaining stdout into sink so the child exits cleanly
+            // instead of dying with SIGPIPE when output exceeds cap + PIPE_BUF.
+            let _ = tokio::io::copy(&mut reader, &mut tokio::io::sink()).await;
             Ok::<Vec<u8>, std::io::Error>(out)
         };
         let read_stderr = async move {
             let mut err = Vec::new();
-            stderr
+            let mut reader = stderr;
+            (&mut reader)
                 .take(PDF_MAX_STDERR_BYTES as u64)
                 .read_to_end(&mut err)
                 .await?;
+            let _ = tokio::io::copy(&mut reader, &mut tokio::io::sink()).await;
             Ok::<Vec<u8>, std::io::Error>(err)
         };
 
@@ -359,10 +365,43 @@ async fn run_pdf_command_bytes(
 
     let truncated = stdout_bytes.len() > max_output_bytes;
     if truncated {
-        stdout_bytes.truncate(max_output_bytes);
+        stdout_bytes.truncate(utf8_floor_boundary(&stdout_bytes, max_output_bytes));
     }
     let text = String::from_utf8_lossy(&stdout_bytes).into_owned();
     Ok((text, truncated))
+}
+
+/// Largest byte index `<= max_bytes` that does not split a multi-byte UTF-8
+/// sequence at the tail of `bytes`.
+fn utf8_floor_boundary(bytes: &[u8], max_bytes: usize) -> usize {
+    let limit = max_bytes.min(bytes.len());
+    // Walk back past any trailing UTF-8 continuation bytes (10xxxxxx).
+    let mut idx = limit;
+    while idx > 0 && (bytes[idx - 1] & 0xC0) == 0x80 {
+        idx -= 1;
+    }
+    if idx == 0 {
+        return 0;
+    }
+    // Check whether the leading byte at `idx - 1` starts a sequence that fits
+    // within `limit`; if not, drop the incomplete leading byte too.
+    let lead = bytes[idx - 1];
+    let expected_len = if lead < 0x80 {
+        1
+    } else if lead & 0xE0 == 0xC0 {
+        2
+    } else if lead & 0xF0 == 0xE0 {
+        3
+    } else if lead & 0xF8 == 0xF0 {
+        4
+    } else {
+        1
+    };
+    if (idx - 1) + expected_len <= limit {
+        limit
+    } else {
+        idx - 1
+    }
 }
 
 /// Extract a PDF's text layer with bounded `pdftotext - -` (Poppler; text layer
@@ -966,6 +1005,29 @@ mod tests {
             "output exceeding 8 bytes must be flagged truncated"
         );
         assert!(text.len() <= 8, "text len {} exceeded cap 8", text.len());
+
+        // Large output exceeding PIPE_BUF (>128 KiB) must truncate cleanly
+        // without SIGPIPE failure, and must not split a multi-byte UTF-8 char.
+        let large_utf8 = "é—中".repeat(25_000); // ~200 KiB of multi-byte UTF-8
+        let (capped, was_truncated) = run_pdf_command_bytes(
+            "cat",
+            &[],
+            large_utf8.as_bytes(),
+            Duration::from_secs(10),
+            10,
+        )
+        .await
+        .expect("large capped output must not fail with SIGPIPE");
+        assert!(was_truncated);
+        assert!(
+            capped.len() <= 10,
+            "capped len {} exceeded 10",
+            capped.len()
+        );
+        assert!(
+            !capped.contains('\u{FFFD}'),
+            "truncation must not split UTF-8 codepoints: {capped:?}"
+        );
     }
 
     /// expect: "A redirect must not carry my fetch into loopback services." [P4]

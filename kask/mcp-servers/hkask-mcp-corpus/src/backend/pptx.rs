@@ -7,7 +7,7 @@ use hkask_types::document::{Block, DocStructure, Page};
 use quick_xml::Reader;
 use quick_xml::events::Event;
 
-use super::archive::{VerifiedZip, push_xml_ref};
+use super::archive::{VerifiedZip, attr_val, push_xml_ref};
 use super::{BackendError, DocumentBackend};
 
 /// PPTX presentation backend.
@@ -29,9 +29,10 @@ impl DocumentBackend for PptxBackend {
             let xml = zip.read_entry_utf8(&entry_name)?;
             let mut blocks = parse_slide_xml(&xml, path)?;
 
-            // Append speaker notes when a matching notesSlide exists.
+            // Append speaker notes when a matching notesSlide exists; surface
+            // corrupt/non-UTF-8 notes rather than swallowing them as absent.
             let notes_name = format!("ppt/notesSlides/notesSlide{slide_num}.xml");
-            if let Ok(notes_xml) = zip.read_entry_utf8(&notes_name) {
+            if let Some(notes_xml) = zip.read_optional_entry_utf8(&notes_name)? {
                 let notes_blocks = parse_slide_xml(&notes_xml, path)?;
                 blocks.extend(notes_blocks);
             }
@@ -175,6 +176,14 @@ fn parse_slide_xml(xml: &str, path: &str) -> Result<Vec<Block>, BackendError> {
                     p.push_str(decoded.as_ref());
                 }
             }
+            Ok(Event::CData(ref e)) => {
+                if in_text
+                    && let Some(p) = current_para.as_mut()
+                    && let Ok(decoded) = std::str::from_utf8(e.as_ref())
+                {
+                    p.push_str(decoded);
+                }
+            }
             Ok(Event::GeneralRef(ref e)) => {
                 if in_text && let Some(p) = current_para.as_mut() {
                     push_xml_ref(p, e);
@@ -253,17 +262,6 @@ fn parse_slide_xml(xml: &str, path: &str) -> Result<Vec<Block>, BackendError> {
     }
 
     Ok(blocks)
-}
-
-fn attr_val(e: &quick_xml::events::BytesStart<'_>, target_local: &[u8]) -> Option<String> {
-    for attr in e.attributes().flatten() {
-        if attr.key.local_name().as_ref() == target_local
-            && let Ok(val) = attr.normalized_value(quick_xml::XmlVersion::Implicit1_0)
-        {
-            return Some(val.into_owned());
-        }
-    }
-    None
 }
 
 #[cfg(test)]
@@ -499,6 +497,42 @@ mod tests {
         assert!(
             err.to_string().contains("entry count budget exceeded"),
             "unexpected error: {err}"
+        );
+    }
+
+    #[test]
+    fn pptx_surfaces_corrupt_notes_slide_instead_of_swallowing() {
+        let file = NamedTempFile::new().expect("temp pptx");
+        {
+            let mut writer = zip::ZipWriter::new(file.reopen().expect("reopen"));
+            let options = zip::write::SimpleFileOptions::default()
+                .compression_method(zip::CompressionMethod::Deflated);
+            let slide_xml = format!(
+                r#"<?xml version="1.0" encoding="UTF-8"?>
+<p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"
+       xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">
+  <p:cSld><p:spTree>{}</p:spTree></p:cSld>
+</p:sld>"#,
+                text_shape("Slide One", &["Body"])
+            );
+            writer
+                .start_file("ppt/slides/slide1.xml", options)
+                .expect("start slide");
+            writer.write_all(slide_xml.as_bytes()).expect("write slide");
+            writer
+                .start_file("ppt/notesSlides/notesSlide1.xml", options)
+                .expect("start corrupt notes");
+            writer
+                .write_all(&[0xFF, 0xFE, 0x80])
+                .expect("write invalid utf8");
+            writer.finish().expect("finish");
+        }
+        let err = PptxBackend
+            .parse(file.path().to_str().expect("utf8 path"))
+            .expect_err("corrupt notesSlide must fail closed");
+        assert!(
+            matches!(err, BackendError::Parse { format: "pptx", .. }),
+            "{err:?}"
         );
     }
 }
