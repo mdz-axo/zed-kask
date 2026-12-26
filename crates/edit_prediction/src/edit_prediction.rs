@@ -58,10 +58,10 @@ use std::collections::{VecDeque, hash_map};
 use std::env;
 use std::rc::Rc;
 use text::{AnchorRangeExt, Edit};
+use workspace::Workspace;
 use workspace::notifications::{
     NotificationId, show_app_notification, simple_message_notification::MessageNotification,
 };
-use workspace::{AppState, Workspace};
 use zeta_prompt::ContextSource;
 use zeta_prompt::{Zeta2PromptInput, Zeta3PromptInput, ZetaFormat};
 
@@ -2290,10 +2290,6 @@ impl EditPredictionStore {
         trigger: EditPredictionRequestTrigger,
         cx: &mut Context<Self>,
     ) {
-        if currently_following(&project, cx) {
-            return;
-        }
-
         let trigger = predict_edits_request_trigger_from_editor_trigger(trigger);
 
         self.queue_prediction_refresh(
@@ -2459,25 +2455,6 @@ async fn send_settled_batches(
             }
         }
     }
-}
-
-fn currently_following(project: &Entity<Project>, cx: &App) -> bool {
-    let Some(app_state) = AppState::try_global(cx) else {
-        return false;
-    };
-
-    app_state
-        .workspace_store
-        .read(cx)
-        .workspaces()
-        .filter_map(|workspace| workspace.upgrade())
-        .any(|workspace| {
-            workspace.read(cx).project().entity_id() == project.entity_id()
-                && workspace
-                    .read(cx)
-                    .leader_for_pane(workspace.read(cx).active_pane())
-                    .is_some()
-        })
 }
 
 fn is_ep_store_provider(provider: EditPredictionProvider) -> bool {

@@ -78,7 +78,7 @@ use util::{
 use workspace::{
     CloseActiveItem, CloseAllItems, CloseOtherItems, MultiWorkspace, NavigationEntry, OpenOptions,
     Pane, SplitDirection, ToolbarItemLocation, Workspace,
-    item::{FollowableItem, Item, ItemHandle, SaveOptions},
+    item::{Item, ItemHandle, SaveOptions},
     register_project_item,
     security_modal::SecurityModal,
 };
