@@ -180,7 +180,7 @@ seam register.
 - [x] `bash kask/scripts/check-d-seam-audit-ledger.sh` — 112 live seams; 98 active + 14 removal records, 34 retired
 - [x] `bash kask/scripts/check-template-contracts.sh` — 269 templates checked, 0 flagged, 7 skipped (no contract)
 - [x] per-server `tool_surface_pin!` tests and MCP registry gates — 12 servers / 273 tools, 0 failed (measured 2026-12-24)
-- [x] full canonical validation entry points (Phase 2) — `bash kask/scripts/test` 4952/4952 passed (1 leaky, 5 skipped), `bash kask/scripts/check-clippy.sh` rc 0, `cargo check -p zed` rc 0 (2026-12-24)
+- [x] full canonical validation entry points (Phase 2) — `bash kask/scripts/test` 4958/4958 passed (1 leaky, 5 skipped), `bash kask/scripts/check-clippy.sh` rc 0, `cargo check -p zed` rc 0 (2026-12-24)
 - [x] manual review of recomposed claims against current code, including release/package behavior — Ardia host/menu/catalog and the skill registry re-read; README counts, release-workflow contract, and corpus run re-verified
 
 Warning-tier citation drift (91 shifted regions, 36 ambiguous names) remains
