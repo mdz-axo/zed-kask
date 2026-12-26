@@ -6531,10 +6531,7 @@ mod tests {
             agent_ui::set_media_block_renderer_factory(hkask_viz_core::block_renderer);
 
             tasks_ui::init(cx);
-            project::debugger::breakpoint_store::BreakpointStore::init(
-                &app_state.client.clone().into(),
-            );
-            project::debugger::dap_store::DapStore::init(&app_state.client.clone().into(), cx);
+            project::debugger::dap_store::DapStore::init_locators(cx);
             debugger_ui::init(cx);
             initialize_workspace(app_state.clone(), cx);
             search::init(cx);
