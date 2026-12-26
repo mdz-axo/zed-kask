@@ -124,6 +124,26 @@ Rank the 3 highest-leverage fixes with estimated effort (XS/S/M/L). If
 size_class == "too_large", the TOP recommendation is to SPLIT before merging —
 give a concrete split plan (stack / by-file-group / horizontal / vertical).
 
+## Step 4b — Behavior impact & pre-merge maintainer decisions (optional)
+
+Emit these fields ONLY when the diff alters user-visible or caller-visible
+workflows; omit (`[]`) on pure internal refactors, doc-only edits, or when
+prior behavior was not directly read:
+- **behavior_impact**: when ≥2 concrete scenarios have directly-read before/after
+  behavior, emit `[{scenario, before, after, evidence}]` (presentable as a
+  `Scenario | Before | After` table). Never invent `before` behavior or split
+  one effect artificially to fill a table.
+- **maintainer_decisions**: when evidence supports a pre-merge action beyond
+  inline findings, emit `[{kind, action, evidence, cost_or_condition}]` where
+  `kind` is `required_fix` (MUST cite an already-adjudicated finding ID from
+  `adjudicated_findings` — never invent un-adjudicated required fixes),
+  `acceptance_check` (material behavior hinging on an unverified condition,
+  with setup and observable pass condition; carry unsettled checks into
+  `next_review_focus` when not converged clean), or `maintainer_choice`
+  (product/compatibility/scope tradeoff with a recommendation and cost of the
+  alternative). Omit (`[]`) when none is supported — never emit filler.
+Neither field alters `cr2_result.verdict`.
+
 ## Step 5 — Coverage honesty (mandatory)
 
 State explicitly:
@@ -201,6 +221,8 @@ Respond with a JSON object:
     },
     "top_fixes": [{"rank": 1, "id": "CR-...", "remedy": "...", "effort": "XS|S|M|L"}],
     "split_plan": "concrete plan, or empty if not too_large",
+    "behavior_impact": [],
+    "maintainer_decisions": [],
     "coverage": {"checked": ["..."], "not_checked": ["..."], "residual_risk": "...", "file_ledger": "<the supplied CR-6 result object when run, or null>"},
     "rejected_findings_summary": {"count": 0, "reasons": ["missing_citation", "..."]},
     "deliberately_retained": [{"file": "...", "line": "...", "pattern": "...", "reason": "why this looks suspicious but is load-bearing"}]
@@ -244,6 +266,10 @@ gate-owned ones.
 - Never record a waiver the operator did not give; a Prohibition is never waivable.
 - If size_class == "too_large", the top recommendation is to split before
   merging, with a concrete split plan.
+- Optional `behavior_impact` and `maintainer_decisions`: omit (`[]`) on pure
+  refactors or when prior behavior was not directly read; never fabricate
+  `before` behavior, never emit "no decisions needed" filler, and never
+  override `cr2_result.verdict`.
 - Review-first: do not implement changes here. Implementation is the separate,
   user-gated implement phase (fix_mode).
 - Handle missing variables gracefully.
