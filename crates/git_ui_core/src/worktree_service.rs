@@ -1150,8 +1150,7 @@ async fn open_worktree_workspace(
     let (workspace_task, modal_workspace) =
         window_handle.update(cx, |multi_workspace, window, cx| {
             let path_list = util::path_list::PathList::new(&all_paths);
-            let active_workspace = multi_workspace.workspace().clone();
-            let modal_workspace = active_workspace.clone();
+            let modal_workspace = multi_workspace.workspace().clone();
 
             let init: Option<
                 Box<
