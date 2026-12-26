@@ -738,6 +738,58 @@ mod tests {
         assert!(error.to_string().contains("PDF text extraction failed"));
     }
 
+    /// Characterization pin (RA-SN-1 / Wave 2a): exact `WebError` variant
+    /// classification and multi-line text-layer extraction before replacing
+    /// `pdf-extract` with bounded `pdftotext - -`.
+    #[tokio::test]
+    async fn raw_fetch_pdf_characterization_variants_and_multiline_text() {
+        let provider = RawFetchProvider::new().expect("provider");
+
+        // Multi-line text-layer PDF returns format="markdown" with all lines.
+        let multiline = minimal_pdf(
+            "BT /F1 12 Tf 72 720 Td (First Paragraph Line) Tj 0 -18 Td (Second Paragraph Line) Tj ET\n",
+        );
+        let (url, _) = http_fixture(pdf_response(&multiline)).await;
+        let extracted = provider
+            .extract(&url, &extract_options())
+            .await
+            .expect("multi-line PDF extracts");
+        assert_eq!(extracted.format, "markdown");
+        assert!(
+            extracted.content.contains("First Paragraph Line"),
+            "content: {}",
+            extracted.content
+        );
+        assert!(
+            extracted.content.contains("Second Paragraph Line"),
+            "content: {}",
+            extracted.content
+        );
+
+        // Scanned / empty text layer maps specifically to ProviderUnavailable.
+        let empty = minimal_pdf("BT /F1 12 Tf 72 720 Td ET\n");
+        let (url, _) = http_fixture(pdf_response(&empty)).await;
+        let err = provider
+            .extract(&url, &extract_options())
+            .await
+            .expect_err("empty text layer must fail");
+        assert!(
+            matches!(err, WebError::ProviderUnavailable(_)),
+            "expected ProviderUnavailable, got {err:?}"
+        );
+
+        // Malformed PDF bytes map specifically to ProviderError.
+        let (url, _) = http_fixture(pdf_response(b"%PDF-1.7\nnot a valid xref\n")).await;
+        let err = provider
+            .extract(&url, &extract_options())
+            .await
+            .expect_err("corrupt PDF must fail");
+        assert!(
+            matches!(err, WebError::ProviderError(_)),
+            "expected ProviderError, got {err:?}"
+        );
+    }
+
     /// expect: "A redirect must not carry my fetch into loopback services." [P4]
     /// pre: the origin serves a redirect to a loopback literal; the initial URL
     /// is assumed validated upstream (the pool boundary's job).
