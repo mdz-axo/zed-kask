@@ -205,7 +205,6 @@ named; "open" is an explicit gap.
 | `hkask-nostr-core` | 25 | Event ids, verification, zaps | Covered |
 | `hkask-nostr-signer` | 38 | NIP-49/key signing | Covered |
 | `hkask-regulation` | 236 | Cybernetics loop, alert ledger, telemetry | Covered |
-| `hkask-research-rubrics` | 4 | Research rubric fixtures | Covered |
 | `hkask-rubric` | 16 | Rubric assessment | Covered |
 | `hkask-steer-core` | 9 | Portable steer types | Covered |
 | `hkask-storage` | 124 | SQLCipher, leases, vector migration | Covered under `sequential-db-tests` |

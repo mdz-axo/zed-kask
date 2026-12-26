@@ -8863,16 +8863,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "hkask-research-rubrics"
-version = "0.42.3"
-dependencies = [
- "hkask-rubric",
- "serde",
- "serde_json",
- "thiserror 2.0.21",
-]
-
-[[package]]
 name = "hkask-rubric"
 version = "0.42.3"
 dependencies = [

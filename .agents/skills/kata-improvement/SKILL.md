@@ -125,12 +125,12 @@ Render `kata-improvement/improvement-step4-experiment` with `context`, `learner_
 - **Learner:** named by `learner_bot` — the operator, or a delegated agent reached via `kanban_task_spawn`. The learner's own words come back as `learner_answer`. Reading the learner's storyboard is context for the coach's questions, not a substitute for the learner answering.
 - **Initial condition:** the learner's current storyboard (step 1–4 outputs above: target, `metric_before`, obstacles, last experiment and its result).
 - **Target condition:** after Q5, the learner has stated in their own words a measurable target, a data-grounded actual condition, one focus obstacle, a next step with a testable prediction, and a committed check point — each coach assessment names what the template emits: Q1 `clear`, Q2 `data-driven`, Q3 `focused`, Q4 `testable`, Q5 `tight-loop`.
-- **The five questions** are fixed text emitted directly (D), each with its ASSESS template and passing assessment:
-  1. `"What is your target condition?"` — `kata-improvement/coaching-q1-target`, `clear` (vs `vague`): a measurable target, experiment bound and success criteria.
-  2. `"What is the actual condition now?"` — `kata-improvement/coaching-q2-actual`, `data-driven` (vs `assumption-based`).
-  3. `"What obstacles do you see preventing you from reaching the target? Which ONE are you addressing now?"` — `kata-improvement/coaching-q3-obstacles`, `focused` (vs `scattered`).
-  4. `"What is your next step? What do you expect?"` — `kata-improvement/coaching-q4-experiment`, `testable` (vs `untestable`).
-  5. `"How quickly can we go and see what we learned?"` — `kata-improvement/coaching-q5-learn`, `tight-loop` (vs `open-loop`).
+- **The five questions** are fixed text emitted directly (D); each ASSESS pass renders `kata-improvement/coaching-assess` with `question_number` (1–5) and expects its passing assessment:
+  1. `"What is your target condition?"` — `question_number: 1`, `clear` (vs `vague`): a measurable target, experiment bound and success criteria.
+  2. `"What is the actual condition now?"` — `question_number: 2`, `data-driven` (vs `assumption-based`).
+  3. `"What obstacles do you see preventing you from reaching the target? Which ONE are you addressing now?"` — `question_number: 3`, `focused` (vs `scattered`).
+  4. `"What is your next step? What do you expect?"` — `question_number: 4`, `testable` (vs `untestable`).
+  5. `"How quickly can we go and see what we learned?"` — `question_number: 5`, `tight-loop` (vs `open-loop`).
 - **Loop, driven by `KI-2` (D):** keep `assessments`, the list of every ASSESS render's result so far as `{ "question": <1..5>, "coach_assessment": <the render's coach_assessment> }` in render order. Run `KI-2` before each coach turn:
   - form: `(begin (define passes (list "clear" "data-driven" "focused" "testable" "tight-loop")) (define text-of (lambda (row key) (if (stringp (assoc key row)) (assoc key row) ""))) (define rows (if (listp assessments) assessments (list))) (define q-of (lambda (row) (if (numberp (assoc "question" row)) (assoc "question" row) 0))) (define of (lambda (q xs) (if (is_null xs) (list) (if (= (q-of (car xs)) q) (cons (car xs) (of q (cdr xs))) (of q (cdr xs)))))) (define passed (lambda (q xs) (if (is_null xs) (not t) (if (string= (text-of (car xs) "coach_assessment") (nth (- q 1) passes)) t (passed q (cdr xs)))))) (define malformed (lambda (xs) (if (is_null xs) (list) (if (and (>= (q-of (car xs)) 1) (<= (q-of (car xs)) 5) (> (length (text-of (car xs) "coach_assessment")) 0)) (malformed (cdr xs)) (cons (car xs) (malformed (cdr xs))))))) (define followups (lambda (q) (max 0 (- (length (of q rows)) 1)))) (define status (lambda (q) (cond ((is_null (of q rows)) "unasked") ((passed q (of q rows)) "passed") ((>= (followups q) 2) "gap_recorded") (t "follow_up")))) (define statuses (list (status 1) (status 2) (status 3) (status 4) (status 5))) (define first-open (lambda (q) (if (> q 5) 0 (if (member (status q) (list "passed" "gap_recorded")) (first-open (+ q 1)) q)))) (define open (first-open 1)) (define gaps (lambda (q) (if (> q 5) (list) (if (string= (status q) "gap_recorded") (cons q (gaps (+ q 1))) (gaps (+ q 1)))))) (define verdict (cond ((not (is_null (malformed rows))) "invalid") ((= open 0) (if (is_null (gaps 1)) "complete" "complete_with_gaps")) ((string= (status open) "unasked") "ask") (t "follow_up"))) (list (list "verdict" verdict) (list "question" open) (list "statuses" statuses) (list "gaps" (gaps 1)) (list "followups" (list (followups 1) (followups 2) (followups 3) (followups 4) (followups 5))) (list "malformed" (length (malformed rows)))))`
   - env: `{ "assessments": <the list, [] before Q1> }`
@@ -157,11 +157,7 @@ Render `kata-improvement/improvement-step4-experiment` with `context`, `learner_
 |----------|---------|
 | `beginner-pdca-cycle.j2` | PDCA Cycle Drill — practice Plan-Do-Check-Act on a trivial, measurable process. |
 | `beginner-observation-drill.j2` | Observation Drill — practice separating observed facts (IS) from interpretations (OUGHT). |
-| `coaching-q1-target.j2` | Coaching Kata Q1 (ASSESS) — assess the learner's Target Condition answer (`clear` vs `vague`). |
-| `coaching-q2-actual.j2` | Coaching Kata Q2 (ASSESS) — assess the learner's Actual Condition answer (`data-driven` vs `assumption-based`). |
-| `coaching-q3-obstacles.j2` | Coaching Kata Q3 (ASSESS) — assess the learner's Obstacles prioritization (`focused` vs `scattered`). |
-| `coaching-q4-experiment.j2` | Coaching Kata Q4 (ASSESS) — assess the learner's Next Step and expected result (`testable` vs `untestable`). |
-| `coaching-q5-learn.j2` | Coaching Kata Q5 (ASSESS) — assess the learner's committed check point (`tight-loop` vs `open-loop`). |
+| `coaching-assess.j2` | Coaching Kata Q1–Q5 (ASSESS), parameterized by `question_number` (1–5) with the exact `KI-2` passing/failing vocabulary. |
 | `improvement-step1-direction.j2` | Step 1 of the Improvement Kata — understand the strategic direction and challenge from the level above. |
 | `improvement-step2-current.j2` | Step 2 of the Improvement Kata — grasp the current condition by gathering facts and data to establish a baseline. |
 | `improvement-step3-target.j2` | Step 3 of the Improvement Kata — establish a measurable next target condition bounded in experiments, not calendar time. |
@@ -176,9 +172,9 @@ Copyable `render_template` context blocks (field names and types from each templ
 "{\"context\": {}, \"learner_bot\": \"<learner name>\", \"previous_steps\": []}"
 ```
 
-`kata-improvement/coaching-q1-target`, `kata-improvement/coaching-q2-actual`, `kata-improvement/coaching-q3-obstacles`, `kata-improvement/coaching-q4-experiment`, `kata-improvement/coaching-q5-learn` (base shape + `learner_answer` — required for the ASSESS render; the ASK phase emits fixed D question text directly):
+`kata-improvement/coaching-assess` (base shape + `question_number` 1..5 + `learner_answer` — required for the ASSESS render; the ASK phase emits fixed D question text directly):
 ```json
-"{\"context\": {}, \"learner_bot\": \"<learner name>\", \"previous_steps\": [], \"learner_answer\": \"<the learner's answer to this coach question>\"}"
+"{\"question_number\": 1, \"context\": {}, \"learner_bot\": \"<learner name>\", \"previous_steps\": [], \"learner_answer\": \"<the learner's answer to this coach question>\"}"
 ```
 
 `kata-improvement/improvement-step1-direction` (base shape + `prior_kanban` (`object|null`) + `prior_boards` (`object|null`)):
@@ -188,7 +184,7 @@ Copyable `render_template` context blocks (field names and types from each templ
 
 ## Regression case
 
-`bash kask/scripts/check-skill-lisp-forms.sh` evaluates the three authored gates through the `lisp-receipts` blocks beside each form in this file (the receipts carry the cases; the SKILL.md owns them, per the 2026-09-30 ruling): `KI-1` over an empty log (observation drill), a single observation session (PDCA drill, prior automaticity 0), the four-session log whose latest/prior values are 0.6/0.55 and 0.4/0.35 (PDCA drill), both drills above 0.5 twice (graduated), and a stale log nineteen days old (observation drill, days derived from the log); `KI-2` over no assessments (ask 1), a vague Q1 (follow-up), three vague Q1s (gap recorded, ask 2), a run with one Q3 follow-up through Q5 (complete, followups [0,0,1,0,0]), a run with a Q2 gap (complete_with_gaps [2]), a mis-cased assessment (follow-up, not a pass) and a question 6 (invalid); `KI-3` over baseline 5 / target 10 / observed 7 (continue, gap 3, improvement 2), observed 10 (target_attained, gap 0), observed 4 on the third experiment (stop_bound, improvement −1), no observation (pending_check), a lower-is-better metric carried as `{"value": …}` (target_attained), a focus metric absent from both objects and a textual observation (invalid naming each). `bash kask/scripts/cargo-test-nonzero.sh -p agent --lib kata_improvement_` renders `coaching-q1-target` with a non-empty `learner_answer` and checks the ASSESS vocabulary the gate compares against.
+`bash kask/scripts/check-skill-lisp-forms.sh` evaluates the three authored gates through the `lisp-receipts` blocks beside each form in this file (the receipts carry the cases; the SKILL.md owns them, per the 2026-09-30 ruling): `KI-1` over an empty log (observation drill), a single observation session (PDCA drill, prior automaticity 0), the four-session log whose latest/prior values are 0.6/0.55 and 0.4/0.35 (PDCA drill), both drills above 0.5 twice (graduated), and a stale log nineteen days old (observation drill, days derived from the log); `KI-2` over no assessments (ask 1), a vague Q1 (follow-up), three vague Q1s (gap recorded, ask 2), a run with one Q3 follow-up through Q5 (complete, followups [0,0,1,0,0]), a run with a Q2 gap (complete_with_gaps [2]), a mis-cased assessment (follow-up, not a pass) and a question 6 (invalid); `KI-3` over baseline 5 / target 10 / observed 7 (continue, gap 3, improvement 2), observed 10 (target_attained, gap 0), observed 4 on the third experiment (stop_bound, improvement −1), no observation (pending_check), a lower-is-better metric carried as `{"value": …}` (target_attained), a focus metric absent from both objects and a textual observation (invalid naming each). `bash kask/scripts/cargo-test-nonzero.sh -p agent --lib kata_improvement_` renders `coaching-assess` across `question_number` 1–5 with a non-empty `learner_answer` and checks the ASSESS vocabulary the gate compares against.
 
 ## Constraints
 

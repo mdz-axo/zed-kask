@@ -777,12 +777,12 @@ fn validate_contract_inputs(
     let Some(header) = template_metadata_header(content) else {
         return Ok(());
     };
-    let metadata: serde_yaml::Value = serde_yaml::from_str(header)
+    let metadata: serde_yaml_ng::Value = serde_yaml_ng::from_str(header)
         .map_err(|error| format!("invalid template metadata: {error}"))?;
     let Some(inputs) = metadata
         .get("contract")
         .and_then(|contract| contract.get("input"))
-        .and_then(serde_yaml::Value::as_mapping)
+        .and_then(serde_yaml_ng::Value::as_mapping)
     else {
         return Ok(());
     };
@@ -818,7 +818,7 @@ fn validate_contract_inputs(
         };
         let Some(required_fields) = specification
             .get("required_fields")
-            .and_then(serde_yaml::Value::as_mapping)
+            .and_then(serde_yaml_ng::Value::as_mapping)
         else {
             continue;
         };
@@ -827,7 +827,7 @@ fn validate_contract_inputs(
         };
         let allows_null = specification
             .get("type")
-            .and_then(serde_yaml::Value::as_str)
+            .and_then(serde_yaml_ng::Value::as_str)
             .is_some_and(|ty| ty.split('|').any(|part| part.trim() == "null"));
         if value.is_null() && allows_null {
             continue;
@@ -866,7 +866,7 @@ fn validate_contract_inputs(
             let name = name.as_str()?;
             let non_blank = specification
                 .get("non_blank")
-                .and_then(serde_yaml::Value::as_bool)
+                .and_then(serde_yaml_ng::Value::as_bool)
                 == Some(true);
             (non_blank
                 && context
@@ -886,7 +886,7 @@ fn validate_contract_inputs(
     }
 }
 
-fn contract_input_is_required(specification: &serde_yaml::Value) -> bool {
+fn contract_input_is_required(specification: &serde_yaml_ng::Value) -> bool {
     if specification
         .as_str()
         .is_some_and(|value| value.split('|').any(|part| part.trim() == "null"))
@@ -897,10 +897,10 @@ fn contract_input_is_required(specification: &serde_yaml::Value) -> bool {
     let Some(mapping) = specification.as_mapping() else {
         return true;
     };
-    let key = |name: &str| serde_yaml::Value::String(name.to_string());
+    let key = |name: &str| serde_yaml_ng::Value::String(name.to_string());
     if mapping
         .get(key("required"))
-        .and_then(serde_yaml::Value::as_bool)
+        .and_then(serde_yaml_ng::Value::as_bool)
         == Some(false)
         || mapping.contains_key(key("default"))
     {
@@ -909,7 +909,7 @@ fn contract_input_is_required(specification: &serde_yaml::Value) -> bool {
 
     !mapping
         .get(key("type"))
-        .and_then(serde_yaml::Value::as_str)
+        .and_then(serde_yaml_ng::Value::as_str)
         .is_some_and(|value| value.split('|').any(|part| part.trim() == "null"))
 }
 

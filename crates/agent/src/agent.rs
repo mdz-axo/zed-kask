@@ -690,7 +690,7 @@ fn parse_rules_frontmatter(raw_text: String) -> (String, Option<RuleFrontmatter>
     let body_start = end_pos + 4; // skip "\n---"
     let body = after_open[body_start..].trim().to_string();
 
-    match serde_yaml::from_str::<RuleFrontmatter>(yaml_block) {
+    match serde_yaml_ng::from_str::<RuleFrontmatter>(yaml_block) {
         Ok(frontmatter) => (body, Some(frontmatter)),
         Err(error) => {
             log::warn!("Failed to parse rules frontmatter: {error}");
