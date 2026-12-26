@@ -8,7 +8,7 @@ audience: user
 
 ## Reference model
 
-Paul & Elder, *The Art of Socratic Questioning* (2006), anchors questioning (`derived:socratic_method`). The five-level ladder is a local adaptation of Bloom (1956) / Krathwohl (2002, doi:10.1207/s15430421tip4104_2), not the revised taxonomy's six categories. Vygotsky (1978) anchors adaptive scaffolding (`derived:zone_of_proximal_development`). The 80%/40% thresholds, three-failure retirement, five-batch bound, two-regrade bound and the examiner-separation rule for an AI respondent are project rules, not published-model clauses. Carrier retrieval is not proof of primary-book inclusion or complete fidelity.
+Paul & Elder, *The Art of Socratic Questioning* (2006), anchors questioning (`derived:socratic_method`). The five-level ladder is a local adaptation of Bloom (1956) / Krathwohl (2002, doi:10.1207/s15430421tip4104_2), not the revised taxonomy's six categories. Vygotsky (1978) anchors adaptive scaffolding (`derived:zone_of_proximal_development`). Optional plan/proposal probe lenses (First Principles, Jobs to Be Done, User Value/Differentiation/"Not Doing", Pre-mortem, Constraint Compression) and the three-tier assumption criticality tags (*Must Be True* / *Should Be True* / *Might Be True*) are adapted from Addy Osmani's `idea-refine` skill (`addyosmani/agent-skills/skills/idea-refine`, MIT License); they guide questioning angles and gap prioritization without adding a divergent ideation phase or replacing `Solid`/`Partial`/`Gap` grading (`derived:rubric` remains separate). The 80%/40% thresholds, three-failure retirement, five-batch bound, two-regrade bound and the examiner-separation rule for an AI respondent are project rules, not published-model clauses. Carrier retrieval is not proof of primary-book inclusion or complete fidelity.
 
 **Initial condition:** topic, respondent (`agent` by default, or `human` when explicitly requested), empty question bank and answer ledger, round/level 1, calibrate mode. **Target condition:** level-5 completion or batch 5, then an evidence-linked assessment; unanswered areas are Unassessed. On invalid data repair once and recheck, then report the gap. A repair/regrade never resets the bound.
 
@@ -169,8 +169,8 @@ and all(.summary[]; . as $r |
 
 ## Registry Templates
 
-- `grill-me-round.j2`: ask or grade, with feedback between executions; no counters or copied assessments. For an `agent` respondent the grade prompt shows each answer's evidence and grades against it.
-- `grill-me-assess.j2`: final evidence-linked area judgments and recommendations over the computed area skeleton.
+- `grill-me-round.j2`: ask or grade, with feedback between executions; no counters or copied assessments. Ask mode includes optional respondent-routed probe lenses for plans/proposals; for an `agent` respondent the grade prompt shows each answer's evidence and grades against it.
+- `grill-me-assess.j2`: final evidence-linked area judgments and recommendations over the computed area skeleton, with optional three-tier assumption-criticality tagging for plan/proposal gaps.
 
 ## Regression case
 

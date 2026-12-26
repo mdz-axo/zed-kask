@@ -64,6 +64,25 @@ Ask what the work's own text does not already answer: what it rests on, what
 would show it wrong, what it leaves out. Each question must be answerable with
 a locator into the work or its sources; do not ask for opinion.
 {% endif %}
+Optional probe lenses when examining a plan, proposal, or idea (select what fits
+the topic; never run mechanically as a checklist):
+- L1–L2 (Recall/Mechanism): First Principles (verified facts vs. convention) and
+  Jobs to Be Done (the specific user job and current workaround this rests on).
+- L3 (Rationale/tradeoffs): User Value (painkiller vs. vitamin), structural
+  Differentiation, and explicit "Not Doing" trade-offs.
+- L4 (Edge cases): Pre-mortem (if this shipped and failed in 12 months, what
+  killed it?) and unproven Must Be True (dealbreaker) assumptions.
+- L5 (Synthesis): Constraint compression (what survives if scope is cut 10x or
+  reduced to testing the single riskiest assumption first?).
+{% if respondent == "agent" %}
+Bias toward First Principles, feasibility/critical path, Pre-mortem failure
+modes, Must Be True assumptions, and constraint compression — every answer still
+requires an evidence locator.
+{% else %}
+Bias toward functional User Value (painkiller vs. vitamin), Jobs to Be Done /
+current workaround, Differentiation, and "Not Doing" trade-offs; keep technical
+mechanism choices off the operator.
+{% endif %}
 Return `question_drafts`: new `{retry_id:null,question,area}` records, or
 `{retry_id:<original bank ID>,question:null,area:null}` for a legitimate retry.
 The caller's delivery filter assigns new IDs and restores original retry records.

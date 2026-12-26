@@ -799,6 +799,83 @@ fn grill_assessment_preserves_answer_evidence_and_absent_calibration() {
     );
 }
 
+#[test]
+fn grill_round_and_assess_route_probe_lenses_by_respondent() {
+    let session = grill_input();
+    let mut ask_context = serde_json::json!({
+        "topic": "fixture",
+        "respondent": "agent",
+        "phase": "ask",
+        "mode": "interrogate",
+        "current_level": 3,
+        "round_number": 2,
+        "question_bank": session["question_bank"],
+        "answer_ids": [],
+        "feedback": {"answers": session["answers"], "direction": "hold", "retired_ids": [], "stop": false}
+    });
+    let agent_ask = render_template_for_test("grill-me/grill-me-round", ask_context.clone())
+        .expect("agent ask render");
+    for expected in [
+        "First Principles",
+        "Pre-mortem",
+        "Constraint compression",
+        "feasibility/critical path",
+        "Must Be True",
+    ] {
+        assert!(agent_ask.contains(expected), "agent ask missing {expected}");
+    }
+    assert!(!agent_ask.contains("keep technical"));
+
+    ask_context["respondent"] = serde_json::json!("human");
+    let human_ask = render_template_for_test("grill-me/grill-me-round", ask_context.clone())
+        .expect("human ask render");
+    for expected in [
+        "painkiller vs. vitamin",
+        "Jobs to Be Done",
+        "\"Not Doing\" trade-offs",
+        "keep technical",
+    ] {
+        assert!(human_ask.contains(expected), "human ask missing {expected}");
+    }
+    assert!(!human_ask.contains("feasibility/critical path"));
+    assert!(!human_ask.contains("examiner") && !human_ask.contains("locator"));
+
+    let grade_context = serde_json::json!({
+        "topic": "fixture",
+        "respondent": "agent",
+        "phase": "grade",
+        "mode": "interrogate",
+        "current_level": 3,
+        "round_number": 2,
+        "question_bank": session["question_bank"],
+        "answer_ids": [1],
+        "feedback": {"answers": session["answers"], "direction": "await_grades", "retired_ids": [], "stop": false}
+    });
+    let grade =
+        render_template_for_test("grill-me/grill-me-round", grade_context).expect("grade render");
+    assert!(!grade.contains("Optional probe lenses"));
+
+    let assess = render_template_for_test(
+        "grill-me/grill-me-assess",
+        serde_json::json!({
+            "topic": "fixture",
+            "respondent": "agent",
+            "areas": [{"area": "math", "question_ids": [11], "graded_answer_ids": [1], "latest_ratings": ["Gap"], "assessable": true}],
+            "question_bank": session["question_bank"],
+            "answers": session["answers"],
+            "calibrated_level": 2
+        }),
+    )
+    .expect("assess render");
+    for tier in [
+        "Must Be True (dealbreaker)",
+        "Should Be True",
+        "Might Be True",
+    ] {
+        assert!(assess.contains(tier), "assess missing {tier}");
+    }
+}
+
 // One cargo `--message-format=json` record, as clippy prints it.
 fn cargo_message(level: &str, code: Option<&str>, message: &str, line: u32) -> String {
     serde_json::json!({
