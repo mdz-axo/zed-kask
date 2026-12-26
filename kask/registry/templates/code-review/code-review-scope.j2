@@ -12,6 +12,7 @@ contract:
     change_model: object
     predictions: object
     scope_summary: string
+    changed_files: array
     size_class: string
     critical_paths: array
     focus_axes: array
@@ -187,6 +188,7 @@ Respond with a JSON object:
   },
   "machine_checks": {"ran": ["..."], "skipped": null, "findings": [{"file": "...", "line": "...", "tool": "...", "message": "..."}]},
   "scope_summary": "one-line: N files, M lines, critical paths",
+  "changed_files": ["exact file paths from git --no-pager diff --name-only"],
   "size_class": "trivial | good | acceptable | too_large | empty",
   "critical_paths": [
     {"file": "...", "region": "...", "reason": "auth | payments | data_writes | concurrency | unsafe | ffi | secrets | external_data | load_bearing"}

@@ -10,6 +10,9 @@ contract:
     refutation:
       type: object
       required: false
+    cr6_result:
+      type: object
+      required: false
   output:
     review: object
     lessons_learned: array
@@ -129,6 +132,18 @@ State explicitly:
   migrations", "did not run the test suite").
 - **residual_risk**: remaining risk after this review.
 
+{% if cr6_result %}
+## CR-6 Per-File Coverage Ledger (authoritative — copy gate-owned counts verbatim)
+```json
+{{ cr6_result | tojson }}
+```
+Copy `cr6_result` into `review.coverage.file_ledger`. When `cr6_result.complete`
+is `false`, reconcile `missing_files`, `unknown_files`, or `duplicate_files`
+before claiming complete coverage; surface any `not_checked` paths in
+`coverage.not_checked` and `residual_risk`. `CR-6` checks explicit file
+accounting only, not read depth.
+{% endif %}
+
 A clean review MUST say so explicitly and name what it did NOT verify. Never
 output a bare "LGTM". Anti-sycophancy: "LGTM without evidence of review" is a
 failure mode.
@@ -186,7 +201,7 @@ Respond with a JSON object:
     },
     "top_fixes": [{"rank": 1, "id": "CR-...", "remedy": "...", "effort": "XS|S|M|L"}],
     "split_plan": "concrete plan, or empty if not too_large",
-    "coverage": {"checked": ["..."], "not_checked": ["..."], "residual_risk": "..."},
+    "coverage": {"checked": ["..."], "not_checked": ["..."], "residual_risk": "...", "file_ledger": "<the supplied CR-6 result object when run, or null>"},
     "rejected_findings_summary": {"count": 0, "reasons": ["missing_citation", "..."]},
     "deliberately_retained": [{"file": "...", "line": "...", "pattern": "...", "reason": "why this looks suspicious but is load-bearing"}]
   },
@@ -210,7 +225,7 @@ gate-owned ones.
 
 - Verdict driven by Blocker presence, NOT nit count. Don't block on taste.
 - Every Blocker/Should-fix finding carries a concrete remedy AND a falsifier.
-- Coverage honesty is mandatory: checked / not_checked / residual_risk. Never
+- Coverage honesty is mandatory: checked / not_checked / residual_risk (plus `file_ledger` copied from `cr6_result` when `CR-6` ran). Never
   a bare "LGTM". The `decoupling` field is mandatory — an in_thread
   author-review is disclosed as a self-check, never presented as independent;
   when the refute phase ran, `author_model`/`verifier_model` and the `CR-3`
