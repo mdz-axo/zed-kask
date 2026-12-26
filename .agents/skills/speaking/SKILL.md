@@ -7,17 +7,18 @@ dependencies: []
 
 # Speaking
 
-**Initial condition:** the operator has selected items or outputs from a
-listening archive (or supplied equivalent material) and named one or more
-destinations. The archive is local evidence, not protocol truth. Speaking
-is the only skill that publishes; `listening` has no publish mode.
+## Initial and target condition
 
-**Target condition:** each destination has an exact, reviewable payload,
-the destination tool's approval policy is satisfied, the publication result
-is recorded in the archive's `publication.destinations`, and the archive
-still validates. A tool refusal publishes nothing. When `autopublish` is
-enabled for a supported tool, its standing user authorization replaces the
-interactive approval.
+- **Initial condition:** the operator has selected items or outputs from a
+  listening archive (or supplied equivalent material) and named one or more
+  destinations. The archive is local evidence, not protocol truth. Speaking
+  is the only skill that publishes; `listening` has no publish mode.
+- **Target condition:** each destination has an exact, reviewable payload,
+  the destination tool's approval policy is satisfied, the publication result
+  is recorded in the archive's `publication.destinations`, and the archive
+  still validates. A tool refusal publishes nothing. When `autopublish` is
+  enabled for a supported tool, its standing user authorization replaces the
+  interactive approval.
 
 This is a `pko:Procedure`. Composition is a `pplan:Step`; each destination
 is a separate tool execution and a separate `pko:ProcedureExecution`, with
@@ -109,6 +110,10 @@ approval on top of the tool's policy.
   publishes nothing. Do not retry a denied payload with changed content
   without a new user request.
 - Substack remains a manual draft handoff; this skill does not publish it.
+- **Check → Act (bounded one-shot):** verify `jsonschema` exits 0 on the
+  updated archive and record each destination's tool receipt. **Bound:** at
+  most 1 publication attempt per destination; a denied approval, missing
+  approval window, or schema failure stops immediately without retrying.
 
 ### 5. Write the result back to the archive
 

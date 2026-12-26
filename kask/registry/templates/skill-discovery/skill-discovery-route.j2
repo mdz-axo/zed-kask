@@ -60,25 +60,13 @@ Each catalog entry has:
 
 ## Matching Method
 
-For each candidate skill, compute a **fit_score** in [0.0, 1.0] across three dimensions:
+For each candidate skill, score the three independent dimensions in `[0.0, 1.0]` (the invoking step computes the weighted composite `fit_score`, boost, and `coverage` deterministically via `lisp_eval` `SD-0`/`SD-3` — do NOT compute `fit_score` or `coverage` yourself):
 
-| Dimension | Weight | What to evaluate |
+| Dimension | Weight (applied by `SD-0`) | What to evaluate |
 |-----------|--------|------------------|
 | **Capability overlap** | 0.50 | Does the skill's description cover the task's core capability need? Full overlap = 1.0, partial = 0.5, none = 0.0. |
 | **Description alignment** | 0.25 | Do the task description's key verbs/nouns overlap with the skill's `description`? Strong overlap = 1.0, moderate = 0.5, none = 0.0. |
 | **Trigger alignment** | 0.25 | Does the task match the skill's `when_to_use` trigger conditions? Direct match = 1.0, tangential = 0.5, no match = 0.0. |
-
-**Composite fit_score** = (capability × 0.50) + (description × 0.25) + (trigger × 0.25).
-
-## Coverage Assessment
-
-Classify the overall coverage:
-
-| Assessment | Condition | Meaning |
-|------------|-----------|---------|
-| **full** | At least one skill has fit_score ≥ 0.80 | A well-matched skill exists |
-| **partial** | Best fit_score ≥ 0.40 and < 0.80 | A skill partially covers the task; may need complement or extension |
-| **none** | Best fit_score < 0.40 | No installed skill covers this task — emit gap signal to detect-gap |
 
 ## Uncovered Capabilities
 

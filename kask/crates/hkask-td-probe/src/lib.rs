@@ -37,6 +37,10 @@ pub struct ProbeSummary {
     pub total_error_masking: u64,
     pub total_suppression_attrs: u64,
     pub total_satd_markers: usize,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub walk_errors: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub read_errors: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -102,6 +106,8 @@ pub fn run_probe(config: &ProbeConfig) -> Result<TdTelemetry, TdProbeError> {
 
     let mut ast_files: Vec<FileAstMetrics> = Vec::new();
     let mut all_satd: Vec<SatdMarker> = Vec::new();
+    let mut walk_errors: Vec<String> = Vec::new();
+    let mut read_errors: Vec<String> = Vec::new();
 
     for entry in WalkDir::new(&scan_root).into_iter().filter_entry(|e| {
         if let Some(rel) = normalize_rel_path(&repo_root, e.path()) {
@@ -112,7 +118,10 @@ pub fn run_probe(config: &ProbeConfig) -> Result<TdTelemetry, TdProbeError> {
     }) {
         let entry = match entry {
             Ok(e) => e,
-            Err(_) => continue,
+            Err(err) => {
+                walk_errors.push(err.to_string());
+                continue;
+            }
         };
         if !entry.file_type().is_file() || !is_rust_source(entry.path()) {
             continue;
@@ -125,7 +134,10 @@ pub fn run_probe(config: &ProbeConfig) -> Result<TdTelemetry, TdProbeError> {
         }
         let source = match std::fs::read_to_string(entry.path()) {
             Ok(s) => s,
-            Err(_) => continue,
+            Err(err) => {
+                read_errors.push(format!("{rel_path}: {err}"));
+                continue;
+            }
         };
         let metrics = analyze_rust_source(&rel_path, &source);
         all_satd.extend(metrics.satd_markers.clone());
@@ -134,6 +146,8 @@ pub fn run_probe(config: &ProbeConfig) -> Result<TdTelemetry, TdProbeError> {
 
     ast_files.sort_by(|a, b| a.path.cmp(&b.path));
     all_satd.sort_by(|a, b| a.file.cmp(&b.file).then_with(|| a.line.cmp(&b.line)));
+    walk_errors.sort();
+    read_errors.sort();
 
     let summary = ProbeSummary {
         rust_files_scanned: ast_files.len(),
@@ -142,6 +156,8 @@ pub fn run_probe(config: &ProbeConfig) -> Result<TdTelemetry, TdProbeError> {
         total_error_masking: ast_files.iter().map(|f| f.error_masking_count).sum(),
         total_suppression_attrs: ast_files.iter().map(|f| f.suppression_attr_count).sum(),
         total_satd_markers: all_satd.len(),
+        walk_errors,
+        read_errors,
     };
 
     let hotspots = rank_hotspots(&ast_files, &churn, config.top_hotspots);
@@ -161,4 +177,25 @@ pub fn run_probe(config: &ProbeConfig) -> Result<TdTelemetry, TdProbeError> {
         hotspots,
         satd_markers: all_satd,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn records_non_utf8_rust_file_in_read_errors() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        std::fs::write(dir.path().join("bad.rs"), [0xff, 0xfe, 0xfd]).expect("write");
+        let telemetry = run_probe(&ProbeConfig {
+            repo_root: dir.path().to_path_buf(),
+            scope: None,
+            window_days: 30,
+            top_hotspots: 10,
+        })
+        .expect("probe runs");
+        assert_eq!(telemetry.summary.rust_files_scanned, 0);
+        assert_eq!(telemetry.summary.read_errors.len(), 1);
+        assert!(telemetry.summary.read_errors[0].contains("bad.rs"));
+    }
 }

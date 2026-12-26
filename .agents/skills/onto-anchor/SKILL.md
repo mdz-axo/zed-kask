@@ -336,17 +336,19 @@ Before sending work that names domain terms, verify that null resolutions carry
 no concept, input failures are not treated as no-match results, and no deprecated
 term is used without replacement via `lisp_eval` (`OA-2`). A null resolution
 may remain a reported limitation and never acquires a substitute concept:
-- form: `(begin (define count-null-concept-violations (lambda (rs) (if (is_null rs) 0 (+ (if (and (is_null (assoc "resolution" (car rs))) (not (is_null (assoc "concept" (car rs))))) 1 0) (count-null-concept-violations (cdr rs)))))) (define count-input-errors (lambda (rs) (if (is_null rs) 0 (+ (if (is_null (assoc "error" (car rs))) 0 1) (count-input-errors (cdr rs)))))) (and (listp results) (numberp deprecated_used_without_replacement) (>= deprecated_used_without_replacement 0) (= (count-null-concept-violations results) 0) (= (count-input-errors results) 0) (= deprecated_used_without_replacement 0)))`
-- env: `{"results": [{"term": "...", "resolution": {...}|null, "error": "..."|null}], "deprecated_used_without_replacement": <int>}` — each row is the native result; the gate also rejects a legacy top-level `concept` beside a null `resolution`.
+- form: `(begin (define is-array (lambda (v) (or (eq v (list)) (and (listp v) (not (is_null v)))))) (define count-null-concept-violations (lambda (rs) (if (is_null rs) 0 (+ (if (and (is_null (assoc "resolution" (car rs))) (not (is_null (assoc "concept" (car rs))))) 1 0) (count-null-concept-violations (cdr rs)))))) (define count-input-errors (lambda (rs) (if (is_null rs) 0 (+ (if (is_null (assoc "error" (car rs))) 0 1) (count-input-errors (cdr rs)))))) (define dep-unreplaced (lambda (row) (let ((res (assoc "resolution" row))) (and (listp res) (stringp (assoc "status" res)) (string= (assoc "status" res) "deprecated") (is_null (assoc "replacement" res)) (is_null (assoc "superseded_by" res)))))) (define count-dep-unreplaced (lambda (rs) (if (is_null rs) 0 (+ (if (dep-unreplaced (car rs)) 1 0) (count-dep-unreplaced (cdr rs)))))) (and (is-array results) (= (count-null-concept-violations results) 0) (= (count-input-errors results) 0) (= (count-dep-unreplaced results) 0)))`
+- env: `{"results": [{"term": "...", "resolution": {...}|null, "error": "..."|null}]}` — each row is the native `onto_anchor` result; the gate inspects `resolution.status == "deprecated"` without `replacement`/`superseded_by` directly and rejects any legacy top-level `concept` beside a null `resolution`.
 - receipts (beside the form; `check-skill-lisp-forms` evaluates each line's env over the form above and compares the expected result exactly):
   ```lisp-receipts
-  {"gate":"OA-2","case":"clean-derived","env":{"results":[{"term":"net margin","resolution":{"concept":"net_margin","match_type":"exact_name"}}],"deprecated_used_without_replacement":0},"expected":true}
-  {"gate":"OA-2","case":"null-resolution-limitation","env":{"results":[{"term":"zephyr coefficient","resolution":null}],"deprecated_used_without_replacement":0},"expected":true}
-  {"gate":"OA-2","case":"null-concept-is-no-concept","env":{"results":[{"term":"zephyr coefficient","resolution":null,"concept":null}],"deprecated_used_without_replacement":0},"expected":true}
-  {"gate":"OA-2","case":"null-resolution-with-legacy-concept-fails","env":{"results":[{"term":"zephyr coefficient","resolution":null,"concept":"legacy:concept"}],"deprecated_used_without_replacement":0},"expected":false}
-  {"gate":"OA-2","case":"input-error-is-not-no-match","env":{"results":[{"term":"","resolution":null,"error":"blank term"}],"deprecated_used_without_replacement":0},"expected":false}
-  {"gate":"OA-2","case":"deprecated-without-replacement-fails","env":{"results":[],"deprecated_used_without_replacement":1},"expected":false}
-  {"gate":"OA-2","case":"non-list-results-fail","env":{"results":"oops","deprecated_used_without_replacement":0},"expected":false}
+  {"gate":"OA-2","case":"clean-derived","env":{"results":[{"term":"net margin","resolution":{"concept":"net_margin","match_type":"exact_name"}}]},"expected":true}
+  {"gate":"OA-2","case":"null-resolution-limitation","env":{"results":[{"term":"zephyr coefficient","resolution":null}]},"expected":true}
+  {"gate":"OA-2","case":"null-concept-is-no-concept","env":{"results":[{"term":"zephyr coefficient","resolution":null,"concept":null}]},"expected":true}
+  {"gate":"OA-2","case":"null-resolution-with-legacy-concept-fails","env":{"results":[{"term":"zephyr coefficient","resolution":null,"concept":"legacy:concept"}]},"expected":false}
+  {"gate":"OA-2","case":"input-error-is-not-no-match","env":{"results":[{"term":"","resolution":null,"error":"blank term"}]},"expected":false}
+  {"gate":"OA-2","case":"deprecated-without-replacement-fails","env":{"results":[{"term":"old_metric","resolution":{"concept":"old_metric","status":"deprecated"}}]},"expected":false}
+  {"gate":"OA-2","case":"deprecated-with-replacement-passes","env":{"results":[{"term":"old_metric","resolution":{"concept":"old_metric","status":"deprecated","superseded_by":"new_metric"}}]},"expected":true}
+  {"gate":"OA-2","case":"non-list-results-fail","env":{"results":"oops"},"expected":false}
+  {"gate":"OA-2","case":"null-results-fail-closed","env":{"results":null},"expected":false}
   ```
 
 For relational claims, cite the returned directed edge path and

@@ -8,6 +8,8 @@ pub struct RatchetEntry {
     pub path: String,
     pub present: bool,
     pub count: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub read_error: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -39,13 +41,22 @@ fn read_line_count_baseline(repo_root: &Path, name: &str, rel_path: &str) -> Rat
                 path: rel_path.to_string(),
                 present: true,
                 count: Some(count),
+                read_error: None,
             }
         }
-        Err(_) => RatchetEntry {
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => RatchetEntry {
             name: name.to_string(),
             path: rel_path.to_string(),
             present: false,
             count: None,
+            read_error: None,
+        },
+        Err(err) => RatchetEntry {
+            name: name.to_string(),
+            path: rel_path.to_string(),
+            present: true,
+            count: None,
+            read_error: Some(err.to_string()),
         },
     }
 }
@@ -97,5 +108,18 @@ mod tests {
         assert_eq!(baselines.entries[1].count, Some(2));
         assert!(!baselines.entries[2].present);
         assert_eq!(baselines.entries[2].count, None);
+        assert_eq!(baselines.entries[2].read_error, None);
+    }
+
+    #[test]
+    fn distinguishes_unreadable_baseline_from_missing() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let scripts = dir.path().join("kask/scripts");
+        std::fs::create_dir_all(scripts.join("duplication-ratchet-baseline.txt")).expect("mkdir");
+        let baselines = collect_ratchet_baselines(dir.path());
+        let dup = &baselines.entries[0];
+        assert!(dup.present);
+        assert_eq!(dup.count, None);
+        assert!(dup.read_error.is_some());
     }
 }

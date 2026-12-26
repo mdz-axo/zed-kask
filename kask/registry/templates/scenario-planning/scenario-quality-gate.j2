@@ -1,4 +1,4 @@
-{# goal: Independent quality gate that evaluates scenario divergence, consistency, and coverage. Separated from the narrative generator to prevent self-assessment bias. Receives the four quadrant scenarios from the axes-and-narratives render (step 8) plus the two axis definitions, and produces calibrated scores. #}
+{# goal: Independent quality gate that evaluates scenario divergence, consistency, and coverage. Separated from the narrative generator to prevent self-assessment bias. Receives the four quadrant scenarios from the axes-and-narratives render (step 11) plus the two axis definitions, and produces calibrated sub-criterion scores for deterministic SP-2 weighting. #}
 [inference]
 contract:
   input:
@@ -8,9 +8,7 @@ contract:
     axis_2: object
   output:
     gate_findings: array
-    divergence_score: number
-    consistency_score: number
-    coverage_score: number
+    sub_scores: object
     parametric_variation_flag: boolean
 ---
 
@@ -54,7 +52,7 @@ Do the four scenarios describe genuinely different futures, or are they parametr
 | Naming distinctiveness: scenario names capture fundamentally different worlds | 0.15 |
 | Assumption challenge: at least one scenario challenges core assumptions of the others | 0.15 |
 
-**Parametric variation warning:** If any two scenarios describe the same underlying world with only dial-level differences (e.g., "more regulation" vs "slightly more regulation"), set `parametric_variation_flag` to `true` and reduce the divergence_score.
+**Parametric variation warning:** If any two scenarios describe the same underlying world with only dial-level differences (e.g., "more regulation" vs "slightly more regulation"), set `parametric_variation_flag` to `true` and reduce the divergence sub_scores.
 
 ### 2. Consistency (0–1)
 
@@ -78,9 +76,10 @@ Do the four scenarios collectively span the uncertainty space defined by the foc
 
 ## Thresholds
 
-- `gate_pass` is computed deterministically by the caller via `lisp_eval` `SP-2` over this output and the scenarios array: exactly four scenarios, `parametric_variation_flag` false, and every score at or above 0.60.
-- If the set does not contain exactly four scenarios, `parametric_variation_flag` is `true`, or any score < 0.60, the corresponding `gate_findings` entry must set `status` to `"fail"` and explain what failed and how to fix it.
-- An individual finding entry must include `check` (divergence/consistency/coverage), `status` (pass/fail), and `note`.
+- Composite scores (`divergence`, `consistency`, `coverage`) and `gate_pass` are computed deterministically by the caller via `lisp_eval` `SP-2` from `sub_scores`, `parametric_variation_flag`, and the `scenarios` array using the weights above: exactly four scenarios, `parametric_variation_flag` false, and every weighted composite at or above 0.60. Do NOT sum the weighted composites yourself.
+- Emit raw 0–1 sub-criterion ratings in `sub_scores` (`divergence`: `structural_difference`, `axis_coverage`, `naming_distinctiveness`, `assumption_challenge`; `consistency`: `internal_logic`, `causal_chain`, `alignment`; `coverage`: `axis_span`, `blind_spots`, `boundary_cases`).
+- If the set does not contain exactly four scenarios, `parametric_variation_flag` is `true`, or any dimension fails its criteria, the corresponding `gate_findings` entry must set `status` to `"fail"` and explain what failed and how to fix it.
+- An individual finding entry must include `criterion` (divergence/consistency/coverage), `status` (pass/fail), and `note`.
 
 ## Output Requirements
 
@@ -88,18 +87,33 @@ Respond with a JSON object:
 
 ```json
 {
-  "divergence_score": 0.85,
-  "consistency_score": 0.90,
-  "coverage_score": 0.75,
+  "sub_scores": {
+    "divergence": {
+      "structural_difference": 0.90,
+      "axis_coverage": 0.85,
+      "naming_distinctiveness": 0.80,
+      "assumption_challenge": 0.80
+    },
+    "consistency": {
+      "internal_logic": 0.90,
+      "causal_chain": 0.90,
+      "alignment": 0.90
+    },
+    "coverage": {
+      "axis_span": 0.80,
+      "blind_spots": 0.70,
+      "boundary_cases": 0.75
+    }
+  },
   "parametric_variation_flag": false,
   "gate_findings": [
     {
-      "check": "divergence",
+      "criterion": "divergence",
       "status": "pass",
       "note": "Four structurally distinct futures confirmed across both axes"
     },
     {
-      "check": "consistency",
+      "criterion": "consistency",
       "status": "pass",
       "note": "No internal contradictions detected in any scenario narrative"
     },

@@ -92,7 +92,7 @@ Templates for non-active phases are not rendered. Before Decompose, confirm the 
 
 ### Reference models and labels
 
-Anderson, *Kanban: Successful Evolutionary Change* (2010) — visualize work, limit WIP, manage flow (`onto_anchor` → derived `kanban`, `work_in_progress_limit`); Wake, "INVEST in Good Stories" (2003) for task shape (`onto_anchor` → derived `invest_criteria`). PROV `prov:Delegation` — authority and responsibility may be assigned for a specific activity while the delegating human/system retains responsibility; `sumo:Cooperation` supplies the common-goal sense without assuming human-like agent collaboration. Board state, phase triage/WIP check (`KTM-1`), oracle-tier reduction (`KTM-2`), and every transition are D (the kanban tools are the oracle; `kanban_task_list` re-reads confirm a move took). Decomposition, delegation briefs and the judgment that Review evidence is sufficient are P, critiqued by `kanban_task_verify` evidence and by the operator, who owns acceptance.
+Anderson, *Kanban: Successful Evolutionary Change* (2010) — visualize work, limit WIP, manage flow (`onto_anchor` → derived `kanban`, `work_in_progress_limit`); Wake, "INVEST in Good Stories" (2003) for task shape (`onto_anchor` → derived `invest_criteria`); formal Lean spec pin `kask/lean/kanban_transitions.lean` proves Done-gate soundness and WIP-limit preservation. PROV `prov:Delegation` — authority and responsibility may be assigned for a specific activity while the delegating human/system retains responsibility; `sumo:Cooperation` supplies the common-goal sense without assuming human-like agent collaboration. Board state, phase triage/WIP check (`KTM-1`), oracle-tier reduction (`KTM-2`), and every transition are D (the kanban tools are the oracle; `kanban_task_list` re-reads confirm a move took). Decomposition, delegation briefs and the judgment that Review evidence is sufficient are P, critiqued by `kanban_task_verify` evidence and by the operator, who owns acceptance.
 
 ### Delegate result handoff
 
@@ -147,6 +147,13 @@ Use its output only as classified input to `lisp_eval` `BD-1`:
 
 - form: `(if (not (and (stringp work_shape) (member work_shape (list "ephemeral" "durable_team")) (or (eq goal_confirmed true) (eq goal_confirmed false)) (or (eq board_present true) (eq board_present false)) (listp task_cards) (or (eq contract_present true) (eq contract_present false)) (or (eq contract_task_linked true) (eq contract_task_linked false)) (or (eq low_consequence true) (eq low_consequence false)) (or (eq envelope_approved true) (eq envelope_approved false)) (or (eq assignment_approved true) (eq assignment_approved false)) (or (eq board_wip_admitted true) (eq board_wip_admitted false)) (stringp management_mode) (member management_mode (list "curator_managed" "co_managed")))) "invalid_inputs" (cond ((and (string= work_shape "ephemeral") (not low_consequence)) "reclassify_as_durable") ((and (string= work_shape "durable_team") (not goal_confirmed)) "goal_required") ((and (string= work_shape "durable_team") (not board_present)) "board_required") ((and (string= work_shape "durable_team") (is_null task_cards)) "task_cards_required") ((not contract_present) "contract_required") ((and (string= work_shape "durable_team") (not contract_task_linked)) "task_link_required") ((and (string= work_shape "durable_team") (not envelope_approved)) "envelope_approval_required") ((and (string= work_shape "durable_team") (string= management_mode "co_managed") (not assignment_approved)) "assignment_approval_required") ((and (string= work_shape "durable_team") (not board_wip_admitted)) "wip_blocked") (t "delegation_admitted")))`
 - env: `{ "work_shape": "ephemeral|durable_team", "goal_confirmed": true, "board_present": true, "task_cards": [], "contract_present": true, "contract_task_linked": true, "low_consequence": true, "envelope_approved": true, "assignment_approved": true, "board_wip_admitted": true, "management_mode": "curator_managed" }`
+- receipts:
+  ```lisp-receipts
+  {"gate":"BD-1","case":"durable-admitted","env":{"work_shape":"durable_team","goal_confirmed":true,"board_present":true,"task_cards":["t1"],"contract_present":true,"contract_task_linked":true,"low_consequence":false,"envelope_approved":true,"assignment_approved":true,"board_wip_admitted":true,"management_mode":"curator_managed"},"expected":"delegation_admitted"}
+  {"gate":"BD-1","case":"ephemeral-high-consequence-reclassifies","env":{"work_shape":"ephemeral","goal_confirmed":false,"board_present":false,"task_cards":[],"contract_present":true,"contract_task_linked":false,"low_consequence":false,"envelope_approved":false,"assignment_approved":false,"board_wip_admitted":true,"management_mode":"curator_managed"},"expected":"reclassify_as_durable"}
+  {"gate":"BD-1","case":"co-managed-missing-assignment-approval","env":{"work_shape":"durable_team","goal_confirmed":true,"board_present":true,"task_cards":["t1"],"contract_present":true,"contract_task_linked":true,"low_consequence":false,"envelope_approved":true,"assignment_approved":false,"board_wip_admitted":true,"management_mode":"co_managed"},"expected":"assignment_approval_required"}
+  {"gate":"BD-1","case":"invalid-work-shape","env":{"work_shape":"bogus","goal_confirmed":true,"board_present":true,"task_cards":["t1"],"contract_present":true,"contract_task_linked":true,"low_consequence":false,"envelope_approved":true,"assignment_approved":true,"board_wip_admitted":true,"management_mode":"curator_managed"},"expected":"invalid_inputs"}
+  ```
 
 The answer space is `invalid_inputs`, `reclassify_as_durable`, `goal_required`, `board_required`, `task_cards_required`, `contract_required`, `task_link_required`, `envelope_approval_required`, `assignment_approval_required`, `wip_blocked`, or `delegation_admitted`. Anything other than `delegation_admitted` stops before spawn and names the next required condition.
 
@@ -194,6 +201,14 @@ Combine external open findings and hard disqualifiers in `lisp_eval` `BD-CONVERG
 
 - form: `(if (not (and (numberp open_findings) (>= open_findings 0) (numberp hard_disqualifiers) (>= hard_disqualifiers 0) (numberp iteration) (>= iteration 1))) "invalid_inputs" (cond ((> hard_disqualifiers 0) "stop-and-report") ((= open_findings 0) "done") ((>= iteration 2) "stop-and-report") (t "reenter-named-step")))`
 - env: `{ "open_findings": 0, "hard_disqualifiers": 0, "iteration": 1 }`
+- receipts:
+  ```lisp-receipts
+  {"gate":"BD-CONVERGE","case":"clean-done","env":{"open_findings":0,"hard_disqualifiers":0,"iteration":1},"expected":"done"}
+  {"gate":"BD-CONVERGE","case":"hard-disqualifier-stops","env":{"open_findings":0,"hard_disqualifiers":1,"iteration":1},"expected":"stop-and-report"}
+  {"gate":"BD-CONVERGE","case":"first-pass-reenters","env":{"open_findings":2,"hard_disqualifiers":0,"iteration":1},"expected":"reenter-named-step"}
+  {"gate":"BD-CONVERGE","case":"second-pass-stops","env":{"open_findings":1,"hard_disqualifiers":0,"iteration":2},"expected":"stop-and-report"}
+  {"gate":"BD-CONVERGE","case":"invalid-iteration","env":{"open_findings":0,"hard_disqualifiers":0,"iteration":0},"expected":"invalid_inputs"}
+  ```
 
 `done` proceeds to the report. `reenter-named-step` returns to the step owning the observed gap: contract construction (schema/Stage A), control design (Stage B), or board/evidence repair (`KTM-3`). `stop-and-report` delivers the open findings without claiming success. At most two repair iterations; a hard disqualifier stops immediately.
 

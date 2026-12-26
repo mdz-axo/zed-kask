@@ -2,7 +2,7 @@
 zed-kask audit pin: scoring-equation invariants (multi-skill scoring audit, 2026-10-09).
 
 The Rust side, transcribed during the audit:
-- `hkask_forecast::brier_score` (kask/crates/hkask-forecast/src/hkask_forecast.rs:216-218):
+- `hkask_forecast::brier_score` (`kask/crates/hkask-forecast/src/hkask_forecast.rs`):
   brier p o = (p - o) * (p - o) with o in {0, 1} — the binary Brier score
   (Brier 1950), served to every Brier consumer in the MCP surface
   (scenario_score, scenario_calibration, market_calibration, forecast_record,

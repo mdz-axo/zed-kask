@@ -89,6 +89,7 @@ The skill runs as a 4-step process (`inventory-components` → `classify-evoluti
 {"gate":"WM-2","case":"pass-9","env":{"component_names":["Auth"],"movements":[],"recommendations":[]},"expected":{"pass":false,"recommendations":0,"valid_names":["Auth"],"failing_indices":[]}}
 {"gate":"WM-2","case":"pass-10","env":{"component_names":null,"movements":null,"recommendations":null},"expected":{"pass":false,"recommendations":0,"valid_names":[],"failing_indices":[]}}
      ```
+   - **Act (bounded):** when `WM-2` returns `pass: false`, revise only the failing indices in `synthesize-recommendations` once (bound: max 1 re-entry); a second failure notes the unresolved recommendations as assumptions in `present-map` instead of iterating.
 
 ### present-map
 

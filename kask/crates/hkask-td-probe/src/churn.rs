@@ -28,7 +28,7 @@ pub struct ChurnSummary {
 
 const DEFAULT_BOT_MARKERS: &[&str] = &["[bot]", "dependabot", "renovate", "github-actions"];
 
-const IGNORED_PATH_PREFIXES: &[&str] = &["target/", "vendor/", "node_modules/", ".git/"];
+const IGNORED_PATH_SEGMENTS: &[&str] = &["target", "vendor", "node_modules", ".git", ".lake"];
 
 const IGNORED_FILENAMES: &[&str] = &[
     "Cargo.lock",
@@ -39,9 +39,9 @@ const IGNORED_FILENAMES: &[&str] = &[
 ];
 
 pub fn is_ignored_path(rel_path: &str) -> bool {
-    if IGNORED_PATH_PREFIXES
-        .iter()
-        .any(|prefix| rel_path.starts_with(prefix))
+    if rel_path
+        .split('/')
+        .any(|segment| IGNORED_PATH_SEGMENTS.contains(&segment))
     {
         return true;
     }
@@ -50,6 +50,29 @@ pub fn is_ignored_path(rel_path: &str) -> bool {
         .and_then(|name| name.to_str())
         .unwrap_or("");
     IGNORED_FILENAMES.contains(&file_name)
+}
+
+fn normalize_numstat_path(raw: &str) -> String {
+    let trimmed = raw.trim();
+    if let Some(open) = trimmed.find('{')
+        && let Some(rel_close) = trimmed[open + 1..].find('}')
+    {
+        let close = open + 1 + rel_close;
+        let inner = &trimmed[open + 1..close];
+        if let Some((_, new_part)) = inner.split_once(" => ") {
+            let prefix = &trimmed[..open];
+            let suffix = &trimmed[close + 1..];
+            let combined = format!("{prefix}{new_part}{suffix}");
+            return combined
+                .replace("//", "/")
+                .trim_start_matches('/')
+                .to_string();
+        }
+    }
+    if let Some((_, new_path)) = trimmed.split_once(" => ") {
+        return new_path.trim().to_string();
+    }
+    trimmed.to_string()
 }
 
 fn is_bot_author(author: &str) -> bool {
@@ -187,13 +210,14 @@ pub fn parse_git_numstat(
         let added_str = cols.next().unwrap_or("");
         let deleted_str = cols.next().unwrap_or("");
         let raw_path = cols.next().unwrap_or("").trim();
-        if raw_path.is_empty() || is_ignored_path(raw_path) {
+        let norm_path = normalize_numstat_path(raw_path);
+        if norm_path.is_empty() || is_ignored_path(&norm_path) {
             continue;
         }
 
         let added = added_str.parse::<u64>().unwrap_or(0);
         let deleted = deleted_str.parse::<u64>().unwrap_or(0);
-        let entry = files.entry(raw_path.to_string()).or_default();
+        let entry = files.entry(norm_path).or_default();
         entry.commits += 1;
         if current_ts >= recent_cutoff_unix {
             entry.recent_commits_14d += 1;
@@ -234,5 +258,30 @@ mod tests {
         assert_eq!(lib.lines_added, 15);
         assert_eq!(lib.lines_deleted, 3);
         assert_eq!(lib.last_commit_unix, Some(1700000500));
+    }
+
+    #[test]
+    fn ignores_nested_build_and_lake_directories() {
+        assert!(is_ignored_path("kask/lean/.lake/build/foo.rs"));
+        assert!(is_ignored_path("vendor/ardia/target/debug/lib.rs"));
+        assert!(is_ignored_path("web/node_modules/pkg/index.js"));
+        assert!(!is_ignored_path("kask/crates/hkask-td-probe/src/lib.rs"));
+    }
+
+    #[test]
+    fn normalizes_git_numstat_rename_paths() {
+        let log = "\
+@@@1700000500|Alice
+4\t2\tsrc/{old => new}.rs
+1\t0\tcrates/{ => sub}/lib.rs
+3\t1\t{old => }/root.rs
+2\t1\told_top.rs => new_top.rs
+";
+        let (_scanned, _bots, files) = parse_git_numstat(log, 1700000000);
+        assert!(files.contains_key("src/new.rs"));
+        assert!(files.contains_key("crates/sub/lib.rs"));
+        assert!(files.contains_key("root.rs"));
+        assert!(files.contains_key("new_top.rs"));
+        assert!(!files.contains_key("src/{old => new}.rs"));
     }
 }

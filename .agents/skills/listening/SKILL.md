@@ -132,11 +132,17 @@ jsonschema -i session-archive.json .agents/skills/listening/session-archive.sche
 
 Never claim complete coverage from a sample.
 
-### 5. Update runtime state and report
+### 5. Update runtime state, check, and report
+
+**Check → Act (bounded):** verify `jsonschema` exits 0 on `session-archive.json`
+and every artifact carries a SHA-256 hash. On a failed source profile or schema
+error, repair or skip that profile at most once (**bound:** max 1 retry per
+post, max 5 posts per session unless the operator specifies a different cap),
+record any gaps, and stop rather than inventing items.
 
 Update `last_listened_at` and any cursor in
 `{data_dir}/mcp/listening/state.json`. Report the selected post, item counts,
-coverage, gaps, and archive path. Stop at the session budget or on operator
+coverage, gaps, and archive path. Stop at the session bound or on operator
 command.
 
 ## Constraints
