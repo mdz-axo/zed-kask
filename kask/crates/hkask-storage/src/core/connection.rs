@@ -2338,6 +2338,94 @@ mod tests {
         assert_eq!(dir_mode, 0o700, "database directory must be owner-only");
     }
 
+    /// Characterization pin (RA-SN-1 / Wave 5a): a saturated pool times out
+    /// within its configured deadline and serves immediately once the holder
+    /// drops.
+    #[test]
+    fn pool_characterization_checkout_timeout_and_recovery_after_release() {
+        let pool = r2d2::Pool::builder()
+            .max_size(1)
+            .connection_timeout(std::time::Duration::from_millis(60))
+            .build(SqliteConnectionManager::memory())
+            .expect("memory pool");
+        assert_eq!(pool.max_size(), 1);
+
+        let held = pool.get().expect("first checkout");
+        let started = std::time::Instant::now();
+        let err = pool
+            .get()
+            .err()
+            .expect("second checkout must time out while sole slot is held");
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(5),
+            "timeout took too long: {:?}",
+            started.elapsed()
+        );
+        assert!(
+            err.to_string().to_lowercase().contains("timed out"),
+            "unexpected timeout error: {err}"
+        );
+
+        drop(held);
+        let recovered = pool
+            .get()
+            .expect("pool must serve immediately once holder drops");
+        let one: i64 = recovered
+            .query_row("SELECT 1", [], |row| row.get(0))
+            .expect("query");
+        assert_eq!(one, 1);
+    }
+
+    /// Characterization pin (RA-SN-1 / Wave 5a): concurrent checkouts on a
+    /// bounded file-backed WAL pool never deadlock or leak slots.
+    #[test]
+    fn pool_characterization_concurrent_bounded_checkouts_never_lose_slots() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("concurrent-pool.db");
+        let pool = r2d2::Pool::builder()
+            .max_size(2)
+            .connection_timeout(std::time::Duration::from_secs(10))
+            .build(SqliteConnectionManager::file(&path).with_init(crate::init_wal_pragmas))
+            .expect("file pool");
+        assert_eq!(pool.max_size(), 2);
+        {
+            let conn = pool.get().expect("setup conn");
+            conn.execute_batch("CREATE TABLE hits (id INTEGER PRIMARY KEY, worker INTEGER);")
+                .expect("schema");
+        }
+
+        std::thread::scope(|scope| {
+            for worker in 0..4_i64 {
+                let pool = pool.clone();
+                scope.spawn(move || {
+                    for _ in 0..10 {
+                        let conn = pool.get().expect("concurrent checkout");
+                        conn.execute("INSERT INTO hits (worker) VALUES (?1)", [worker])
+                            .expect("insert");
+                    }
+                });
+            }
+        });
+
+        let conn = pool.get().expect("verify conn");
+        let count: i64 = conn
+            .query_row("SELECT COUNT(*) FROM hits", [], |row| row.get(0))
+            .expect("count");
+        assert_eq!(count, 40);
+    }
+
+    /// Characterization pin (RA-SN-1 / Wave 5a): default `build()` fails fast
+    /// when the target path cannot be opened.
+    #[test]
+    fn pool_characterization_eager_build_fails_fast_on_unwritable_path() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let missing_parent = dir.path().join("does-not-exist").join("nested.db");
+        let err = crate::SqliteDriver::file_pool(&missing_parent.to_string_lossy())
+            .err()
+            .expect("eager file_pool build must fail on missing parent directory");
+        assert!(!err.to_string().is_empty());
+    }
+
     /// STO-2: an existing zero-length file is refused by every open mode
     /// and is never initialized into a fresh database.
     #[test]
