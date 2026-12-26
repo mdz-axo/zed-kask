@@ -91,7 +91,9 @@ ignore = [
     # RUSTSEC-2026-0538 (quinn-udp). Re-check if a dependency path appears.
     # (No ignore entries — comments only.)
     { id = "RUSTSEC-2026-0420", reason = "wasmtime-wasi wasip3 UDP send address confusion; upstream wasm extension host. Not kask-introduced; pending upstream bump. Re-review 2027-03-17." },
-    { id = "RUSTSEC-2026-0429", reason = "zip ZipArchive::extract aborts on a symlink entry with a large declared size; same two vulnerable copies (8.6.0 via docx-rs, 2.6.1 via pptx-to-md) and same read-only corpus document-conversion usage as the 0367–0369 zip trio; calamine uses patched 9.9.0 — extract() is never called. Not kask-introduced. Re-review 2027-03-17." },
+    # RUSTSEC-2026-0429, 0367..0369, and 0545..0548 (zip 2.6.1 / 8.6.0 via
+    # docx-rs and pptx-to-md) retired 2026-12-26 (Wave 3): corpus unified onto
+    # single zip 9.9.0 via VerifiedZip + quick-xml.
     # calamine 0.39.0 (2026-12-03) patches both RUSTSEC-2026-0436 (CFB/OLE2)
     # and RUSTSEC-2026-0628 (.xls/.xlsb/.ods record parsers); the former 0436
     # ignore is retired with the bump. Corpus conversion tests pass on 0.39.0.
@@ -105,10 +107,6 @@ ignore = [
     # RUSTSEC-2026-0542 (humantime via upstream pet) removed 2026-12-26: pet*
     # Python environment discovery crates removed from crates/languages.
     { id = "RUSTSEC-2026-0543", reason = "chrono 0.4.45 unmaintained; workspace-wide upstream dependency. Not kask-introduced. Re-review 2027-03-17." },
-    { id = "RUSTSEC-2026-0545", reason = "zip AES authentication code check on empty/truncated entries; same read-only corpus usage as 0367–0369 — extract()/AES not used. Pending upstream bump. Re-review 2027-03-17." },
-    { id = "RUSTSEC-2026-0546", reason = "zip ZipArchive::extract symlink traversal; same read-only corpus usage as 0367–0369 — extract() is never called. Pending upstream bump. Re-review 2027-03-17." },
-    { id = "RUSTSEC-2026-0547", reason = "zip legacy Shrink/Reduce/Implode preallocation; same read-only corpus usage as 0367–0369. Pending upstream bump. Re-review 2027-03-17." },
-    { id = "RUSTSEC-2026-0548", reason = "zip ZipStreamReader local-header name mismatch; same read-only corpus usage as 0367–0369 — ZipStreamReader not used. Pending upstream bump. Re-review 2027-03-17." },
     { id = "RUSTSEC-2026-0574", reason = "heapless 0.9.2 FindMutView::pop UAF; transitive via cdk/embedded graph, FindMutView not called. Pending upstream bump. Re-review 2027-03-17." },
     { id = "RUSTSEC-2026-0575", reason = "heapless 0.9.2 Spsc::peek ordering; transitive via cdk/embedded graph, Spsc not used. Pending upstream bump. Re-review 2027-03-17." },
     { id = "RUSTSEC-2026-0576", reason = "heapless 0.9.2 IndexMap::truncate; transitive via cdk/embedded graph. Pending upstream bump. Re-review 2027-03-17." },
@@ -128,9 +126,7 @@ ignore = [
     # vulnerable extract() path) and advisories with no released upstream fix
     # plus one unmaintained crate. All tracked, NOT accepted risk — re-review
     # 2027-03-17.
-    { id = "RUSTSEC-2026-0367", reason = "zip preserves SUID/SGID bits during extraction; two vulnerable copies (8.6.0 via docx-rs, 2.6.1 via pptx-to-md); calamine uses patched 9.9.0; both vulnerable copies are kask-reachable through hkask-mcp-corpus's document-conversion chain, which reads zip containers and never calls the vulnerable extract(); major-only fix (>=9.0.0) pending upstream adoption by the doc-conversion crates. Re-review 2027-03-17." },
-    { id = "RUSTSEC-2026-0368", reason = "zip extract creates symlinks with attacker-controlled targets outside the destination; same two copies and same read-only corpus usage as 2026-0367; major-only fix pending upstream. Re-review 2027-03-17." },
-    { id = "RUSTSEC-2026-0369", reason = "zip extract applies Unix permissions through unconfined symlink targets; same two copies and read-only corpus usage; major-only fix pending upstream. Re-review 2027-03-17." },
+    # RUSTSEC-2026-0367..0369 (zip 8.6.0 / 2.6.1) retired 2026-12-26 (Wave 3).
     { id = "RUSTSEC-2026-0370", reason = "zvariant advisory, no released fix upstream (cargo-deny: no safe upgrade available; 5.15.1 is the latest 5.x); zbus accessibility stack transitive via upstream gpui-linux. Tracked upstream — re-review when a patched release lands. Re-review 2027-03-17." },
     { id = "RUSTSEC-2026-0371", reason = "zbus_names advisory, no released fix upstream; same zbus accessibility stack via upstream gpui-linux. Tracked upstream. Re-review 2027-03-17." },
     { id = "RUSTSEC-2026-0372", reason = "zvariant_derive advisory, no released fix upstream; same zbus accessibility stack. Tracked upstream. Re-review 2027-03-17." },
