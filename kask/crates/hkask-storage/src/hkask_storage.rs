@@ -41,9 +41,9 @@ pub use maintenance_inventory::{
 };
 
 pub use core::DatabaseDriverTrait;
-pub use core::connection::{
-    Database, DatabaseError, DatabaseRegistry, LeasedSqliteConnection, SqliteConnectionManager,
-    SqlitePoolError, pragma_key_sql,
+pub use core::connection::{Database, DatabaseError, DatabaseRegistry, pragma_key_sql};
+pub use core::pool::{
+    LeasedSqliteConnection, PooledSqliteConnection, SqlitePool, SqlitePoolBuilder, SqlitePoolError,
 };
 pub use core::{
     embedding_dim, open_database, open_database_quiesced, open_database_with_registry,

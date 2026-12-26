@@ -7,6 +7,7 @@
 #[macro_use]
 pub mod store_macros;
 pub mod connection;
+pub mod pool;
 pub mod security;
 
 pub use connection::{

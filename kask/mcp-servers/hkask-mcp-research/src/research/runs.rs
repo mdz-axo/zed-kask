@@ -755,12 +755,8 @@ mod annotate_timestamp_tests {
     /// would destroy the audit trail's original timestamp.
     #[test]
     fn annotation_preserves_the_original_recorded_at() {
-        let manager = hkask_storage::SqliteConnectionManager::memory();
-        let pool = r2d2::Pool::builder()
-            .max_size(1)
-            .build(manager)
-            .expect("r2d2 pool build");
-        let connection = pool.get().expect("r2d2 pool get");
+        let pool = hkask_storage::SqlitePool::memory().expect("memory pool build");
+        let connection = pool.get().expect("pool get");
         connection
             .execute_batch(crate::research::db::RESEARCH_SCHEMA_DDL)
             .expect("research schema init");
@@ -808,12 +804,8 @@ mod ledger_atomicity_tests {
     /// transition the run never made.
     #[test]
     fn a_failed_finish_leaves_no_history_row() {
-        let manager = hkask_storage::SqliteConnectionManager::memory();
-        let pool = r2d2::Pool::builder()
-            .max_size(1)
-            .build(manager)
-            .expect("r2d2 pool build");
-        let connection = pool.get().expect("r2d2 pool get");
+        let pool = hkask_storage::SqlitePool::memory().expect("memory pool build");
+        let connection = pool.get().expect("pool get");
         connection
             .execute_batch(crate::research::db::RESEARCH_SCHEMA_DDL)
             .expect("research schema init");
@@ -874,12 +866,8 @@ mod ledger_atomicity_tests {
     /// the same function already propagated.
     #[test]
     fn an_undecodable_history_row_fails_the_manifest_read() {
-        let manager = hkask_storage::SqliteConnectionManager::memory();
-        let pool = r2d2::Pool::builder()
-            .max_size(1)
-            .build(manager)
-            .expect("r2d2 pool build");
-        let connection = pool.get().expect("r2d2 pool get");
+        let pool = hkask_storage::SqlitePool::memory().expect("memory pool build");
+        let connection = pool.get().expect("pool get");
         connection
             .execute_batch(crate::research::db::RESEARCH_SCHEMA_DDL)
             .expect("research schema init");
@@ -971,12 +959,8 @@ mod ledger_atomicity_tests {
     /// nothing had been recorded.
     #[test]
     fn a_failed_append_records_none_of_the_call() {
-        let manager = hkask_storage::SqliteConnectionManager::memory();
-        let pool = r2d2::Pool::builder()
-            .max_size(1)
-            .build(manager)
-            .expect("r2d2 pool build");
-        let connection = pool.get().expect("r2d2 pool get");
+        let pool = hkask_storage::SqlitePool::memory().expect("memory pool build");
+        let connection = pool.get().expect("pool get");
         connection
             .execute_batch(crate::research::db::RESEARCH_SCHEMA_DDL)
             .expect("research schema init");
@@ -1026,12 +1010,8 @@ mod ledger_atomicity_tests {
     /// rows keep first-observation-wins.
     #[test]
     fn server_observation_upgrades_an_agent_declared_row() {
-        let manager = hkask_storage::SqliteConnectionManager::memory();
-        let pool = r2d2::Pool::builder()
-            .max_size(1)
-            .build(manager)
-            .expect("r2d2 pool build");
-        let connection = pool.get().expect("r2d2 pool get");
+        let pool = hkask_storage::SqlitePool::memory().expect("memory pool build");
+        let connection = pool.get().expect("pool get");
         connection
             .execute_batch(crate::research::db::RESEARCH_SCHEMA_DDL)
             .expect("research schema init");

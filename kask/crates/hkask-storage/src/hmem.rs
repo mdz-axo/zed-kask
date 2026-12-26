@@ -957,7 +957,7 @@ impl HMemStore {
     fn pooled_sqlite_connection(
         &self,
         what: &str,
-    ) -> Result<r2d2::PooledConnection<crate::SqliteConnectionManager>, HMemError> {
+    ) -> Result<crate::PooledSqliteConnection, HMemError> {
         let pool = self.driver.sqlite_pool().ok_or_else(|| {
             HMemError::Infra(InfrastructureError::database(format!(
                 "{what} requires a SqliteDriver"
@@ -2757,9 +2757,11 @@ mod tests {
                  BEGIN INSERT INTO commit_child VALUES (1); END;",
             ),
         )?;
-        let pool = r2d2::Pool::builder().max_size(2).build(
-            crate::SqliteConnectionManager::file(&path).with_init(crate::init_wal_pragmas),
-        )?;
+        let pool = crate::SqlitePool::builder()
+            .file(&path)
+            .max_size(2)
+            .init(crate::init_wal_pragmas)
+            .build()?;
         // Retain the observer so insert_batch_atomic must use a different
         // connection. Its own leased connection owns BEGIN, writes and COMMIT.
         let observer = pool.get()?;
@@ -2791,9 +2793,11 @@ mod tests {
         drop(observer);
         drop(pool);
 
-        let reopened_pool = r2d2::Pool::builder()
+        let reopened_pool = crate::SqlitePool::builder()
+            .file(&path)
             .max_size(2)
-            .build(crate::SqliteConnectionManager::file(path).with_init(crate::init_wal_pragmas))?;
+            .init(crate::init_wal_pragmas)
+            .build()?;
         let reopened = HMemStore::from_driver(Arc::new(SqliteDriver::new(reopened_pool)));
         for original in records {
             let stored = reopened
@@ -2891,9 +2895,11 @@ mod tests {
     fn concurrent_updates_on_a_wal_pool_do_not_fail_with_stale_snapshot_busy() -> anyhow::Result<()>
     {
         let (_directory, path) = file_backed_schema_db("concurrent-update.sqlite", None)?;
-        let pool = r2d2::Pool::builder().max_size(8).build(
-            crate::SqliteConnectionManager::file(&path).with_init(crate::init_wal_pragmas),
-        )?;
+        let pool = crate::SqlitePool::builder()
+            .file(&path)
+            .max_size(8)
+            .init(crate::init_wal_pragmas)
+            .build()?;
         let store = HMemStore::from_driver(Arc::new(SqliteDriver::new(pool)));
 
         const WRITERS: usize = 8;

@@ -102,9 +102,8 @@ impl From<rusqlite::Error> for EmbeddingError {
         EmbeddingError::Storage(e)
     }
 }
-use crate::SqliteConnectionManager;
+use crate::SqlitePool;
 use crate::entity_ref::EntityRef;
-use r2d2::Pool;
 
 use std::sync::Arc;
 
@@ -122,7 +121,7 @@ pub struct CorpusPassageBatchEntry<'a> {
 
 /// EmbeddingStore — vector embedding storage backed by sqlite-vec.
 pub struct EmbeddingStore {
-    pool: Pool<SqliteConnectionManager>,
+    pool: SqlitePool,
     dim: usize,
     driver: Arc<dyn crate::database::driver::DatabaseDriver>,
 }
