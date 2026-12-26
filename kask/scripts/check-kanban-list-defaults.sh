@@ -22,20 +22,25 @@ set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 KASK_ROOT="${KASK_ROOT:-$(cd "$HERE/.." && pwd)}"
-SRC="$KASK_ROOT/mcp-servers/hkask-mcp-kata-kanban/src/hkask_mcp_kata_kanban.rs"
-TYPES="$KASK_ROOT/mcp-servers/hkask-mcp-kata-kanban/src/types.rs"
+SRC_DIR="$KASK_ROOT/mcp-servers/hkask-mcp-kata-kanban/src"
+TASKS_SRC="$SRC_DIR/tools_tasks.rs"
+BOARDS_SRC="$SRC_DIR/tools_boards.rs"
+TYPES="$SRC_DIR/types.rs"
 
 fail() { echo "[FAIL] $*" >&2; exit 1; }
-[ -f "$SRC" ] || fail "missing source file: $SRC"
+[ -f "$TASKS_SRC" ] || fail "missing source file: $TASKS_SRC"
+[ -f "$BOARDS_SRC" ] || fail "missing source file: $BOARDS_SRC"
 [ -f "$TYPES" ] || fail "missing source file: $TYPES"
 
-# Exactly one compact-default match arm per list handler (task list, goal list).
-compact_arms=$(grep -c 'None | Some("compact") => true' "$SRC")
-[ "$compact_arms" -eq 2 ] \
-  || fail "expected 2 'None | Some(\"compact\") => true' arms (task_list + goal_list), found $compact_arms in $SRC"
-full_arms=$(grep -c 'Some("full") => false' "$SRC")
-[ "$full_arms" -eq 2 ] \
-  || fail "expected 2 'Some(\"full\") => false' arms (task_list + goal_list), found $full_arms in $SRC"
+# Exactly one compact-default and full-opt-in match arm in each list handler.
+for src in "$TASKS_SRC" "$BOARDS_SRC"; do
+    compact_arms=$(grep -c 'None | Some("compact") => true' "$src" || true)
+    [ "$compact_arms" -eq 1 ] \
+      || fail "expected 1 'None | Some(\"compact\") => true' arm, found $compact_arms in $src"
+    full_arms=$(grep -c 'Some("full") => false' "$src" || true)
+    [ "$full_arms" -eq 1 ] \
+      || fail "expected 1 'Some(\"full\") => false' arm, found $full_arms in $src"
+done
 
 # Envelope projections must exist in the type module.
 grep -q 'pub struct CompactGoalInfo' "$TYPES" || fail "types.rs missing CompactGoalInfo"
@@ -44,7 +49,7 @@ grep -q 'pub struct TaskListResponse' "$TYPES" || fail "types.rs missing TaskLis
 grep -q 'compact_goals' "$TYPES" || fail "types.rs missing compact_goals projection field"
 
 # Default descriptions must not silently re-promise the old full default.
-! grep -q 'view=compact for token-frugal' "$SRC" \
-    || fail "task_list description still implies compact is opt-in"
+! grep -rnq 'view=compact for token-frugal' "$SRC_DIR" \
+    || fail "kanban list description still implies compact is opt-in"
 
-echo "kanban list views pinned to compact-by-default (2 arms each in source; envelope types present)."
+echo "kanban list views pinned to compact-by-default (1 arm each in tools_tasks.rs and tools_boards.rs; envelope types present)."
