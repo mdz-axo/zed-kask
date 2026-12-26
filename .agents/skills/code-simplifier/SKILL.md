@@ -111,6 +111,9 @@ those records.
 - Proving Rust behavioral equivalence, global deadness, or public-API
   safety. Tests, compiler output, references, and Lisp gates do not establish
   those properties.
+- Simplifying performance-critical or hot-path code where a "simpler" form
+  could regress allocations, latency, or throughput without benchmark
+  evidence (use `gpui-bench` or profiling before proposing hot-path rewrites).
 - Replacing `bug-hunt`'s complexity-hotspot precompute,
   `production-readiness`'s decision-linked `replaces` removal, or
   `verification-compression`'s tombstone protocol. They serve different
@@ -163,7 +166,11 @@ those records.
    inspection (FFI, `no_mangle`, `export_name`, `macro_export`, serde,
    `include!`, build scripts, `#[used]`, registries, string lookups,
    `unsafe`, and feature/target gates). A grep no-match is not reference
-   evidence.
+   evidence. Before classifying unusual code as a simplification or removal
+   candidate, apply Chesterton's Fence: inspect `git --no-pager blame` /
+   commit history to see whether it encodes a platform constraint,
+   workaround, or performance requirement; if the original reason is unclear,
+   record that unknown rather than assuming accidental complexity.
 3. For non-Rust artifacts, use the native checker: template render/callsite
    audits, Lisp receipt checks, or shell syntax/behavior checks. Do not
    extend Rust compiler claims to Bash, Jinja2, or Lisp.
@@ -313,10 +320,12 @@ row, exact source context, conventions, test context, and scope:
 }
 ```
 
-The proposal must preserve behavior, name an independent oracle and a
-falsifier, and fit the surrounding conventions. It is a review artifact,
-not an edit. Removal candidates do not get a direct-edit proposal here;
-they route to a workflow that can establish behavior and authority.
+The proposal must preserve behavior, account for Chesterton's Fence (why the
+current form exists), name an independent oracle and a falsifier (including
+any existing test needing modification to pass, or a hot-path regression),
+and fit the surrounding conventions. It is a review artifact, not an edit.
+Removal candidates do not get a direct-edit proposal here; they route to a
+workflow that can establish behavior and authority.
 
 ### 5. Route once (Act)
 

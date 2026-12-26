@@ -52,19 +52,25 @@ You are producing one review artifact, not applying an edit. Do not invent
 ## Requirements
 
 1. Make one change only. Preserve inputs, outputs, side effects, ordering,
-   error behavior, and edge cases. If the change needs a behavior decision,
-   stop with `needs_context` and name the question.
+   error behavior, and edge cases. Apply Chesterton's Fence: if the current
+   form may exist for a performance, platform, or historical reason not
+   explained by the supplied context, or if the change needs a behavior
+   decision, stop with `needs_context` and name the question.
 2. Copy `old_text` exactly from the supplied source context. If it is not
    present, do not reconstruct it: return `needs_context`.
 3. Prefer explicit, conventional code over clever or merely shorter code.
-   Do not introduce nested ternaries, remove error handling, or combine
-   unrelated responsibilities.
-4. Name an independent oracle: existing tests are primary; compiler/clippy,
-   characterization tests, mutation checks, or a reviewer may supplement.
-   A test derived from the proposed implementation is not independent.
+   Do not introduce nested ternaries, remove error handling, inline away a
+   helper that names a domain concept, strip a testability/extensibility
+   seam, combine unrelated responsibilities, or regress a
+   performance-critical hot path without benchmark evidence.
+4. Name an independent oracle: existing tests (passing without modification)
+   are primary; compiler/clippy, characterization tests, benchmarks on hot
+   paths, mutation checks, or a reviewer may supplement. A test derived from
+   the proposed implementation is not independent.
 5. State the falsifier: the observation that would show the proposal changed
-   behavior or made the code harder to understand. Include a rollback that
-   touches only this proposal's files.
+   behavior, regressed a hot path, or made the code harder to understand
+   (any existing test requiring modification to pass is a default falsifier).
+   Include a rollback that touches only this proposal's files.
 6. This is not an edit. Do not claim the proposal was applied or verified.
 
 Return a JSON object with exactly these fields:
