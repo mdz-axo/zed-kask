@@ -3,7 +3,7 @@
 
 //! Tool-contract tests through the public `Parameters<T>` seam.
 
-use hkask_mcp_git_nostr::server::{OperationIdRequest, OperationListRequest, OperationRequest};
+use hkask_mcp_git_nostr::server::{CloneRequest, OperationIdRequest, OperationListRequest};
 use hkask_mcp_test_support::{Parameters, contract_tests, parse_envelope};
 use hkask_types::McpErrorKind;
 
@@ -41,7 +41,7 @@ contract_tests! {
         call: move |(server, dir)| async move {
             let _keepalive = dir;
             server
-                .git_nostr_clone(Parameters(OperationRequest::default()))
+                .git_nostr_clone(Parameters(CloneRequest::default()))
                 .await
         },
         expect: error(McpErrorKind::InvalidArgument, contains: "repository is required"),

@@ -224,24 +224,7 @@ impl crate::CorpusServer {
                     McpToolError::new(error.kind, format!("Compose failed: {}", error.message))
                 })?;
 
-            Ok(json!({
-                "prose": result.generated_prose,
-                "centroid_missing": result.centroid_missing,
-                "exemplar_count": result.exemplar_count,
-                "method_signals_missing": result.method_signals_missing,
-                "excluded_model_mismatch": result.excluded_model_mismatch,
-                "condensed_cliques": result
-                    .condensed_cliques
-                    .iter()
-                    .map(|clique| json!({
-                        "representative": clique.representative,
-                        "members": clique.member_entity_refs,
-                        "salience": clique.salience,
-                    }))
-                    .collect::<Vec<_>>(),
-                "centroid_distance": result.validation.as_ref().map(|v| v.distance),
-                "style_passed": result.validation.map(|v| v.passed),
-            }))
+            Ok(compose_result_json("prose", result, None))
         })
         .await
     }
@@ -342,30 +325,67 @@ impl crate::CorpusServer {
                     McpToolError::new(error.kind, format!("Rewrite failed: {}", error.message))
                 })?;
 
-            Ok(json!({
-                "rewritten": result.generated_prose,
-                "dimension": dimension,
-                "centroid_entity_ref": centroid_entity_ref,
-                "centroid_missing": result.centroid_missing,
-                "author": params.author,
-                "exemplar_count": result.exemplar_count,
-                "method_signals_missing": result.method_signals_missing,
-                "excluded_model_mismatch": result.excluded_model_mismatch,
-                "condensed_cliques": result
-                    .condensed_cliques
-                    .iter()
-                    .map(|clique| json!({
-                        "representative": clique.representative,
-                        "members": clique.member_entity_refs,
-                        "salience": clique.salience,
-                    }))
-                    .collect::<Vec<_>>(),
-                "centroid_distance": result.validation.as_ref().map(|v| v.distance),
-                "style_passed": result.validation.map(|v| v.passed),
-            }))
+            Ok(compose_result_json(
+                "rewritten",
+                result,
+                Some((dimension, centroid_entity_ref, params.author)),
+            ))
         })
         .await
     }
+}
+
+fn compose_result_json(
+    text_key: &str,
+    result: crate::compose::ComposeResult,
+    rewrite_meta: Option<(String, String, String)>,
+) -> serde_json::Value {
+    let mut obj = serde_json::Map::new();
+    obj.insert(text_key.to_string(), json!(result.generated_prose));
+    if let Some((dimension, centroid_entity_ref, author)) = rewrite_meta {
+        obj.insert("dimension".to_string(), json!(dimension));
+        obj.insert(
+            "centroid_entity_ref".to_string(),
+            json!(centroid_entity_ref),
+        );
+        obj.insert("author".to_string(), json!(author));
+    }
+    obj.insert(
+        "centroid_missing".to_string(),
+        json!(result.centroid_missing),
+    );
+    obj.insert("exemplar_count".to_string(), json!(result.exemplar_count));
+    obj.insert(
+        "method_signals_missing".to_string(),
+        json!(result.method_signals_missing),
+    );
+    obj.insert(
+        "excluded_model_mismatch".to_string(),
+        json!(result.excluded_model_mismatch),
+    );
+    obj.insert(
+        "condensed_cliques".to_string(),
+        json!(
+            result
+                .condensed_cliques
+                .iter()
+                .map(|clique| json!({
+                    "representative": clique.representative,
+                    "members": clique.member_entity_refs,
+                    "salience": clique.salience,
+                }))
+                .collect::<Vec<_>>()
+        ),
+    );
+    obj.insert(
+        "centroid_distance".to_string(),
+        json!(result.validation.as_ref().map(|v| v.distance)),
+    );
+    obj.insert(
+        "style_passed".to_string(),
+        json!(result.validation.map(|v| v.passed)),
+    );
+    serde_json::Value::Object(obj)
 }
 
 /// The rewrite prompt. A supplied cognition config's `jinja2_template` is the

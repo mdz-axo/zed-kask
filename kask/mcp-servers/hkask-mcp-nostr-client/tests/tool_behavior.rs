@@ -586,7 +586,6 @@ async fn zap_and_nutzap_tools_validate_inputs_before_network_or_signing() {
             recipient: pk_hex.clone(),
             recipient_p2pk_pubkey: format!("03{pk_hex}"),
             mint_url: "https://mint.example".to_string(),
-            allowed_mints: vec!["https://mint.example".to_string()],
             proofs_json: vec![r#"{"amount":1}"#.to_string()],
             event_id: None,
             comment: None,
@@ -595,13 +594,12 @@ async fn zap_and_nutzap_tools_validate_inputs_before_network_or_signing() {
         .expect_err("non-02 P2PK pubkey must fail");
     assert_eq!(bad_p2pk.kind, McpErrorKind::InvalidArgument, "{bad_p2pk}");
 
-    // nostr_publish_nutzap: untrusted mint not in allowed_mints
+    // nostr_publish_nutzap: untrusted mint not in operator allowlist
     let bad_mint = srv
         .nostr_publish_nutzap(Parameters(PublishNutzapRequest {
             recipient: pk_hex.clone(),
             recipient_p2pk_pubkey: format!("02{pk_hex}"),
             mint_url: "https://evil-mint.example".to_string(),
-            allowed_mints: vec!["https://trusted-mint.example".to_string()],
             proofs_json: vec![r#"{"amount":1}"#.to_string()],
             event_id: None,
             comment: None,
@@ -616,7 +614,6 @@ async fn zap_and_nutzap_tools_validate_inputs_before_network_or_signing() {
             recipient: pk_hex.clone(),
             recipient_p2pk_pubkey: format!("02{pk_hex}"),
             mint_url: "https://trusted-mint.example".to_string(),
-            allowed_mints: vec!["https://trusted-mint.example".to_string()],
             proofs_json: vec![],
             event_id: None,
             comment: None,
@@ -630,11 +627,11 @@ async fn zap_and_nutzap_tools_validate_inputs_before_network_or_signing() {
     );
 }
 
-/// expect: a caller-supplied `allowed_mints` cannot authorize a mint when the
-/// operator allowlist is unset (R5).
+/// expect: when the operator allowlist is unset, every mint is refused (R5),
+/// and a wire payload attempting to supply `allowed_mints` is rejected at
+/// deserialization (`deny_unknown_fields`).
 /// pre: `Config::from_values` leaves `wallet_allowed_mints` as `None`; the
-/// request carries a syntactically valid P2PK, mint URL and proof, and its
-/// `allowed_mints` names that same mint.
+/// request carries a syntactically valid P2PK, mint URL and proof.
 /// post: the validation path refuses with `invalid_argument`
 /// (UntrustedMint), before any IPC or network.
 #[tokio::test]
@@ -647,18 +644,29 @@ async fn nutzap_publish_refuses_caller_allowlist_when_operator_allowlist_is_unse
     let srv = NostrClientServer::new(WebID::new(), Arc::new(config));
     let pk_hex = lower_hex(&throwaway_key());
 
+    assert!(
+        serde_json::from_value::<PublishNutzapRequest>(serde_json::json!({
+            "recipient": pk_hex.clone(),
+            "recipient_p2pk_pubkey": format!("02{pk_hex}"),
+            "mint_url": "https://attacker.example",
+            "allowed_mints": ["https://attacker.example"],
+            "proofs_json": [r#"{"amount":1}"#],
+        }))
+        .is_err(),
+        "retired caller-supplied allowed_mints field must be rejected at deserialization"
+    );
+
     let error = srv
         .nostr_publish_nutzap(Parameters(PublishNutzapRequest {
             recipient: pk_hex.clone(),
             recipient_p2pk_pubkey: format!("02{pk_hex}"),
             mint_url: "https://attacker.example".to_string(),
-            allowed_mints: vec!["https://attacker.example".to_string()],
             proofs_json: vec![r#"{"amount":1}"#.to_string()],
             event_id: None,
             comment: None,
         }))
         .await
-        .expect_err("a caller allowlist must not be honored when the operator allowlist is unset");
+        .expect_err("unset operator allowlist must refuse every mint");
     assert_eq!(error.kind, McpErrorKind::InvalidArgument, "{error}");
     assert!(
         error

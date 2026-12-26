@@ -261,8 +261,8 @@ async fn start_mock_blossom_server(expected_pubkey_hex: String, tamper_hash: boo
 #[tokio::test]
 async fn blossom_upload_verifies_bud02_descriptor_and_publishes_nip92_imeta_note() {
     use hkask_mcp_nostr_client::blossom::{
-        compose_note_content, encode_blossom_auth_header, prepare_local_media,
-        resolve_blossom_targets, upload_prepared_media,
+        BlossomPlan, compose_note_content, encode_blossom_auth_header, prepare_local_media,
+        resolve_blossom_targets, upload_prepared_media_with_plan,
     };
 
     let keys = Keys::generate();
@@ -309,8 +309,14 @@ async fn blossom_upload_verifies_bud02_descriptor_and_publishes_nip92_imeta_note
         serde_json::from_str(&auth_event.as_json()).expect("serializes auth");
     let auth_header = encode_blossom_auth_header(&auth_json).expect("encodes Nostr base64url");
 
+    let plan = BlossomPlan {
+        local_target: None,
+        public_targets: targets,
+        public_base_url: None,
+        has_public_relays: true,
+    };
     let (attachments, reports) =
-        upload_prepared_media(&prepared, &targets, &auth_header, BUILD_ADDRESS_POLICY)
+        upload_prepared_media_with_plan(&prepared, &plan, &auth_header, BUILD_ADDRESS_POLICY)
             .await
             .expect("honest Blossom server succeeds after tampered server is rejected");
     assert_eq!(attachments.len(), 1);

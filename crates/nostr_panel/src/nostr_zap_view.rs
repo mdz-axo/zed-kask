@@ -129,7 +129,6 @@ struct PendingNutzapPublish {
     target_pubkey: String,
     p2pk_pubkey: String,
     mint_url: String,
-    allowed_mints: Vec<String>,
     proofs_json: Vec<String>,
     amount_sats: u64,
     comment: String,
@@ -463,7 +462,6 @@ impl NostrZapView {
                     "recipient": pending.target_pubkey,
                     "recipient_p2pk_pubkey": pending.p2pk_pubkey,
                     "mint_url": pending.mint_url,
-                    "allowed_mints": pending.allowed_mints,
                     "proofs_json": pending.proofs_json,
                     "event_id": pending.target_event_id,
                 });
@@ -664,7 +662,6 @@ impl NostrZapView {
                     target_pubkey: target_pubkey.clone(),
                     p2pk_pubkey: p2pk_pubkey.clone(),
                     mint_url: mint_url.clone(),
-                    allowed_mints: allowed_mints.clone(),
                     proofs_json: proofs_json.clone(),
                     amount_sats,
                     comment: comment_text.clone(),
@@ -677,7 +674,6 @@ impl NostrZapView {
                     "recipient": target_pubkey,
                     "recipient_p2pk_pubkey": p2pk_pubkey,
                     "mint_url": mint_url,
-                    "allowed_mints": allowed_mints,
                     "proofs_json": proofs_json,
                     "event_id": target_event_id,
                 });

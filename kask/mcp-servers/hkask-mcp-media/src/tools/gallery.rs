@@ -1132,7 +1132,6 @@ impl MediaServer {
             image_id,
             face_tag_id,
             rename,
-            name: _,
             face_id,
         }): Parameters<GalleryNameFaceRequest>,
     ) -> Result<String, McpToolError> {
@@ -2905,11 +2904,17 @@ pub(super) mod tests {
         let server = research_server();
         let dir = crate::test_support::contained_tempdir()?;
         organize(&server, dir.path(), 1, "read-only").await?;
-        // MD-C7: bare free-text name without face_id is refused.
+        // MD-C7: retired free-text `name` field is rejected at deserialization,
+        // and calling without `face_id` is refused.
+        assert!(
+            wire::<GalleryNameFaceRequest>(serde_json::json!({
+                "face_group": 42, "name": "Zz Probe"
+            }))
+            .is_err(),
+            "retired free-text name field must be rejected"
+        );
         let missing_id = server
-            .gallery_name_face(wire(
-                serde_json::json!({"face_group": 42, "name": "Zz Probe"}),
-            )?)
+            .gallery_name_face(wire(serde_json::json!({"face_group": 42}))?)
             .await
             .expect_err("face_id is required");
         assert_eq!(missing_id.kind, hkask_types::McpErrorKind::InvalidArgument);

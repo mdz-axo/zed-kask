@@ -5,6 +5,8 @@
 //! process holds no key and cannot sign.
 
 mod publish;
+mod publish_git;
+mod publish_zaps_blossom;
 mod repository;
 pub use publish::missing_editor_socket_error;
 pub use repository::ResolveGitRepositoryRequest;
@@ -965,9 +967,40 @@ impl NostrClientServer {
             Some(Err(error)) => Err(McpToolError::unavailable(format!(
                 "could not connect to the editor signing bridge: {error}"
             ))),
-            None => Err(McpToolError::unavailable(
-                "no editor signing bridge is configured (HKASK_INFERENCE_SOCKET unset)",
+            None => Err(missing_editor_socket_error()),
+        }
+    }
+
+    pub(super) fn parse_event_ids(
+        field: &str,
+        raw: &[String],
+    ) -> Result<Vec<EventId>, McpToolError> {
+        if raw.len() > MAX_NAMED {
+            return Err(McpToolError::invalid_argument(format!(
+                "{field}: at most {MAX_NAMED} are read at once"
+            )));
+        }
+        let mut ids: Vec<EventId> = Vec::new();
+        for entry in raw {
+            let id = identifiers::parse_event_id(entry).map_err(|error| refused(field, error))?;
+            if !ids.contains(&id) {
+                ids.push(id);
+            }
+        }
+        Ok(ids)
+    }
+
+    pub(super) fn parse_optional_event_id_hex(
+        field: &str,
+        raw: Option<&str>,
+    ) -> Result<Option<String>, McpToolError> {
+        match raw.map(str::trim).filter(|s| !s.is_empty()) {
+            Some(entry) => Ok(Some(
+                identifiers::parse_event_id(entry)
+                    .map_err(|error| refused(field, error))?
+                    .to_hex(),
             )),
+            None => Ok(None),
         }
     }
 
@@ -1192,11 +1225,6 @@ pub struct PublishNutzapRequest {
     pub recipient_p2pk_pubkey: String,
     /// Cashu mint URL where the P2PK-locked proofs were issued.
     pub mint_url: String,
-    /// Caller-supplied mint URLs. IGNORED — retained for wire compatibility
-    /// only. The authoritative allowlist is the operator's
-    /// `HKASK_WALLET_ALLOWED_MINTS` (config); when that env is unset, every
-    /// mint is refused.
-    pub allowed_mints: Vec<String>,
     /// P2PK-locked Cashu proofs as JSON object strings (created by `wallet_send_ecash`).
     pub proofs_json: Vec<String>,
     /// Optional target event id (`note`, `nevent`, or 64-character hex).
@@ -1292,33 +1320,11 @@ impl NostrClientServer {
         execute_tool(self, "nostr_fetch_events", async {
             let limit = limit_of(request.limit)?;
             let authors = public_keys("authors", request.authors.as_deref().unwrap_or_default())?;
-            let raw_ids = request.ids.as_deref().unwrap_or_default();
-            if raw_ids.len() > MAX_NAMED {
-                return Err(McpToolError::invalid_argument(format!(
-                    "ids: at most {MAX_NAMED} are read at once"
-                )));
-            }
-            let mut ids: Vec<EventId> = Vec::new();
-            for entry in raw_ids {
-                let id = identifiers::parse_event_id(entry).map_err(|error| refused("ids", error))?;
-                if !ids.contains(&id) {
-                    ids.push(id);
-                }
-            }
-            let raw_references = request.references.as_deref().unwrap_or_default();
-            if raw_references.len() > MAX_NAMED {
-                return Err(McpToolError::invalid_argument(format!(
-                    "references: at most {MAX_NAMED} are read at once"
-                )));
-            }
-            let mut references: Vec<EventId> = Vec::new();
-            for entry in raw_references {
-                let id = identifiers::parse_event_id(entry)
-                    .map_err(|error| refused("references", error))?;
-                if !references.contains(&id) {
-                    references.push(id);
-                }
-            }
+            let ids = Self::parse_event_ids("ids", request.ids.as_deref().unwrap_or_default())?;
+            let references = Self::parse_event_ids(
+                "references",
+                request.references.as_deref().unwrap_or_default(),
+            )?;
             let raw_address_references = request.address_references.as_deref().unwrap_or_default();
             if raw_address_references.len() > MAX_NAMED {
                 return Err(McpToolError::invalid_argument(format!(
@@ -1896,7 +1902,11 @@ impl NostrClientServer {
 
 impl NostrClientServer {
     pub fn nostr_client_router() -> rmcp::handler::server::router::tool::ToolRouter<Self> {
-        Self::read_router() + Self::publish_router() + Self::repository_router()
+        Self::read_router()
+            + Self::publish_router()
+            + Self::publish_zaps_blossom_router()
+            + Self::publish_git_router()
+            + Self::repository_router()
     }
 }
 

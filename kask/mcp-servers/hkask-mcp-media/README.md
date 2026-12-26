@@ -22,7 +22,7 @@ The table below is a partial quick-reference.
 | `gallery_refresh` | Refresh the gallery: scan for new/removed images, then update all AI metadata (objects, colors, composition, scene descriptions). Face detection is OFF by default; when include_faces=true, also scans the face reference folder (mcp/media/faces/ by default) for new reference faces, then auto-matches detected faces against the face_registry |
 | `describe_image` | Describe source content; distinguish observations from researcher interpretation |
 | `gallery_analyze` | Analyze source objects, colors, composition, and scenes; faces require explicit pipeline selection. Model-derived metadata stays separate from researcher annotations |
-| `gallery_name_face` | Name a face group from gallery_analyze. Provide either a free-text name or a face_id from the face registry |
+| `gallery_name_face` | Name a face group from gallery_analyze using a registered `face_id` from the face registry |
 | `face_validate` | Validate a gallery image as a face reference for facial recognition. Checks: exactly 1 face, face coverage â¥15%, frontal pose, good lighting, no occlusion, sharp focus |
 | `face_register` | Register a face reference with a person's name. Validates against 6 criteria with the vision model; force=true skips validation. Stored in the face_registry for automatic matching during gallery_refresh |
 | `face_scan_folder` | Scan a folder of reference face images and register each one in the face_registry. Each image must have a YAML sidecar (e.g. `alice.jpg.yaml`) with `first_name`, `last_name`, and optional `notes`. Default folder: `mcp/media/faces/` |

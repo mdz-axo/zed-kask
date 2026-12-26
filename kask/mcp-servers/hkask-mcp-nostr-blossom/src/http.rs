@@ -681,8 +681,20 @@ async fn handle_put_upload(
             );
         }
     };
-    let mut temp_file = tokio::fs::File::from_std(staged_file);
+    // Declare the RAII guard before the file handle so reverse drop order
+    // closes `temp_file` before `StagedUploadGuard::drop` unlinks `temp_path`.
     let mut staged_guard = StagedUploadGuard::new(temp_path.clone());
+    let mut temp_file = tokio::fs::File::from_std(staged_file);
+    let reject_upload = |sha: Option<String>, status: StatusCode, msg: &str| {
+        state.record_decision(
+            "upload",
+            sha,
+            Some(auth.pubkey_hex.clone()),
+            false,
+            msg.to_string(),
+        );
+        error_response(status, msg)
+    };
 
     let mut body = req.into_body();
     let mut hasher = Sha256::new();
@@ -729,30 +741,23 @@ async fn handle_put_upload(
         Ok(Ok(())) => {}
         Ok(Err((status, msg, record))) => {
             drop(temp_file);
-            let _ = tokio::fs::remove_file(&temp_path).await;
             if record {
-                state.record_decision("upload", None, Some(auth.pubkey_hex), false, msg.clone());
+                return reject_upload(None, status, &msg);
             }
             return error_response(status, &msg);
         }
         Err(_) => {
             drop(temp_file);
-            let _ = tokio::fs::remove_file(&temp_path).await;
-            let msg = "upload stream timed out";
-            state.record_decision(
-                "upload",
+            return reject_upload(
                 header_sha,
-                Some(auth.pubkey_hex),
-                false,
-                msg.to_string(),
+                StatusCode::REQUEST_TIMEOUT,
+                "upload stream timed out",
             );
-            return error_response(StatusCode::REQUEST_TIMEOUT, msg);
         }
     }
 
     if let Err(err) = temp_file.flush().await {
         drop(temp_file);
-        let _ = tokio::fs::remove_file(&temp_path).await;
         return error_response(
             StatusCode::INTERNAL_SERVER_ERROR,
             &format!("failed flushing upload: {err}"),
@@ -761,58 +766,34 @@ async fn handle_put_upload(
     drop(temp_file);
 
     if written == 0 {
-        let _ = tokio::fs::remove_file(&temp_path).await;
-        let msg = "empty upload is not allowed";
-        state.record_decision(
-            "upload",
-            None,
-            Some(auth.pubkey_hex),
-            false,
-            msg.to_string(),
-        );
-        return error_response(StatusCode::BAD_REQUEST, msg);
+        return reject_upload(None, StatusCode::BAD_REQUEST, "empty upload is not allowed");
     }
 
     let computed_sha = hex::encode(hasher.finalize());
     if let Some(expected_path_sha) = path_sha
         && expected_path_sha != computed_sha
     {
-        let _ = tokio::fs::remove_file(&temp_path).await;
-        let msg = "path sha256 does not match uploaded bytes";
-        state.record_decision(
-            "upload",
+        return reject_upload(
             Some(computed_sha),
-            Some(auth.pubkey_hex),
-            false,
-            msg.to_string(),
+            StatusCode::CONFLICT,
+            "path sha256 does not match uploaded bytes",
         );
-        return error_response(StatusCode::CONFLICT, msg);
     }
     if let Some(ref hdr_sha) = header_sha
         && hdr_sha != &computed_sha
     {
-        let _ = tokio::fs::remove_file(&temp_path).await;
-        let msg = "X-SHA-256 does not match uploaded bytes";
-        state.record_decision(
-            "upload",
+        return reject_upload(
             Some(computed_sha),
-            Some(auth.pubkey_hex),
-            false,
-            msg.to_string(),
+            StatusCode::BAD_REQUEST,
+            "X-SHA-256 does not match uploaded bytes",
         );
-        return error_response(StatusCode::BAD_REQUEST, msg);
     }
     if !auth.x_hashes.iter().any(|h| h == &computed_sha) {
-        let _ = tokio::fs::remove_file(&temp_path).await;
-        let msg = "Authorization event x tag does not match uploaded sha256";
-        state.record_decision(
-            "upload",
+        return reject_upload(
             Some(computed_sha),
-            Some(auth.pubkey_hex),
-            false,
-            msg.to_string(),
+            StatusCode::FORBIDDEN,
+            "Authorization event x tag does not match uploaded sha256",
         );
-        return error_response(StatusCode::FORBIDDEN, msg);
     }
 
     // Re-hash the staged file before commit: the bytes that will be renamed
@@ -822,7 +803,6 @@ async fn handle_put_upload(
     let (staged_sha, staged_len) = match hash_staged_file(&temp_path).await {
         Ok(verified) => verified,
         Err(err) => {
-            let _ = tokio::fs::remove_file(&temp_path).await;
             return error_response(
                 StatusCode::INTERNAL_SERVER_ERROR,
                 &format!("failed to verify staged upload: {err}"),
@@ -830,18 +810,10 @@ async fn handle_put_upload(
         }
     };
     if staged_len != written || staged_sha != computed_sha {
-        let _ = tokio::fs::remove_file(&temp_path).await;
         let msg = format!(
             "staged upload verification failed: expected sha256 {computed_sha} length {written}, found {staged_sha} length {staged_len}"
         );
-        state.record_decision(
-            "upload",
-            Some(computed_sha),
-            Some(auth.pubkey_hex),
-            false,
-            msg.clone(),
-        );
-        return error_response(StatusCode::INTERNAL_SERVER_ERROR, &msg);
+        return reject_upload(Some(computed_sha), StatusCode::INTERNAL_SERVER_ERROR, &msg);
     }
 
     let store = std::sync::Arc::clone(&state.store);
@@ -879,20 +851,12 @@ async fn handle_put_upload(
             json_response(status, blob_descriptor_json(&outcome.record, base_url))
         }
         Err(err) => {
-            let _ = tokio::fs::remove_file(&temp_path).await;
             let reason = err.to_string();
             let status = match err {
                 StorageError::QuotaExceeded { .. } => StatusCode::INSUFFICIENT_STORAGE,
                 _ => StatusCode::INTERNAL_SERVER_ERROR,
             };
-            state.record_decision(
-                "upload",
-                Some(computed_sha),
-                Some(auth.pubkey_hex),
-                false,
-                reason.clone(),
-            );
-            error_response(status, &reason)
+            reject_upload(Some(computed_sha), status, &reason)
         }
     }
 }

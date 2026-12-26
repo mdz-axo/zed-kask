@@ -320,8 +320,8 @@ impl Engine {
         ctx.progress(format!("announcing {coordinate}"));
         ctx.check_cancel()?;
         let outcome = self
-            .nostr
-            .publish_announcement(
+            .publish_announcement_stage(
+                ctx,
                 hkask_mcp_nostr_client::server::PublishGitAnnouncementRequest {
                     repo_id: repo_id.clone(),
                     visibility: Some(self.settings.visibility_label.clone()),
@@ -335,18 +335,10 @@ impl Engine {
                     hashtags: string_array(request.get("hashtags")),
                     visibility_escalation: false,
                 },
+                "no relay accepted the announcement",
+                "no relay accepted the repository announcement",
             )
             .await?;
-        ctx.record_publish(&outcome);
-        if outcome.accepted == 0 {
-            ctx.stage(
-                "announcement",
-                StageState::Failed,
-                Some("no relay accepted the announcement".to_string()),
-            );
-            return Err("no relay accepted the repository announcement".to_string());
-        }
-        ctx.stage("announcement", StageState::Succeeded, None);
         let npub = self
             .nostr
             .configured_npub()
@@ -400,8 +392,8 @@ impl Engine {
         ctx.stage("object_store", StageState::Succeeded, None);
         git.init().await?;
         let outcome = self
-            .nostr
-            .publish_announcement(
+            .publish_announcement_stage(
+                ctx,
                 hkask_mcp_nostr_client::server::PublishGitAnnouncementRequest {
                     repo_id: repo_id.clone(),
                     visibility: Some(self.settings.visibility_label.clone()),
@@ -415,21 +407,13 @@ impl Engine {
                     hashtags: Vec::new(),
                     visibility_escalation: false,
                 },
+                "no relay accepted the announcement",
+                &format!(
+                    "hosted repository {} was created but no relay accepted its announcement",
+                    plan.clone_url
+                ),
             )
             .await?;
-        ctx.record_publish(&outcome);
-        if outcome.accepted == 0 {
-            ctx.stage(
-                "announcement",
-                StageState::Failed,
-                Some("no relay accepted the announcement".to_string()),
-            );
-            return Err(format!(
-                "hosted repository {} was created but no relay accepted its announcement",
-                plan.clone_url
-            ));
-        }
-        ctx.stage("announcement", StageState::Succeeded, None);
         let npub = self
             .nostr
             .configured_npub()
@@ -467,8 +451,8 @@ impl Engine {
         ctx.progress(format!("republishing {}", resolved.coordinate));
         ctx.check_cancel()?;
         let outcome = self
-            .nostr
-            .publish_announcement(
+            .publish_announcement_stage(
+                ctx,
                 hkask_mcp_nostr_client::server::PublishGitAnnouncementRequest {
                     repo_id: resolved.identifier.clone(),
                     visibility: Some(self.settings.visibility_label.clone()),
@@ -505,18 +489,10 @@ impl Engine {
                     hashtags: string_array(request.get("hashtags")),
                     visibility_escalation: false,
                 },
+                "no relay accepted the announcement",
+                "no relay accepted the repository announcement",
             )
             .await?;
-        ctx.record_publish(&outcome);
-        if outcome.accepted == 0 {
-            ctx.stage(
-                "announcement",
-                StageState::Failed,
-                Some("no relay accepted the announcement".to_string()),
-            );
-            return Err("no relay accepted the repository announcement".to_string());
-        }
-        ctx.stage("announcement", StageState::Succeeded, None);
         Ok(json!({
             "coordinate": resolved.coordinate,
             "event_id": outcome.event_id,
@@ -638,34 +614,25 @@ impl Engine {
         let name_override = optional_str(request, "name");
         let description_override = optional_str(request, "description");
         if creating || name_override.is_some() || description_override.is_some() {
-            let outcome = self
-                .nostr
-                .publish_announcement(
-                    hkask_mcp_nostr_client::server::PublishGitAnnouncementRequest {
-                        repo_id: name.clone(),
-                        visibility: Some(self.settings.visibility_label.clone()),
-                        name: name_override.or_else(|| Some(name.clone())),
-                        description: description_override,
-                        clone_urls: vec![clone_url.clone()],
-                        web_urls: Vec::new(),
-                        earliest_unique_commit: None,
-                        maintainers: Vec::new(),
-                        upstream_fork: Some(upstream_tag.clone()),
-                        hashtags: Vec::new(),
-                        visibility_escalation: false,
-                    },
-                )
-                .await?;
-            ctx.record_publish(&outcome);
-            if outcome.accepted == 0 {
-                ctx.stage(
-                    "announcement",
-                    StageState::Failed,
-                    Some("no relay accepted the fork announcement".to_string()),
-                );
-                return Err("fork was created but no relay accepted its announcement".to_string());
-            }
-            ctx.stage("announcement", StageState::Succeeded, None);
+            self.publish_announcement_stage(
+                ctx,
+                hkask_mcp_nostr_client::server::PublishGitAnnouncementRequest {
+                    repo_id: name.clone(),
+                    visibility: Some(self.settings.visibility_label.clone()),
+                    name: name_override.or_else(|| Some(name.clone())),
+                    description: description_override,
+                    clone_urls: vec![clone_url.clone()],
+                    web_urls: Vec::new(),
+                    earliest_unique_commit: None,
+                    maintainers: Vec::new(),
+                    upstream_fork: Some(upstream_tag.clone()),
+                    hashtags: Vec::new(),
+                    visibility_escalation: false,
+                },
+                "no relay accepted the fork announcement",
+                "fork was created but no relay accepted its announcement",
+            )
+            .await?;
         }
 
         if !configured_upstream {
@@ -683,6 +650,27 @@ impl Engine {
             "object_store": clone_url,
             "upstream": upstream_tag,
         }))
+    }
+
+    async fn publish_announcement_stage(
+        &self,
+        ctx: &OpCtx<'_>,
+        announcement: hkask_mcp_nostr_client::server::PublishGitAnnouncementRequest,
+        stage_error: &str,
+        return_error: &str,
+    ) -> StringResult<crate::nostr::PublishOutcome> {
+        let outcome = self.nostr.publish_announcement(announcement).await?;
+        ctx.record_publish(&outcome);
+        if outcome.accepted == 0 {
+            ctx.stage(
+                "announcement",
+                StageState::Failed,
+                Some(stage_error.to_string()),
+            );
+            return Err(return_error.to_string());
+        }
+        ctx.stage("announcement", StageState::Succeeded, None);
+        Ok(outcome)
     }
 
     async fn op_set_push_url(&self, ctx: &OpCtx<'_>, request: &Value) -> StringResult<Value> {

@@ -14,7 +14,9 @@ use hkask_mcp_git_nostr::engine::{Engine, RuntimeSettings};
 use hkask_mcp_git_nostr::hosting::HostingSettings;
 use hkask_mcp_git_nostr::nostr::Nostr;
 use hkask_mcp_git_nostr::server::{
-    GitNostrServer, OperationIdRequest, OperationRequest, OperationRunner,
+    AmRequest, AnnounceRequest, CloneRequest, CreateRequest, ForkRequest, GitNostrServer,
+    InitRequest, OperationIdRequest, OperationRunner, PrCheckoutRequest, PrOpenRequest,
+    PrUpdateRequest, PushRequest, SendPatchRequest, SetPushUrlRequest,
 };
 use hkask_mcp_git_nostr::store::OperationStore;
 use hkask_mcp_nostr_client::config::Config;
@@ -224,9 +226,9 @@ async fn repository_pr_and_patch_workflows_round_trip_on_a_loopback_relay() {
     // init: publish the verified announcement and configure the Nostr identity.
     let receipt = enqueue(
         &server,
-        server.git_nostr_init(Parameters(OperationRequest {
-            repo_path: Some(work.to_string_lossy().to_string()),
-            repo_id: Some("test-repo".to_string()),
+        server.git_nostr_init(Parameters(InitRequest {
+            repo_path: work.to_string_lossy().to_string(),
+            repo_id: "test-repo".to_string(),
             name: Some("Test Repo".to_string()),
             description: Some("loopback integration".to_string()),
             ..Default::default()
@@ -246,9 +248,9 @@ async fn repository_pr_and_patch_workflows_round_trip_on_a_loopback_relay() {
     let clone_dir = temp.path().join("clone");
     let receipt = enqueue(
         &server,
-        server.git_nostr_clone(Parameters(OperationRequest {
-            repository: Some(format!("nostr://{npub}/test-repo")),
-            directory: Some(clone_dir.to_string_lossy().to_string()),
+        server.git_nostr_clone(Parameters(CloneRequest {
+            repository: format!("nostr://{npub}/test-repo"),
+            directory: clone_dir.to_string_lossy().to_string(),
             ..Default::default()
         })),
     )
@@ -273,8 +275,8 @@ async fn repository_pr_and_patch_workflows_round_trip_on_a_loopback_relay() {
     git(&work, &["commit", "-m", "second"]);
     let receipt = enqueue(
         &server,
-        server.git_nostr_push(Parameters(OperationRequest {
-            repo_path: Some(work.to_string_lossy().to_string()),
+        server.git_nostr_push(Parameters(PushRequest {
+            repo_path: work.to_string_lossy().to_string(),
             branch: Some("main".to_string()),
             ..Default::default()
         })),
@@ -295,8 +297,8 @@ async fn repository_pr_and_patch_workflows_round_trip_on_a_loopback_relay() {
     git(&work, &["push", "origin", "feature"]);
     let receipt = enqueue(
         &server,
-        server.git_nostr_pr_open(Parameters(OperationRequest {
-            repo_path: Some(work.to_string_lossy().to_string()),
+        server.git_nostr_pr_open(Parameters(PrOpenRequest {
+            repo_path: work.to_string_lossy().to_string(),
             destination: Some("origin".to_string()),
             subject: Some("Add feature".to_string()),
             body: Some("PR body".to_string()),
@@ -316,8 +318,8 @@ async fn repository_pr_and_patch_workflows_round_trip_on_a_loopback_relay() {
     git(&work, &["push", "origin", "feature"]);
     let receipt = enqueue(
         &server,
-        server.git_nostr_pr_update(Parameters(OperationRequest {
-            repo_path: Some(work.to_string_lossy().to_string()),
+        server.git_nostr_pr_update(Parameters(PrUpdateRequest {
+            repo_path: work.to_string_lossy().to_string(),
             ..Default::default()
         })),
     )
@@ -330,9 +332,9 @@ async fn repository_pr_and_patch_workflows_round_trip_on_a_loopback_relay() {
 
     let receipt = enqueue(
         &server,
-        server.git_nostr_pr_checkout(Parameters(OperationRequest {
-            repo_path: Some(work.to_string_lossy().to_string()),
-            nevent: Some(nevent.clone()),
+        server.git_nostr_pr_checkout(Parameters(PrCheckoutRequest {
+            repo_path: work.to_string_lossy().to_string(),
+            nevent: nevent.clone(),
             branch: Some("pr-review".to_string()),
             ..Default::default()
         })),
@@ -347,9 +349,9 @@ async fn repository_pr_and_patch_workflows_round_trip_on_a_loopback_relay() {
     // send-patch + am: the series links must resolve back to the root.
     let receipt = enqueue(
         &server,
-        server.git_nostr_send_patch(Parameters(OperationRequest {
-            repo_path: Some(work.to_string_lossy().to_string()),
-            range: Some("main..feature".to_string()),
+        server.git_nostr_send_patch(Parameters(SendPatchRequest {
+            repo_path: work.to_string_lossy().to_string(),
+            range: "main..feature".to_string(),
             target: Some("origin".to_string()),
             ..Default::default()
         })),
@@ -380,9 +382,9 @@ async fn repository_pr_and_patch_workflows_round_trip_on_a_loopback_relay() {
     git(&apply_dir, &["commit", "-m", "initial"]);
     let receipt = enqueue(
         &server,
-        server.git_nostr_am(Parameters(OperationRequest {
-            repo_path: Some(apply_dir.to_string_lossy().to_string()),
-            nevent: Some(patch_ids.last().unwrap().clone()),
+        server.git_nostr_am(Parameters(AmRequest {
+            repo_path: apply_dir.to_string_lossy().to_string(),
+            nevent: patch_ids.last().unwrap().clone(),
             ..Default::default()
         })),
     )
@@ -429,9 +431,9 @@ async fn custom_create_announce_fork_and_set_push_url_work_end_to_end() {
     let directory = temp.path().join("created");
     let receipt = enqueue(
         &server,
-        server.git_nostr_create(Parameters(OperationRequest {
-            repo_id: Some("demo".to_string()),
-            directory: Some(directory.to_string_lossy().to_string()),
+        server.git_nostr_create(Parameters(CreateRequest {
+            repo_id: "demo".to_string(),
+            directory: directory.to_string_lossy().to_string(),
             name: Some("Demo".to_string()),
             ..Default::default()
         })),
@@ -450,8 +452,8 @@ async fn custom_create_announce_fork_and_set_push_url_work_end_to_end() {
 
     let receipt = enqueue(
         &server,
-        server.git_nostr_announce(Parameters(OperationRequest {
-            repo_path: Some(directory.to_string_lossy().to_string()),
+        server.git_nostr_announce(Parameters(AnnounceRequest {
+            repo_path: directory.to_string_lossy().to_string(),
             description: Some("updated description".to_string()),
             ..Default::default()
         })),
@@ -485,9 +487,9 @@ async fn custom_create_announce_fork_and_set_push_url_work_end_to_end() {
     let push_url = format!("file://{}/demo.git", push_root.display());
     let receipt = enqueue(
         &server,
-        server.git_nostr_set_push_url(Parameters(OperationRequest {
-            repo_path: Some(directory.to_string_lossy().to_string()),
-            push_url: Some(push_url.clone()),
+        server.git_nostr_set_push_url(Parameters(SetPushUrlRequest {
+            repo_path: directory.to_string_lossy().to_string(),
+            push_url: push_url.clone(),
             ..Default::default()
         })),
     )
@@ -501,9 +503,9 @@ async fn custom_create_announce_fork_and_set_push_url_work_end_to_end() {
     let fork_work = temp.path().join("fork-work");
     let receipt = enqueue(
         &server,
-        server.git_nostr_clone(Parameters(OperationRequest {
-            repository: Some(format!("nostr://{npub}/demo")),
-            directory: Some(fork_work.to_string_lossy().to_string()),
+        server.git_nostr_clone(Parameters(CloneRequest {
+            repository: format!("nostr://{npub}/demo"),
+            directory: fork_work.to_string_lossy().to_string(),
             ..Default::default()
         })),
     )
@@ -511,8 +513,8 @@ async fn custom_create_announce_fork_and_set_push_url_work_end_to_end() {
     assert_eq!(receipt["state"], "succeeded", "{receipt}");
     let receipt = enqueue(
         &server,
-        server.git_nostr_fork(Parameters(OperationRequest {
-            repo_path: Some(fork_work.to_string_lossy().to_string()),
+        server.git_nostr_fork(Parameters(ForkRequest {
+            repo_path: fork_work.to_string_lossy().to_string(),
             repo_id: Some("forked".to_string()),
             ..Default::default()
         })),
@@ -571,9 +573,9 @@ async fn partial_publication_failure_is_reconciling_and_retry_recovers() {
 
     let receipt = enqueue(
         &server,
-        server.git_nostr_init(Parameters(OperationRequest {
-            repo_path: Some(work.to_string_lossy().to_string()),
-            repo_id: Some("recon-repo".to_string()),
+        server.git_nostr_init(Parameters(InitRequest {
+            repo_path: work.to_string_lossy().to_string(),
+            repo_id: "recon-repo".to_string(),
             ..Default::default()
         })),
     )
@@ -627,8 +629,8 @@ async fn partial_publication_failure_is_reconciling_and_retry_recovers() {
     git(&work, &["commit", "-m", "reconciling change"]);
     let receipt = enqueue(
         &server,
-        server.git_nostr_push(Parameters(OperationRequest {
-            repo_path: Some(work.to_string_lossy().to_string()),
+        server.git_nostr_push(Parameters(PushRequest {
+            repo_path: work.to_string_lossy().to_string(),
             branch: Some("main".to_string()),
             ..Default::default()
         })),

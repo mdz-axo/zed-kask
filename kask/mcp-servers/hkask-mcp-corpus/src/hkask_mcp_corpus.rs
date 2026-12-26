@@ -76,12 +76,6 @@ use hkask_mcp_server::server::{McpToolError, execute_tool};
 use hkask_types::InferencePort;
 use hkask_types::template::LLMParameters;
 use rmcp::{handler::server::wrapper::Parameters, tool, tool_router};
-#[allow(unused_imports)]
-use schemars::JsonSchema;
-#[allow(unused_imports)]
-use serde::Deserialize;
-#[allow(unused_imports)]
-use serde::Serialize;
 use serde_json::json;
 use std::sync::Arc;
 

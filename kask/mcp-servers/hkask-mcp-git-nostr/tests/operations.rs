@@ -10,7 +10,8 @@
 use std::path::Path;
 
 use hkask_mcp_git_nostr::server::{
-    GitNostrServer, OperationIdRequest, OperationListRequest, OperationRequest,
+    BackupRequest, BackupStatusRequest, FetchRequest, GitNostrServer, OperationIdRequest,
+    OperationListRequest, RestoreRequest,
 };
 use hkask_mcp_test_support::{Parameters, parse_envelope};
 use serde_json::Value;
@@ -95,8 +96,8 @@ async fn backup_and_restore_round_trip_without_github() {
     git(&work, &["remote", "set-head", "origin", "main"]);
 
     let response = server
-        .git_nostr_backup(Parameters(OperationRequest {
-            repo_path: Some(work.to_string_lossy().to_string()),
+        .git_nostr_backup(Parameters(BackupRequest {
+            repo_path: work.to_string_lossy().to_string(),
             backup_dir: Some(backup.to_string_lossy().to_string()),
             ..Default::default()
         }))
@@ -124,9 +125,9 @@ async fn backup_and_restore_round_trip_without_github() {
     assert!(backup.join("local-metadata.json").is_file());
 
     let status = server
-        .git_nostr_backup_status(Parameters(OperationRequest {
-            repo_path: Some(work.to_string_lossy().to_string()),
-            backup_dir: Some(backup.to_string_lossy().to_string()),
+        .git_nostr_backup_status(Parameters(BackupStatusRequest {
+            repo_path: work.to_string_lossy().to_string(),
+            backup_dir: backup.to_string_lossy().to_string(),
             ..Default::default()
         }))
         .await
@@ -141,9 +142,9 @@ async fn backup_and_restore_round_trip_without_github() {
     git(&work, &["commit", "-m", "stale the mirror"]);
     git(&work, &["push", "origin", "main"]);
     let status = server
-        .git_nostr_backup_status(Parameters(OperationRequest {
-            repo_path: Some(work.to_string_lossy().to_string()),
-            backup_dir: Some(backup.to_string_lossy().to_string()),
+        .git_nostr_backup_status(Parameters(BackupStatusRequest {
+            repo_path: work.to_string_lossy().to_string(),
+            backup_dir: backup.to_string_lossy().to_string(),
             ..Default::default()
         }))
         .await
@@ -159,9 +160,9 @@ async fn backup_and_restore_round_trip_without_github() {
     );
 
     let response = server
-        .git_nostr_restore(Parameters(OperationRequest {
-            backup_dir: Some(backup.to_string_lossy().to_string()),
-            target_dir: Some(restored.to_string_lossy().to_string()),
+        .git_nostr_restore(Parameters(RestoreRequest {
+            backup_dir: backup.to_string_lossy().to_string(),
+            target_dir: restored.to_string_lossy().to_string(),
             ..Default::default()
         }))
         .await
@@ -205,8 +206,8 @@ async fn backup_and_restore_round_trip_without_github() {
 async fn idempotent_enqueue_returns_the_existing_operation() {
     let (server, _dir) = server();
     let temp = tempfile::tempdir().expect("temp dir");
-    let request = OperationRequest {
-        repo_path: Some(temp.path().to_string_lossy().to_string()),
+    let request = FetchRequest {
+        repo_path: temp.path().to_string_lossy().to_string(),
         idempotency_key: Some("same-key".to_string()),
         ..Default::default()
     };

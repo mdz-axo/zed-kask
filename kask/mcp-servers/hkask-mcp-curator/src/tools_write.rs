@@ -595,34 +595,13 @@ impl CuratorServer {
             if let Some(note) = req.note.as_deref() {
                 require_text("note", note)?;
             }
-            if let Some(skill) = req.skill.as_deref() {
-                let valid = !skill.is_empty()
-                    && skill.chars().all(|c| {
-                        c.is_ascii_lowercase()
-                            || c.is_ascii_digit()
-                            || matches!(c, ':' | '.' | '_' | '-')
-                    });
-                if !valid {
-                    return Err(McpToolError::invalid_argument(
-                        "skill must be a lowercase [a-z0-9:._-] manifest ID",
-                    ));
-                }
-            }
-            let since = match req.since.as_deref() {
-                None => None,
-                Some(raw) => Some(parse_since(raw)?),
-            };
+            validate_skill_manifest_id(req.skill.as_deref())?;
+            let since = req.since.as_deref().map(parse_since).transpose()?;
             let want_origin = req.failure_origin.as_str();
-            let memories = read_memories_for_call(&self.db)?;
+            let fetched = load_skill_use_issue_rows(&self.db, req.skill.as_deref())?;
             let mut open = Vec::new();
             let mut already_resolved = 0usize;
-            for memory in &memories {
-                let fetched = match req.skill.as_deref() {
-                    Some(skill) => memory.h_mems_by_entity(&format!("skill_use_issue:{skill}")),
-                    None => memory.h_mems_by_entity_prefix("skill_use_issue:"),
-                }
-                .map_err(|e| map_memory_store_error(e, "Listing skill-use issues failed"))?;
-                for row in fetched {
+            for row in fetched {
                     if row.value.get("failure_origin").and_then(|v| v.as_str()) != Some(want_origin)
                     {
                         continue;
@@ -645,7 +624,6 @@ impl CuratorServer {
                     }
                     open.push(row.id.to_string());
                 }
-            }
             open.sort();
             open.dedup();
             if open.is_empty() {
