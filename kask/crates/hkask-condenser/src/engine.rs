@@ -43,68 +43,45 @@ impl CondenserEngine {
         category: Option<ContextCategory>,
     ) -> CompressedOutput {
         let start = Instant::now();
+        // Derive ontology anchor once — every MCP server links against the
+        // same bridge crates; no wire-protocol fields needed.
+        let ontology_anchor = select_ontology_anchor(tool_name);
 
-        if (category.is_none() || category == Some(ContextCategory::StructuredData))
-            && let Some((compressed_content, health_signals)) =
+        let (cat, algorithm_name, compressed_content, health_signals) = if (category.is_none()
+            || category == Some(ContextCategory::StructuredData))
+            && let Some((compressed, health)) =
                 try_compress_structured_json_array(output, self.profile)
         {
-            let cat = ContextCategory::StructuredData;
-            let algorithm_name = "structured_json_array".to_string();
-            let ontology_anchor = select_ontology_anchor(tool_name);
-            let tier_label = ontology_anchor.as_ref().map(|anchor| anchor.tier_label());
-
-            tracing::debug!(target: "hkask.condenser", operation = "compress", algorithm = %algorithm_name, category = %cat.label(), tool_name = %tool_name, ontology_tier = ?tier_label, "REG");
-
-            let original_lines = output.lines().count();
-            let compressed_lines = compressed_content.lines().count();
-            let original_bytes = output.len();
-            let compressed_bytes = compressed_content.len();
-            let reduction_pct = if original_bytes == 0 {
-                0.0
-            } else {
-                (1.0 - (compressed_bytes as f64 / original_bytes as f64)) * 100.0
+            (
+                ContextCategory::StructuredData,
+                "structured_json_array",
+                compressed,
+                health,
+            )
+        } else {
+            let cat = category.unwrap_or_else(|| classify_tool(tool_name));
+            let algo: &dyn CondenserAlgorithm = match cat {
+                ContextCategory::ShellCommand
+                | ContextCategory::TestOutput
+                | ContextCategory::BuildOutput => &RtkStyleAlgorithm,
+                ContextCategory::ConversationHistory | ContextCategory::LogOutput => {
+                    &WordRankAlgorithm
+                }
+                ContextCategory::FileContents
+                | ContextCategory::StructuredData
+                | ContextCategory::Unknown => &FlashrankAlgorithm,
             };
-
-            tracing::debug!(target: "hkask.condenser", operation = "compression_ratio", algorithm = %algorithm_name, category = %cat.label(), reduction_pct = %format!("{:.1}", reduction_pct), original_bytes = original_bytes, compressed_bytes = compressed_bytes, latency_ms = start.elapsed().as_millis(), "REG");
-
-            return CompressedOutput {
-                content: compressed_content,
-                algorithm: algorithm_name,
-                category: cat.label().to_string(),
-                profile: self.profile.to_string(),
-                original_lines,
-                compressed_lines,
-                original_bytes,
-                compressed_bytes,
-                reduction_pct,
-                health_signals,
-            };
-        }
-
-        let cat = category.unwrap_or_else(|| classify_tool(tool_name));
-        let algo: &dyn CondenserAlgorithm = match cat {
-            ContextCategory::ShellCommand
-            | ContextCategory::TestOutput
-            | ContextCategory::BuildOutput => &RtkStyleAlgorithm,
-            ContextCategory::ConversationHistory | ContextCategory::LogOutput => &WordRankAlgorithm,
-            ContextCategory::FileContents
-            | ContextCategory::StructuredData
-            | ContextCategory::Unknown => &FlashrankAlgorithm,
+            let (compressed, health) =
+                algo.compress(output, self.profile, cat, ontology_anchor.as_ref());
+            (cat, algo.name(), compressed, health)
         };
-        let algorithm_name = algo.name().to_string();
 
-        // Derive ontology anchor from tool name — every MCP server links
-        // against the same bridge crates; no wire-protocol fields needed.
-        let ontology_anchor = select_ontology_anchor(tool_name);
         let tier_label = ontology_anchor.as_ref().map(|anchor| anchor.tier_label());
 
         // Diagnostic telemetry — see module docs: these are diagnostic-only,
         // not cybernetic feedback signals. Emitted at `debug` to avoid log spam
         // (one pair of spans per tool-result compression).
         tracing::debug!(target: "hkask.condenser", operation = "compress", algorithm = %algorithm_name, category = %cat.label(), tool_name = %tool_name, ontology_tier = ?tier_label, "REG");
-
-        let (compressed_content, health_signals) =
-            algo.compress(output, self.profile, cat, ontology_anchor.as_ref());
 
         let original_lines = output.lines().count();
         let compressed_lines = compressed_content.lines().count();
@@ -116,12 +93,11 @@ impl CondenserEngine {
             (1.0 - (compressed_bytes as f64 / original_bytes as f64)) * 100.0
         };
 
-        // Diagnostic telemetry
         tracing::debug!(target: "hkask.condenser", operation = "compression_ratio", algorithm = %algorithm_name, category = %cat.label(), reduction_pct = %format!("{:.1}", reduction_pct), original_bytes = original_bytes, compressed_bytes = compressed_bytes, latency_ms = start.elapsed().as_millis(), "REG");
 
         CompressedOutput {
             content: compressed_content,
-            algorithm: algorithm_name,
+            algorithm: algorithm_name.to_string(),
             category: cat.label().to_string(),
             profile: self.profile.to_string(),
             original_lines,

@@ -140,23 +140,68 @@ impl CondenserAlgorithm for RtkStyleAlgorithm {
         let head_count = ((budget as f64 * head_ratio) as usize).max(1).min(budget);
         let tail_count = budget.saturating_sub(head_count);
 
-        let mut filtered: Vec<&str> = Vec::new();
-        for line in lines.iter().take(head_count) {
-            filtered.push(*line);
-        }
-
-        // Emit the separator only when tail lines actually follow it — a
-        // zero-line tail would otherwise leave a trailing, meaningless
-        // ellipsis after the head.
         let tail_start = lines.len().saturating_sub(tail_count);
-        if tail_start > head_count && tail_start < lines.len() {
-            filtered.push("...");
-            for line in lines.iter().skip(tail_start) {
-                filtered.push(*line);
-            }
-        }
+        let result = if tail_start > head_count && tail_start < lines.len() {
+            // Rescue buried diagnostic lines (`error`, `FAILED`, `panicked`,
+            // `fatal`) from the elided interior when budget allows, trimming
+            // from the head/tail edges so total retained lines stay <= budget.
+            let interior_diags: Vec<usize> = if budget >= 4 {
+                let max_rescue = (budget / 4).max(1);
+                (head_count..tail_start)
+                    .filter(|&i| crate::saliency::is_diagnostic_signal_line(lines[i]))
+                    .take(max_rescue)
+                    .collect()
+            } else {
+                Vec::new()
+            };
 
-        let result = filtered.join("\n");
+            let pure_head_tail = || {
+                let mut filtered: Vec<&str> = Vec::with_capacity(budget + 1);
+                filtered.extend(lines.iter().take(head_count).copied());
+                filtered.push("...");
+                filtered.extend(lines.iter().skip(tail_start).copied());
+                filtered.join("\n")
+            };
+
+            if interior_diags.is_empty() {
+                pure_head_tail()
+            } else {
+                let rescue_n = interior_diags.len();
+                let mut adj_head = head_count;
+                let mut adj_tail = tail_count;
+                for _ in 0..rescue_n {
+                    if adj_tail > 1 && adj_tail >= adj_head {
+                        adj_tail -= 1;
+                    } else if adj_head > 1 {
+                        adj_head -= 1;
+                    }
+                }
+                let adj_tail_start = lines.len().saturating_sub(adj_tail);
+                let mut indices: Vec<usize> = (0..adj_head)
+                    .chain(
+                        interior_diags
+                            .into_iter()
+                            .filter(|&i| i >= adj_head && i < adj_tail_start),
+                    )
+                    .chain(adj_tail_start..lines.len())
+                    .collect();
+                indices.sort_unstable();
+                indices.dedup();
+                let candidate = join_with_ellipsis(lines, &indices);
+                if candidate.len() <= input.len() {
+                    candidate
+                } else {
+                    pure_head_tail()
+                }
+            }
+        } else {
+            lines
+                .iter()
+                .take(head_count)
+                .copied()
+                .collect::<Vec<_>>()
+                .join("\n")
+        };
         let health = if result.len() > input.len() {
             vec![CondenserHealthSignal {
                 algorithm: "rtk_style".into(),
@@ -200,21 +245,26 @@ impl WordRankAlgorithm {
             .map(|w| freq.get(&w.to_lowercase()).copied().unwrap_or(0.0))
             .sum();
 
-        let structural_bonus =
-            if line.contains("error") || line.contains("Error") || line.contains("ERROR") {
-                2.0
-            } else if line.contains("warning") || line.contains("Warning") {
-                1.0
-            } else if line.starts_with('#') || line.starts_with("##") {
-                0.5
-            } else if line.starts_with('-') || line.starts_with('*') {
-                0.2
-            } else {
-                0.0
-            };
+        let structural_bonus = if crate::saliency::is_diagnostic_signal_line(line) {
+            2.0
+        } else if line.contains("warning") || line.contains("Warning") {
+            1.0
+        } else if line.starts_with('#') || line.starts_with("##") {
+            0.5
+        } else if line.starts_with('-') || line.starts_with('*') {
+            0.2
+        } else {
+            0.0
+        };
+
+        let id_bonus = if crate::saliency::has_isolated_identifier_token(line) {
+            0.6
+        } else {
+            0.0
+        };
 
         // Domain-aware ontology bonus (P8.1) — layered on top of TF-IDF
-        tf_sum / words.len() as f64 + structural_bonus + domain_saliency(line, anchor)
+        tf_sum / words.len() as f64 + structural_bonus + id_bonus + domain_saliency(line, anchor)
     }
 }
 
@@ -230,15 +280,32 @@ impl CondenserAlgorithm for WordRankAlgorithm {
         budget: usize,
         ontology_anchor: Option<&OntologyAnchor>,
     ) -> (String, Vec<CondenserHealthSignal>) {
-        let freq = Self::compute_word_frequencies(lines);
+        let noise_mask = crate::saliency::sustained_ambient_noise_mask(lines);
+        let non_noise_lines: Vec<&str> = lines
+            .iter()
+            .zip(noise_mask.iter())
+            .filter_map(|(&l, &is_noise)| (!is_noise).then_some(l))
+            .collect();
+        let freq = if non_noise_lines.is_empty() {
+            Self::compute_word_frequencies(lines)
+        } else {
+            Self::compute_word_frequencies(&non_noise_lines)
+        };
 
         let mut scored: Vec<(usize, f64, &str)> = lines
             .iter()
             .enumerate()
-            .map(|(i, line)| (i, Self::line_score(line, &freq, ontology_anchor), *line))
+            .map(|(i, line)| {
+                let score = if noise_mask[i] {
+                    -1.0
+                } else {
+                    Self::line_score(line, &freq, ontology_anchor)
+                };
+                (i, score, *line)
+            })
             .collect();
 
-        let zero_count = scored.iter().filter(|(_, s, _)| *s == 0.0).count();
+        let zero_count = scored.iter().filter(|(_, s, _)| *s <= 0.0).count();
 
         scored.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
 
@@ -417,10 +484,16 @@ impl CondenserAlgorithm for FlashrankAlgorithm {
             .take(20)
             .collect();
 
+        let noise_mask = crate::saliency::sustained_ambient_noise_mask(lines);
+
         let static_scores: Vec<f64> = lines
             .iter()
             .zip(lower_lines.iter())
-            .map(|(raw, lower)| {
+            .enumerate()
+            .map(|(i, (raw, lower))| {
+                if noise_mask[i] {
+                    return -2.0;
+                }
                 let rel: f64 = query_terms
                     .iter()
                     .map(|term| {
@@ -432,7 +505,12 @@ impl CondenserAlgorithm for FlashrankAlgorithm {
                     })
                     .sum();
                 let brev = Self::brevity_score(raw);
-                alpha * rel - gamma * (1.0 - brev)
+                let id_bonus = if crate::saliency::has_isolated_identifier_token(raw) {
+                    1.25
+                } else {
+                    0.0
+                };
+                alpha * rel - gamma * (1.0 - brev) + id_bonus
             })
             .collect();
 
@@ -1713,5 +1791,99 @@ mod tests {
                 prop_assert_eq!(total, vals.len(), "cardinality not conserved");
             }
         }
+    }
+
+    #[test]
+    fn rtk_style_rescues_buried_diagnostic_lines_within_budget() {
+        let mut lines: Vec<String> = (0..100)
+            .map(|i| format!("compiling crate step {i:03} ... ok"))
+            .collect();
+        lines[45] = "test auth::verify_token ... FAILED".to_string();
+        lines[52] = "thread 'main' panicked at src/auth.rs:42: assertion failed".to_string();
+        let input = lines.join("\n");
+
+        let algo = RtkStyleAlgorithm;
+        let (result, health) =
+            algo.compress(&input, Profile::Heavy, ContextCategory::TestOutput, None);
+        assert!(health.is_empty(), "unexpected health signals: {health:?}");
+        assert!(result.len() <= input.len());
+        assert!(result.contains("compiling crate step 000"), "head lost");
+        assert!(result.contains("compiling crate step 099"), "tail lost");
+        assert!(
+            result.contains("test auth::verify_token ... FAILED"),
+            "buried FAILED line was dropped:\n{result}"
+        );
+        assert!(
+            result.contains("panicked at src/auth.rs:42"),
+            "buried panic line was dropped:\n{result}"
+        );
+    }
+
+    #[test]
+    fn word_rank_and_flashrank_shed_sustained_noise_and_keep_isolated_identifiers() {
+        let mut lines = vec![
+            "Release verification summary for service deployment".to_string(),
+            "Checking artifact metadata and worker status".to_string(),
+            "Routine step 1 completed".to_string(),
+            "Routine step 2 completed".to_string(),
+            "Routine step 3 completed".to_string(),
+        ];
+        // Inject 12 lines of sustained base64/high-entropy noise that would
+        // otherwise earn maximum novelty (1.0) in Flashrank.
+        for i in 0..12 {
+            lines.push(format!(
+                "iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAYAAACqaXHe{i:02}mJLR0QA/wD/AP+gvaeT9xQ7zK{i:02}pL3vN"
+            ));
+        }
+        // Buried isolated identifiers surrounded by normal text.
+        lines.push("Normal log context before digest".to_string());
+        lines.push(
+            "Target commit digest: 9a7e4c1b8f20d635e1a4b9c7d2f083519a7e4c1b8f20d635e1a4b9c7d2f08351"
+                .to_string(),
+        );
+        lines.push("Normal log context between identifiers".to_string());
+        lines.push("Deployment correlation UUID: 550e8400-e29b-41d4-a716-446655440000".to_string());
+        lines.push("Normal log context after UUID".to_string());
+        for i in 12..24 {
+            lines.push(format!(
+                "iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAYAAACqaXHe{i:02}mJLR0QA/wD/AP+gvaeT9xQ7zK{i:02}pL3vN"
+            ));
+        }
+        lines.push("Final status: release verification complete".to_string());
+        let input = lines.join("\n");
+
+        let (wr_out, _) =
+            WordRankAlgorithm.compress(&input, Profile::Heavy, ContextCategory::LogOutput, None);
+        assert!(
+            wr_out.contains("550e8400-e29b-41d4-a716-446655440000"),
+            "WordRank dropped isolated UUID:\n{wr_out}"
+        );
+        assert!(
+            wr_out.contains("9a7e4c1b8f20d635e1a4b9c7d2f083519a7e4c1b8f20d635e1a4b9c7d2f08351"),
+            "WordRank dropped isolated SHA:\n{wr_out}"
+        );
+        assert!(
+            !wr_out.contains("iVBORw0KGgo"),
+            "WordRank kept sustained base64 noise:\n{wr_out}"
+        );
+
+        let (fr_out, _) = FlashrankAlgorithm.compress(
+            &input,
+            Profile::Normal,
+            ContextCategory::FileContents,
+            None,
+        );
+        assert!(
+            fr_out.contains("550e8400-e29b-41d4-a716-446655440000"),
+            "Flashrank dropped isolated UUID:\n{fr_out}"
+        );
+        assert!(
+            fr_out.contains("9a7e4c1b8f20d635e1a4b9c7d2f083519a7e4c1b8f20d635e1a4b9c7d2f08351"),
+            "Flashrank dropped isolated SHA:\n{fr_out}"
+        );
+        assert!(
+            !fr_out.contains("iVBORw0KGgo"),
+            "Flashrank kept sustained base64 noise:\n{fr_out}"
+        );
     }
 }

@@ -43,7 +43,10 @@ pub struct GrepToolInput {
     /// Do NOT specify a path here! This will only be matched against the code **content**.
     pub regex: String,
     /// A glob pattern for the paths of files to include in the search.
-    /// Supports standard glob patterns like "**/*.rs" or "frontend/src/**/*.ts".
+    /// Supports standard glob patterns like "**/*.rs" or "frontend/src/**/*.ts",
+    /// or a `kask://spillover/<64-hex>` handle URI (which runs a literal
+    /// substring search honoring `case_sensitive` and `offset` over the stored
+    /// spillover entry).
     /// If omitted, all files in the project will be searched.
     ///
     /// The glob pattern is matched against the full path including the project root directory.
@@ -87,6 +90,67 @@ impl GrepToolInput {
 }
 
 const RESULTS_PER_PAGE: u32 = 20;
+
+fn search_spillover_handle(
+    uri: &str,
+    input: &GrepToolInput,
+    event_stream: &ToolCallEventStream,
+) -> Result<String, String> {
+    let privacy = crate::kask_thread_state::provenance_to_spillover_privacy(
+        event_stream.calling_provenance(),
+    );
+    let opts = hkask_condenser::spillover::SpilloverSearchOptions {
+        case_sensitive: input.case_sensitive,
+        offset: input.offset as usize,
+        max_matches: hkask_condenser::spillover::MAX_SEARCH_MATCHES,
+    };
+    let res = event_stream
+        .spillover_vault()
+        .search_lines(uri, &input.regex, opts, privacy)
+        .map_err(|e| e.to_string())?;
+
+    if res.matches.is_empty() {
+        return Ok(format!(
+            "No literal matches found for `{}` (offset {}, case_sensitive={}) in `{}` ({} lines).",
+            input.regex, res.offset, input.case_sensitive, res.uri, res.total_lines
+        ));
+    }
+
+    let mut out = format!(
+        "Found {} literal match{} (showing {} from offset {}) in `{}` ({} lines):\n",
+        res.total_matches,
+        if res.total_matches == 1 { "" } else { "es" },
+        res.matches.len(),
+        res.offset,
+        res.uri,
+        res.total_lines,
+    );
+    for m in &res.matches {
+        let _ = writeln!(out, "{:>6}\t{}", m.line_number, m.text);
+    }
+    if res.truncated {
+        let next_offset = res.offset.saturating_add(res.matches.len());
+        let _ = writeln!(
+            out,
+            "[More matches available; pass `offset: {}` to continue, or call `read_file` with `path: \"{}\"` and `start_line`/`end_line` to inspect surrounding context.]",
+            next_offset, res.uri,
+        );
+    } else {
+        let _ = writeln!(
+            out,
+            "[Call `read_file` with `path: \"{}\"` and `start_line`/`end_line` to inspect surrounding context.]",
+            res.uri,
+        );
+    }
+
+    let markdown = MarkdownCodeBlock {
+        tag: &res.uri,
+        text: &out,
+    }
+    .to_string();
+    event_stream.update_fields(|update| update.content(vec![markdown.into()]));
+    Ok(out)
+}
 
 pub struct GrepTool {
     project: Entity<Project>,
@@ -146,6 +210,14 @@ impl AgentTool for GrepTool {
                 .recv()
                 .await
                 .map_err(|e| e.to_string())?;
+
+            if let Some(uri) = input
+                .include_pattern
+                .as_deref()
+                .filter(|p| hkask_condenser::spillover::is_spillover_uri(p))
+            {
+                return search_spillover_handle(uri, &input, &event_stream);
+            }
 
             let (orphan_note, results) = cx.update(|cx| {
                 let path_style = project.read(cx).path_style(cx);
@@ -819,6 +891,110 @@ mod tests {
             snippet.starts_with("````\n"),
             "snippet should be wrapped in a fence longer than the inner ```, got:\n{snippet}"
         );
+    }
+
+    #[gpui::test]
+    async fn test_grep_searches_spillover_handle_and_enforces_d100_privacy(
+        cx: &mut TestAppContext,
+    ) {
+        use hkask_condenser::spillover::{SpilloverPrivacy, SpilloverVault};
+
+        init_test(cx);
+        cx.executor().allow_parking();
+
+        let fs = FakeFs::new(cx.executor());
+        fs.insert_tree(path!("/root"), json!({ "a.txt": "placeholder" }))
+            .await;
+        let project = Project::test(fs.clone(), [path!("/root").as_ref()], cx).await;
+        let tool = Arc::new(GrepTool { project });
+
+        let vault = SpilloverVault::new();
+        let pub_receipt = vault.put(
+            "terminal",
+            "ok line 1\nerror[E0308]: mismatched types\nerror[e0308]: lowercase variant\n",
+            SpilloverPrivacy::Public,
+        );
+        let priv_receipt = vault.put(
+            "terminal",
+            "private_secret_symbol_42\n",
+            SpilloverPrivacy::Private,
+        );
+
+        let actor = hkask_types::WebID::for_agent_name("spillover-grep-test");
+        let (pub_stream, _rx) = ToolCallEventStream::test_for_actor_with_provenance(
+            actor.clone(),
+            hkask_types::InferenceProvenance::PublicProvider,
+        );
+        let pub_stream = pub_stream.with_spillover_vault(vault.clone());
+
+        // Case-insensitive + offset pagination.
+        let pub_input = GrepToolInput {
+            regex: "E0308".to_string(),
+            include_pattern: Some(pub_receipt.uri.clone()),
+            offset: 1,
+            case_sensitive: false,
+            max_ancestor_lines: default_max_ancestor_lines(),
+            context_lines: default_context_lines(),
+        };
+        let pub_out = cx
+            .update(|cx| {
+                tool.clone()
+                    .run(ToolInput::resolved(pub_input), pub_stream, cx)
+            })
+            .await
+            .expect("public spillover grep should succeed");
+        assert!(
+            pub_out.contains("3\terror[e0308]: lowercase variant"),
+            "{pub_out}"
+        );
+        assert!(!pub_out.contains("mismatched types"), "{pub_out}");
+
+        // Case-sensitive search matches only the exact-case line.
+        let (cs_stream, _rx_cs) = ToolCallEventStream::test_for_actor_with_provenance(
+            actor.clone(),
+            hkask_types::InferenceProvenance::PublicProvider,
+        );
+        let cs_stream = cs_stream.with_spillover_vault(vault.clone());
+        let cs_input = GrepToolInput {
+            regex: "E0308".to_string(),
+            include_pattern: Some(pub_receipt.uri.clone()),
+            offset: 0,
+            case_sensitive: true,
+            max_ancestor_lines: default_max_ancestor_lines(),
+            context_lines: default_context_lines(),
+        };
+        let cs_out = cx
+            .update(|cx| {
+                tool.clone()
+                    .run(ToolInput::resolved(cs_input), cs_stream, cx)
+            })
+            .await
+            .expect("case-sensitive spillover grep should succeed");
+        assert!(
+            cs_out.contains("2\terror[E0308]: mismatched types"),
+            "{cs_out}"
+        );
+        assert!(!cs_out.contains("lowercase variant"), "{cs_out}");
+
+        // D100 non-interference: public context must be refused on a private spillover handle.
+        let (refused_stream, _rx2) = ToolCallEventStream::test_for_actor_with_provenance(
+            actor,
+            hkask_types::InferenceProvenance::PublicProvider,
+        );
+        let refused_stream = refused_stream.with_spillover_vault(vault);
+        let priv_input = GrepToolInput {
+            regex: "private_secret_symbol_42".to_string(),
+            include_pattern: Some(priv_receipt.uri),
+            offset: 0,
+            case_sensitive: false,
+            max_ancestor_lines: default_max_ancestor_lines(),
+            context_lines: default_context_lines(),
+        };
+        let err = cx
+            .update(|cx| tool.run(ToolInput::resolved(priv_input), refused_stream, cx))
+            .await
+            .expect_err("public grep on private spillover entry must fail closed");
+        assert!(err.contains("permission_denied"), "unexpected error: {err}");
     }
 
     /// Helper function to set up a syntax test environment
