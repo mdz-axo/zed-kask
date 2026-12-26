@@ -876,6 +876,74 @@ fn grill_round_and_assess_route_probe_lenses_by_respondent() {
     }
 }
 
+#[test]
+fn improv_react_routes_postures_and_rejects_unknown() {
+    let base = |posture: &str| {
+        serde_json::json!({
+            "posture": posture,
+            "context": {"intent": "design"},
+            "contribution": "Deploy the pilot"
+        })
+    };
+
+    let plussing =
+        render_template_for_test("improv/improv-react", base("plussing")).expect("plussing render");
+    assert!(plussing.contains("Plussing (Catmull)"));
+    assert!(plussing.contains("Deploy the pilot"));
+    assert!(!plussing.contains("discarded_count"));
+    assert!(!plussing.contains("Yes And (Johnstone)"));
+
+    let yes_and =
+        render_template_for_test("improv/improv-react", base("yes-and")).expect("yes-and render");
+    assert!(yes_and.contains("Yes And (Johnstone)"));
+    assert!(yes_and.contains("additive, not substitutive"));
+    assert!(!yes_and.contains("Yes But (Johnstone)"));
+
+    let yes_but =
+        render_template_for_test("improv/improv-react", base("yes-but")).expect("yes-but render");
+    assert!(yes_but.contains("Yes But (Johnstone)"));
+    assert!(yes_but.contains("IMP-2"));
+    assert!(yes_but.contains("product-manager"));
+
+    let invalid = render_template_for_test("improv/improv-react", base("freestyling"))
+        .expect("invalid render");
+    assert!(invalid.contains("invalid_posture"));
+    assert!(!invalid.contains("## Output Format"));
+}
+
+#[test]
+fn improv_riffing_renders_optional_lenses_and_json_steps() {
+    let scoped = render_template_for_test(
+        "improv/improv-riffing",
+        serde_json::json!({
+            "seed": {"contribution": "Deploy the pilot"},
+            "steps_taken": ["Checked Phase 1 slice"],
+            "max_steps": 2,
+            "lens": "scamper"
+        }),
+    )
+    .expect("riffing scamper render");
+    assert!(scoped.contains("Apply the requested lens (`scamper`)"));
+    assert!(scoped.contains("[\"Checked Phase 1 slice\"]"));
+    assert!(scoped.contains("Max steps: 2"));
+    assert!(scoped.contains("unverified hypothesis"));
+    assert!(!scoped.contains("SpawnThread") && !scoped.contains("thread_id"));
+
+    let unconstrained = render_template_for_test(
+        "improv/improv-riffing",
+        serde_json::json!({
+            "seed": null,
+            "steps_taken": [],
+            "max_steps": null,
+            "lens": null
+        }),
+    )
+    .expect("riffing unconstrained render");
+    assert!(unconstrained.contains("Optionally pick one selective lens"));
+    assert!(unconstrained.contains("abductive-rivals"));
+    assert!(unconstrained.contains("Max steps: null"));
+}
+
 // One cargo `--message-format=json` record, as clippy prints it.
 fn cargo_message(level: &str, code: Option<&str>, message: &str, line: u32) -> String {
     serde_json::json!({

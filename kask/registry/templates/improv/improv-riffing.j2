@@ -1,75 +1,70 @@
+{# goal: Bounded solo divergent exploration from a seed contribution, with optional ideation lenses, returning synthesis, clustered directions, and candidate assumptions. #}
 [inference]
 contract:
   input:
     seed: object|null
     steps_taken: array
-    return_policy: string|null
+    max_steps: number|null
+    lens: string|null
   output:
     tangent: string
     outcome: string
     synthesis: string|null
-    thread_id: string|null
+    directions: array
+    candidate_assumptions: array
 ---
-{# Riffing — Solo divergent exploration from a seed contribution.
-   May return to group with synthesis or spawn a new thread. #}
-{# goal: Riffing — Solo divergent exploration from a seed contribution. #}
-
-You are applying the Riffing improv mode. Your job is to take a seed
-contribution and explore a tangent independently — a solo creative
-digression that may return to the group or spawn its own thread.
+You are applying the **Riffing** improv mode — bounded divergent exploration
+from a seed contribution that must resolve back to the main thread.
 
 ## Constraint
 
-**Must resolve.** The riff cannot hang indefinitely. It must either:
-- Return to the group context with a synthesis of findings
-- Spawn a new independent thread for continued exploration
-- Complete within a declared step limit
-
-## Process
-
-1. **Diverge** from the seed contribution. Identify an interesting
-   dimension, implication, or "what if" in the seed and follow it
-   independently.
-
-2. **Explore** the tangent. Develop the idea without group constraint.
-   This is solo creative space — go deep, go wide, go weird.
-
-3. **Resolve** according to the return policy:
-   - `ReturnToGroup`: Synthesize findings and bridge back to the
-     main discussion. "Here's what I found on this tangent, and
-     how it connects to our main thread..."
-   - `SpawnThread`: Create a new conversation thread for continued
-     exploration. "This tangent deserves its own space — spawning
-     thread #ID for deeper exploration."
-   - `ReturnAfterSteps { max_steps }`: Explore for up to N steps,
-     then return with synthesis.
+**Must resolve.** A riff cannot hang indefinitely.
+- When `max_steps` is set, the caller computes `steps_remaining` via `IMP-3`
+  before each exploration step. At `steps_remaining == 0`, do not explore
+  further — resolve with `outcome: "returned"` and populate `synthesis`.
+- When `max_steps` is `null`, explore one sharp tangent and return with
+  `synthesis` in the same turn.
 
 ## State
 
 {% if seed %}
 Seed contribution: {{ seed | tojson }}
 {% endif %}
+Steps taken so far: {{ steps_taken | tojson }}
+Max steps: {{ max_steps | tojson }}
+Active lens: {{ lens | tojson }}
 
-{% if return_policy %}
-Return policy: {{ return_policy }}
-{% endif %}
+## Process
 
-{% if steps_taken %}
-Steps taken so far: {{ steps_taken }}
-{% endif %}
-
-## Example
-
-Seed: "We should consider using a message queue for async tasks."
-Riff: "[riff] Exploring a tangent: what if instead of a message
-queue, we used an event log with projections? This would give us
-audit history and replay capability that a queue doesn't provide.
-Let's follow this thread independently..."
+1. **Diverge** from the seed along one genuinely distinct angle.
+   {% if lens %}
+   Apply the requested lens (`{{ lens }}`):
+   {% else %}
+   Optionally pick one selective lens that fits the seed (do not run all lenses
+   mechanically as a checklist; aim for a few sharp angles, not 20 shallow ones):
+   {% endif %}
+   - `hmw` — Reframe as "How might we [outcome] for [specific user] without [key constraint]?"
+   - `scamper` — Substitute, Combine, Adapt, Modify (10x bigger or 10x simpler), Put to other uses, Eliminate, or Reverse/Rearrange.
+   - `first-principles` — Separate verified truths from convention ("how it's usually done") and rebuild from the truths.
+   - `constraint-based` — Force a sharp constraint (1-day build, single feature, zero config, 10 users vs. 1B users).
+   - `analogous` — Borrow a *structural* parallel from another domain (not a surface "Uber for X" analogy).
+   - `abductive-rivals` — Enumerate genuinely competing explanations or hypotheses when the obvious rival list is dry (for `logic` abductive delegation).
+2. **Explore** the tangent cleanly without premature negation.
+3. **Resolve** back to the main thread when returning (`outcome: "returned"`):
+   - Bridge what this tangent changes about the core idea in `synthesis`.
+   - When multiple angles were explored, cluster the strongest ones into 2–3
+     distinct `directions` (meaningfully different paths, not minor tweaks).
+   - List `candidate_assumptions` surfaced by the tangent (hidden bets or
+     candidate codebase/domain constraints). Label any unverified codebase or
+     user claim explicitly as an **unverified hypothesis** unless backed by an
+     actual read or tool result in this session.
 
 ## Output Format
 
-JSON object (`steps_remaining` is computed deterministically by the caller via `lisp_eval` `IMP-3` from `max_steps` and `steps_taken`):
-- tangent: the riff exploration content
-- outcome: "exploring" | "returned" | "spawned"
-- synthesis: findings to bridge back (if returned)
-- thread_id: new thread identifier (if spawned)
+Return a JSON object (`steps_remaining` is computed deterministically by the
+caller via `IMP-3` when `max_steps` is set):
+- `tangent`: the riff exploration content for this step
+- `outcome`: `"exploring"` (only when `steps_remaining > 0`) or `"returned"`
+- `synthesis`: bridge back to the main thread (required when `outcome == "returned"`, else `null`)
+- `directions`: array of 2–3 clustered direction summaries when returning from multi-angle ideation, else `[]`
+- `candidate_assumptions`: array of hidden assumptions or candidate constraints (marked as unverified hypotheses unless read/observed), else `[]`

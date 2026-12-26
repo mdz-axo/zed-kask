@@ -1232,7 +1232,7 @@ The bench instruments — what a zed-kask user (the principal investigator) invo
 |-------|---------|
 | `adhd-mode` | Session-scoped output mode shaping responses for a reader with ADHD: next-action-first, numbered steps, state restated across turns, capped lists, deterministic pre-send gate (render_template + lisp_eval), optional caveman compression variant (absorbed 2026-09-09) |
 | `grill-me` | Socratic questioning to stress-test understanding |
-| `improv` | Agent interaction grammar (Plussing, Yes And, Freestyling, Riffing) |
+| `improv` | Agent interaction grammar (Plussing, Yes And, Yes But, Riffing with optional ideation lenses) |
 | `task-breakdown` | Convergent planning: vertical task slicing with acceptance criteria, checkpoints, and skill_match_query routing |
 | `kanban-task-management` | Unified kanban task management across the full task lifecycle |
 | `prompt-enhance` | General-purpose prompt enhancement: 7-type taxonomy routing with 3-tier effort knob |
