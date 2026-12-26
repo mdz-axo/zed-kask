@@ -1284,6 +1284,7 @@ dependencies = [
  "futures-util",
  "getrandom 0.4.1",
  "serde",
+ "tokio",
  "zbus 6.6.0",
 ]
 
@@ -1518,7 +1519,6 @@ dependencies = [
  "async-global-executor",
  "async-io",
  "async-lock",
- "async-process",
  "crossbeam-utils",
  "futures-channel",
  "futures-core",
@@ -7540,12 +7540,12 @@ dependencies = [
 name = "hkask-keystore"
 version = "0.42.3"
 dependencies = [
- "async-std",
  "hex",
  "hkask-types",
  "oo7 0.7.3",
  "rand 0.9.4",
  "thiserror 2.0.21",
+ "tokio",
  "tracing",
  "zeroize",
 ]
@@ -12484,13 +12484,8 @@ checksum = "3ec8290d90d67eebc9b4cbd26536f222c52a4ef99c449ee4d462057e70af2fc8"
 dependencies = [
  "aes 0.9.4",
  "ashpd 0.14.3",
- "async-fs",
- "async-io",
- "async-lock",
- "blocking",
  "cbc 0.2.1",
  "endi",
- "futures-lite",
  "futures-util",
  "getrandom 0.4.1",
  "hex",
@@ -12503,6 +12498,7 @@ dependencies = [
  "serde_bytes",
  "sha2 0.11.1",
  "subtle",
+ "tokio",
  "zbus 6.6.0",
  "zeroize",
  "zgvariant",
@@ -22312,10 +22308,7 @@ checksum = "ac67096b97c00742108c4674db6bb6178adb78c4b66a506b0e4a7a9593aa5d9e"
 dependencies = [
  "futures-core",
  "futures-io",
- "rustix",
- "socket2",
  "tracing",
- "windows-sys 0.61.2",
 ]
 
 [[package]]

@@ -367,6 +367,32 @@ where
     block_on_laned_with_timeout_on(lane(), future, timeout)
 }
 
+/// Run `future` to completion on an isolated current-thread Tokio runtime
+/// inside the dedicated keychain worker thread.
+///
+/// Building a per-worker current-thread runtime keeps `hkask-keystore`
+/// completely isolated from whatever executor the caller uses (GPUI `smol`,
+/// a multi-thread Tokio runtime, or a synchronous thread).
+fn run_on_worker_runtime<F: std::future::Future>(future: F) -> F::Output {
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("keychain worker tokio current-thread runtime")
+        .block_on(future)
+}
+
+/// Executor-agnostic async sleep for the rare `Busy` retry backoff on
+/// `retrieve_by_url_async`. Never relies on an ambient Tokio timer reactor, so
+/// callers running on GPUI's `smol` executor never panic.
+async fn sleep_executor_agnostic(duration: std::time::Duration) {
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    std::thread::spawn(move || {
+        std::thread::sleep(duration);
+        let _ = tx.send(());
+    });
+    let _ = rx.await;
+}
+
 /// Lane-parameterized form of [`block_on_laned_with_timeout`], so tests can
 /// exercise admission and deadline behavior on an isolated lane instead of
 /// contending for the process-wide one.
@@ -401,8 +427,9 @@ where
                 return;
             };
             let remaining = timeout.saturating_sub(queued_at.elapsed());
-            let result = async_std::task::block_on(async_std::future::timeout(remaining, future))
-                .map_err(|_| ());
+            let result =
+                run_on_worker_runtime(async move { tokio::time::timeout(remaining, future).await })
+                    .map_err(|_| ());
             let _ = tx.send(result);
         })
         .expect("Failed to spawn keychain thread");
@@ -458,7 +485,7 @@ where
     // the queue wait consumes the operation's own budget.
     let queued_at = std::time::Instant::now();
     let admission = lane.admit();
-    let (reply, receive) = async_std::channel::bounded(1);
+    let (reply, receive) = tokio::sync::oneshot::channel();
     if let Ok(waiter) = &admission {
         let worker_lane = lane.clone();
         let worker_waiter = waiter.clone();
@@ -471,16 +498,16 @@ where
                     return;
                 };
                 let remaining = timeout.saturating_sub(queued_at.elapsed());
-                let output = match async_std::task::block_on(async_std::future::timeout(
-                    remaining, future,
-                )) {
+                let output = match run_on_worker_runtime(async move {
+                    tokio::time::timeout(remaining, future).await
+                }) {
                     Ok(result) => result,
                     Err(_elapsed) => Err(KeychainError::Timeout {
                         key: worker_key,
                         timeout_secs: timeout.as_secs(),
                     }),
                 };
-                let _ = reply.try_send(output);
+                let _ = reply.send(output);
                 // `_hold` drops here: the lane hands off to the next waiter.
             })
             .expect("Failed to spawn keychain thread");
@@ -491,7 +518,7 @@ where
             Err(LaneBusy) => return Err(KeychainError::Busy { key }),
         };
         let _cancellation = LaneCancellation { lane, waiter };
-        match receive.recv().await {
+        match receive.await {
             Ok(output) => output,
             Err(_) => Err(KeychainError::Platform(
                 "the keychain worker thread exited before completing the operation (a panic, \
@@ -548,8 +575,8 @@ fn poison_keyring_epoch() {}
 #[cfg(test)]
 std::thread_local! {
     static TEST_KEYRING: std::cell::RefCell<
-        std::sync::Arc<async_std::sync::RwLock<Option<oo7::file::Keyring>>>,
-    > = std::cell::RefCell::new(std::sync::Arc::new(async_std::sync::RwLock::new(None)));
+        std::sync::Arc<tokio::sync::RwLock<Option<oo7::file::Keyring>>>,
+    > = std::cell::RefCell::new(std::sync::Arc::new(tokio::sync::RwLock::new(None)));
     static TEST_ENVIRONMENT: std::cell::RefCell<std::collections::HashMap<String, String>> =
         std::cell::RefCell::new(std::collections::HashMap::new());
     /// Test-only: set on the calling thread to make the keychain worker's
@@ -726,7 +753,7 @@ where
         .name("hkask-keystore-keychain".to_string())
         .stack_size(KEYCHAIN_WORKER_STACK_BYTES)
         .spawn(move || {
-            let result = async_std::task::block_on(future);
+            let result = run_on_worker_runtime(future);
             let _ = tx.send(result);
         })
         .expect("Failed to spawn keychain thread");
@@ -1038,7 +1065,7 @@ impl Keychain {
             match self.retrieve_by_url_once(url).await {
                 Err(KeychainError::Busy { .. }) if retries < KEYCHAIN_BUSY_READ_RETRIES => {
                     retries += 1;
-                    async_std::task::sleep(KEYCHAIN_BUSY_RETRY_BACKOFF * retries as u32).await;
+                    sleep_executor_agnostic(KEYCHAIN_BUSY_RETRY_BACKOFF * retries as u32).await;
                 }
                 result => return result,
             }
@@ -1359,7 +1386,7 @@ mod integration_tests {
     fn bounded_keychain_read_outlives_a_wedged_call() {
         let verdict = block_on_with_timeout(
             async {
-                async_std::task::sleep(std::time::Duration::from_secs(2)).await;
+                tokio::time::sleep(std::time::Duration::from_secs(2)).await;
                 7_u32
             },
             std::time::Duration::from_millis(50),
@@ -1394,13 +1421,16 @@ mod integration_tests {
     /// sync path's detached-thread semantics.
     #[test]
     fn async_url_read_outlives_a_wedged_call() {
-        let verdict = async_std::task::block_on(async_std::future::timeout(
-            std::time::Duration::from_millis(50),
-            async_std::task::spawn(async {
-                async_std::task::sleep(std::time::Duration::from_secs(2)).await;
-                7_u32
-            }),
-        ));
+        let verdict = run_on_worker_runtime(async {
+            tokio::time::timeout(
+                std::time::Duration::from_millis(50),
+                tokio::task::spawn(async {
+                    tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+                    7_u32
+                }),
+            )
+            .await
+        });
         assert!(verdict.is_err(), "a call past the deadline must time out");
     }
 
@@ -1408,11 +1438,14 @@ mod integration_tests {
     /// timeout wraps the spawned task without altering its result.
     #[test]
     fn async_url_read_returns_fast_results() {
-        let verdict = async_std::task::block_on(async_std::future::timeout(
-            std::time::Duration::from_secs(5),
-            async_std::task::spawn(async { 7_u32 }),
-        ));
-        assert_eq!(verdict.ok(), Some(7));
+        let verdict = run_on_worker_runtime(async {
+            tokio::time::timeout(
+                std::time::Duration::from_secs(5),
+                tokio::task::spawn(async { 7_u32 }),
+            )
+            .await
+        });
+        assert_eq!(verdict.ok().and_then(Result::ok), Some(7));
     }
 
     /// Pin: keychain operations are serialized — one at a time through the
@@ -1498,7 +1531,7 @@ mod integration_tests {
         let verdict = block_on_laned_with_timeout_on(
             lane,
             async move {
-                async_std::task::sleep(std::time::Duration::from_millis(200)).await;
+                tokio::time::sleep(std::time::Duration::from_millis(200)).await;
                 worker_executed.store(true, std::sync::atomic::Ordering::SeqCst);
                 7_u8
             },
@@ -1533,10 +1566,10 @@ mod integration_tests {
         std::thread::sleep(std::time::Duration::from_millis(50));
         let executed = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         let worker_executed = executed.clone();
-        let result = async_std::task::block_on(laned_async_on(
+        let result = run_on_worker_runtime(laned_async_on(
             lane,
             async move {
-                async_std::task::sleep(std::time::Duration::from_millis(200)).await;
+                tokio::time::sleep(std::time::Duration::from_millis(200)).await;
                 worker_executed.store(true, std::sync::atomic::Ordering::SeqCst);
                 Ok::<u8, KeychainError>(7)
             },
@@ -1588,14 +1621,17 @@ mod integration_tests {
     /// sync reads, so a wedged async op must not strand the sync path.
     #[test]
     fn a_timed_out_async_operation_does_not_strand_the_lane() {
-        let wedged = async_std::task::block_on(async_std::future::timeout(
-            std::time::Duration::from_secs(5),
-            laned_async(
-                std::future::pending::<Result<u8, KeychainError>>(),
-                "test-wedge".to_string(),
-                std::time::Duration::from_millis(100),
-            ),
-        ))
+        let wedged = run_on_worker_runtime(async {
+            tokio::time::timeout(
+                std::time::Duration::from_secs(5),
+                laned_async(
+                    std::future::pending::<Result<u8, KeychainError>>(),
+                    "test-wedge".to_string(),
+                    std::time::Duration::from_millis(100),
+                ),
+            )
+            .await
+        })
         .expect("the runner answers within its own budget");
         assert!(
             matches!(&wedged, Err(KeychainError::Timeout { key, .. }) if key == "test-wedge"),
@@ -2210,7 +2246,7 @@ mod integration_tests {
 
     #[test]
     fn async_url_round_trip_uses_disposable_keyring() -> Result<(), KeychainError> {
-        async_std::task::block_on(async {
+        run_on_worker_runtime(async {
             let url = "kask://credentials/__hkask_async_url_round_trip__";
             let kc = Keychain;
             kc.delete_by_url_async(url).await?;
@@ -2230,6 +2266,45 @@ mod integration_tests {
         })
     }
 
+    /// Pin: `retrieve_by_url_async` / `store_by_url_async` / `laned_async`
+    /// never require an ambient Tokio runtime on the calling thread (e.g.
+    /// GPUI's `smol` executor in `zed_credentials_provider` or `kask_bridge`).
+    #[test]
+    fn async_url_round_trip_works_without_ambient_tokio_runtime() -> Result<(), KeychainError> {
+        struct ThreadWaker(std::thread::Thread);
+        impl std::task::Wake for ThreadWaker {
+            fn wake(self: std::sync::Arc<Self>) {
+                self.0.unpark();
+            }
+        }
+        fn block_on_no_tokio<F: std::future::Future>(future: F) -> F::Output {
+            let waker =
+                std::task::Waker::from(std::sync::Arc::new(ThreadWaker(std::thread::current())));
+            let mut cx = std::task::Context::from_waker(&waker);
+            let mut future = std::pin::pin!(future);
+            loop {
+                match future.as_mut().poll(&mut cx) {
+                    std::task::Poll::Ready(output) => return output,
+                    std::task::Poll::Pending => std::thread::park(),
+                }
+            }
+        }
+
+        block_on_no_tokio(async {
+            let url = "kask://credentials/__hkask_no_ambient_tokio__";
+            let kc = Keychain;
+            kc.store_by_url_async(url, "kask", b"isolated-runtime")
+                .await?;
+            assert_eq!(
+                kc.retrieve_by_url_async(url).await?.as_slice(),
+                b"isolated-runtime"
+            );
+            kc.delete_by_url_async(url).await?;
+            sleep_executor_agnostic(std::time::Duration::from_millis(5)).await;
+            Ok(())
+        })
+    }
+
     #[test]
     fn retrieve_missing_key_returns_not_found() {
         let result = Keychain.retrieve_by_key("__hkask_definitely_does_not_exist__");
@@ -2244,28 +2319,27 @@ mod integration_tests {
     /// read failure must propagate instead of reading as absence.
     #[test]
     fn find_labeled_item_propagates_label_errors_and_requires_all_labels_for_none() {
-        let none = async_std::task::block_on(Keychain::find_labeled_item(vec![1_u8, 2], |_| {
+        let none = run_on_worker_runtime(Keychain::find_labeled_item(vec![1_u8, 2], |_| {
             Box::pin(async { Ok("some-other-label".to_string()) })
         }))
         .expect("all labels readable");
         assert!(none.is_none());
 
-        let failed =
-            async_std::task::block_on(Keychain::find_labeled_item(vec![1_u8, 2], |item| {
-                Box::pin(async move {
-                    if *item == 1 {
-                        Ok("some-other-label".to_string())
-                    } else {
-                        Err(oo7::Error::File(Box::new(oo7::file::Error::Locked)))
-                    }
-                })
-            }));
+        let failed = run_on_worker_runtime(Keychain::find_labeled_item(vec![1_u8, 2], |item| {
+            Box::pin(async move {
+                if *item == 1 {
+                    Ok("some-other-label".to_string())
+                } else {
+                    Err(oo7::Error::File(Box::new(oo7::file::Error::Locked)))
+                }
+            })
+        }));
         assert!(
             matches!(failed, Err(KeychainError::Platform(_))),
             "a label-read failure must propagate, not read as absence"
         );
 
-        let found = async_std::task::block_on(Keychain::find_labeled_item(vec![1_u8, 2], |item| {
+        let found = run_on_worker_runtime(Keychain::find_labeled_item(vec![1_u8, 2], |item| {
             Box::pin(async move {
                 Ok(if *item == 2 {
                     KEYRING_LABEL.to_string()
