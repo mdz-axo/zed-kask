@@ -13,10 +13,10 @@ mds_categories: [domain, trust, curation]
 > **Status and evidence boundary.** This document is the single canonical contract
 > for pragmatic source-driven development in zed-kask. Claims about existing
 > infrastructure (`zk-ref-open`, `onto_anchor`, `check-code-docs-citations.sh`,
-> `zk-ref-open-sync`) and choke-point wiring (`program-manager`, `idiomatic-rust`,
-> `code-review`) are **IS** (live, wired). Ingestion of the companion research
-> commentary into `zk-ref-open` via `zk-ref-open-sync` remains **OUGHT** until
-> D10 approval and corpus reseal complete.
+> `zk-ref-open-sync`), choke-point wiring (`program-manager`, `idiomatic-rust`,
+> `code-review`), and local `zk-ref-open` indexing of the companion research
+> commentary (`run_id: 69b1dab7...`, locally materialized; GitHub release upload
+> deferred) are **IS** (live, verified).
 >
 > **Reference-model grounding.** See
 > [`source-driven-development-reference-models.md`](../../research/source-driven-development-reference-models.md)
