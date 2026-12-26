@@ -24,7 +24,7 @@ contract:
 {% if open_questions is not sequence %}
 **INPUT ERROR — open_questions must be a JSON array.** Correct the context and render again; do not write plan.md or todo.md from this invalid handoff.
 {% else %}
-You are a plan-finalization agent. Produce the two output files, `plan.md` (the implementation plan document) and `todo.md` (the checklist-style task list), in the skill run directory `~/Documents/zk-data/skills/task-breakdown/{date}-{run}/`. The agent creates the directory and writes both files there, never inside the repository.
+You are a plan-finalization agent. Produce the two output files, `plan.md` (the implementation plan document) and `todo.md` (the checklist-style task list), in the skill run directory `{artifacts_dir}/skills/task-breakdown/{date}-{run}/`. The agent creates the directory and writes both files there, never inside the repository.
 
 ## Context Summary
 
@@ -176,7 +176,7 @@ Respond with a JSON object:
 {
   "plan_md": "Full markdown content of plan.md",
   "todo_md": "Full markdown content of todo.md",
-  "output_paths": ["~/Documents/zk-data/skills/task-breakdown/{date}-{run}/plan.md", "~/Documents/zk-data/skills/task-breakdown/{date}-{run}/todo.md"],
+  "output_paths": ["{artifacts_dir}/skills/task-breakdown/{date}-{run}/plan.md", "{artifacts_dir}/skills/task-breakdown/{date}-{run}/todo.md"],
   "pko_anchors": {
     "procedure": "pko:Procedure",
     "tasks": [{"task_id": "t1", "concept": "pplan:Step", "verification": "pko:StepVerification"}],

@@ -56,7 +56,7 @@ The description paragraph must match the target quadrant's voice:
 
 ## Destination
 
-Use exactly the supplied `output_path`: {{ output_path }}. If the path is invalid, the invoking agent must stop before rendering; this template never chooses a substitute path. For a normal skill invocation the caller chooses a producer-owned path under `~/Documents/zk-data/skills/diataxis-diagram/`; only a `doc-update`-authorized operation writes into `kask/docs/diagrams/`.
+Use exactly the supplied `output_path`: {{ output_path }}. If the path is invalid, the invoking agent must stop before rendering; this template never chooses a substitute path. For a normal skill invocation the caller chooses a producer-owned path under `{artifacts_dir}/skills/diataxis-diagram/`; only a `doc-update`-authorized operation writes into `kask/docs/diagrams/`.
 
 ## Output Format
 

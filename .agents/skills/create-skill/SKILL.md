@@ -105,7 +105,7 @@ Do NOT use for:
 - Validating an existing skill (use `skill-maintenance`).
 - Auditing skill health (use `skill-maintenance`).
 
-## Ontological anchoring
+## Reference models and ontological anchoring
 
 Every skill is grounded in ontological anchors — the academic and industry
 processes that define how the skill's domain works. The create-skill

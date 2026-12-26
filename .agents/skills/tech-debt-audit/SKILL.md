@@ -44,7 +44,7 @@ operator-approved repayment to one owning skill.
   `TD-2` returns `verdict: "valid"` with zero dropped IDs, zero unverified
   `RESOLVED` rows, zero unjustified `ACCEPTED_FINE` rows, and zero duplicate IDs,
   and the durable ledger + summary are written under
-  `~/Documents/zk-data/skills/tech-debt-audit/{YYYY-MM-DD}-{scope}/` with zero
+  `{artifacts_dir}/skills/tech-debt-audit/{YYYY-MM-DD}-{scope}/` with zero
   source-file edits. Bounded repair: at most 2 repair passes per failed gate
   (`TD-1` or `TD-2`); if still failing after 2 passes, halt and report the named
   defects.
@@ -84,7 +84,7 @@ operator-approved repayment to one owning skill.
    ```bash
    cargo run -q -p hkask-td-probe -- --repo . --scope <scope> --window-days 180 --top 20
    ```
-   Save the JSON output under `~/Documents/zk-data/skills/tech-debt-audit/{YYYY-MM-DD}-{scope}/td-telemetry.json`. Never write audit reports to the repository root. If a prior ledger exists, read it and run `git --no-pager diff --stat <prior_head>..HEAD`.
+   Save the JSON output under `{artifacts_dir}/skills/tech-debt-audit/{YYYY-MM-DD}-{scope}/td-telemetry.json`. Never write audit reports to the repository root. If a prior ledger exists, read it and run `git --no-pager diff --stat <prior_head>..HEAD`.
 2. **Orient (`td-orient.j2`, P).** Render `tech-debt-audit/td-orient` with `telemetry`, `scope`, and `prior_ledger` (`null` on first run). Inspect `Cargo.toml`, architecture docs, and top hotspot files with `read_file` to build `mental_model` and `priority_hotspots` before forming any judgment.
 3. **Diagnose (`td-diagnose.j2`, P).** Render `tech-debt-audit/td-diagnose` with `mental_model`, `priority_hotspots`, `telemetry`, and `prior_accepted_fine`. Open every cited file with `read_file`; record verbatim `file:line` evidence, `debt_type`, `force`, `principal`, `interest`, `interest_probability` (verbatim from telemetry — never guess `high` when unmeasured), `falsifier`, `scoped_remedy` (no rewrites), and mandatory `considered_and_rejected`.
 4. **Tier deterministically (`TD-1`, D — `lisp_eval`).** For every candidate, compute `tier` and `quick_win` via `lisp_eval` (`TD-1`). On `"invalid_td1_inputs"`, repair the candidate's fields (max 2 attempts per gate). Cited `prohibition` items always receive `P0_immediate`; non-`prohibition` items with `low` or `unmeasured` interest never reach `P0_immediate` or `P1_hotspot` (formally verified in `kask/lean/td_governance_invariants.lean`):
@@ -109,7 +109,7 @@ operator-approved repayment to one owning skill.
      {"gate":"TD-2","case":"unjustified-accepted-fails","env":{"prior_open_ids":["F001"],"current_rows":[{"id":"F001","status":"ACCEPTED_FINE","verified":false,"rationale":""}]},"expected":{"verdict":"invalid_ledger","dropped_ids":[],"unverified_resolved":[],"unjustified_accepted":["F001"],"duplicate_ids":[]}}
      {"gate":"TD-2","case":"duplicate-id-fails","env":{"prior_open_ids":[],"current_rows":[{"id":"F001","status":"NEW","verified":false,"rationale":""},{"id":"F001","status":"NEW","verified":false,"rationale":""}]},"expected":{"verdict":"invalid_ledger","dropped_ids":[],"unverified_resolved":[],"unjustified_accepted":[],"duplicate_ids":["F001"]}}
      ```
-6. **Persist & Route (Act).** Write the validated ledger (`ledger.json`) and concise markdown report (`report.md`) to `~/Documents/zk-data/skills/tech-debt-audit/{YYYY-MM-DD}-{scope}/`. Present top `P0`/`P1` items, `quick_win` items, the "Looks bad but is actually fine" register, and `open_questions` to the operator. Route any operator-selected repayment to its owning skill (`refactor-architecture`, `code-simplifier`, `tdd`, or `kanban-task-management`).
+6. **Persist & Route (Act).** Write the validated ledger (`ledger.json`) and concise markdown report (`report.md`) to `{artifacts_dir}/skills/tech-debt-audit/{YYYY-MM-DD}-{scope}/`. Present top `P0`/`P1` items, `quick_win` items, the "Looks bad but is actually fine" register, and `open_questions` to the operator. Route any operator-selected repayment to its owning skill (`refactor-architecture`, `code-simplifier`, `tdd`, or `kanban-task-management`).
 
 ## Formal Policy Pin
 
@@ -177,7 +177,7 @@ Copyable `render_template` context shapes:
 
 - Strictly read-only on source code: never edit repository files or run `--fix`.
 - Never write `TECH_DEBT_AUDIT.md` or run artifacts to the repository root; use
-  `~/Documents/zk-data/skills/tech-debt-audit/{YYYY-MM-DD}-{scope}/`.
+  `{artifacts_dir}/skills/tech-debt-audit/{YYYY-MM-DD}-{scope}/`.
 - Never recommend greenfield rewrites; every candidate carries a minimal scoped
   remedy and an owning route skill.
 - Never copy secrets into the ledger or report; cite location and type only.

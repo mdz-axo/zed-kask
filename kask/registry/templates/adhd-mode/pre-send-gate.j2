@@ -7,24 +7,25 @@ contract:
   output:
     opener: string
     closer: string
-    sidebar_count: number
-    empty_hedge_count: number
-    idiom_count: number
-    assumptions_count: number
-    risks_count: number
-    goals_count: number
-    critical_count: number
-    minor_groups: number
-    next_actions_count: number
+    sidebars: array
+    empty_hedges: array
+    idioms: array
+    assumptions: array
+    risks: array
+    goals: array
+    critical_violations: array
+    minor_violation_groups: array
+    next_actions: array
     first_line_is_action: boolean
     last_line_states_next: boolean
     last_line_states_done: boolean
 ---
 
 You are the extraction stage of the adhd-mode pre-send gate. Extract the gate
-fields from the composed draft — evidence, not verdicts. The deterministic
-checks run elsewhere (lisp_eval Forms G and C pinned in the adhd-mode
-SKILL.md); your job is honest extraction.
+fields from the composed draft as verbatim matched-item arrays — evidence, not
+counts or verdicts. The deterministic checks and all counting run elsewhere
+(`lisp_eval` Forms G and C pinned in the `adhd-mode` `SKILL.md`); your job is
+honest extraction.
 
 Turn type: {{ turn_type }}
 
@@ -42,36 +43,35 @@ No process-skill content obligations in play this turn; Form C does not run.
 
 ## Extraction checklist
 
-Extract each field from the draft as evidence:
+Extract each field from the draft as evidence (lists not present this turn
+extract as `[]`):
 
 - `opener` — the actual first words of the draft (first two or three words,
   verbatim). Empty string if the draft starts with the answer.
 - `closer` — the actual last words of the draft (last two or three words,
   verbatim).
-- `sidebar_count` — "by the way" sidebars: asides that are neither part of the
-  answer nor the single offered follow-up.
-- `empty_hedge_count` — hedging adverbs adding no information ("perhaps",
-  "might", "could possibly"). A hedge carrying real uncertainty is NOT empty —
-  deleting it would manufacture confidence.
-- `idiom_count` — idioms or figurative phrases ("circle back", "get the ball
-  rolling", "on the same page").
-- `assumptions_count` — items in the assumptions list.
-- `risks_count` — items in the risks list.
-- `goals_count` — items in the goals list.
-- `critical_count` — critical violations enumerated individually (not
-  grouped).
-- `minor_groups` — minor-violation groups (grouped by anti-pattern; count
-  groups, not items).
-- `next_actions_count` — next actions offered at the end. A completion line
-  ("X now works. Try: ...") counts as one. Exactly one is the target.
+- `sidebars` — array of verbatim "by the way" sidebar excerpts: asides that
+  are neither part of the answer nor the single offered follow-up.
+- `empty_hedges` — array of verbatim hedging adverbs adding no information
+  ("perhaps", "might", "could possibly"). A hedge carrying real uncertainty is
+  NOT empty — deleting it would manufacture confidence.
+- `idioms` — array of verbatim idioms or figurative phrases ("circle back",
+  "get the ball rolling", "on the same page").
+- `assumptions` — array of items in the assumptions list.
+- `risks` — array of items in the risks list.
+- `goals` — array of items in the goals list.
+- `critical_violations` — array of critical violations enumerated individually
+  (not grouped).
+- `minor_violation_groups` — array of minor-violation groups (grouped by
+  anti-pattern; one entry per group).
+- `next_actions` — array of next actions offered at the end. A completion line
+  ("X now works. Try: ...") is one entry. Exactly one is the target.
 - `first_line_is_action` — true iff the first line is something the reader
   can do now: a command, path, snippet, decision request, or recommendation
   they can act on.
 - `last_line_states_next` — true iff the last line states what to do next.
 - `last_line_states_done` — true iff the message, read at its seams, states
   what just happened.
-
-Lists not present this turn extract as 0.
 
 ## Output
 
@@ -81,15 +81,15 @@ Respond with a JSON object:
 {
   "opener": "",
   "closer": "",
-  "sidebar_count": 0,
-  "empty_hedge_count": 0,
-  "idiom_count": 0,
-  "assumptions_count": 0,
-  "risks_count": 0,
-  "goals_count": 0,
-  "critical_count": 0,
-  "minor_groups": 0,
-  "next_actions_count": 1,
+  "sidebars": [],
+  "empty_hedges": [],
+  "idioms": [],
+  "assumptions": [],
+  "risks": [],
+  "goals": [],
+  "critical_violations": [],
+  "minor_violation_groups": [],
+  "next_actions": ["Run the tests"],
   "first_line_is_action": true,
   "last_line_states_next": true,
   "last_line_states_done": true

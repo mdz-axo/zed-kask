@@ -9,6 +9,10 @@ audience: user
 
 Structured data extraction from unstructured text. Identifies entities, extracts inter-entity relations, and maps extracted data to target schemas with field-level coverage and inferred field population.
 
+## Reference models
+
+OpenIE (Banko et al. 2007, `onto_anchor` → `derived:open_information_extraction`), ACE2005, CoNLL-2012, TACRED, DocRED, and JSON Schema draft-07+ (with null resolutions explicitly disclosed in `## Instructions`).
+
 ## Initial and target condition
 
 - **Initial condition:** the exact source text, target schema and extraction hints, with no entity, relation or inferred field accepted before substring and schema checks.

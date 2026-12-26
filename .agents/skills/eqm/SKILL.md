@@ -39,7 +39,7 @@ Explanation scores assess a rationale, not goal achievement or forecast calibrat
 - To self-assess forecast quality — use superforecasting's `forecast-quality-gate`.
 - To self-assess without an external instrument — use `metacognition`.
 
-## Ontological Anchors
+## Reference models and ontological anchors
 
 | Anchor | How it shapes the skill |
 |---|---|

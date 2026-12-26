@@ -143,7 +143,7 @@ Resolve `unfold_mode` (default `auto`):
 
 ## Step 3 — Effort & Output Resolution
 - Validate `effort` (default `medium`; never silently downgrade `high`).
-- Resolve `output_format` (default `inline`). If `file` or `both` with no `output_path`, derive `~/Documents/zk-data/skills/prompt-enhance/{date}-{run}/enhanced-<type>.md`.
+- Resolve `output_format` (default `inline`). If `file` or `both` with no `output_path`, derive `{artifacts_dir}/skills/prompt-enhance/{date}-{run}/enhanced-<type>.md`.
 - The caller, not the model, resolves `output_shape` deterministically (default `canonical`; `analytical_task_architect` only when explicitly supplied). The resolved value appears in Context; do not emit `output_shape_resolved` in the output JSON. The selection authorizes section structure only, not new binding content.
 
 ## Context

@@ -47,7 +47,7 @@ fixed totals, file sizes, or a model's success claim).
 - **Initial condition:** the caller-approved source inventory and hashes, corpus identity, requested branches, bound parameters and cost limits, resolved paths/credentials, and a run record with every stage initially unmeasured.
 - **Target condition:** the Stage 10 canonical equality gate is true for every requested branch, the separately evidenced semantic/retrieval/style checks pass where applicable, and every unrequested or failed branch is explicitly recorded. A failed stage re-enters at that exact stage after its capability or premise is repaired; three no-progress attempts halt for operator attention. Distribution is part of the target only when the caller requested a sealed bundle.
 
-## Anchors and contract
+## Reference models and contract
 
 - **PKO** separates a procedure from its execution: record each stage's inputs,
   outputs, measured outcomes and unresolved failures.
@@ -212,7 +212,7 @@ Never purge unrelated namespaces in a shared DB. Preserve originals and valid
 extractions, keeping out-of-scope retained inputs outside the active source set.
 Record every removed artifact in the execution cleanup manifest with path, reason,
 model/protocol if known, size and disposition, and append each removal under
-`~/Documents/zk-data/` to `INDEX-moves-2026-09-24.log` (storage Cleanup rule).
+`{artifacts_dir}/` to `INDEX-moves-2026-09-24.log` (storage Cleanup rule).
 A calibration or pilot run superseded by a sealed successor is deleted once the
 successor is recorded. Remove superseded, partial,
 wrong-model and pre-current-protocol derived outputs from active stage directories

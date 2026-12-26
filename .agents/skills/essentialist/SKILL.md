@@ -33,7 +33,7 @@ Ousterhout, *A Philosophy of Software Design* (2018), Ch. 4 "Modules Should Be D
 
 ## Instructions
 
-Create the run directory `~/Documents/zk-data/skills/essentialist/{date}-{run}/` with `create_directory` (or `terminal`). Keep `state.json` there: it starts as `{}` and is replaced by the `state` object of every `ESS-1` result.
+Create the run directory `{artifacts_dir}/skills/essentialist/{date}-{run}/` with `create_directory` (or `terminal`). Keep `state.json` there: it starts as `{}` and is replaced by the `state` object of every `ESS-1` result.
 
 1. **Snapshot.** Run `deep-module/deep-module-assess` once with `module_path` = the artifact's path, `module_source` = its source, `caller_paths` = the caller paths from `code_context`, `codebase_context` = `code_context`. From its `interface_inventory` build the snapshot `{ "surviving_items": [<every counted public item's name>], "structure": [<module and sub-module names>], "interfaces": [<every public signature>] }`. The first snapshot's item count is the score's denominator. Re-run the assessment and rebuild the snapshot after every reduction; a snapshot the model edits by hand is not a snapshot.
 

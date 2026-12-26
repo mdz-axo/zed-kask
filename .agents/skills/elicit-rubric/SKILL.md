@@ -23,6 +23,10 @@ No skill dependencies are required. The skill uses `render_template`,
 existing kanban tools. It does not compose three or more peer skills, so
 `skill-bundler` is not required.
 
+## Reference models
+
+See companion [references.md](references.md) for the full reference-model catalog (Kane validity argument, Messick, Cizek standard setting, Brookhart, non-compensatory authority, and optional ResearchRubrics/EQM prompt families).
+
 ## When to Use
 
 - A rubric is needed for a bounded class of deliverables and an accountable

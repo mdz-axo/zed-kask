@@ -9,6 +9,10 @@ audience: user
 
 Module design discipline based on John Ousterhout's *A Philosophy of Software Design*. Apply the deletion test to evaluate whether a module deserves to exist: delete the callers — if complexity reappears, extract. Delete the module — if complexity vanishes, don't create it. Enforces depth (high benefit/cost ratio), interface minimalism (≤7 public functions — a kask operationalization; Ousterhout argues depth qualitatively), and dependency direction.
 
+## Reference models
+
+John Ousterhout, *A Philosophy of Software Design* (2018) — `onto_anchor` → derived `deep_module`. The ≤7 public functions cap is a project-local operationalization (Ousterhout argues depth qualitatively).
+
 ## Initial and target condition
 
 - **Initial condition:** an existing module, its complete public-item inventory, implementation-line count or labelled estimate, callers and dependency code, and the invariants/complexity it claims to hide.

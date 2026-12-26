@@ -124,7 +124,7 @@ Copyable `render_template` contexts (field names from each contract):
 
 ## Regression case
 
-`WM-2` receipts over the synthesize-recommendations render's real shape (`movements[].{component,action}`, `recommendations[].{component,confidence}`), executed 2026-11-13 through the `hkask_lisp` evaluator and re-evaluated by `~/Documents/zk-data/skills/wardley-mapper/2026-11-13-wm2-repair/receipts.sh` — now the `lisp-receipts` block beside the form, evaluated by `check-skill-lisp-forms.sh`:
+`WM-2` receipts over the synthesize-recommendations render's real shape (`movements[].{component,action}`, `recommendations[].{component,confidence}`), executed 2026-11-13 through the `hkask_lisp` evaluator and re-evaluated by `{artifacts_dir}/skills/wardley-mapper/2026-11-13-wm2-repair/receipts.sh` — now the `lisp-receipts` block beside the form, evaluated by `check-skill-lisp-forms.sh`:
 
 | component_names | movements | recommendations | pass | why |
 |---|---|---|---|---|

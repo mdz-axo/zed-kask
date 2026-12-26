@@ -11,7 +11,7 @@ cosmetic: a stale doc is active misinformation — agents read comments and docs
 as ground truth and will follow them over user instructions. This skill exists
 to make every documented claim verifiable against the current tree.
 
-## Ontological anchors
+## Reference models and ontological anchors
 
 - **Diataxis** (Procida) — the quadrant taxonomy (Tutorial / How-to /
   Reference / Explanation) that organizes the per-crate doc sets. A doc's

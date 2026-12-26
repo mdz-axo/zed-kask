@@ -35,7 +35,7 @@ methodology instructs.
 - General review of a change against its spec — use `code-review`.
 - Remediation that fails the essentialist gate or requires an upstream non-D-seam edit — the Act phase hard-stops; do not force it through this skill.
 
-## Ontological anchors
+## Reference models and ontological anchors
 
 - **PKO / P-Plan** — the engagement is a Procedure (spec/execution split);
   Steps map to `pplan:Step`, gates to `pko:StepVerification`, and executed

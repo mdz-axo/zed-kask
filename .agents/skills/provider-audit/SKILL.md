@@ -57,7 +57,7 @@ Fix the trigger (adoption | drift | scheduled | announcement | retirement) and t
 ### Step 2 — Enumerate (D)
 
 1. Run `bash kask/scripts/check-provider-profiles.sh` via `terminal`. It derives the adopted set from four tree anchors — inference descriptor ids (`INFERENCE_PROVIDERS`), media provider structs, research provider modules, and `DATA_SERVICES` credential keys — and pins the structural contract: a profile per adopted vendor, required keys present, id/status consistency, no zombie retirements, no active orphans.
-2. `PA-1` is the script's own exit: run it as `bash kask/scripts/check-provider-profiles.sh; echo "exit=$?"` and keep the output verbatim in the run directory (`~/Documents/zk-data/skills/provider-audit/{date}-{run}/enumerate.txt`). The script refuses an empty derived set, a missing profile, a zombie retirement and an active orphan by name; a nonzero exit is a finding before any semantic reading begins, and its `OK:` line carries the derived vendor count. No count or list is retyped from it.
+2. `PA-1` is the script's own exit: run it as `bash kask/scripts/check-provider-profiles.sh; echo "exit=$?"` and keep the output verbatim in the run directory (`{artifacts_dir}/skills/provider-audit/{date}-{run}/enumerate.txt`). The script refuses an empty derived set, a missing profile, a zombie retirement and an active orphan by name; a nonzero exit is a finding before any semantic reading begins, and its `OK:` line carries the derived vendor count. No count or list is retyped from it.
 
 ### Step 3 — Load profiles
 

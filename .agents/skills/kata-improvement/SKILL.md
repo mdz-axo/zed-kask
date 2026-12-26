@@ -28,7 +28,7 @@ Rother, *Toyota Kata* (2010) and the Lean Enterprise Institute lexicon — `onto
 
 ## Beginner-mode drills
 
-The two starter drills (`kata-improvement/beginner-observation-drill` and `kata-improvement/beginner-pdca-cycle`) build the kata's foundational habits before the four-step practice. Each learner has one drill log, `~/Documents/zk-data/skills/kata-improvement/<learner_bot>/drills.jsonl`; after every drill append one line with `terminal`:
+The two starter drills (`kata-improvement/beginner-observation-drill` and `kata-improvement/beginner-pdca-cycle`) build the kata's foundational habits before the four-step practice. Each learner has one drill log, `{artifacts_dir}/skills/kata-improvement/<learner_bot>/drills.jsonl`; after every drill append one line with `terminal`:
 
 ```
 jq -n -c --arg drill <template stem> --argjson automaticity <the render's automaticity_self_assess> --argjson day <today> '$ARGS.named' >> <log>

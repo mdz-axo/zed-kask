@@ -25,6 +25,10 @@ This is a `pko:Procedure`. The registry is operator policy; the session is a
 verification. Evidence pointers are provenance, not proof that a claim is
 true.
 
+## Reference models
+
+Anchored to `pko:Procedure`, `pko:ProcedureExecution`, and `pplan:Step` (PKO 2.0.0) plus `listening-posts.schema.json` and `session-archive.schema.json` (project-local operator schemas).
+
 ## Step types (D/P labelling)
 
 | Step | Type | Oracle / critique |

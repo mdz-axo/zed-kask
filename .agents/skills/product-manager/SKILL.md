@@ -33,7 +33,7 @@ the requirement (observed: a hallucinated model id baked into eval
 cards), defers the decision (the wire-or-remove queue grows as
 requirement debt), or guesses the verdict (the goal loop never closes).
 
-## Ontological Anchors
+## Reference models and ontological anchors
 
 - **Product management practice** (the standard PM/TPM split, per
   Product School's published framing): the PM owns vision, requirements,

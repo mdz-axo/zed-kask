@@ -18,7 +18,7 @@ retained check and representative harmful changes remain detectable. Before
 that preservation analysis, a relevance gate separates current signals from
 historical tombstones: an existing test is not automatically a requirement.
 
-## Grounding
+## Reference models and grounding
 
 - **Expectation contracts:** `kask/docs/reference/testing-protocol.md` — start
   from the user-visible outcome, falsifier, independent oracle, and authority.
@@ -325,7 +325,7 @@ verification code.
    observed inventory and candidate, publish two graph JSON artifacts: the
    before graph and a candidate graph. Write this run's graphs, proof, logs
    and `manifest.json` under the artifacts route
-   `~/Documents/zk-data/skills/verification-compression/{date}-{run}/`,
+   `{artifacts_dir}/skills/verification-compression/{date}-{run}/`,
    where `{run}` is a readable subject slug naming the workflow under
    compression — never a UUID, hash or random run id (the
    standardized-artifact-storage Readable names rule, as `skill-maintenance`

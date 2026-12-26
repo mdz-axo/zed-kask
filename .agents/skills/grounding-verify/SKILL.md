@@ -6,6 +6,8 @@ audience: user
 
 # Grounding Verify
 
+## Reference models
+
 Verify that factual claims in a text are grounded in provided source data.
 Anchored to published verification practice (operator rulings 2026-09-27):
 ISA 500 (*Audit Evidence*) for assertion-orientation, the evidence

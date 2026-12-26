@@ -110,7 +110,7 @@ Entry phase when the selected change point is untested. If existing tests alread
 
 ### ra-deepen
 
-1. Walk the design tree for the selected candidate through each decision in sequence.
+1. Walk the design tree for the selected candidate through each decision in sequence. When a candidate exhibits a classic code smell (e.g., Long Method, Feature Envy, Primitive Obsession, Shotgun Surgery), optionally render `refactor-architecture/refactoring-catalog` with `smell` to retrieve Fowler's (2018) named refactoring mechanics and preservation oracle.
 2. Define the deepened module shape: specify the public interface items and what complexity the implementation now hides.
 3. Design the seam: identify where the interface lives and what adapters satisfy it (production, test, or mock).
 4. Confirm the test surface: identify what the module looks like from the outside, which tests survive a refactor, and which tests become easier.
@@ -261,7 +261,7 @@ Receipts executed live through `lisp_eval` and `render_template`:
 - `RA-1` decision router (`lisp_eval`): `decision = "proceed_to_refactor"` → `["proceed_to_refactor", "ra-audit"]`; `decision = "need_more_data"` → `["need_more_data", "diagnose"]`; `decision = "defer_or_reject"` → `["defer_or_reject", "record_adr"]`; `decision = "maybe"` → `["invalid", "ask_operator"]`.
 - `RA-SN-1` safety net (`lisp_eval`): array inputs, a non-empty change-point set with unique non-empty ids, all change points pinned, every change point covered by a killed mutation check naming its `change_point_id`, no unknown check targets, production unchanged and tests passing → `true`; one unpinned change point → `false`; one surviving mutant → `false`; no mutation checks for pinned change points → `false`; duplicate checks that leave a change point uncovered → `false`; two behaviors in one module with only one checked → `false`; duplicate ids → `false`; no change points → `false`; non-list inputs → `false`; production code touched → `false`.
 - `RA-CS-1` commit separation (`lisp_eval`): a non-empty commit list with valid `kind` values, zero mixed commits and green tests between → `true`; one mixed commit → `false`; a red test between commits → `false`; an empty commit list → `false`; a malformed `kind` → `false`; a non-list `commits` value → `false`.
-- `RA-2` verification status (`lisp_eval`) — receipts over the ra-verify render's real shape (`verification_report.target_condition_status` + `checklist[].status`), executed 2026-11-13 through the `hkask_lisp` evaluator and re-evaluated by `~/Documents/zk-data/skills/refactor-architecture/2026-11-13-ra2-repair/receipts.sh` — now the `lisp-receipts` block beside the form, evaluated by `check-skill-lisp-forms.sh`:
+- `RA-2` verification status (`lisp_eval`) — receipts over the ra-verify render's real shape (`verification_report.target_condition_status` + `checklist[].status`), executed 2026-11-13 through the `hkask_lisp` evaluator and re-evaluated by `{artifacts_dir}/skills/refactor-architecture/2026-11-13-ra2-repair/receipts.sh` — now the `lisp-receipts` block beside the form, evaluated by `check-skill-lisp-forms.sh`:
 
   | target_condition_status | checklist statuses | overall_status | why |
   |---|---|---|---|

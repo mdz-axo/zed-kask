@@ -6,6 +6,10 @@ audience: platform
 
 # Region Routing
 
+## Reference models
+
+Morris (1938) / Carnap (1942) semiotics (`onto_anchor` → `derived:semiotics`), Turing (1936/1937 `doi:10.1112/plms/s2-42.1.230`; 1939 `doi:10.1112/plms/s2-45.1.161` → `derived:deterministic_computation` / `derived:verification_oracle`), and Khot et al., DECOMP (2023, `arXiv:2210.02406`).
+
 ## Initial and target condition
 
 - **Initial condition:** a task description (with an optional step

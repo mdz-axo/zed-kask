@@ -6,7 +6,7 @@ audience: curator
 
 # Ardia Mastery
 
-## Reference
+## Reference models
 
 The installed Ardia help and the registered MCP schemas are authoritative. The
 pinned source reference is

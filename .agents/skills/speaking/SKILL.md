@@ -25,6 +25,10 @@ is a separate tool execution and a separate `pko:ProcedureExecution`, with
 approval following that destination tool's policy. Evidence links are
 provenance, not proof that a claim is true.
 
+## Reference models
+
+Anchored to `pko:Procedure`, `pko:ProcedureExecution`, and `pplan:Step` (PKO 2.0.0), `session-archive.schema.json`, and the Nostr NIP publication tool contracts (NIP-01/NIP-23/NIP-51/NIP-84).
+
 ## Step types (D/P labelling)
 
 | Step | Type | Oracle / critique |

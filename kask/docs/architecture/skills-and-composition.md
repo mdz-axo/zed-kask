@@ -547,7 +547,7 @@ The model is the executor. Convergence is the model's judgment, optionally check
 
 | Tool | Location | Purpose |
 |------|----------|---------|
-| `lisp_eval` | `crates/agent/src/tools/lisp_eval_tool.rs` | Sandboxed Lisp for skill-directed convergence, invariants and scoring; no I/O/`eval`/network. Defaults 100000 steps / depth 1024 (`lisp_eval_tool.rs:326@default_max_steps`, `:330@default_max_depth`). Native typed decode/evaluation run in the background with one cooperative cancellation flag, mandatory teardown, cleanup join and publication/weak pending-owner guards (`lisp_eval_tool.rs:483@LispEvalTool::run`; `crates/agent/src/thread.rs:5473@Thread::process_tool_result`). Raw/pure APIs are unchanged; raw-output copying/display remain foreground. H8 direct/routed corpus queries share one body; only Lisp-option work is offloaded and observes request-context cancellation, not later inference/retrieval/generation (`kask/mcp-servers/hkask-mcp-corpus/src/tools/storage.rs:22-141`). Explicit rmcp cancel reaches the worker; plain EOF does not immediately signal it (tested context cancellation follows service-owner teardown after drain). No immediate disconnect or service-shutdown-worker-join promise. [Bounds, transport evidence and nonpreemptible phases](../reference/lisp-eval-dialect.md#numeric-admission-and-limits); H4C measurements remain deferred, H6 native Stop validation not performed, installed live build `1c247be309` predates H7/H8. No hard time/heap/concurrency quota or new runtime/service/dependency/cache/configuration. |
+| `lisp_eval` | `crates/agent/src/tools/lisp_eval_tool.rs` | Sandboxed Lisp for skill-directed convergence, invariants and scoring; no I/O/`eval`/network. Defaults 100000 steps / depth 1024 (`lisp_eval_tool.rs:319@default_max_steps`, `:330@default_max_depth`). Native typed decode/evaluation run in the background with one cooperative cancellation flag, mandatory teardown, cleanup join and publication/weak pending-owner guards (`lisp_eval_tool.rs:483@LispEvalTool::run`; `crates/agent/src/thread.rs:5473@Thread::process_tool_result`). Raw/pure APIs are unchanged; raw-output copying/display remain foreground. H8 direct/routed corpus queries share one body; only Lisp-option work is offloaded and observes request-context cancellation, not later inference/retrieval/generation (`kask/mcp-servers/hkask-mcp-corpus/src/tools/storage.rs:22-141`). Explicit rmcp cancel reaches the worker; plain EOF does not immediately signal it (tested context cancellation follows service-owner teardown after drain). No immediate disconnect or service-shutdown-worker-join promise. [Bounds, transport evidence and nonpreemptible phases](../reference/lisp-eval-dialect.md#numeric-admission-and-limits); H4C measurements remain deferred, H6 native Stop validation not performed, installed live build `1c247be309` predates H7/H8. No hard time/heap/concurrency quota or new runtime/service/dependency/cache/configuration. |
 | `render_template` | `crates/agent/src/tools/render_template_tool.rs` | Renders Jinja2 templates from `kask/registry/templates/` using `minijinja`. Strips the `[inference]`-keyed header. Path traversal protection via `canonicalize` + `starts_with` check. Template base path wired via `agent::set_template_base_path()` in `crates/zed/src/main.rs:711-729`. Accepts `context_path` (a JSON file holding the context object) so large contexts cross the model boundary as a file reference rather than one tool-call argument; inline `context` merges over the file's object. |
 | `unfold_plan` | `crates/agent/src/tools/unfold_plan_tool.rs` | Decomposes an unfolded plan into fan-out waves (independent tasks that may run in parallel) and budgeted reconsolidate batches (MapReduce map/reduce, reusing the compaction pipeline's reduce-round batching). Validates the DAG — acyclic, unique IDs, known dependencies, ≤ 7 items — and reports the critical path. Deterministic; no model call. |
 
@@ -578,7 +578,7 @@ Invoke the skill-listing surface from the agent panel. The output shows the skil
 
 ### Skill Auditing
 
-Run the on-disk skill verification suite to check all **72 skills** and **269 `.j2` templates** (67/72 skills carry **227** executable `lisp-receipts` fences in `SKILL.md` bodies; the `listening` skill's `offline_chat` profile adds 5 more; the on-disk checker scans **346** files and parses **354** Lisp candidates with 0 defects; the 5 skills without a fenced gate in `SKILL.md` are `ardia-mastery`, `grill-me`, `listening` (its offline profile carries the 5 separate fences), `program-manager`, and `speaking`):
+Run the on-disk skill verification suite to check all **72 skills** and **262 `.j2` templates** (67/72 skills carry **231** executable `lisp-receipts` fences in `SKILL.md` bodies; the `listening` skill's `offline_chat` profile adds 5 more; the on-disk checker scans **339** files and parses **354** Lisp candidates with 0 defects; the 5 skills without a fenced gate in `SKILL.md` are `ardia-mastery`, `grill-me`, `listening` (its offline profile carries the 5 separate fences), `program-manager`, and `speaking`):
 - `kask/scripts/check-skill-lisp-forms.sh` — parses every Lisp candidate and evaluates every `lisp-receipts` block against `hkask-lisp`
 - `kask/scripts/check-skill-crossrefs.sh` — verifies skill↔template and retired-skill cross-references
 - `kask/scripts/check-skill-crate-refs.sh` — verifies crate references against the workspace
@@ -715,7 +715,7 @@ The convergence signal is typically produced by a `lisp_eval` call that determin
 
 ### Skill Inventory and Composition Topology (72 Skills)
 
-Orchestrator and meta-skills compose peer skills by invoking them through the `skill` tool or delegating isolated sub-tasks via `spawn_agent` (27 composing skills declare explicit `dependencies:` lists enforced by `crates/agent_skills/build.rs`), while sharing `render_template` (269 `.j2` resources across 65 namespaces) and `lisp_eval` (67/72 skills with 227 executable `lisp-receipts` fences in `SKILL.md`, plus 5 in the `listening` offline profile) as deterministic scaffolding:
+Orchestrator and meta-skills compose peer skills by invoking them through the `skill` tool or delegating isolated sub-tasks via `spawn_agent` (27 composing skills declare explicit `dependencies:` lists enforced by `crates/agent_skills/build.rs`), while sharing `render_template` (262 `.j2` resources across 65 namespaces) and `lisp_eval` (67/72 skills with 231 executable `lisp-receipts` fences in `SKILL.md`, plus 5 in the `listening` offline profile) as deterministic scaffolding:
 
 ```mermaid
 flowchart TD
@@ -956,7 +956,7 @@ constructor and `ToolContext` implementation. Put tool methods in one or more
 `#[tool_router(router = ..., vis = "pub")]` impl blocks, and combine every
 sub-router into the server router. Missing a router compiles but silently removes
 its tools, so each server should pin `combined_router().list_all()` against its
-intended surface (corpus example: `kask/mcp-servers/hkask-mcp-corpus/src/hkask_mcp_corpus.rs:334-339@tool_surface_tests`).
+intended surface (corpus example: `kask/mcp-servers/hkask-mcp-corpus/src/hkask_mcp_corpus.rs:312-317@tool_surface_tests`).
 
 Every tool boundary returns a typed MCP result and wraps its future with
 `execute_tool(self, "tool_name", ...)`. The shared boundary isolates per-call
@@ -1096,7 +1096,7 @@ builds and copies the child binary.
 >   flag, mandatory teardown, cleanup join and publication/weak pending-owner guards; raw/pure
 >   APIs are unchanged (`kask/crates/hkask-lisp/src/hkask_lisp.rs:2666@eval_sandboxed_with_cancellation`;
 >   `crates/agent/src/tools/lisp_eval_tool.rs:483@LispEvalTool::run`). Defaults remain 100000 steps /
->   depth 1024 (`crates/agent/src/tools/lisp_eval_tool.rs:326@default_max_steps`, `crates/agent/src/tools/lisp_eval_tool.rs:330@default_max_depth`). Titles read
+>   depth 1024 (`crates/agent/src/tools/lisp_eval_tool.rs:319@default_max_steps`, `crates/agent/src/tools/lisp_eval_tool.rs:330@default_max_depth`). Titles read
 >   form only; copying/display stay foreground. [Bounds and nonpreemptible phases](../reference/lisp-eval-dialect.md#numeric-admission-and-limits)
 >   are not hard time/heap/concurrency guarantees. No host/IPC lisp surface exists —
 >   decode/evaluation runs in-process (the public shared `evaluate_lisp_controlled`,
@@ -1120,7 +1120,7 @@ builds and copies the child binary.
 > containing a `SKILL.md` file with YAML frontmatter (`name`, `description`, required `audience` in
 > `{user, platform, curator}`, optional `core: true`, optional `dependencies: [...]`, and optional
 > `disable-model-invocation: true`) plus a markdown body of process instructions. **72 skills** are
-> authored here and available in every zed-kask install. **269 Jinja2 templates across 65
+> authored here and available in every zed-kask install. **262 Jinja2 templates across 65
 > template namespaces** remain under `kask/registry/templates/` for use by `render_template`; these
 > are companion resources, not the source of truth for skill execution.
 
@@ -1138,16 +1138,16 @@ carrier of the loop itself.
 
 ---
 
-## Registry counts (re-verified 2026-12-24)
+## Registry counts (re-verified 2026-12-25)
 
 | Surface | Count | Notes |
 |---------|-------|-------|
-| `SKILL.md` directories (`.agents/skills/*/`, repo root) | **71** | filesystem count: `find .agents/skills -mindepth 2 -maxdepth 2 -name SKILL.md`. |
+| `SKILL.md` directories (`.agents/skills/*/`, repo root) | **72** | filesystem count: `find .agents/skills -mindepth 2 -maxdepth 2 -name SKILL.md`. |
 | Core skills (`core: true` → `CORE_SKILL_NAMES`) | **9** | Derived at build time in `crates/agent_skills/build.rs`: `gemba-walk`, `falsifiability`, `metacognition`, `pragmatic-cybernetics`, `pragmatic-semantics`, `skill-discovery`, `skill-maintenance`, `superforecasting`, `therapy`. Runtime-locked (re-seeded on startup, unshadowable, pre-authorized, non-editable in UI) and closed under `dependencies:` (Rule 3). |
 | Audience breakdown (`audience:`) | **45 `user` · 19 `platform` · 8 `curator`** | Enforced on all 72 shipped skills by `crates/agent_skills/build.rs`; rendered as ordered sections in Settings > Skills (`crates/settings_ui/src/pages/skills_setup.rs@group_skills_by_audience`). |
 | Declared composition edges (`dependencies:`) | **27 / 72 skills** | Validated for target existence, uniqueness, no self-dependencies, and core delegation closure in `crates/agent_skills/build.rs`; checked fail-fast at invocation time by `SkillTool::run`. |
-| Template namespaces (`kask/registry/templates/*/`) | **65** (**269** `.j2` templates) | Companion Jinja2 resources for `render_template` (63 skill namespaces + `docproc` + `experimentation`); counts come directly from the current tree. |
-| Executable Lisp gate receipts (`lisp-receipts`) | **67 / 72 skills** (**227** fenced blocks in `SKILL.md` + 5 in the `listening` offline profile = **232**; checker parses **354** candidates) | Re-verified 2026-12-24 by `kask/scripts/check-skill-lisp-forms.sh` (`0` defects; 346 files scanned). The 5 skills without a fenced gate in `SKILL.md` are `ardia-mastery`, `grill-me`, `listening` (offline profile fences counted separately), `program-manager`, and `speaking`. |
+| Template namespaces (`kask/registry/templates/*/`) | **65** (**262** `.j2` templates) | Companion Jinja2 resources for `render_template` (63 skill namespaces + `docproc` + `experimentation`); counts come directly from the current tree. |
+| Executable Lisp gate receipts (`lisp-receipts`) | **67 / 72 skills** (**231** fenced blocks in `SKILL.md` + 5 in the `listening` offline profile = **236**; checker parses **354** candidates) | Re-verified 2026-12-25 by `kask/scripts/check-skill-lisp-forms.sh` (`0` defects; 339 files scanned). The 5 skills without a fenced gate in `SKILL.md` are `ardia-mastery`, `grill-me`, `listening` (offline profile fences counted separately), `program-manager`, and `speaking`. |
 
 ### Current skill surface
 
@@ -1156,7 +1156,7 @@ contracts behind the counts above.
 
 | Skill | Current contract |
 |-------|------------------|
-| `code-simplifier` | New in this registry: read-only, behavior-preserving simplification triage. It records candidate and proposal ledgers, uses `CSD-1`/`CSD-2` gates, and routes an authorized next step to exactly one existing workflow; it never edits code (`.agents/skills/code-simplifier/SKILL.md`, `kask/registry/templates/code-simplifier/`). |
+| `code-simplifier` | New in this registry: read-only, behavior-preserving simplification triage. It records candidate and proposal ledgers, uses `CSD-1`/`CSD-2`/`CSD-3` gates, and routes an authorized next step to exactly one existing workflow; it never edits code (`.agents/skills/code-simplifier/SKILL.md`, `kask/registry/templates/code-simplifier/`). |
 | `ardia-mastery` | Browser work through the embedded Ardia host or its default-loaded `ardia mcp` built-in. Tool permission is access control, not a per-recipe ceremony: browser tools follow the ordinary decision — allowed under global `allow`, prompted under `confirm`, blocked under `deny`, with an explicit per-tool rule winning. Consequential page actions still require the user's instruction (`.agents/skills/ardia-mastery/SKILL.md`, `crates/agent/src/tool_permissions.rs:1015-1070`, `kask/crates/kask_bridge/src/settings.rs:205-213`). |
 | `production-readiness` / `program-manager` | Removal evidence is a first-class contract: census consumers, migrate, record the pre-deletion oracle, delete in the same change, and prove the post-deletion sweep. The PR-4 gate refuses incomplete removal rows; `zero_references` requires `find_references`, and unknown external consumers block automatic deletion (`.agents/skills/production-readiness/SKILL.md`, `.agents/skills/program-manager/SKILL.md`). |
 | `kanban-task-management` | Durable delegation resumes under the original envelope/assignment approval for a non-terminal execution; a failed execution retries only within `max_retries`, with fresh native approval when `recovery_policy.require_explicit_resume_approval` is true (`.agents/skills/kanban-task-management/SKILL.md`, `crates/agent/src/delegation_ledger.rs:1078-1160`). |
@@ -1169,7 +1169,7 @@ contracts behind the counts above.
 **The SKILL.md is the source of truth.** A skill is its `SKILL.md`. Template crates are
 read-only resources the skill body may reference via `render_template`.
 
-**Two template populations under `kask/registry/templates/`:** Almost all `.j2` files carry the `[inference]` contract header (`contract.input` / `contract.output` terminated by `---`) validated by the agent-side `render_template` tool (`crates/agent/src/tools/render_template_tool.rs`), including the standalone `experimentation/experiment-protocol.j2` resource. Two exceptions bypass standalone agent contract parsing by design: `coding-guidelines/anti-patterns.j2` is an `{% include %}`-only shared fragment, and `docproc/` is a server-rendered population loaded by `hkask-mcp-corpus` via its `HKASK_TEMPLATE_ROOT` cached `minijinja` environment (`docproc/adjudicate-passages.j2` is dual-consumed by both the corpus server and `build-corpus-pipeline`, so it carries the `[inference]` header).
+**Two template populations under `kask/registry/templates/`:** Almost all `.j2` files carry the `[inference]` contract header (`contract.input` / `contract.output` terminated by `---`) validated by the agent-side `render_template` tool (`crates/agent/src/tools/render_template_tool.rs`), including the standalone `experimentation/experiment-protocol.j2` resource. Two exception classes bypass standalone agent contract parsing by design: shared Jinja partials (`coding-guidelines/anti-patterns.j2` via `{% include %}` and `eqm/predictive-markers.j2` via `{% from ... import %}`), and `docproc/` — a server-rendered population loaded by `hkask-mcp-corpus` via its `HKASK_TEMPLATE_ROOT` cached `minijinja` environment (`docproc/adjudicate-passages.j2` is dual-consumed by both the corpus server and `build-corpus-pipeline`, so it carries the `[inference]` header).
 
 **Skills are evolving drafts (operator ruling 2026-09-26).** Every skill in `.agents/skills/`
 is available to every install and every user. Skills and templates have no release state,

@@ -152,7 +152,7 @@ any attempt at a fourth.
 ## Run directory and compiler facts
 
 Each design problem has one run directory,
-`~/Documents/zk-data/skills/idiomatic-rust/{date}-{run}/` (`{run}` a readable
+`{artifacts_dir}/skills/idiomatic-rust/{date}-{run}/` (`{run}` a readable
 slug naming the problem). Create it with `create_directory` (or `terminal`)
 and initialize its capture files:
 
@@ -499,7 +499,7 @@ Do not enable `clippy::pedantic` wholesale as a gate. On `hkask-types`
 `must_use_candidate` (200). Prefer a small named lint set with a baseline
 ratchet; treat `pedantic` as an audit signal, not a merge gate.
 
-## Reference-model retrieval for the Rust guides
+## Reference models — Rust guides retrieval
 
 `zk-ref-open` carries the published Rust sources behind this skill's guidance.
 The exact entity refs below were re-resolved through
@@ -577,7 +577,7 @@ the templates:
 - `bash kask/scripts/check-skill-lisp-forms.sh` — `IR-1` and `IR-2` through the `lisp-receipts` blocks beside the forms (the receipts carry the cases, the SKILL.md owns them, per the 2026-09-30 ruling): a passing inquiry, an uncited diagnostic code, no invariants, no baseline; a converged proposal, each `continue` reason alone, a finding citing an unmeasured code, an empty citation list, the third-iteration stop, the iteration-four stop, an uncompiled proposal, a tail oscillation, `unsafe` with and without a Miri result, rustdoc-only pre-existing `unsafe`, opened and justified changed-context review, and introduced `unsafe` beside pre-existing context. Invalid capture status stops before Miri; compiler facts forces the gate build statuses to `not_run`, and the invalid-capture receipts expect `undetermined`.
 - `bash kask/scripts/cargo-test-nonzero.sh -p agent --lib idiomatic_rust_` — the **Compiler facts** filter over cargo JSON records (a clean build, lints, a type error, a build that fails with no diagnostic, non-JSON lines mixed in, a lint present in both captures, the experiment-record sequence, the three Miri outcomes), introduced versus pre-existing unsafe counts, capture states, and the three templates in their not-run, clean and reported states.
 - `bash kask/scripts/check-rust-skill-examples.sh` — compiles the Rust patterns this skill teaches from `kask/scripts/rust-skill-examples.json` in a temporary crate, and fails if an example's anchor text has drifted out of the skill or templates. The skill's examples are inline fragments, not fenced blocks, so the harness is curated and drift-checked rather than extracted.
-- Behavioral eval cases live outside the git tree at `~/Documents/zk-data/skills/idiomatic-rust/eval-cases/`; run artifacts and experiment records live under `~/Documents/zk-data/experiments/`. They are experiment instruments, not skill-folder content. The first controlled run (experiment `exp_f4bcf33b2326499787c38476a5de3bef`, 18 runs, 2026-12-06) found: no-skill baseline 0.80 selection / 0.70 held-out; current skill 1.00 / 1.00; a revised challenger 1.00 / 0.95 at higher token cost. The challenger was rejected. The library case is a ceiling smoke test; `compile-clean-bugs` and `compile-clean-bugs-2` are the regression cases for the bug-class guidance.
+- Behavioral eval cases live outside the git tree at `{artifacts_dir}/skills/idiomatic-rust/eval-cases/`; run artifacts and experiment records live under `{artifacts_dir}/experiments/`. They are experiment instruments, not skill-folder content. The first controlled run (experiment `exp_f4bcf33b2326499787c38476a5de3bef`, 18 runs, 2026-12-06) found: no-skill baseline 0.80 selection / 0.70 held-out; current skill 1.00 / 1.00; a revised challenger 1.00 / 0.95 at higher token cost. The challenger was rejected. The library case is a ceiling smoke test; `compile-clean-bugs` and `compile-clean-bugs-2` are the regression cases for the bug-class guidance.
 
 The first three are computation and handoff checks. No test establishes that a
 design the gates pass is a good design; the eval case is the outcome check, and
