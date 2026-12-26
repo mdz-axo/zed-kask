@@ -18,12 +18,10 @@ use crate::{SettingsUiFile, SettingsWindow};
 /// The project of the window the settings were opened from, if its global
 /// skills come from a remote machine.
 pub(crate) fn remote_global_skills_project(
-    settings_window: &SettingsWindow,
-    cx: &App,
+    _settings_window: &SettingsWindow,
+    _cx: &App,
 ) -> Option<Entity<Project>> {
-    settings_window
-        .active_project(cx)
-        .filter(|project| agent::global_skills_are_remote(project.read(cx)))
+    None
 }
 
 /// A skill hidden after deletion until the skill index stops listing it.
@@ -51,9 +49,7 @@ impl DeletedSkill {
 pub(crate) enum SkillLocation {
     /// The machine Zed runs on.
     Local,
-    /// The remote machine's `~/.agents/skills`.
-    RemoteGlobal(Entity<Project>),
-    /// A project worktree, which may be remote.
+    /// A project worktree.
     Project {
         project: Entity<Project>,
         worktree: Entity<Worktree>,
@@ -61,9 +57,8 @@ pub(crate) enum SkillLocation {
 }
 
 impl SkillLocation {
-    /// Where global skills live, given [`remote_global_skills_project`].
-    pub(crate) fn global(remote_project: Option<Entity<Project>>) -> Self {
-        remote_project.map_or(SkillLocation::Local, SkillLocation::RemoteGlobal)
+    pub(crate) fn global(_remote_project: Option<Entity<Project>>) -> Self {
+        SkillLocation::Local
     }
 }
 
@@ -104,14 +99,12 @@ pub(crate) fn copy_skill_share_link(
     let fs = workspace::AppState::global(cx).fs.clone();
     cx.spawn(async move |settings_window, cx| {
         let content = match &location {
-            SkillLocation::Project { project, .. } | SkillLocation::RemoteGlobal(project) => {
-                project
-                    .update(cx, |project, cx| {
-                        project.open_local_buffer(&skill_file_path, cx)
-                    })
-                    .await
-                    .map(|buffer| buffer.update(cx, |buffer, _cx| buffer.text()))
-            }
+            SkillLocation::Project { project, .. } => project
+                .update(cx, |project, cx| {
+                    project.open_local_buffer(&skill_file_path, cx)
+                })
+                .await
+                .map(|buffer| buffer.update(cx, |buffer, _cx| buffer.text())),
             SkillLocation::Local => fs.load(&skill_file_path).await,
         };
         match content {
@@ -180,10 +173,6 @@ pub(crate) fn trash_skill(
                     Err(error) => Err(error),
                 }
             }
-            SkillLocation::RemoteGlobal(project) => {
-                cx.update(|cx| agent::trash_remote_global_skill(project, &directory_path, cx))
-                    .await
-            }
             SkillLocation::Local => fs
                 .trash(
                     &directory_path,
@@ -221,15 +210,9 @@ pub(crate) fn displayed_skills(
     let skill_index = cx.try_global::<SkillIndex>();
 
     match &settings_window.current_file {
-        SettingsUiFile::User => match remote_project {
-            Some(project) => skill_index
-                .and_then(|index| index.remote_global_skills.get(&project.entity_id()))
-                .cloned()
-                .unwrap_or_default(),
-            None => skill_index
-                .map(|index| index.global_skills.clone())
-                .unwrap_or_default(),
-        },
+        SettingsUiFile::User => skill_index
+            .map(|index| index.global_skills.clone())
+            .unwrap_or_default(),
         SettingsUiFile::Project((worktree_id, _)) => {
             let worktree_id = usize::from(*worktree_id);
             skill_index
@@ -262,14 +245,7 @@ pub(crate) fn render_skills_setup_page(
 ) -> AnyElement {
     let remote_project = remote_global_skills_project(settings_window, cx);
     let skills: Vec<Skill> = displayed_skills(settings_window, remote_project.as_ref(), cx);
-    // The user tab otherwise looks the same for this machine and a remote one.
-    let remote_host = match (&settings_window.current_file, &remote_project) {
-        (SettingsUiFile::User, Some(project)) => project
-            .read(cx)
-            .remote_connection_options(cx)
-            .map(|options| options.display_name()),
-        _ => None,
-    };
+    let remote_host: Option<String> = None;
 
     v_flex()
         .id("skills-page")

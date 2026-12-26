@@ -6127,7 +6127,6 @@ dependencies = [
  "paths",
  "project",
  "release_channel",
- "remote",
  "reqwest_client",
  "semver",
  "serde",
@@ -12812,14 +12811,8 @@ dependencies = [
 name = "notifications"
 version = "0.1.0"
 dependencies = [
- "anyhow",
- "client",
  "component",
- "futures-lite",
  "gpui",
- "rpc",
- "sum_tree",
- "time",
  "ui",
  "util",
  "workspace",

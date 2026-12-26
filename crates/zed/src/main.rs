@@ -2942,7 +2942,6 @@ pub fn run(hosted: bool) {
         theme_selector::init(cx);
         settings_profile_selector::init(cx);
         language_tools::init(cx);
-        notifications::init(app_state.client.clone(), app_state.user_store.clone(), cx);
         // zed-kask: D90 — upstream chained this inside the deleted collab_ui
         // crate's init; without it no TitleBar mounts and the workspace renders
         // without a title bar or the application (File/App) menus.

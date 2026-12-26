@@ -1142,6 +1142,22 @@ impl Domain for WorkspaceDb {
             DROP TABLE trusted_worktrees;
             ALTER TABLE trusted_worktrees_2 RENAME TO trusted_worktrees;
         ),
+        // zed-kask: remote editing removed — purge remote-host trust and
+        // remote workspace/toolchain rows so existing databases never promote
+        // remote-trusted paths to local trust or reopen remote paths locally.
+        sql!(
+            DELETE FROM trusted_worktrees
+            WHERE connection_kind IS NOT NULL
+                OR host IS NOT NULL
+                OR user IS NOT NULL
+                OR port IS NOT NULL;
+
+            DELETE FROM workspaces
+            WHERE remote_connection_id IS NOT NULL;
+
+            DELETE FROM user_toolchains
+            WHERE remote_connection_id IS NOT NULL;
+        ),
     ];
 
     // Allow recovering from bad migration that was initially shipped to nightly
@@ -3635,32 +3651,7 @@ mod tests {
         };
         assert_eq!(
             migrated_rows,
-            Vec::from([
-                row(
-                    "/docker",
-                    Some("docker"),
-                    Some("container"),
-                    Some("vscode"),
-                    None
-                ),
-                row("/local", None, None, None, None),
-                row(
-                    "/ssh",
-                    Some("ssh"),
-                    Some("server"),
-                    Some("user"),
-                    Some(2222)
-                ),
-                row(
-                    "/ssh",
-                    Some("ssh"),
-                    Some("server"),
-                    Some("user"),
-                    Some(2223)
-                ),
-                row("/ssh_no_user", Some("ssh"), Some("no-user"), None, None),
-                row("/wsl", Some("wsl"), Some("Ubuntu"), Some("user"), None),
-            ])
+            Vec::from([row("/local", None, None, None, None)])
         );
     }
 
