@@ -1,4 +1,8 @@
 #![forbid(unsafe_code)]
+// `clap` is in [dependencies] for the bin target (`src/main.rs`); the lib
+// itself does not use it, so `unused_crate_dependencies` fires on the lib
+// target. This is the legitimate bin-needs-dep case.
+#![allow(unused_crate_dependencies)]
 
 pub mod ast;
 pub mod churn;

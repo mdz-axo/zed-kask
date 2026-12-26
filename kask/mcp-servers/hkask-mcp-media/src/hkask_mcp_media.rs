@@ -553,11 +553,13 @@ impl MediaServer {
     #[doc(hidden)]
     pub fn combined_router() -> rmcp::handler::server::router::tool::ToolRouter<Self> {
         Self::gallery_router()
+            + Self::gallery_faces_assets_router()
             + Self::processing_router()
             + Self::audio_router()
             + Self::models_router()
             + Self::jobs_router()
             + Self::educt_router()
+            + Self::educt_passes_router()
             + Self::layers_store_router()
             + Self::layers_edl_router()
             + Self::voice_router()
