@@ -3,14 +3,14 @@ title: "Kask Dependency Minimization & Recomposition Plan"
 audience: [architects, developers, operators, agents]
 last_updated: 2026-12-26
 version: "1.0.0"
-status: "Proposed"
+status: "Waves 1-4 Completed (Wave 5 Deferred)"
 domain: "Kask dependency architecture & supply-chain minimization"
 mds_categories: [composition, governance, trust, lifecycle]
 ---
 
 # Kask Dependency Minimization & Recomposition Plan (2026-12-26)
 
-> **Status:** Proposed (advisory plan under `refactor-architecture`; awaiting operator `RA-1` routing signal before code execution).
+> **Status:** Waves 1–4 Completed (`ea274f0f2a`..`f7b094fb44`, 2026-12-26); Wave 5 (`r2d2`/`r2d2_sqlite`) deferred for separate operator decision.
 > **Baseline commit:** `6413edcf5f` (post-D147 workspace cleanup; `0` unused dependencies across all `52` Kask lib crates, `0` orphaned root `[workspace.dependencies]`, `51/51` fast static gates green).
 > **Goal:** Minimize external dependencies, duplicate versions, and security-advisory exposure on the Kask side **without sacrificing functionality or capabilities** — preferring deep-module recompositions that *improve* capability, isolation, or reliability while removing third-party surface.
 
