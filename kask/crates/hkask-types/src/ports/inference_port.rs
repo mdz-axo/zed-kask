@@ -2,7 +2,7 @@ use super::inference_types::InferenceStreamChunk;
 use super::inference_types::{ChatMessage, ChatToolDefinition, InferenceError, InferenceResult};
 use super::{EmbeddingBatch, EmbeddingGenerationError};
 use crate::template::LLMParameters;
-use futures_util::Stream;
+use futures::Stream;
 use serde::{Deserialize, Serialize};
 use std::future::Future;
 use std::pin::Pin;
@@ -168,7 +168,7 @@ pub trait InferencePort: Send + Sync {
         tools: Option<&[ChatToolDefinition]>,
     ) -> Pin<Box<dyn Stream<Item = Result<InferenceStreamChunk, InferenceError>> + Send + '_>> {
         let future = self.generate_with_messages(messages, parameters, model_override, tools);
-        Box::pin(futures_util::stream::once(async move {
+        Box::pin(futures::stream::once(async move {
             Ok(InferenceStreamChunk::from(future.await?))
         }))
     }
@@ -179,7 +179,7 @@ pub trait InferencePort: Send + Sync {
         parameters: &LLMParameters,
         n: usize,
     ) -> PortFuture<'_, Vec<InferenceResult>> {
-        use futures_util::future::join_all;
+        use futures::future::join_all;
         let futures: Vec<_> = (0..n)
             .map(|_| self.generate(prompt, parameters, None))
             .collect();
@@ -197,7 +197,7 @@ pub trait InferencePort: Send + Sync {
         tools: Option<&[ChatToolDefinition]>,
     ) -> Pin<Box<dyn Stream<Item = Result<InferenceStreamChunk, InferenceError>> + Send + '_>> {
         let future = self.generate(prompt, parameters, tools);
-        Box::pin(futures_util::stream::once(async move {
+        Box::pin(futures::stream::once(async move {
             Ok(InferenceStreamChunk::from(future.await?))
         }))
     }
@@ -212,7 +212,7 @@ pub trait InferencePort: Send + Sync {
     ) -> Pin<Box<dyn Stream<Item = Result<InferenceStreamChunk, InferenceError>> + Send + '_>> {
         if model_override.is_some() {
             let future = self.generate_with_model(prompt, parameters, model_override, tools);
-            Box::pin(futures_util::stream::once(async move {
+            Box::pin(futures::stream::once(async move {
                 Ok(InferenceStreamChunk::from(future.await?))
             }))
         } else {

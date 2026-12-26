@@ -51,7 +51,7 @@ use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use futures_util::FutureExt;
+use futures::FutureExt;
 use hkask_ipc_wire::inference_ipc::{
     INFERENCE_SOCKET_ENV, InferenceMethod, InferenceOutcome, InferenceParams, InferenceRequest,
     InferenceResponse, MAX_IPC_LINE_BYTES,

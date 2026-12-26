@@ -1073,7 +1073,7 @@ mod tests {
             properties: json!({}),
             origin: None,
         });
-        let yaml = serde_yaml::to_string(&existing).expect("serialize");
+        let yaml = serde_yaml_ng::to_string(&existing).expect("serialize");
         assert!(!yaml.contains("origin"), "{yaml}");
     }
 
@@ -1140,7 +1140,7 @@ mod tests {
     #[test]
     fn round_trips_through_yaml() {
         let output = build_graph(base_input()).expect("build");
-        let yaml = serde_yaml::to_string(&output.graph).expect("serialize");
+        let yaml = serde_yaml_ng::to_string(&output.graph).expect("serialize");
         let reparsed = crate::graph::parse_graph_yaml(&yaml).expect("parse");
         assert_eq!(reparsed, output.graph);
     }

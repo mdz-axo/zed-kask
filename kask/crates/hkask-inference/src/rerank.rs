@@ -29,7 +29,7 @@
 //!   group keeps its heuristic relative order in the consumer's stable
 //!   sort.
 
-use futures_util::StreamExt;
+use futures::StreamExt;
 use hkask_ipc_wire::inference_ipc::RerankScoreEntry;
 
 static RERANK_HTTP_CLIENT: std::sync::OnceLock<reqwest::Client> = std::sync::OnceLock::new();
@@ -300,7 +300,7 @@ pub async fn rerank_documents_local(
     // items, so the map closure is not higher-ranked over a borrowed item
     // (the `FnOnce`-not-general-enough class).
     let owned: Vec<String> = documents.to_vec();
-    let outcomes = futures_util::stream::iter(owned.into_iter().enumerate())
+    let outcomes = futures::stream::iter(owned.into_iter().enumerate())
         .map(|(index, document)| async move {
             (
                 index,

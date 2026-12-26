@@ -7545,7 +7545,7 @@ name = "hkask-inference"
 version = "0.42.3"
 dependencies = [
  "base64 0.22.1",
- "futures-util",
+ "futures 0.3.34",
  "hkask-ipc-wire",
  "hkask-types",
  "http",
@@ -7962,7 +7962,7 @@ dependencies = [
  "blake3",
  "chrono",
  "encoding_rs",
- "futures-util",
+ "futures 0.3.34",
  "hkask-bridge-ontology",
  "hkask-inference",
  "hkask-ipc-wire",
@@ -8353,7 +8353,7 @@ version = "0.42.3"
 dependencies = [
  "chrono",
  "dirs",
- "futures-util",
+ "futures 0.3.34",
  "hkask-bridge-ontology",
  "proptest",
  "rusqlite",
@@ -9666,7 +9666,6 @@ dependencies = [
  "collections",
  "credentials_provider",
  "futures 0.3.34",
- "futures-util",
  "gpui",
  "gpui_tokio",
  "hex",
