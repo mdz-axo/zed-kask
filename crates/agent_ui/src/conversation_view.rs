@@ -1138,11 +1138,8 @@ impl ConnectedServerState {
     }
 }
 
-/// Whether `agent` may run in `project` (S6). Shared projects accept the two
-/// native agents on the shared engine; the non-native test-only Stub is
-/// rejected.
-fn is_agent_supported_in_project(agent: &dyn AgentServer, project: &Project) -> bool {
-    !project.is_via_collab() || agent.is_native()
+fn is_agent_supported_in_project(_agent: &dyn AgentServer, _project: &Project) -> bool {
+    true
 }
 
 impl ConversationView {
@@ -11105,29 +11102,6 @@ pub(crate) mod tests {
             cx.delivered_system_notifications().is_empty(),
             "Notification should be closed when thread view is dropped"
         );
-    }
-
-    #[gpui::test]
-    async fn collab_gate_allows_native_agents_and_rejects_non_native(cx: &mut TestAppContext) {
-        init_test(cx);
-        let fs = FakeFs::new(cx.executor());
-        let project = Project::test(fs.clone(), [], cx).await;
-        project.update(cx, |project, _cx| project.mark_as_collab_for_testing());
-        let thread_store = cx.new(|cx| ThreadStore::new(cx));
-        let native = NativeAgentServer::new(fs.clone(), thread_store.clone());
-        let curator = agent::CuratorAgentServer::new(fs, thread_store);
-        let non_native = StubAgentServer::new(StubAgentConnection::new());
-
-        let (native_ok, curator_ok, non_native_ok) = project.read_with(cx, |project, _cx| {
-            (
-                is_agent_supported_in_project(&native, project),
-                is_agent_supported_in_project(&curator, project),
-                is_agent_supported_in_project(&non_native, project),
-            )
-        });
-        assert!(native_ok, "the Z-K agent is native in shared projects");
-        assert!(curator_ok, "the Curator is native in shared projects");
-        assert!(!non_native_ok, "non-native agents remain rejected");
     }
 
     async fn setup_conversation_view(

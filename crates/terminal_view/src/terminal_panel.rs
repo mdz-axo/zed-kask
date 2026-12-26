@@ -656,10 +656,6 @@ impl TerminalPanel {
 
         let project = workspace.read(cx).project().read(cx);
 
-        if project.is_via_collab() {
-            return Task::ready(Err(anyhow!("cannot spawn tasks as a guest")));
-        }
-
         let is_windows = project.path_style(cx).is_windows();
         let shell = task.shell.clone();
 

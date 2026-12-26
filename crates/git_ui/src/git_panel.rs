@@ -5693,8 +5693,8 @@ impl GitPanel {
         )
     }
 
-    fn can_push_and_pull(&self, cx: &App) -> bool {
-        !self.project.read(cx).is_via_collab()
+    fn can_push_and_pull(&self, _cx: &App) -> bool {
+        true
     }
 
     fn start_remote_operation(

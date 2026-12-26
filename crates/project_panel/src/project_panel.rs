@@ -931,7 +931,7 @@ impl ProjectPanel {
                 undo_manager: UndoManager::new(
                     workspace.weak_handle(),
                     weak_project_panel,
-                    project.read(cx).is_via_collab(),
+                    false,
                     &cx,
                 ),
             };
@@ -1160,7 +1160,7 @@ impl ProjectPanel {
             let is_unfoldable = auto_fold_dirs && self.is_unfoldable(entry, worktree);
             let is_read_only = project.is_read_only(cx);
             let is_remote = project.is_remote();
-            let is_collab = project.is_via_collab();
+            let is_collab = false;
             let is_local = project.is_local() || project.is_via_wsl_with_host_interop(cx);
             let file_name = Path::new(entry_file_name(entry, worktree.root_name()));
             let is_markdown =
@@ -7597,14 +7597,7 @@ impl Render for ProjectPanel {
         };
 
         // Trashing, undo, and redo rely on the `TrashProjectEntry` and
-        // `RestoreProjectEntry` messages, which older collab hosts can't
-        // decode, with the operation silently never completing. As such, we
-        // keep all three disabled for collab guests. Trashing is already
-        // disabled in collab today, so existing users will not lose any
-        // functionality and the plan is to eventually remove this check, once a
-        // considerable portion of collab hosts had the chance to upgrade to a
-        // version that understands these messages.
-        let is_collab = project.is_via_collab();
+        let is_collab = false;
         let is_local = project.is_local();
 
         if has_worktree {

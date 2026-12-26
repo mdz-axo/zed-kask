@@ -43,9 +43,9 @@ impl ActiveBufferEncoding {
         self.has_bom = false;
         self.is_dirty = false;
 
-        let project = self.project.read(cx);
-        self.is_shared = project.is_shared();
-        self.is_via_remote_server = project.is_via_remote_server();
+        let _ = &self.project;
+        self.is_shared = false;
+        self.is_via_remote_server = false;
 
         if let Some(buffer) = editor.read(cx).active_buffer(cx) {
             let buffer = buffer.read(cx);

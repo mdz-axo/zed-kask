@@ -1167,13 +1167,6 @@ impl BaseView {
 
 /// S11: collaboration workspaces support the native agents (the Z-K agent
 /// and Curator) and clamp non-native test identities to the Z-K agent.
-fn clamp_agent_for_collab(agent: Agent, is_via_collab: bool) -> Agent {
-    if is_via_collab && !agent.is_native() {
-        Agent::NativeAgent
-    } else {
-        agent
-    }
-}
 
 pub struct AgentPanel {
     workspace: WeakEntity<Workspace>,
@@ -1431,14 +1424,7 @@ impl AgentPanel {
                 let panel = cx.new(|cx| Self::new(workspace, window, cx));
 
                 panel.update(cx, |panel, cx| {
-                    let is_via_collab = panel.project.read(cx).is_via_collab();
-                    // Collab workspaces support the native agents (Z-K and
-                    // Curator); clamp non-native test identities so
-                    // `set_active` can't bypass the collab guard.
-                    let clamp =
-                        |agent: Agent| clamp_agent_for_collab(agent, is_via_collab);
-                    let global_fallback =
-                        global_last_used_agent.filter(|agent| !is_via_collab || agent.is_native());
+                    let global_fallback = global_last_used_agent;
 
                     if let Some(serialized_panel) = &serialized_panel {
                         panel.last_created_entry_kind = serialized_panel.last_created_entry_kind;
@@ -1455,7 +1441,7 @@ impl AgentPanel {
                     // selection, then the global last-used agent.
                     // Keep a session's agent so users can resume it after reinstalling the agent.
                     let restored_thread_agent = thread_to_restore.as_ref().and_then(|(info, _)| {
-                        let agent = clamp(info.agent_type.clone());
+                        let agent = info.agent_type.clone();
                         (info.session_id.is_some() || panel.should_restore_agent(&agent, cx))
                             .then_some(agent)
                     });
@@ -1463,7 +1449,6 @@ impl AgentPanel {
                         serialized_panel
                             .as_ref()
                             .and_then(|p| p.selected_agent.clone())
-                            .map(clamp)
                             .filter(|agent| panel.should_restore_agent(agent, cx))
                             .or_else(|| {
                                 global_fallback
@@ -1653,11 +1638,8 @@ impl AgentPanel {
         &self.connection_store
     }
 
-    pub fn selected_agent(&self, cx: &App) -> Agent {
-        clamp_agent_for_collab(
-            self.selected_agent.clone(),
-            self.project.read(cx).is_via_collab(),
-        )
+    pub fn selected_agent(&self, _cx: &App) -> Agent {
+        self.selected_agent.clone()
     }
 
     fn should_restore_agent(&self, _agent: &Agent, _cx: &App) -> bool {
@@ -1964,10 +1946,6 @@ impl AgentPanel {
     /// right away, if the panel is already showing the empty new-thread
     /// draft).
     pub fn select_agent(&mut self, agent: Agent, window: &mut Window, cx: &mut Context<Self>) {
-        if self.project.read(cx).is_via_collab() && !agent.is_native() {
-            return;
-        }
-
         let showing_new_draft = matches!(
             (&self.base_view, &self.draft_thread),
             (BaseView::AgentThread { conversation_view }, Some(draft))
@@ -3248,9 +3226,8 @@ impl AgentPanel {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> (ThreadId, Agent) {
-        let is_via_collab = self.project.read(cx).is_via_collab();
         let (agent, override_used) = match options.agent {
-            Some(agent) => (clamp_agent_for_collab(agent, is_via_collab), true),
+            Some(agent) => (agent, true),
             None => (self.selected_agent(cx), false),
         };
         // If the caller explicitly overrode the agent (e.g., the `create_thread`
@@ -4199,10 +4176,6 @@ impl AgentPanel {
             conversation_view.update(cx, |conversation_view, cx| {
                 conversation_view.set_work_dirs(new_work_dirs.clone(), cx);
             });
-        }
-
-        if self.project.read(cx).is_via_collab() {
-            return;
         }
 
         // Update metadata store so threads' path lists stay in sync with
@@ -6826,7 +6799,7 @@ mod tests {
     use parking_lot::Mutex;
     use project::AgentId;
     use project::{Project, WorktreePaths};
-    use settings::{SettingsStore, WorkingDirectory};
+    use settings::SettingsStore;
     use std::any::Any;
 
     use serde_json::json;
@@ -7637,73 +7610,6 @@ mod tests {
                 "active terminal metadata should be restored into the loaded panel"
             );
         });
-    }
-
-    #[gpui::test]
-    async fn test_terminal_restore_working_directory_does_not_read_leased_workspace(
-        cx: &mut TestAppContext,
-    ) {
-        init_test(cx);
-        cx.update(|cx| {
-            agent::ThreadStore::init_global(cx);
-            language_model::LanguageModelRegistry::test(cx);
-
-            SettingsStore::update_global(cx, |store, cx| {
-                store.update_user_settings(cx, |settings| {
-                    settings
-                        .terminal
-                        .get_or_insert_default()
-                        .project
-                        .working_directory = Some(WorkingDirectory::AlwaysHome);
-                });
-            });
-        });
-
-        let fs = FakeFs::new(cx.executor());
-        let project = Project::test(fs, [], cx).await;
-        project.update(cx, |project, _cx| {
-            project.mark_as_collab_for_testing();
-        });
-        project.read_with(cx, |project, _cx| {
-            assert!(project.is_remote());
-        });
-
-        let multi_workspace =
-            cx.add_window(|window, cx| MultiWorkspace::test_new(project.clone(), window, cx));
-        let workspace = multi_workspace
-            .read_with(cx, |multi_workspace, _cx| {
-                multi_workspace.workspace().clone()
-            })
-            .expect("multi workspace should have an active workspace");
-        let cx = &mut VisualTestContext::from_window(multi_workspace.into(), cx);
-        let panel = workspace.update_in(cx, |workspace, window, cx| {
-            cx.new(|cx| AgentPanel::new(workspace, window, cx))
-        });
-
-        assert_eq!(
-            workspace.read_with(cx, |workspace, cx| {
-                terminal_view::default_working_directory(workspace, cx)
-            }),
-            None
-        );
-
-        let metadata = TerminalThreadMetadata {
-            terminal_id: TerminalId::new(),
-            title: "Dev Server".into(),
-            custom_title: None,
-            created_at: Utc::now(),
-            worktree_paths: project.read_with(cx, |project, cx| project.worktree_paths(cx)),
-            working_directory: None,
-        };
-        assert_eq!(metadata.working_directory, None);
-
-        let working_directory = workspace.update_in(cx, |workspace, _window, cx| {
-            panel
-                .read(cx)
-                .terminal_restore_working_directory(&metadata, Some(workspace), cx)
-        });
-
-        assert_eq!(working_directory, None);
     }
 
     #[gpui::test]
@@ -14220,22 +14126,6 @@ mod tests {
         }
     }
 
-    // expect: [S11] collab admits the native agents and clamps the non-native
-    // test-only Stub agent. External/custom harnesses no longer exist.
-    #[test]
-    fn collab_clamp_allows_native_agents_and_clamps_non_native() {
-        assert_eq!(
-            clamp_agent_for_collab(Agent::NativeAgent, true),
-            Agent::NativeAgent
-        );
-        assert_eq!(clamp_agent_for_collab(Agent::Curator, true), Agent::Curator);
-        assert_eq!(
-            clamp_agent_for_collab(Agent::Stub, true),
-            Agent::NativeAgent
-        );
-        assert_eq!(clamp_agent_for_collab(Agent::Stub, false), Agent::Stub);
-    }
-
     #[gpui::test]
     async fn test_create_thread_with_options_retains_thread_and_restores_agent(
         cx: &mut TestAppContext,
@@ -14319,162 +14209,6 @@ mod tests {
                 "selected_agent should be restored to the original after an agent override"
             );
         });
-    }
-
-    /// S11: collab admits Curator as a native agent; the non-native
-    /// test-only Stub remains clamped to the Z-K agent.
-    #[gpui::test]
-    async fn collab_selected_agent_allows_curator(cx: &mut TestAppContext) {
-        let (panel, mut cx) = setup_panel(cx).await;
-        let project = panel.read_with(&cx, |panel, _| panel.project.clone());
-        project.update(&mut cx, |project, _| project.mark_as_collab_for_testing());
-
-        panel.update(&mut cx, |panel, _cx| {
-            panel.selected_agent = Agent::Curator;
-        });
-        assert_eq!(
-            panel.read_with(&cx, |panel, cx| panel.selected_agent(cx)),
-            Agent::Curator,
-            "Curator is native and must remain selectable in collab"
-        );
-
-        panel.update(&mut cx, |panel, _cx| {
-            panel.selected_agent = Agent::Stub;
-        });
-        assert_eq!(
-            panel.read_with(&cx, |panel, cx| panel.selected_agent(cx)),
-            Agent::NativeAgent,
-            "the non-native Stub agent is clamped in collab"
-        );
-    }
-
-    /// S11: `create_thread_with_options` honors native overrides in collab,
-    /// clamps non-native overrides, and never lets an agent-initiated call
-    /// change the panel's selected agent.
-    #[gpui::test]
-    async fn collab_create_thread_with_options_honors_native_agents(cx: &mut TestAppContext) {
-        let (panel, mut cx) = setup_panel(cx).await;
-        let _stub_connection =
-            crate::test_support::set_stub_agent_connection(StubAgentConnection::new());
-        let project = panel.read_with(&cx, |panel, _| panel.project.clone());
-        project.update(&mut cx, |project, _| project.mark_as_collab_for_testing());
-
-        // No override: the selected Curator backs the thread.
-        panel.update(&mut cx, |panel, _cx| {
-            panel.selected_agent = Agent::Curator;
-        });
-        let (_id, used_agent) = panel.update_in(&mut cx, |panel, window, cx| {
-            panel.create_thread_with_options(
-                CreateThreadOptions::default(),
-                AgentThreadSource::AgentPanel,
-                window,
-                cx,
-            )
-        });
-        assert_eq!(used_agent, Agent::Curator);
-
-        // Native override: Curator is honored and the selection is restored.
-        panel.update(&mut cx, |panel, _cx| {
-            panel.selected_agent = Agent::NativeAgent;
-        });
-        let (_id, used_agent) = panel.update_in(&mut cx, |panel, window, cx| {
-            panel.create_thread_with_options(
-                CreateThreadOptions {
-                    agent: Some(Agent::Curator),
-                    ..Default::default()
-                },
-                AgentThreadSource::AgentPanel,
-                window,
-                cx,
-            )
-        });
-        assert_eq!(used_agent, Agent::Curator);
-        assert_eq!(
-            panel.read_with(&cx, |panel, _| panel.selected_agent.clone()),
-            Agent::NativeAgent,
-            "an honored override must not change the panel's selected agent"
-        );
-
-        // Non-native override: clamped to the Z-K agent, selection restored.
-        panel.update(&mut cx, |panel, _cx| {
-            panel.selected_agent = Agent::Curator;
-        });
-        let (_id, used_agent) = panel.update_in(&mut cx, |panel, window, cx| {
-            panel.create_thread_with_options(
-                CreateThreadOptions {
-                    agent: Some(Agent::Stub),
-                    ..Default::default()
-                },
-                AgentThreadSource::AgentPanel,
-                window,
-                cx,
-            )
-        });
-        assert_eq!(used_agent, Agent::NativeAgent);
-        assert_eq!(
-            panel.read_with(&cx, |panel, _| panel.selected_agent.clone()),
-            Agent::Curator,
-            "a clamped override must not change the panel's selected agent"
-        );
-    }
-
-    /// S11: collab restores a Curator draft as Curator.
-    #[gpui::test]
-    async fn collab_restore_new_draft_allows_curator(cx: &mut TestAppContext) {
-        let (panel, mut cx) = setup_panel(cx).await;
-        cx.update(|_window, cx| {
-            ThreadMetadataStore::init_global(cx);
-        });
-        let project = panel.read_with(&cx, |panel, _| panel.project.clone());
-        project.update(&mut cx, |project, _| project.mark_as_collab_for_testing());
-
-        let curator_draft = ThreadId::new();
-        cx.update(|_window, cx| {
-            ThreadMetadataStore::global(cx).update(cx, |store, cx| {
-                store.save(
-                    crate::thread_metadata_store::ThreadMetadata {
-                        thread_id: curator_draft,
-                        session_id: None,
-                        agent_id: Agent::Curator.id(),
-                        title: Some("Curator draft".into()),
-                        title_override: None,
-                        updated_at: Utc::now(),
-                        created_at: Some(Utc::now()),
-                        interacted_at: None,
-                        worktree_paths: WorktreePaths::from_folder_paths(&PathList::default()),
-                        archived: false,
-                    },
-                    cx,
-                );
-            });
-        });
-
-        panel.update_in(&mut cx, |panel, window, cx| {
-            panel.restore_new_draft(curator_draft, window, cx);
-        });
-
-        panel.read_with(&cx, |panel, cx| {
-            let draft = panel.draft_thread.as_ref().expect("draft restored");
-            assert_eq!(*draft.read(cx).agent_key(), Agent::Curator);
-        });
-    }
-
-    /// S11: the sibling-model catalog advertises Curator in collab.
-    #[gpui::test]
-    async fn collab_list_available_agents_includes_curator(cx: &mut TestAppContext) {
-        let (panel, mut cx) = setup_panel(cx).await;
-        let project = panel.read_with(&cx, |panel, _| panel.project.clone());
-        project.update(&mut cx, |project, _| project.mark_as_collab_for_testing());
-
-        let host = panel.update_in(&mut cx, |_panel, window, cx| {
-            AgentPanelSiblingHost::new(cx.weak_entity(), window.window_handle())
-        });
-        let agents = cx
-            .update(|_window, cx| agent::SiblingThreadHost::list_available_agents(&host, cx))
-            .expect("list available agents");
-        let ids: Vec<String> = agents.agents.iter().map(|agent| agent.id.clone()).collect();
-        assert!(ids.contains(&agent::ZED_AGENT_ID.to_string()));
-        assert!(ids.contains(&agent::CURATOR_AGENT_ID.to_string()));
     }
 
     /// S6 target: the main Agent Panel supplies the native thread store to
