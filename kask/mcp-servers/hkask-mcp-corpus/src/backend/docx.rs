@@ -1,31 +1,27 @@
-//! DOCX backend — uses `docx-rs` to read the document and traverse its
-//! `Document → DocumentChild` tree into `DocStructure` blocks.
+//! DOCX backend — reads `word/document.xml` from a single-pass bounded
+//! [`VerifiedZip`] and streams its OOXML body with `quick-xml` into
+//! [`DocStructure`] blocks.
 //!
-//! Headings are detected from paragraph style IDs (`Heading1`–`Heading6`).
-//! Paragraphs without a heading style become `Block::Paragraph`. Tables become
-//! `Block::Table` with cell text extracted via `Paragraph::raw_text()`.
+//! Headings are detected from paragraph style IDs (`Heading1`–`Heading6`, plus
+//! `Title` as level 1). Paragraphs without a heading style become
+//! `Block::Paragraph`. Tables (including nested tables, flattened with `\t` /
+//! `\n` separators) become `Block::Table`.
 
-use super::{BackendError, DocumentBackend};
-use docx_rs::{
-    DocumentChild, Paragraph, ParagraphProperty, RunChild, TableCellContent, TableChild,
-    TableRowChild, read_docx,
-};
 use hkask_types::document::{Block, DocStructure, Page};
+use quick_xml::Reader;
+use quick_xml::events::Event;
+
+use super::archive::{VerifiedZip, push_xml_ref};
+use super::{BackendError, DocumentBackend};
 
 /// DOCX document backend.
 pub(crate) struct DocxBackend;
 
 impl DocumentBackend for DocxBackend {
     fn parse(&self, path: &str) -> Result<DocStructure, BackendError> {
-        let bytes = super::archive::read_compressed(path)?;
-        super::archive::preflight_bytes(&bytes, path, "docx")?;
-        let docx = read_docx(&bytes).map_err(|e| BackendError::Parse {
-            format: "docx",
-            path: path.to_string(),
-            message: e.to_string(),
-        })?;
-
-        let blocks = traverse_document(&docx.document.children);
+        let mut zip = VerifiedZip::open_path(path, "docx")?;
+        let xml = zip.read_entry_utf8("word/document.xml")?;
+        let blocks = parse_document_xml(&xml, path)?;
 
         if blocks.is_empty() {
             return Err(BackendError::Parse {
@@ -45,92 +41,226 @@ impl DocumentBackend for DocxBackend {
     }
 }
 
-/// Traverse `DocumentChild` nodes, producing `Block`s in document order.
-fn traverse_document(children: &[DocumentChild]) -> Vec<Block> {
-    let mut blocks = Vec::new();
-    for child in children {
-        match child {
-            DocumentChild::Paragraph(para) => {
-                if let Some(block) = paragraph_to_block(para) {
-                    blocks.push(block);
-                }
-            }
-            DocumentChild::Table(table) => {
-                let rows = table_to_rows(table.rows.as_slice());
-                if !rows.is_empty() {
-                    blocks.push(Block::Table { rows });
-                }
-            }
-            // Bookmark/Comment/Section/TOC/StructuredDataTag — no text content
-            _ => {}
-        }
-    }
-    blocks
+struct ActiveParagraph {
+    style: Option<String>,
+    text: String,
+    in_ppr: bool,
+    in_text: bool,
 }
 
-/// Convert a DOCX paragraph to a `Block`.
-///
-/// Returns `None` for empty paragraphs (no text). Heading detection uses the
-/// paragraph's style ID — DOCX headings have style IDs like "Heading1",
-/// "Heading2", etc. (case-insensitive match).
-fn paragraph_to_block(para: &Paragraph) -> Option<Block> {
-    let text = paragraph_text(para);
-    if text.trim().is_empty() {
-        return None;
-    }
-    let style = paragraph_style_id(&para.property);
-    if let Some(level) = heading_level_from_style(style) {
-        Some(Block::Heading { level, text })
-    } else {
-        Some(Block::Paragraph { text })
-    }
+struct ActiveTable {
+    rows: Vec<Vec<String>>,
+    current_row: Option<Vec<String>>,
+    current_cell: Option<String>,
 }
 
-/// Extract text from a paragraph by traversing its runs.
-///
-/// Uses `raw_text()` when available (concatenates all run text). For
-/// paragraphs with hyperlinks (which `raw_text` may skip), we also traverse
-/// `ParagraphChild` manually as a fallback.
-fn paragraph_text(para: &Paragraph) -> String {
-    // `raw_text()` handles the common case (runs with text).
-    let raw = para.raw_text();
-    if !raw.is_empty() {
-        return raw;
-    }
-    // Fallback: traverse children manually for hyperlinks and other non-run text.
-    let mut text = String::new();
-    for child in &para.children {
-        match child {
-            docx_rs::ParagraphChild::Run(run) => {
-                for rc in &run.children {
-                    if let RunChild::Text(t) = rc {
-                        text.push_str(&t.text);
+fn parse_document_xml(xml: &str, path: &str) -> Result<Vec<Block>, BackendError> {
+    let mut reader = Reader::from_str(xml);
+    reader.config_mut().trim_text(false);
+
+    let mut blocks: Vec<Block> = Vec::new();
+    let mut in_body = false;
+    let mut table_stack: Vec<ActiveTable> = Vec::new();
+    let mut current_para: Option<ActiveParagraph> = None;
+
+    loop {
+        match reader.read_event() {
+            Ok(Event::Start(ref e)) => {
+                let local = e.local_name();
+                match local.as_ref() {
+                    b"body" => in_body = true,
+                    b"tbl" if in_body => {
+                        table_stack.push(ActiveTable {
+                            rows: Vec::new(),
+                            current_row: None,
+                            current_cell: None,
+                        });
                     }
+                    b"tr" if in_body => {
+                        if let Some(tbl) = table_stack.last_mut() {
+                            tbl.current_row = Some(Vec::new());
+                        }
+                    }
+                    b"tc" if in_body => {
+                        if let Some(tbl) = table_stack.last_mut() {
+                            tbl.current_cell = Some(String::new());
+                        }
+                    }
+                    b"p" if in_body => {
+                        current_para = Some(ActiveParagraph {
+                            style: None,
+                            text: String::new(),
+                            in_ppr: false,
+                            in_text: false,
+                        });
+                    }
+                    b"pPr" if in_body => {
+                        if let Some(p) = current_para.as_mut() {
+                            p.in_ppr = true;
+                        }
+                    }
+                    b"pStyle" if in_body => {
+                        if let Some(p) = current_para.as_mut()
+                            && p.in_ppr
+                            && let Some(val) = attr_val(e, b"val")
+                        {
+                            p.style = Some(val);
+                        }
+                    }
+                    b"t" if in_body => {
+                        if let Some(p) = current_para.as_mut() {
+                            p.in_text = true;
+                        }
+                    }
+                    b"tab" if in_body => {
+                        if let Some(p) = current_para.as_mut() {
+                            p.text.push('\t');
+                        }
+                    }
+                    b"br" | b"cr" if in_body => {
+                        if let Some(p) = current_para.as_mut() {
+                            p.text.push('\n');
+                        }
+                    }
+                    _ => {}
                 }
             }
-            docx_rs::ParagraphChild::Hyperlink(hyper) => {
-                for pc in &hyper.children {
-                    if let docx_rs::ParagraphChild::Run(run) = pc {
-                        for rc in &run.children {
-                            if let RunChild::Text(t) = rc {
-                                text.push_str(&t.text);
+            Ok(Event::Empty(ref e)) if in_body => {
+                let local = e.local_name();
+                match local.as_ref() {
+                    b"pStyle" => {
+                        if let Some(p) = current_para.as_mut()
+                            && p.in_ppr
+                            && let Some(val) = attr_val(e, b"val")
+                        {
+                            p.style = Some(val);
+                        }
+                    }
+                    b"tab" => {
+                        if let Some(p) = current_para.as_mut() {
+                            p.text.push('\t');
+                        }
+                    }
+                    b"br" | b"cr" => {
+                        if let Some(p) = current_para.as_mut() {
+                            p.text.push('\n');
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            Ok(Event::Text(ref e)) if in_body => {
+                if let Some(p) = current_para.as_mut()
+                    && p.in_text
+                    && let Ok(decoded) = e.decode()
+                {
+                    p.text.push_str(decoded.as_ref());
+                }
+            }
+            Ok(Event::GeneralRef(ref e)) if in_body => {
+                if let Some(p) = current_para.as_mut()
+                    && p.in_text
+                {
+                    push_xml_ref(&mut p.text, e);
+                }
+            }
+            Ok(Event::End(ref e)) => {
+                let local = e.local_name();
+                match local.as_ref() {
+                    b"body" => in_body = false,
+                    b"t" if in_body => {
+                        if let Some(p) = current_para.as_mut() {
+                            p.in_text = false;
+                        }
+                    }
+                    b"pPr" if in_body => {
+                        if let Some(p) = current_para.as_mut() {
+                            p.in_ppr = false;
+                        }
+                    }
+                    b"p" if in_body => {
+                        if let Some(para) = current_para.take() {
+                            if let Some(tbl) = table_stack.last_mut()
+                                && let Some(cell) = tbl.current_cell.as_mut()
+                            {
+                                if !cell.is_empty() {
+                                    cell.push('\n');
+                                }
+                                cell.push_str(&para.text);
+                            } else if !para.text.trim().is_empty() {
+                                if let Some(level) = heading_level_from_style(para.style.as_deref())
+                                {
+                                    blocks.push(Block::Heading {
+                                        level,
+                                        text: para.text,
+                                    });
+                                } else {
+                                    blocks.push(Block::Paragraph { text: para.text });
+                                }
                             }
                         }
                     }
+                    b"tc" if in_body => {
+                        if let Some(tbl) = table_stack.last_mut()
+                            && let Some(cell) = tbl.current_cell.take()
+                            && let Some(row) = tbl.current_row.as_mut()
+                        {
+                            row.push(cell);
+                        }
+                    }
+                    b"tr" if in_body => {
+                        if let Some(tbl) = table_stack.last_mut()
+                            && let Some(row) = tbl.current_row.take()
+                            && !row.is_empty()
+                        {
+                            tbl.rows.push(row);
+                        }
+                    }
+                    b"tbl" if in_body => {
+                        if let Some(finished) = table_stack.pop() {
+                            if let Some(parent) = table_stack.last_mut()
+                                && let Some(cell) = parent.current_cell.as_mut()
+                            {
+                                for row in finished.rows {
+                                    if !cell.is_empty() {
+                                        cell.push('\n');
+                                    }
+                                    cell.push_str(&row.join("\t"));
+                                }
+                            } else if !finished.rows.is_empty() {
+                                blocks.push(Block::Table {
+                                    rows: finished.rows,
+                                });
+                            }
+                        }
+                    }
+                    _ => {}
                 }
+            }
+            Ok(Event::Eof) => break,
+            Err(error) => {
+                return Err(BackendError::Parse {
+                    format: "docx",
+                    path: path.to_string(),
+                    message: format!("malformed DOCX XML: {error}"),
+                });
             }
             _ => {}
         }
     }
-    text
+
+    Ok(blocks)
 }
 
-/// Extract the style ID from a `ParagraphProperty`.
-///
-/// `ParagraphProperty` has a `style: Option<ParagraphStyle>` field;
-/// `ParagraphStyle` has a `val: String` field.
-fn paragraph_style_id(prop: &ParagraphProperty) -> Option<&str> {
-    prop.style.as_ref().map(|s| s.val.as_str())
+fn attr_val(e: &quick_xml::events::BytesStart<'_>, target_local: &[u8]) -> Option<String> {
+    for attr in e.attributes().flatten() {
+        if attr.key.local_name().as_ref() == target_local
+            && let Ok(val) = attr.normalized_value(quick_xml::XmlVersion::Implicit1_0)
+        {
+            return Some(val.into_owned());
+        }
+    }
+    None
 }
 
 /// Map a DOCX style ID to a heading level (1–6).
@@ -146,51 +276,7 @@ fn heading_level_from_style(style: Option<&str>) -> Option<u8> {
     lower
         .strip_prefix("heading")
         .and_then(|n| n.parse::<u8>().ok())
-}
-
-/// Convert a table's `TableChild` rows into `Vec<Vec<String>>`.
-fn table_to_rows(rows: &[TableChild]) -> Vec<Vec<String>> {
-    rows.iter()
-        .filter_map(|child| match child {
-            TableChild::TableRow(row) => {
-                let cells: Vec<String> = row
-                    .cells
-                    .iter()
-                    .map(|rc| match rc {
-                        TableRowChild::TableCell(cell) => table_cell_text(cell),
-                    })
-                    .collect();
-                if cells.is_empty() { None } else { Some(cells) }
-            }
-        })
-        .collect()
-}
-
-/// Extract text from a table cell by concatenating all paragraph text.
-fn table_cell_text(cell: &docx_rs::TableCell) -> String {
-    let mut text = String::new();
-    for content in &cell.children {
-        match content {
-            TableCellContent::Paragraph(para) => {
-                if !text.is_empty() {
-                    text.push('\n');
-                }
-                text.push_str(&paragraph_text(para));
-            }
-            TableCellContent::Table(inner) => {
-                // Nested table — flatten with a separator
-                let inner_rows = table_to_rows(inner.rows.as_slice());
-                for row in inner_rows {
-                    if !text.is_empty() {
-                        text.push('\n');
-                    }
-                    text.push_str(&row.join("\t"));
-                }
-            }
-            _ => {}
-        }
-    }
-    text
+        .filter(|&level| (1..=6).contains(&level))
 }
 
 #[cfg(test)]

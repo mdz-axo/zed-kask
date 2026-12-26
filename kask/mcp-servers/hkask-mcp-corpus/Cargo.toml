@@ -24,13 +24,12 @@ base64.workspace = true
 
 
 # Office format backends (S2: backend/pipeline separation)
-# docx-rs: DOCX reader (paragraphs, tables, lists, headings)
-docx-rs.workspace = true
+# Single-pass bounded ZIP container reader (zip 9, unified with calamine) +
+# quick-xml OOXML walkers for DOCX and PPTX.
 zip.workspace = true
+quick-xml.workspace = true
 # calamine: XLSX/XLS/ODS reader (pure Rust, MIT)
 calamine.workspace = true
-# pptx-to-md: PPTX/ODP reader (extracts slide text to markdown)
-pptx-to-md.workspace = true
 
 # Knowledge pipeline (from doc-knowledge)
 hkask-memory.workspace = true

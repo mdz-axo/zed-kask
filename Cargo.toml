@@ -906,10 +906,8 @@ llama-cpp-sys-2 = "=0.1.161"
 rusqlite = { version = "0.32", features = ["bundled-sqlcipher", "blob", "backup"] }
 # Single-source-of-truth for kask-only third-party crates consumed by hKask crates.
 sqlite-vec = "0.1"
-docx-rs = "0.4"
-zip = { version = "8.6", default-features = false, features = ["deflate"] }
+zip = { version = "9", default-features = false, features = ["deflate"] }
 calamine = "0.39"
-pptx-to-md = "0.1"
 # hkask-bridge-ontology build.rs: reads the vendored RDF ontology sources.
 oxrdf = "0.3"
 oxrdfio = "0.2"
