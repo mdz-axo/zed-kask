@@ -1331,8 +1331,12 @@ impl GalleryStore {
         let id = uuid::Uuid::new_v4().to_string();
         let now = now_rfc3339();
         self.driver.execute(
-            "INSERT OR IGNORE INTO face_registry (id, first_name, last_name, image_id, status, notes, created_at, updated_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?7)",
+            "INSERT INTO face_registry (id, first_name, last_name, image_id, status, notes, created_at, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?7)
+             ON CONFLICT(first_name, last_name, image_id) DO UPDATE SET
+                 status = excluded.status,
+                 notes = excluded.notes,
+                 updated_at = excluded.updated_at",
             &[
                 DbValue::Text(id),
                 DbValue::Text(first_name.to_string()),

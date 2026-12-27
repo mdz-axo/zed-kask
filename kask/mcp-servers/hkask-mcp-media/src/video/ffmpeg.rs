@@ -1841,7 +1841,10 @@ impl FfmpegRunner {
             .arg("-ar")
             .arg("16000") // 16kHz sample rate (good for Whisper)
             .arg(output.path());
-        Self::run_to_completion(command, "audio capture").await?;
+        let capture_timeout = ffmpeg_timeout().max(Duration::from_secs(
+            duration_secs.ceil().max(1.0) as u64 + 60,
+        ));
+        Self::run_to_completion_with_timeout(command, "audio capture", capture_timeout).await?;
 
         let output = output.commit();
         tracing::info!(target: "hkask.mcp.media.ffmpeg", duration = %duration_secs, output = %output.display(), "Audio captured");
@@ -1939,11 +1942,24 @@ impl FfmpegRunner {
 
         let output = RollbackOwnedOutput::new(self.output_path("mp4"));
 
-        // Write concat list
+        // Write concat list — absolutize relative paths because FFmpeg resolves
+        // relative entries in a concat list against the list file's directory (`temp_dir`).
+        let cwd = std::env::current_dir().map_err(|e| {
+            crate::MediaError::FfmpegFailed(format!("Failed to resolve current directory: {e}"))
+        })?;
         let list_path = RollbackOwnedOutput::new(self.output_path("txt"));
         let list_content: String = video_paths
             .iter()
-            .map(|p| format!("file '{}'", p.replace('\'', "'\\''")))
+            .map(|p| {
+                let path = std::path::Path::new(p);
+                let resolved = if path.is_absolute() {
+                    path.to_path_buf()
+                } else {
+                    cwd.join(path)
+                };
+                let s = resolved.to_string_lossy();
+                format!("file '{}'", s.replace('\'', "'\\''"))
+            })
             .collect::<Vec<_>>()
             .join("\n");
         self.concat_via_list(&list_path, &list_content, &output, "concat")

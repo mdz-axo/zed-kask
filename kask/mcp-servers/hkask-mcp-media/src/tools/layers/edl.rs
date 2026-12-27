@@ -143,10 +143,17 @@ impl MediaServer {
             let _admission = self.admit_heavy_operation()?;
             crate::admit_media_source(&request.media_path).await?;
             let ffmpeg = self.require_ffmpeg()?;
-            let probe = ffmpeg
-                .probe(&request.media_path)
-                .await
-                .map_err(map_media_error)?;
+            // ffmpeg's protocol whitelist is file,pipe: a remote recording
+            // is captured to a private local snapshot before probing and
+            // rendering. Layer lookup keeps the caller's source identity.
+            let snapshot = crate::tools::processing::capture_remote_ffmpeg_input(
+                &self.gallery_store,
+                &request.media_path,
+            )
+            .await?;
+            let input_path =
+                crate::tools::processing::ffmpeg_input_path(&request.media_path, &snapshot);
+            let probe = ffmpeg.probe(&input_path).await.map_err(map_media_error)?;
             if !probe.has_video_stream {
                 return Err(McpToolError::invalid_argument(format!(
                     "redaction render requires a video stream; {} has none",
@@ -171,15 +178,14 @@ impl MediaServer {
                 ))
             })?;
             let keyframe_times = ffmpeg
-                .video_keyframe_times(&request.media_path)
+                .video_keyframe_times(&input_path)
                 .await
                 .map_err(map_media_error)?;
             let plan = redaction::build_segment_plan(&decisions, duration_secs, &keyframe_times);
             let mut intermediates =
                 crate::assets::ScratchIntermediates::new("layers_render_redactions");
             let split_parts =
-                split_stream_copy_parts(ffmpeg, &request.media_path, &plan, &mut intermediates)
-                    .await?;
+                split_stream_copy_parts(ffmpeg, &input_path, &plan, &mut intermediates).await?;
             let mut segment_paths: Vec<std::path::PathBuf> = Vec::with_capacity(plan.len());
             let mut applied_items = Vec::new();
             for (index, segment) in plan.iter().enumerate() {
@@ -220,7 +226,7 @@ impl MediaServer {
                         applied_items.extend(applied);
                         let rendered = ffmpeg
                             .clip_filtered(
-                                &request.media_path,
+                                &input_path,
                                 segment.start_sec as f32,
                                 segment.end_sec as f32,
                                 &graph,
