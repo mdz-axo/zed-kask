@@ -981,8 +981,11 @@ impl ExperimentationServer {
                     .seal_for_experiment(&request.experiment_id)
                     .map_err(map_experimentation_error)?
                     .is_some();
+                let within_budget =
+                    existing.is_some() || used.saturating_add(run_count) <= experiment.max_runs;
                 let dispatch_allowed = experiment.status != ExperimentStatus::Resolved
-                    && (sealed || variant.role == VARIANT_ROLE_BASELINE);
+                    && (sealed || variant.role == VARIANT_ROLE_BASELINE)
+                    && within_budget;
                 return Ok(serde_json::json!({
                     "dry_run": true,
                     "request_digest": digest,

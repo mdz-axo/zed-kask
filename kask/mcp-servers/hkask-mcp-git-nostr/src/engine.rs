@@ -646,9 +646,13 @@ impl Engine {
             git.add_remote("origin", &fork_origin).await?;
             git.config_set("remote.pushDefault", "origin").await?;
         }
-        if let Some(plan) = &plan {
-            configure_instead_of(&git, &fork_origin, &plan.clone_url, Some(&plan.push_url)).await?;
-        }
+        configure_instead_of(
+            &git,
+            &fork_origin,
+            &clone_url,
+            plan.as_ref().map(|p| p.push_url.as_str()),
+        )
+        .await?;
         Ok(json!({
             "fork": fork_origin,
             "created": creating,
@@ -694,9 +698,11 @@ impl Engine {
             return Err("repository has no clone URLs".to_string());
         }
         ctx.progress(format!("setting push URL for {}", resolved.coordinate));
-        git.config_unset_all(&format!("url.{push}.pushinsteadof"))
-            .await
-            .ok();
+        for (key, value) in git.config_regexp("^url\\..*\\.pushinsteadof$").await? {
+            if value == origin {
+                let _ = git.config_unset_all(&key).await;
+            }
+        }
         git.config_set(&format!("url.{push}.pushInsteadOf"), &origin)
             .await?;
         git.config_unset_all("remote.origin.pushurl").await?;

@@ -164,6 +164,15 @@ impl HostingProvider {
                 .to_string(),
         };
         credential_approve(git, self.credential_url(), &username, token).await?;
+        let verified = credential_fill(git, self.credential_url()).await?;
+        if verified.is_none() {
+            return Err(
+                "git credential approve succeeded but git credential fill returned no stored \
+                 credential — configure a Git credential helper (e.g. `git config credential.helper`) \
+                 before logging in"
+                    .to_string(),
+            );
+        }
         Ok(username)
     }
 

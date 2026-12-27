@@ -359,12 +359,14 @@ impl Engine {
                     .and_then(Value::as_str)
                     .unwrap_or_default()
                     .to_string();
-                let nevent = encode_nevent(
-                    &event_id,
-                    &target.relays,
-                    &target.owner_pubkey,
-                    KIND_PULL_REQUEST,
-                )?;
+                let author_pubkey = existing
+                    .get("pubkey")
+                    .and_then(Value::as_str)
+                    .map(str::to_string)
+                    .or_else(|| self.nostr.configured_pubkey())
+                    .unwrap_or_else(|| target.owner_pubkey.clone());
+                let nevent =
+                    encode_nevent(&event_id, &target.relays, &author_pubkey, KIND_PULL_REQUEST)?;
                 git.config_add(&format!("branch.{branch}.nostr-pr"), &nevent)
                     .await?;
                 ctx.stage("pr_revision", StageState::Succeeded, None);
@@ -401,10 +403,14 @@ impl Engine {
             );
             return Err("no relay accepted the pull request".to_string());
         }
+        let author_pubkey = self
+            .nostr
+            .configured_pubkey()
+            .unwrap_or_else(|| target.owner_pubkey.clone());
         let nevent = encode_nevent(
             &outcome.event_id,
             &target.relays,
-            &target.owner_pubkey,
+            &author_pubkey,
             KIND_PULL_REQUEST,
         )?;
         git.config_add(&format!("branch.{branch}.nostr-pr"), &nevent)

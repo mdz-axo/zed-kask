@@ -730,7 +730,7 @@ impl KanbanServer {
             "You are working on kanban task '{}' (id: {}).\n\
              Task description: {}\n\
              {skills_line}\
-             Execute the task and report results via kanban_task_comment.",
+             Execute the task using your available tools and return your final summary and evidence directly in your response.",
             task.title, tid, task_text,
         );
         let spawn_title = format!("Kanban: {}", task.title);
