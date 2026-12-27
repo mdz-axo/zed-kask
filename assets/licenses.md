@@ -14996,7 +14996,7 @@ limitations under the License.
 * [block-padding 0.4.2]( https://github.com/RustCrypto/utils )
 * [cbc 0.1.2]( https://github.com/RustCrypto/block-modes )
 * [cbc 0.2.1]( https://github.com/RustCrypto/block-modes )
-* [chacha20 0.10.1]( https://github.com/RustCrypto/stream-ciphers )
+* [chacha20 0.10.2]( https://github.com/RustCrypto/stream-ciphers )
 * [chacha20 0.9.1]( https://github.com/RustCrypto/stream-ciphers )
 * [chacha20poly1305 0.11.0]( https://github.com/RustCrypto/AEADs )
 * [cipher 0.4.4]( https://github.com/RustCrypto/traits )
@@ -25841,6 +25841,7 @@ USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 * [xim-ctext 0.3.0]( https://github.com/Riey/xim-rs )
 * [xim-parser 0.2.1]( https://github.com/Riey/xim-rs )
+* [hkask-templates 0.42.3]( https://crates.io/crates/hkask-templates )
 * [base64-simd 0.8.0]( https://github.com/Nugine/simd )
 * [block2 0.6.2]( https://github.com/madsmtm/objc2 )
 * [dispatch 0.2.0]( http://github.com/SSheldon/rust-dispatch )
@@ -27765,7 +27766,6 @@ SOFTWARE.
 * [quick-xml 0.30.0]( https://github.com/tafia/quick-xml )
 * [quick-xml 0.37.5]( https://github.com/tafia/quick-xml )
 * [quick-xml 0.39.3]( https://github.com/tafia/quick-xml )
-* [quick-xml 0.41.0]( https://github.com/tafia/quick-xml )
 
 The MIT License (MIT)
 

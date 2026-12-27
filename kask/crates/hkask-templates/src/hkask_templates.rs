@@ -1,3 +1,4 @@
+#![forbid(unsafe_code)]
 //! Unified MiniJinja template registry for hKask and zed-kask.
 //!
 //! Consolidates template root resolution, path-traversal defense, line-ending
