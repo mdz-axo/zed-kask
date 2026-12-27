@@ -123,10 +123,10 @@ fn parse_relationships(
     loop {
         match reader.read_event() {
             Ok(Event::Start(ref e) | Event::Empty(ref e))
-                if e.local_name().as_ref() == b"Relationship" =>
+                if e.local_name().as_ref() == "Relationship" =>
             {
-                if let (Some(id), Some(target)) = (attr_val(e, b"Id"), attr_val(e, b"Target")) {
-                    let rel_type = attr_val(e, b"Type").unwrap_or_default();
+                if let (Some(id), Some(target)) = (attr_val(e, "Id"), attr_val(e, "Target")) {
+                    let rel_type = attr_val(e, "Type").unwrap_or_default();
                     rels.insert(id, (target, rel_type));
                 }
             }
@@ -150,14 +150,12 @@ fn parse_slide_id_list(xml: &str, path: &str) -> Result<Vec<String>, BackendErro
     let mut rids = Vec::new();
     loop {
         match reader.read_event() {
-            Ok(Event::Start(ref e) | Event::Empty(ref e))
-                if e.local_name().as_ref() == b"sldId" =>
-            {
+            Ok(Event::Start(ref e) | Event::Empty(ref e)) if e.local_name().as_ref() == "sldId" => {
                 // `p:sldId` has both `id="256"` and `r:id="rId1"`; match the
                 // namespace-qualified relationship id (`r:id`) explicitly.
                 for attr in e.attributes().flatten() {
                     let key = attr.key.as_ref();
-                    if (key == b"r:id" || key.ends_with(b":id"))
+                    if (key == "r:id" || key.ends_with(":id"))
                         && let Ok(val) = attr.normalized_value(quick_xml::XmlVersion::Implicit1_0)
                     {
                         rids.push(val.into_owned());
@@ -234,9 +232,9 @@ fn parse_slide_xml(xml: &str, path: &str) -> Result<Vec<Block>, BackendError> {
             Ok(Event::Start(ref e)) => {
                 let local = e.local_name();
                 match local.as_ref() {
-                    b"sp" => shape_kind = ShapeKind::Body,
-                    b"ph" => {
-                        if let Some(ph_type) = attr_val(e, b"type") {
+                    "sp" => shape_kind = ShapeKind::Body,
+                    "ph" => {
+                        if let Some(ph_type) = attr_val(e, "type") {
                             shape_kind = match ph_type.as_str() {
                                 "title" | "ctrTitle" => ShapeKind::Title,
                                 "subTitle" => ShapeKind::Subtitle,
@@ -244,37 +242,37 @@ fn parse_slide_xml(xml: &str, path: &str) -> Result<Vec<Block>, BackendError> {
                             };
                         }
                     }
-                    b"tbl" => {
+                    "tbl" => {
                         active_table = Some(ActiveTable {
                             rows: Vec::new(),
                             current_row: None,
                             current_cell: None,
                         });
                     }
-                    b"tr" => {
+                    "tr" => {
                         if let Some(tbl) = active_table.as_mut() {
                             tbl.current_row = Some(Vec::new());
                         }
                     }
-                    b"tc" => {
+                    "tc" => {
                         if let Some(tbl) = active_table.as_mut() {
                             tbl.current_cell = Some(String::new());
                         }
                     }
-                    b"p" => {
+                    "p" => {
                         current_para = Some(String::new());
                     }
-                    b"t" => {
+                    "t" => {
                         if current_para.is_some() {
                             in_text = true;
                         }
                     }
-                    b"br" => {
+                    "br" => {
                         if let Some(p) = current_para.as_mut() {
                             p.push('\n');
                         }
                     }
-                    b"tab" => {
+                    "tab" => {
                         if let Some(p) = current_para.as_mut() {
                             p.push('\t');
                         }
@@ -285,8 +283,8 @@ fn parse_slide_xml(xml: &str, path: &str) -> Result<Vec<Block>, BackendError> {
             Ok(Event::Empty(ref e)) => {
                 let local = e.local_name();
                 match local.as_ref() {
-                    b"ph" => {
-                        if let Some(ph_type) = attr_val(e, b"type") {
+                    "ph" => {
+                        if let Some(ph_type) = attr_val(e, "type") {
                             shape_kind = match ph_type.as_str() {
                                 "title" | "ctrTitle" => ShapeKind::Title,
                                 "subTitle" => ShapeKind::Subtitle,
@@ -294,12 +292,12 @@ fn parse_slide_xml(xml: &str, path: &str) -> Result<Vec<Block>, BackendError> {
                             };
                         }
                     }
-                    b"br" => {
+                    "br" => {
                         if let Some(p) = current_para.as_mut() {
                             p.push('\n');
                         }
                     }
-                    b"tab" => {
+                    "tab" => {
                         if let Some(p) = current_para.as_mut() {
                             p.push('\t');
                         }
@@ -308,19 +306,13 @@ fn parse_slide_xml(xml: &str, path: &str) -> Result<Vec<Block>, BackendError> {
                 }
             }
             Ok(Event::Text(ref e)) => {
-                if in_text
-                    && let Some(p) = current_para.as_mut()
-                    && let Ok(decoded) = e.decode()
-                {
-                    p.push_str(decoded.as_ref());
+                if in_text && let Some(p) = current_para.as_mut() {
+                    p.push_str(e.as_ref());
                 }
             }
             Ok(Event::CData(ref e)) => {
-                if in_text
-                    && let Some(p) = current_para.as_mut()
-                    && let Ok(decoded) = std::str::from_utf8(e.as_ref())
-                {
-                    p.push_str(decoded);
+                if in_text && let Some(p) = current_para.as_mut() {
+                    p.push_str(e.as_ref());
                 }
             }
             Ok(Event::GeneralRef(ref e)) => {
@@ -331,8 +323,8 @@ fn parse_slide_xml(xml: &str, path: &str) -> Result<Vec<Block>, BackendError> {
             Ok(Event::End(ref e)) => {
                 let local = e.local_name();
                 match local.as_ref() {
-                    b"t" => in_text = false,
-                    b"p" => {
+                    "t" => in_text = false,
+                    "p" => {
                         if let Some(text) = current_para.take() {
                             if let Some(tbl) = active_table.as_mut()
                                 && let Some(cell) = tbl.current_cell.as_mut()
@@ -361,7 +353,7 @@ fn parse_slide_xml(xml: &str, path: &str) -> Result<Vec<Block>, BackendError> {
                             }
                         }
                     }
-                    b"tc" => {
+                    "tc" => {
                         if let Some(tbl) = active_table.as_mut()
                             && let Some(cell) = tbl.current_cell.take()
                             && let Some(row) = tbl.current_row.as_mut()
@@ -369,7 +361,7 @@ fn parse_slide_xml(xml: &str, path: &str) -> Result<Vec<Block>, BackendError> {
                             row.push(cell);
                         }
                     }
-                    b"tr" => {
+                    "tr" => {
                         if let Some(tbl) = active_table.as_mut()
                             && let Some(row) = tbl.current_row.take()
                             && !row.is_empty()
@@ -377,14 +369,14 @@ fn parse_slide_xml(xml: &str, path: &str) -> Result<Vec<Block>, BackendError> {
                             tbl.rows.push(row);
                         }
                     }
-                    b"tbl" => {
+                    "tbl" => {
                         if let Some(tbl) = active_table.take()
                             && !tbl.rows.is_empty()
                         {
                             blocks.push(Block::Table { rows: tbl.rows });
                         }
                     }
-                    b"sp" => shape_kind = ShapeKind::Body,
+                    "sp" => shape_kind = ShapeKind::Body,
                     _ => {}
                 }
             }

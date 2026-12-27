@@ -68,7 +68,7 @@ fn parse_document_xml(xml: &str, path: &str) -> Result<Vec<Block>, BackendError>
         match reader.read_event() {
             Ok(Event::Start(ref e)) => {
                 let local = e.local_name();
-                if local.as_ref() == b"Fallback" {
+                if local.as_ref() == "Fallback" {
                     fallback_depth += 1;
                     continue;
                 }
@@ -76,25 +76,25 @@ fn parse_document_xml(xml: &str, path: &str) -> Result<Vec<Block>, BackendError>
                     continue;
                 }
                 match local.as_ref() {
-                    b"body" => in_body = true,
-                    b"tbl" if in_body => {
+                    "body" => in_body = true,
+                    "tbl" if in_body => {
                         table_stack.push(ActiveTable {
                             rows: Vec::new(),
                             current_row: None,
                             current_cell: None,
                         });
                     }
-                    b"tr" if in_body => {
+                    "tr" if in_body => {
                         if let Some(tbl) = table_stack.last_mut() {
                             tbl.current_row = Some(Vec::new());
                         }
                     }
-                    b"tc" if in_body => {
+                    "tc" if in_body => {
                         if let Some(tbl) = table_stack.last_mut() {
                             tbl.current_cell = Some(String::new());
                         }
                     }
-                    b"p" if in_body => {
+                    "p" if in_body => {
                         para_stack.push(ActiveParagraph {
                             style: None,
                             text: String::new(),
@@ -102,30 +102,30 @@ fn parse_document_xml(xml: &str, path: &str) -> Result<Vec<Block>, BackendError>
                             in_text: false,
                         });
                     }
-                    b"pPr" if in_body => {
+                    "pPr" if in_body => {
                         if let Some(p) = para_stack.last_mut() {
                             p.in_ppr = true;
                         }
                     }
-                    b"pStyle" if in_body => {
+                    "pStyle" if in_body => {
                         if let Some(p) = para_stack.last_mut()
                             && p.in_ppr
-                            && let Some(val) = attr_val(e, b"val")
+                            && let Some(val) = attr_val(e, "val")
                         {
                             p.style = Some(val);
                         }
                     }
-                    b"t" if in_body => {
+                    "t" if in_body => {
                         if let Some(p) = para_stack.last_mut() {
                             p.in_text = true;
                         }
                     }
-                    b"tab" if in_body => {
+                    "tab" if in_body => {
                         if let Some(p) = para_stack.last_mut() {
                             p.text.push('\t');
                         }
                     }
-                    b"br" | b"cr" if in_body => {
+                    "br" | "cr" if in_body => {
                         if let Some(p) = para_stack.last_mut() {
                             p.text.push('\n');
                         }
@@ -136,20 +136,20 @@ fn parse_document_xml(xml: &str, path: &str) -> Result<Vec<Block>, BackendError>
             Ok(Event::Empty(ref e)) if in_body && fallback_depth == 0 => {
                 let local = e.local_name();
                 match local.as_ref() {
-                    b"pStyle" => {
+                    "pStyle" => {
                         if let Some(p) = para_stack.last_mut()
                             && p.in_ppr
-                            && let Some(val) = attr_val(e, b"val")
+                            && let Some(val) = attr_val(e, "val")
                         {
                             p.style = Some(val);
                         }
                     }
-                    b"tab" => {
+                    "tab" => {
                         if let Some(p) = para_stack.last_mut() {
                             p.text.push('\t');
                         }
                     }
-                    b"br" | b"cr" => {
+                    "br" | "cr" => {
                         if let Some(p) = para_stack.last_mut() {
                             p.text.push('\n');
                         }
@@ -160,17 +160,15 @@ fn parse_document_xml(xml: &str, path: &str) -> Result<Vec<Block>, BackendError>
             Ok(Event::Text(ref e)) if in_body && fallback_depth == 0 => {
                 if let Some(p) = para_stack.last_mut()
                     && p.in_text
-                    && let Ok(decoded) = e.decode()
                 {
-                    p.text.push_str(decoded.as_ref());
+                    p.text.push_str(e.as_ref());
                 }
             }
             Ok(Event::CData(ref e)) if in_body && fallback_depth == 0 => {
                 if let Some(p) = para_stack.last_mut()
                     && p.in_text
-                    && let Ok(decoded) = std::str::from_utf8(e.as_ref())
                 {
-                    p.text.push_str(decoded);
+                    p.text.push_str(e.as_ref());
                 }
             }
             Ok(Event::GeneralRef(ref e)) if in_body && fallback_depth == 0 => {
@@ -182,7 +180,7 @@ fn parse_document_xml(xml: &str, path: &str) -> Result<Vec<Block>, BackendError>
             }
             Ok(Event::End(ref e)) => {
                 let local = e.local_name();
-                if local.as_ref() == b"Fallback" {
+                if local.as_ref() == "Fallback" {
                     fallback_depth = fallback_depth.saturating_sub(1);
                     continue;
                 }
@@ -190,18 +188,18 @@ fn parse_document_xml(xml: &str, path: &str) -> Result<Vec<Block>, BackendError>
                     continue;
                 }
                 match local.as_ref() {
-                    b"body" => in_body = false,
-                    b"t" if in_body => {
+                    "body" => in_body = false,
+                    "t" if in_body => {
                         if let Some(p) = para_stack.last_mut() {
                             p.in_text = false;
                         }
                     }
-                    b"pPr" if in_body => {
+                    "pPr" if in_body => {
                         if let Some(p) = para_stack.last_mut() {
                             p.in_ppr = false;
                         }
                     }
-                    b"p" if in_body => {
+                    "p" if in_body => {
                         if let Some(para) = para_stack.pop() {
                             if let Some(outer) = para_stack.last_mut() {
                                 // Nested paragraph (e.g. inside w:txbxContent):
@@ -235,7 +233,7 @@ fn parse_document_xml(xml: &str, path: &str) -> Result<Vec<Block>, BackendError>
                             }
                         }
                     }
-                    b"tc" if in_body => {
+                    "tc" if in_body => {
                         if let Some(tbl) = table_stack.last_mut()
                             && let Some(cell) = tbl.current_cell.take()
                             && let Some(row) = tbl.current_row.as_mut()
@@ -243,7 +241,7 @@ fn parse_document_xml(xml: &str, path: &str) -> Result<Vec<Block>, BackendError>
                             row.push(cell);
                         }
                     }
-                    b"tr" if in_body => {
+                    "tr" if in_body => {
                         if let Some(tbl) = table_stack.last_mut()
                             && let Some(row) = tbl.current_row.take()
                             && !row.is_empty()
@@ -251,7 +249,7 @@ fn parse_document_xml(xml: &str, path: &str) -> Result<Vec<Block>, BackendError>
                             tbl.rows.push(row);
                         }
                     }
-                    b"tbl" if in_body => {
+                    "tbl" if in_body => {
                         if let Some(finished) = table_stack.pop() {
                             if let Some(parent) = table_stack.last_mut()
                                 && let Some(cell) = parent.current_cell.as_mut()

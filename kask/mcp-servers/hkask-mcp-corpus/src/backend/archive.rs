@@ -240,15 +240,13 @@ impl VerifiedZip {
 }
 
 /// Append a resolved XML character or general entity reference (`&amp;`,
-/// `&#x2014;`, etc.) from `quick-xml` 0.41's `Event::GeneralRef` to `out`.
+/// `&#x2014;`, etc.) from `quick-xml`'s `Event::GeneralRef` to `out`.
 pub(super) fn push_xml_ref(out: &mut String, reference: &quick_xml::events::BytesRef<'_>) {
     if let Ok(Some(ch)) = reference.resolve_char_ref() {
         out.push(ch);
         return;
     }
-    if let Ok(name) = reference.decode()
-        && let Some(resolved) = quick_xml::escape::resolve_xml_entity(name.as_ref())
-    {
+    if let Some(resolved) = quick_xml::escape::resolve_xml_entity(reference.as_ref()) {
         out.push_str(resolved);
     }
 }
@@ -256,7 +254,7 @@ pub(super) fn push_xml_ref(out: &mut String, reference: &quick_xml::events::Byte
 /// Extract a normalized XML attribute value by local name.
 pub(super) fn attr_val(
     e: &quick_xml::events::BytesStart<'_>,
-    target_local: &[u8],
+    target_local: &str,
 ) -> Option<String> {
     for attr in e.attributes().flatten() {
         if attr.key.local_name().as_ref() == target_local

@@ -678,7 +678,7 @@ prost-build = { version = "0.14", default-features = false }
 protox = "0.9"
 proxyvars = "0.2"
 pulldown-cmark = { version = "0.13.0", default-features = false }
-quick-xml = "0.41"
+quick-xml = "0.42"
 quote = "1.0.9"
 rand = { version = "0.9", default-features = false, features = ["std", "std_rng", "os_rng", "thread_rng"] }
 raw-window-handle = "0.6"
