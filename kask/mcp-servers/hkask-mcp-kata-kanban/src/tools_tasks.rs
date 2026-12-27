@@ -1005,6 +1005,7 @@ impl KanbanServer {
                 board = self
                     .service
                     .board_set_nostr_link(
+                        self.webid,
                         bid,
                         kanban::BoardMode::NostrPublic,
                         Some(kanban::NostrBoardLink {

@@ -205,6 +205,9 @@ fn save_key(
 ) {
     let nsec = zeroize::Zeroizing::new(nsec_editor.read(cx).text(cx));
     let password = zeroize::Zeroizing::new(password_editor.read(cx).text(cx));
+    // Snapshot the exact password passed to `prepare_key` so editing the
+    // input during background scrypt cannot save a mismatched password.
+    let password_for_save = password.clone();
     {
         let state = cx.global_mut::<NostrKeyState>();
         state.saving = true;
@@ -228,11 +231,6 @@ fn save_key(
                     return;
                 }
             };
-            // The password is written from the editor, not from `prepared`:
-            // `prepare_key` does not return it.
-            let password = cx
-                .update(|_, cx| zeroize::Zeroizing::new(password_editor.read(cx).text(cx)))
-                .unwrap_or_default();
             let writes = cx.update(|_, cx| {
                 (
                     write_credential(
@@ -244,7 +242,7 @@ fn save_key(
                     write_credential(
                         &provider,
                         kask_bridge::NOSTR_PASSWORD_CREDENTIAL_URL,
-                        &password,
+                        &password_for_save,
                         cx,
                     ),
                 )
@@ -252,8 +250,21 @@ fn save_key(
             let Ok((write_key, write_password)) = writes else {
                 return;
             };
-            write_key.await;
-            write_password.await;
+            let key_ok = write_key.await;
+            let password_ok = write_password.await;
+            if !(key_ok && password_ok) {
+                cx.update(|_, cx| {
+                    let state = cx.global_mut::<NostrKeyState>();
+                    state.saving = false;
+                    state.error = Some(
+                        "Failed to save Nostr credentials to the OS keychain. Your key was not cleared."
+                            .to_string(),
+                    );
+                    cx.refresh_windows();
+                })
+                .ok();
+                return;
+            }
             let npub = prepared.npub;
             cx.update(|window, cx| {
                 SettingsStore::global(cx).update_settings_file(

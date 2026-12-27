@@ -183,6 +183,29 @@ impl PendingNutzapPayment {
     }
 }
 
+fn parse_wallet_pay_invoice_result(
+    pay_result: Result<String, hkask_tool_invoker::InvokeError>,
+) -> Result<(), String> {
+    let raw = pay_result.map_err(|err| sanitize_untrusted_text(&err.to_string()))?;
+    let value: Value = serde_json::from_str(&raw).map_err(|err| {
+        sanitize_untrusted_text(&format!("wallet_pay_invoice returned invalid JSON: {err}"))
+    })?;
+    let root = value.get("content").unwrap_or(&value);
+    if let Some(err_val) = root.get("error").filter(|v| !v.is_null()) {
+        let msg = err_val
+            .as_str()
+            .map(str::to_string)
+            .unwrap_or_else(|| err_val.to_string());
+        return Err(sanitize_untrusted_text(&msg));
+    }
+    if let Some(status) = root.get("status").and_then(Value::as_str)
+        && matches!(status, "declined" | "failed" | "error")
+    {
+        return Err(sanitize_untrusted_text(&format!("wallet payment {status}")));
+    }
+    Ok(())
+}
+
 fn nutzap_relays_accepted(raw_json: &str) -> Result<usize, String> {
     let value: Value = serde_json::from_str(raw_json)
         .map_err(|e| format!("nostr_publish_nutzap returned invalid JSON: {e}"))?;
@@ -883,14 +906,15 @@ impl NostrZapView {
                 }
             };
             let pay_result = pay_task.await;
+            let pay_outcome = parse_wallet_pay_invoice_result(pay_result);
             this.update(cx, |this, cx| {
-                let settled = pay_result.is_ok();
+                let settled = pay_outcome.is_ok();
                 if let Some(z) = this.zap_for_target_mut(&target_event_id) {
-                    z.status = match pay_result {
-                        Ok(_) => ZapStatus::Settled(format!(
+                    z.status = match pay_outcome {
+                        Ok(()) => ZapStatus::Settled(format!(
                             "Zapped {amount_sats} sats via {rail} (NIP-57)"
                         )),
-                        Err(err) => ZapStatus::Failed(sanitize_untrusted_text(&err.to_string())),
+                        Err(err) => ZapStatus::Failed(err),
                     };
                 }
                 if settled {

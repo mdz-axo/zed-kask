@@ -479,6 +479,19 @@ impl KanbanService {
             }
         }
         let board = Self::build_board(owner, name, &columns, parsed.done_requires_verification)?;
+        if board.done_requires_verification
+            && parsed
+                .columns
+                .iter()
+                .zip(&columns)
+                .any(|(col, def)| def.status == TaskStatus::Done && !col.tasks.is_empty())
+        {
+            return Err(KanbanError::InvalidInput(
+                "cannot import pre-completed Done tasks onto a verification-gated or Gemba walk \
+                 board; tasks must reach Done through kanban_task_verify"
+                    .to_string(),
+            ));
+        }
         self.ensure_no_duplicate_review_identity(&owner, &board.name, None)?;
         let mut records = vec![Self::board_h_mem(&board)?];
         let mut task_count = 0usize;
@@ -713,6 +726,7 @@ impl KanbanService {
     #[must_use = "result must be used"]
     pub fn board_set_nostr_link(
         &self,
+        actor: WebID,
         board_id: BoardId,
         mode: BoardMode,
         link: Option<NostrBoardLink>,
@@ -734,6 +748,11 @@ impl KanbanService {
                             "deserialization failed: {error}"
                         )))
                     })?;
+                    if board.owner != actor {
+                        return Err(TaskWriteError(KanbanError::PermissionDenied(format!(
+                            "board {board_id} is not owned by caller"
+                        ))));
+                    }
                     if mode == BoardMode::NostrPublic
                         && (board.done_requires_verification
                             || is_gemba_walk_board_name(&board.name))
@@ -764,10 +783,20 @@ impl KanbanService {
     }
 
     #[must_use = "result must be used"]
-    pub fn board_rename(&self, board_id: BoardId, new_name: &str) -> Result<Board, KanbanError> {
+    pub fn board_rename(
+        &self,
+        actor: WebID,
+        board_id: BoardId,
+        new_name: &str,
+    ) -> Result<Board, KanbanError> {
         let _guard = self.lock_review_write()?;
         let new_name = Self::validate_board_name(new_name)?;
         if let Some(existing) = self.board_get(board_id)? {
+            if existing.owner != actor {
+                return Err(KanbanError::PermissionDenied(format!(
+                    "board {board_id} is not owned by caller"
+                )));
+            }
             self.ensure_no_duplicate_review_identity(&existing.owner, &new_name, Some(board_id))?;
         }
         // Atomic stable-key write — the same h_mem row (ID and confidence
@@ -790,6 +819,11 @@ impl KanbanService {
                             "deserialization failed: {error}"
                         )))
                     })?;
+                    if board.owner != actor {
+                        return Err(TaskWriteError(KanbanError::PermissionDenied(format!(
+                            "board {board_id} is not owned by caller"
+                        ))));
+                    }
                     Self::require_mutable_board(&board).map_err(TaskWriteError)?;
                     // Protection belongs to the review identity, not to a mutable
                     // display name. Preserve it when a legacy or gated row is

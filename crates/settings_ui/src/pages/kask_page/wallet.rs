@@ -37,6 +37,8 @@ struct WalletSecretState {
     /// Newly generated mnemonic shown once so the operator can back it up
     /// before saving. Cleared as soon as Save or Reset completes.
     generated_backup_notice: Option<String>,
+    /// Whether the seed mnemonic input is currently unmasked for offline backup.
+    seed_revealed: bool,
     saving_nwc: bool,
     nwc_error: Option<String>,
 }
@@ -176,8 +178,21 @@ fn save_seed(mnemonic_editor: Entity<Editor>, window: &mut Window, cx: &mut App)
     );
     window
         .spawn(cx, async move |cx| {
-            write_seed.await;
-            write_db.await;
+            let seed_ok = write_seed.await;
+            let db_ok = write_db.await;
+            if !(seed_ok && db_ok) {
+                cx.update(|_, cx| {
+                    let state = cx.global_mut::<WalletSecretState>();
+                    state.saving_seed = false;
+                    state.seed_error = Some(
+                        "Failed to save wallet seed to the OS keychain. Your seed was not cleared."
+                            .to_string(),
+                    );
+                    cx.refresh_windows();
+                })
+                .ok();
+                return;
+            }
             cx.update(|window, cx| {
                 SettingsStore::global(cx).update_settings_file(
                     <dyn fs::Fs>::global(cx),
@@ -186,9 +201,13 @@ fn save_seed(mnemonic_editor: Entity<Editor>, window: &mut Window, cx: &mut App)
                     },
                 );
                 kask_bridge::invalidate_wallet_runtime();
-                mnemonic_editor.update(cx, |editor, cx| editor.set_text("", window, cx));
+                mnemonic_editor.update(cx, |editor, cx| {
+                    editor.set_text("", window, cx);
+                    editor.set_masked(true, cx);
+                });
                 let state = cx.global_mut::<WalletSecretState>();
                 state.saving_seed = false;
+                state.seed_revealed = false;
                 state.generated_backup_notice = None;
                 let nwc = state.presence.map(|(_, _, nwc)| nwc).unwrap_or(false);
                 state.presence = Some((true, true, nwc));
@@ -263,7 +282,20 @@ fn save_nwc(nwc_editor: Entity<Editor>, window: &mut Window, cx: &mut App) {
     );
     window
         .spawn(cx, async move |cx| {
-            write_nwc.await;
+            let nwc_ok = write_nwc.await;
+            if !nwc_ok {
+                cx.update(|_, cx| {
+                    let state = cx.global_mut::<WalletSecretState>();
+                    state.saving_nwc = false;
+                    state.nwc_error = Some(
+                        "Failed to save NWC URI to the OS keychain. Your URI was not cleared."
+                            .to_string(),
+                    );
+                    cx.refresh_windows();
+                })
+                .ok();
+                return;
+            }
             cx.update(|window, cx| {
                 SettingsStore::global(cx).update_settings_file(
                     <dyn fs::Fs>::global(cx),
@@ -356,7 +388,9 @@ fn render_seed_block(window: &mut Window, cx: &mut Context<SettingsWindow>) -> A
                 block = block.child(Label::new(error).size(LabelSize::Small).color(Color::Error));
             }
             let editor_for_gen = mnemonic_editor.clone();
+            let editor_for_toggle = mnemonic_editor.clone();
             let editor_for_save = mnemonic_editor.clone();
+            let seed_revealed = cx.global::<WalletSecretState>().seed_revealed;
             block
                 .child(mnemonic_editor)
                 .child(
@@ -369,12 +403,14 @@ fn render_seed_block(window: &mut Window, cx: &mut Context<SettingsWindow>) -> A
                                         Ok(phrase) => {
                                             editor_for_gen.update(cx, |ed, cx| {
                                                 ed.set_text(phrase.as_str(), window, cx);
+                                                ed.set_masked(false, cx);
                                             });
                                             let state = cx.global_mut::<WalletSecretState>();
                                             state.seed_error = None;
+                                            state.seed_revealed = true;
                                             state.generated_backup_notice = Some(
-                                                "New 12-word seed populated. Back it up offline \
-                                                 before clicking Save Seed."
+                                                "New 12-word seed populated and revealed. Back it \
+                                                 up offline before clicking Save Seed."
                                                     .to_string(),
                                             );
                                             cx.refresh_windows();
@@ -386,6 +422,25 @@ fn render_seed_block(window: &mut Window, cx: &mut Context<SettingsWindow>) -> A
                                         }
                                     }
                                 }),
+                        )
+                        .child(
+                            Button::new(
+                                "kask-wallet-seed-toggle-mask",
+                                if seed_revealed {
+                                    "Hide Seed"
+                                } else {
+                                    "Show Seed"
+                                },
+                            )
+                            .on_click(move |_, _, cx| {
+                                let state = cx.global_mut::<WalletSecretState>();
+                                state.seed_revealed = !state.seed_revealed;
+                                let masked = !state.seed_revealed;
+                                editor_for_toggle.update(cx, |ed, cx| {
+                                    ed.set_masked(masked, cx);
+                                });
+                                cx.refresh_windows();
+                            }),
                         )
                         .child(
                             Button::new(

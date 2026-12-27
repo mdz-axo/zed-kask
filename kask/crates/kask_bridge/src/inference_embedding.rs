@@ -421,16 +421,19 @@ impl LanguageModelEmbeddingPort {
         self.in_flight.load(Ordering::SeqCst)
     }
 
-    /// Whether this port is bound to the provider named by `model` (e.g.
-    /// `"ollama/qwen3-embedding:0.6b"` matches a port bound to `"ollama"`).
+    /// Whether this port is bound to the local provider named by `model` (e.g.
+    /// `"ollama/qwen3-embedding:0.6b"` matches a port bound to `"ollama"`,
+    /// while cloud-proxied tags like `"ollama/model:cloud"` are rejected).
     #[must_use]
     pub(crate) fn matches_model_provider(&self, model: &str) -> bool {
         let Some(bound) = self.bound_provider_id else {
             return false;
         };
-        model
-            .split_once('/')
-            .is_some_and(|(prefix, rest)| !rest.is_empty() && prefix.eq_ignore_ascii_case(bound))
+        model.split_once('/').is_some_and(|(prefix, rest)| {
+            !rest.is_empty()
+                && prefix.eq_ignore_ascii_case(bound)
+                && settings_content::is_private_thread_local_model(bound, rest)
+        })
     }
 
     /// Construct a port with no backing receiver task. Any `embed` call will

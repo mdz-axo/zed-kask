@@ -262,7 +262,7 @@ impl KanbanServer {
             }
             let board = self
                 .service
-                .board_rename(bid, &name)
+                .board_rename(self.webid, bid, &name)
                 .map_err(map_kanban_error)?;
             serde_json::to_value(BoardUpdateResponse {
                 board_id: bid.to_string(),
