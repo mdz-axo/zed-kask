@@ -377,9 +377,15 @@ impl Engine {
             .hosting
             .provider_name(optional_str(request, "provider").as_deref())?;
         let provider = HostingProvider::parse(&provider_name)?;
+        let credential_dir = directory_path
+            .parent()
+            .filter(|parent| parent.exists())
+            .map(std::path::Path::to_path_buf)
+            .unwrap_or_else(std::env::temp_dir);
+        let credential_git = Git::new(&credential_dir);
         let git = Git::new(&directory_path);
         let plan = provider
-            .plan(&self.settings.hosting, &repo_id, &git)
+            .plan(&self.settings.hosting, &repo_id, &credential_git)
             .await?;
         ctx.progress(format!(
             "provisioning {} repository {}/{}",
@@ -387,7 +393,7 @@ impl Engine {
         ));
         ctx.check_cancel()?;
         provider
-            .provision(&self.settings.hosting, &repo_id, &git)
+            .provision(&self.settings.hosting, &repo_id, &credential_git)
             .await?;
         ctx.stage("object_store", StageState::Succeeded, None);
         git.init().await?;
@@ -708,15 +714,26 @@ pub(crate) async fn configure_instead_of(
     clone_url: &str,
     push_url: Option<&str>,
 ) -> StringResult<()> {
-    git.config_set("remote.origin.url", identity_url).await?;
+    configure_instead_of_remote(git, "origin", identity_url, clone_url, push_url).await
+}
+
+pub(crate) async fn configure_instead_of_remote(
+    git: &Git,
+    remote: &str,
+    identity_url: &str,
+    clone_url: &str,
+    push_url: Option<&str>,
+) -> StringResult<()> {
+    git.config_set(&format!("remote.{remote}.url"), identity_url)
+        .await?;
     git.config_set(&format!("url.{clone_url}.insteadOf"), identity_url)
         .await?;
     if let Some(push_url) = push_url.filter(|push_url| *push_url != clone_url) {
         git.config_set(&format!("url.{push_url}.pushInsteadOf"), identity_url)
             .await?;
     }
-    let fetch = git.remote_url("origin", false).await?;
-    let push = git.remote_url("origin", true).await?;
+    let fetch = git.remote_url(remote, false).await?;
+    let push = git.remote_url(remote, true).await?;
     if fetch != clone_url || push != push_url.unwrap_or(clone_url) {
         return Err(format!(
             "object-store configuration did not take effect (fetch={fetch}, push={push})"

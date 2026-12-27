@@ -960,25 +960,8 @@ impl KanbanServer {
                     "read-only Nostr mirror boards cannot be re-exported as owned NIP-100 boards",
                 ));
             }
-            if board.mode == kanban::BoardMode::Local && request.publish_opt_in {
-                let d_tag = board.id.to_string();
-                let relays = request.relay_hint.clone().into_iter().collect();
-                board = self
-                    .service
-                    .board_set_nostr_link(
-                        bid,
-                        kanban::BoardMode::NostrPublic,
-                        Some(kanban::NostrBoardLink {
-                            d_tag,
-                            creator_pubkey_hex: Some(request.creator_pubkey_hex.clone()),
-                            relays,
-                            dirty: true,
-                            last_synced_at: None,
-                        }),
-                    )
-                    .map_err(map_kanban_error)?;
-            }
-            let visibility = if board.mode == kanban::BoardMode::NostrPublic {
+            let will_opt_in = board.mode == kanban::BoardMode::Local && request.publish_opt_in;
+            let visibility = if board.mode == kanban::BoardMode::NostrPublic || will_opt_in {
                 hkask_kanban_nostr::BoardVisibility::NostrPublic
             } else {
                 hkask_kanban_nostr::BoardVisibility::Local
@@ -992,9 +975,9 @@ impl KanbanServer {
             let board_event = hkask_kanban_nostr::encode_board_event(&board, &policy)
                 .map_err(|e| McpToolError::permission_denied(e.to_string()))?;
             let coord = hkask_kanban_nostr::BoardCoordinate::new(
-                request.creator_pubkey_hex,
+                request.creator_pubkey_hex.clone(),
                 board.id.to_string(),
-                request.relay_hint,
+                request.relay_hint.clone(),
             )
             .map_err(|e| McpToolError::invalid_argument(e.to_string()))?;
             let report = self
@@ -1015,6 +998,24 @@ impl KanbanServer {
                     hkask_kanban_nostr::encode_card_event(task, &board, &coord, rank, &policy)
                         .map_err(|e| McpToolError::invalid_argument(e.to_string()))?;
                 card_events.push(card);
+            }
+            if will_opt_in {
+                let d_tag = board.id.to_string();
+                let relays = request.relay_hint.into_iter().collect();
+                board = self
+                    .service
+                    .board_set_nostr_link(
+                        bid,
+                        kanban::BoardMode::NostrPublic,
+                        Some(kanban::NostrBoardLink {
+                            d_tag,
+                            creator_pubkey_hex: Some(request.creator_pubkey_hex),
+                            relays,
+                            dirty: true,
+                            last_synced_at: None,
+                        }),
+                    )
+                    .map_err(map_kanban_error)?;
             }
             Ok(serde_json::json!({
                 "board_id": bid.to_string(),

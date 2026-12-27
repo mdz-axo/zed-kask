@@ -598,7 +598,8 @@ impl CuratorServer {
             validate_skill_manifest_id(req.skill.as_deref())?;
             let since = req.since.as_deref().map(parse_since).transpose()?;
             let want_origin = req.failure_origin.as_str();
-            let fetched = load_skill_use_issue_rows(&self.db, req.skill.as_deref())?;
+            let (fetched, _excluded_private) =
+                admitted(load_skill_use_issue_rows(&self.db, req.skill.as_deref())?);
             let mut open = Vec::new();
             let mut already_resolved = 0usize;
             for row in fetched {
