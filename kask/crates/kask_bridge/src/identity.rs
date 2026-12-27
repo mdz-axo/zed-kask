@@ -145,7 +145,7 @@ use hkask_memory::resolve_curator_db_path;
 /// Resolve an operator-overridable DB path: the env var when set
 /// non-blank, else `default`; an absolute value is used as-is, a relative
 /// one resolves under the hKask data dir.
-fn resolve_env_db_path(env_var: &str, default: &str) -> String {
+pub(crate) fn resolve_env_db_path(env_var: &str, default: &str) -> String {
     let raw = std::env::var(env_var)
         .ok()
         .filter(|s| !s.trim().is_empty())

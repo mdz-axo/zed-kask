@@ -2518,9 +2518,8 @@ pub fn announce_git_state_on_push(
             }
         };
 
-        cx.background_executor()
-            .spawn(async move {
-                let client = nostr_sdk::prelude::Client::default();
+        if let Err(err) = gpui_tokio::Tokio::spawn(cx, async move {
+            let client = nostr_sdk::prelude::Client::default();
                 let mut added = 0usize;
                 for relay in &target_relays {
                     if client.add_relay(relay.as_str()).await.is_ok() {
@@ -2576,7 +2575,10 @@ pub fn announce_git_state_on_push(
                 }
                 client.disconnect().await;
             })
-            .await;
+            .await
+        {
+            tracing::warn!(%err, "NIP-34 kind:30618 push announce task failed");
+        }
     })
     .detach();
 }

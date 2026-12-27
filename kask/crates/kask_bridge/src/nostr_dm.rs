@@ -417,6 +417,13 @@ impl DmResources {
             .websocket_transport(self.transport.clone())
             .build()
     }
+
+    fn client_with_signer(&self, keys: Keys) -> Client {
+        Client::builder()
+            .authenticator(nostr_sdk::prelude::SignerAuthenticator::new(keys))
+            .websocket_transport(self.transport.clone())
+            .build()
+    }
 }
 
 async fn load_keys_and_passphrase() -> Result<(Keys, Zeroizing<String>), String> {
@@ -501,7 +508,7 @@ pub async fn sync_dms(cx: &mut AsyncApp) -> Result<DmSyncReport, String> {
 
     let resources = DmResources::bind(cx)?;
     let (keys, password) = resources.load_identity().await?;
-    let client = resources.client();
+    let client = resources.client_with_signer(keys.clone());
     let mut failed_relays = Vec::new();
     for relay in &relays {
         if let Err(err) = client.add_relay(relay.as_str()).await {
@@ -882,10 +889,13 @@ async fn send_dm_with_detail(
     let (recipient_wrap, rumor_id, created_at) = wrap_nip17_dm(&keys, &recipient, &content)?;
     #[cfg(test)]
     resources.trace.record("recipient_wrap");
-    // Self-copy wrap so outgoing messages also sync back across devices per NIP-17.
-    let self_rumor = EventBuilder::new(Kind::PrivateDirectMessage, &content)
+    // Self-copy wrap so outgoing messages also sync back across devices per NIP-17,
+    // using the exact same `created_at` and computed rumor ID so sync deduplicates.
+    let mut self_rumor = EventBuilder::new(Kind::PrivateDirectMessage, &content)
+        .custom_created_at(nostr_sdk::prelude::Timestamp::from(created_at))
         .tag(Tag::public_key(recipient))
         .finalize_unsigned(keys.public_key());
+    self_rumor.ensure_id();
     let self_wrap = nip59::GiftWrapBuilder::new(keys.public_key(), self_rumor)
         .finalize(&keys)
         .map_err(|err| format!("NIP-59 self-copy gift wrap failed: {err}"))?;
