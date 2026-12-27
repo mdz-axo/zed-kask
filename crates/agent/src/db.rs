@@ -1092,7 +1092,6 @@ impl ThreadsDatabase {
                 updated_at = excluded.updated_at,
                 data_type = excluded.data_type,
                 data = excluded.data,
-                created_at = excluded.created_at,
                 format = excluded.format
         "})?;
         insert((

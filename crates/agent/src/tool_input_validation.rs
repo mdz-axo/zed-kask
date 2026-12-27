@@ -529,12 +529,16 @@ fn repair_value_for_schema(value: Value, schema: &Value) -> Value {
             let mut out = Map::with_capacity(map.len());
             for (k, v) in map {
                 let is_req = required.iter().any(|r| *r == k);
-                // Strip `null` on optional fields so non-Option `#[serde(default)]`
-                // fields (such as `offset: usize`) deserialize cleanly instead of failing.
-                if v.is_null() && !is_req {
+                let prop_schema = props.and_then(|p| p.get(&k));
+                // Strip `null` on optional non-nullable fields so non-Option
+                // `#[serde(default)]` fields (such as `offset: usize`)
+                // deserialize cleanly, while preserving explicit `null` on
+                // nullable fields (where `null` can mean "clear") and in
+                // free-form objects.
+                if v.is_null() && !is_req && prop_schema.is_some_and(|s| !schema_allows_null(s)) {
                     continue;
                 }
-                let repaired_child = match props.and_then(|p| p.get(&k)) {
+                let repaired_child = match prop_schema {
                     Some(prop_schema) => repair_value_for_schema(v, prop_schema),
                     None => v,
                 };
@@ -556,6 +560,11 @@ fn repair_value_for_schema(value: Value, schema: &Value) -> Value {
         }
         other => other,
     }
+}
+
+fn schema_allows_null(schema: &Value) -> bool {
+    schema.get("nullable").and_then(Value::as_bool) == Some(true)
+        || schema_type_allows(schema, "null")
 }
 
 fn schema_type_allows(schema: &Value, expected: &str) -> bool {
