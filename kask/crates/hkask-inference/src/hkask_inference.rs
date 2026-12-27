@@ -869,7 +869,7 @@ impl hkask_types::InferencePort for DirectEmbeddingPort {
             None => {
                 let configured = crate::config::InferenceConfig::from_env().default_model;
                 if configured.trim().is_empty() {
-                    return Box::pin(futures_util::future::ready(Err(
+                    return Box::pin(futures::future::ready(Err(
                         hkask_types::InferenceError::NotConfigured(
                             "no default model configured — set kask.models.default_model \
                              (injected as HKASK_DEFAULT_MODEL) or pass an explicit model; \
@@ -899,7 +899,7 @@ impl hkask_types::InferencePort for DirectEmbeddingPort {
                     match std::env::var(provider.env_var) {
                         Ok(key) => key,
                         Err(_) => {
-                            return Box::pin(futures_util::future::ready(Err(
+                            return Box::pin(futures::future::ready(Err(
                                 hkask_types::InferenceError::NotConfigured(format!(
                                     "{} is not set — the direct-embedding provider {} cannot \n                                     authenticate; the settings chain injects it via \n                                     build_mcp_server_env",
                                     provider.env_var, provider.id
@@ -921,7 +921,7 @@ impl hkask_types::InferencePort for DirectEmbeddingPort {
         let tools = match tools {
             Some(tools) => match serialize_tools(tools) {
                 Ok(value) => Some(value),
-                Err(error) => return Box::pin(futures_util::future::ready(Err(error))),
+                Err(error) => return Box::pin(futures::future::ready(Err(error))),
             },
             None => None,
         };

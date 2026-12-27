@@ -915,20 +915,9 @@ fn register_actions(
              window: &mut Window,
              cx: &mut Context<Workspace>| {
                 let project = workspace.project().clone();
-                // In a shared session the report buffer is visible to other
-                // participants, so attribute the data to this user's machine.
-                let reported_by = if project.read(cx).is_shared() {
-                    workspace
-                        .user_store()
-                        .read(cx)
-                        .current_user()
-                        .map(|user| user.username.to_string())
-                } else {
-                    None
-                };
                 let report_data = input_latency_ui::snapshot_input_latency_report(
                     window,
-                    reported_by,
+                    None,
                     cx,
                 );
                 cx.spawn_in(window, async move |workspace, cx| {
@@ -6510,7 +6499,6 @@ mod tests {
             gpui_tokio::init(cx);
             AppState::set_global(app_state.clone(), cx);
             theme_settings::init(theme::LoadThemes::JustBase, cx);
-            audio::init(cx);
             workspace::init(app_state.clone(), cx);
             release_channel::init(Version::new(0, 0, 0), cx);
             command_palette::init(cx);
@@ -6542,10 +6530,7 @@ mod tests {
             agent_ui::set_media_block_renderer_factory(hkask_viz_core::block_renderer);
 
             tasks_ui::init(cx);
-            project::debugger::breakpoint_store::BreakpointStore::init(
-                &app_state.client.clone().into(),
-            );
-            project::debugger::dap_store::DapStore::init(&app_state.client.clone().into(), cx);
+            project::debugger::dap_store::DapStore::init_locators(cx);
             debugger_ui::init(cx);
             initialize_workspace(app_state.clone(), cx);
             search::init(cx);

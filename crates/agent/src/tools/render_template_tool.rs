@@ -309,24 +309,43 @@ fn render_template_with_resolved_context(
     template_ref: &str,
     context: &std::collections::HashMap<String, serde_json::Value>,
 ) -> Result<String, String> {
-    // Resolve the template file, trying ref as-is, then .j2.
-    let content = read_template_file(base_path, template_ref)?;
-
-    validate_contract_inputs(&content, context).map_err(|error| {
-        format!("Template contract validation failed for '{template_ref}': {error}",)
+    let root = hkask_templates::TemplateRoot::open(base_path).map_err(|err| match err {
+        hkask_templates::TemplateError::RootInvalid { .. } => format!(
+            "Template not found: tried '{template_ref}' and '{template_ref}.j2' under '{}'",
+            base_path.display()
+        ),
+        other => format!("Template root error: {other}"),
     })?;
+    let registry = RENDER_TOOL_REGISTRY.get_or_init(root);
 
-    // Strip YAML frontmatter (--- delimited header).
-    let template_body = strip_frontmatter(&content);
-
-    // Build minijinja environment and render. The loader resolves
-    // `{% include %}` names against the registry root — a bare
-    // render_str environment has no templates, so includes fail.
-    let mut env = minijinja::Environment::new();
-    bind_registry_loader(&mut env, base_path);
-    env.render_str(&template_body, context)
-        .map_err(|e| format!("Template rendering failed: {e}"))
+    // Validate the `[inference]` contract against the exact cached snapshot
+    // used for rendering (single disk read, zero validation/render TOCTOU).
+    registry
+        .render_with_source_check(template_ref, context, |raw_source| {
+            validate_contract_inputs(raw_source, context)
+        })
+        .map_err(|err| match err {
+            hkask_templates::RenderWithCheckError::Check(error) => {
+                format!("Template contract validation failed for '{template_ref}': {error}")
+            }
+            hkask_templates::RenderWithCheckError::Template(
+                hkask_templates::TemplateError::NotFound { .. }
+                | hkask_templates::TemplateError::InvalidName { .. }
+                | hkask_templates::TemplateError::TraversalRejected { .. },
+            ) => format!(
+                "Template not found: tried '{template_ref}' and '{template_ref}.j2' under '{}'",
+                base_path.display()
+            ),
+            hkask_templates::RenderWithCheckError::Template(other) => {
+                format!("Template rendering failed: {other}")
+            }
+        })
 }
+
+static RENDER_TOOL_REGISTRY: hkask_templates::TemplateRegistryCache =
+    hkask_templates::TemplateRegistryCache::new(
+        hkask_templates::RenderPolicy::registry_with_includes(),
+    );
 
 #[cfg(unix)]
 fn current_euid() -> u32 {
@@ -714,53 +733,34 @@ pub(super) fn load_input_text_with_roots(
     read_bounded_input_text(file, path, field, max_bytes)
 }
 
-/// Read a template file from the registry, trying ref as-is, then `.j2`.
-/// Prevents path traversal outside the base directory.
-///
-/// `resolve_template_path` returns `None` for two reasons: the joined path
-/// escapes the base directory (traversal blocked), or the file doesn't exist
-/// (`canonicalize` fails). Both are safe to fall through from — the .j2
-/// retry is checked against the same base path, so traversal stays blocked.
-/// We only error after both attempts fail.
-fn read_template_file(base_path: &std::path::Path, template_ref: &str) -> Result<String, String> {
-    // Try ref as-is. `None` means either traversal blocked or file absent —
-    // fall through to the .j2 retry rather than erroring immediately.
-    if let Some(resolved) = resolve_template_path(base_path, template_ref) {
-        if let Ok(content) = std::fs::read_to_string(&resolved) {
-            return Ok(content);
-        }
-    }
-
-    // Try .j2 extension — the documented extensionless-ref convention
-    // (skills cite `skill/name`, the file is `name.j2`).
-    if !template_ref.ends_with(".j2") {
-        let j2_ref = format!("{template_ref}.j2");
-        if let Some(j2_path) = resolve_template_path(base_path, &j2_ref) {
-            if let Ok(content) = std::fs::read_to_string(&j2_path) {
-                return Ok(content);
-            }
-        }
-    }
-
-    Err(format!(
-        "Template not found: tried '{template_ref}' and '{template_ref}.j2' under '{}'",
-        base_path.display()
-    ))
-}
-
-/// Safely join a template ref to the base path, rejecting path traversal.
+#[cfg(test)]
 fn resolve_template_path(
     base_path: &std::path::Path,
     template_ref: &str,
 ) -> Option<std::path::PathBuf> {
-    let joined = base_path.join(template_ref);
-    let canonical_base = base_path.canonicalize().ok()?;
-    let canonical_joined = joined.canonicalize().ok()?;
-    if canonical_joined.starts_with(&canonical_base) {
-        Some(canonical_joined)
-    } else {
-        None
-    }
+    let root = hkask_templates::TemplateRoot::open(base_path).ok()?;
+    let name = hkask_templates::TemplateName::parse(template_ref).ok()?;
+    root.resolve(&name).ok()
+}
+
+#[cfg(test)]
+fn read_template_file(base_path: &std::path::Path, template_ref: &str) -> Result<String, String> {
+    let root = hkask_templates::TemplateRoot::open(base_path).map_err(|_| {
+        format!(
+            "Template not found: tried '{template_ref}' and '{template_ref}.j2' under '{}'",
+            base_path.display()
+        )
+    })?;
+    let registry = RENDER_TOOL_REGISTRY.get_or_init(root);
+    registry
+        .load_raw_source(template_ref)
+        .map(|(_, content)| content)
+        .map_err(|_| {
+            format!(
+                "Template not found: tried '{template_ref}' and '{template_ref}.j2' under '{}'",
+                base_path.display()
+            )
+        })
 }
 
 /// Validate the context against the template's `contract.input` mapping.
@@ -913,110 +913,25 @@ fn contract_input_is_required(specification: &serde_yaml_ng::Value) -> bool {
         .is_some_and(|value| value.split('|').any(|part| part.trim() == "null"))
 }
 
-/// Split a template into its optional `[inference]` metadata header and its
-/// renderable body. Leading `{# … #}` Jinja comments are skipped before
-/// checking for `[inference]`. Using a single splitter for both
-/// `template_metadata_header` and `strip_frontmatter` guarantees contract
-/// validation and frontmatter stripping cannot disagree on whether a header is
-/// present (e.g. when `[inference]` has trailing whitespace or CRLF endings).
-fn split_template_frontmatter(content: &str) -> (Option<&str>, &str) {
-    let mut working = content;
-    loop {
-        let Some(first_line) = working.lines().next() else {
-            return (None, content);
-        };
-        if !first_line.trim().starts_with("{#") {
-            break;
-        }
-        let Some(close_pos) = working.find("#}") else {
-            return (None, working);
-        };
-        working = working[close_pos + 2..].trim_start_matches(['\r', '\n']);
-    }
-
-    let Some(first_line) = working.lines().next() else {
-        return (None, working);
-    };
-    if first_line.trim() == "[inference]" {
-        let after_marker = working
-            .get(first_line.len()..)
-            .unwrap_or("")
-            .trim_start_matches(['\r', '\n']);
-        let mut offset = 0usize;
-        for line in after_marker.split_inclusive('\n') {
-            let trimmed = line.trim_end_matches(['\r', '\n']);
-            if trimmed == "---" {
-                let header = &after_marker[..offset];
-                let body = &after_marker[offset + line.len()..];
-                return (Some(header), body);
-            }
-            offset += line.len();
-        }
-    }
-    (None, working)
-}
-
 fn template_metadata_header(content: &str) -> Option<&str> {
-    split_template_frontmatter(content).0
+    hkask_templates::split_inference_frontmatter(content).0
 }
 
-/// Strip the template metadata header from a template file, leaving only
-/// the renderable prompt body.
-///
-/// The on-disk convention is:
-///
-/// ```text
-/// {# goal: … #}
-/// [inference]
-/// contract:
-///   input: …
-///   output: …
-/// ---
-/// <body>
-/// ```
-///
-/// i.e. an `[inference]`-keyed header holding the contract schema that is
-/// NOT YAML-frontmatter and therefore not delimited by leading `---` — the
-/// terminator is a lone `---` line *after* the header. Everything from a
-/// leading `[inference]` line through the first lone `---` line is
-/// stripped; a file with no header passes through unchanged.
-///
-/// The header is the only metadata carrier. The former body-leading
-/// `[inference]` parameter stanza (temperature/work_effort/verbosity/
-/// thinking_budget) and the header `visibility:` key had no consumer and
-/// were removed corpus-wide on 2026-09-28; `all_registry_templates_conform`
-/// rejects their reintroduction.
+#[cfg(test)]
 fn strip_frontmatter(content: &str) -> String {
-    split_template_frontmatter(content).1.trim().to_string()
+    hkask_templates::strip_inference_frontmatter(content)
 }
 
-/// Bind a loader that resolves `{% include %}` names against the registry
-/// templates base, so shared fragments are reachable from the templates
-/// that include them. Included templates get
-/// the same frontmatter stripping as the top-level render, so a fragment's
-/// `[inference]` header never leaks into the rendered prompt. Names that
-/// escape the base directory resolve to not-found — the same traversal
-/// boundary as `resolve_template_path` (canonicalize + starts_with).
+#[cfg(test)]
 fn bind_registry_loader(env: &mut minijinja::Environment<'_>, base: &std::path::Path) {
-    let Ok(base) = base.canonicalize() else {
-        // Unreadable base — includes simply don't resolve, as before.
+    let Ok(root) = hkask_templates::TemplateRoot::open(base) else {
         return;
     };
-    env.set_loader(move |name| {
-        if name.contains("..") || name.starts_with('/') {
-            return Ok(None);
-        }
-        let Ok(canonical) = base.join(name).canonicalize() else {
-            return Ok(None);
-        };
-        if !canonical.starts_with(&base) {
-            return Ok(None);
-        }
-        match std::fs::read_to_string(&canonical) {
-            Ok(content) => Ok(Some(strip_frontmatter(&content))),
-            Err(_) => Ok(None),
-        }
-    });
+    hkask_templates::bind_registry_loader(
+        env,
+        &root,
+        hkask_templates::HeaderPolicy::StripInferenceHeader,
+    );
 }
 
 #[cfg(test)]

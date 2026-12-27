@@ -37,9 +37,7 @@ extension.workspace = true
 extension_host.workspace = true
 fs.workspace = true
 futures.workspace = true
-google_ai.workspace = true
 gpui.workspace = true
-gpui_tokio.workspace = true
 http_client.workspace = true
 language_model.workspace = true
 language_models_cloud.workspace = true
@@ -55,7 +53,6 @@ open_router.workspace = true
 paths.workspace = true
 rand.workspace = true
 release_channel.workspace = true
-schemars.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 settings.workspace = true
@@ -76,6 +73,7 @@ db = { workspace = true, features = ["test-support"] }
 feature_flags.workspace = true
 fs = { workspace = true, features = ["test-support"] }
 gpui = { workspace = true, features = ["test-support"] }
+gpui_tokio.workspace = true
 http_client = { workspace = true, features = ["test-support"] }
 language_model = { workspace = true, features = ["test-support"] }
 open_router = { workspace = true, features = ["test-support"] }

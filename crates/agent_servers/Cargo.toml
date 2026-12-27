@@ -10,12 +10,18 @@ test-support = [
     "acp_thread/test-support",
     "gpui/test-support",
     "project/test-support",
+    "dep:client",
     "dep:env_logger",
     "client/test-support",
+    "dep:futures",
     "dep:gpui_tokio",
+    "dep:language_model",
+    "dep:log",
+    "dep:reqwest_client",
     "reqwest_client/test-support",
     "dep:indoc",
     "dep:tempfile",
+    "dep:util",
 ]
 e2e = []
 
@@ -30,33 +36,36 @@ doctest = false
 acp_thread.workspace = true
 agent-client-protocol.workspace = true
 anyhow.workspace = true
-client.workspace = true
+client = { workspace = true, optional = true }
 collections.workspace = true
 env_logger = { workspace = true, optional = true }
 fs.workspace = true
-futures.workspace = true
+futures = { workspace = true, optional = true }
 gpui.workspace = true
 gpui_tokio = { workspace = true, optional = true }
 indoc = { workspace = true, optional = true }
-language_model.workspace = true
-log.workspace = true
+language_model = { workspace = true, optional = true }
+log = { workspace = true, optional = true }
 project.workspace = true
 reqwest_client = { workspace = true, optional = true }
 settings.workspace = true
 tempfile = { workspace = true, optional = true }
 ui.workspace = true
-util.workspace = true
+util = { workspace = true, optional = true }
 
 [dev-dependencies]
 client = { workspace = true, features = ["test-support"] }
 env_logger.workspace = true
 fs.workspace = true
-
+futures.workspace = true
 indoc.workspace = true
 acp_thread = { workspace = true, features = ["test-support"] }
 gpui = { workspace = true, features = ["test-support"] }
 gpui_tokio.workspace = true
+language_model.workspace = true
+log.workspace = true
 project = { workspace = true, features = ["test-support"] }
 reqwest_client = { workspace = true, features = ["test-support"] }
 settings = { workspace = true, features = ["test-support"] }
 tempfile.workspace = true
+util.workspace = true

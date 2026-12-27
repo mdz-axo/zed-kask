@@ -766,7 +766,7 @@ impl ProviderPool {
             })
             .collect();
 
-        let results = futures_util::future::join_all(futures).await;
+        let results = futures::future::join_all(futures).await;
 
         let mut succeeded: Vec<String> = Vec::new();
         let mut failed: Vec<ProviderFailureRecord> = Vec::new();
@@ -1353,7 +1353,7 @@ impl WebSearchPort for ProviderPool {
                     }
                 })
                 .collect();
-            let extracted = futures_util::future::join_all(futures).await;
+            let extracted = futures::future::join_all(futures).await;
             let mut extraction = ExtractionMetadata {
                 attempted: extracted.len(),
                 succeeded: 0,

@@ -288,7 +288,7 @@ impl BoardAlertEscalationSink {
             .list_board_tasks()
             .await
             .map_err(AlertPersistError::BoardRead)?;
-        let cards = self
+        let mut cards = self
             .parse_condition_cards(&tasks)
             .map_err(AlertPersistError::BoardRead)?;
 
@@ -310,7 +310,10 @@ impl BoardAlertEscalationSink {
 
         // Self-recovery: unchanged semantics over open cards.
         let mut first_write_error = None;
-        for card in cards.iter().filter(|card| card.status != TaskStatus::Done) {
+        for card in cards
+            .iter_mut()
+            .filter(|card| card.status != TaskStatus::Done)
+        {
             let Some(trigger) = card.recovery_signal.as_ref() else {
                 continue;
             };
@@ -336,11 +339,16 @@ impl BoardAlertEscalationSink {
                 Ok(()) => self.move_to_review(card).await,
                 Err(error) => Err(error),
             };
-            if let Err(error) = recorded {
-                tracing::warn!(target: "reg.alert", %error, task_id = %card.task_id,
-                    "Recovery not delivered to board Review; retrying next tick");
-                if first_write_error.is_none() {
-                    first_write_error = Some(error);
+            match recorded {
+                Ok(()) => {
+                    card.status = TaskStatus::Review;
+                }
+                Err(error) => {
+                    tracing::warn!(target: "reg.alert", %error, task_id = %card.task_id,
+                        "Recovery not delivered to board Review; retrying next tick");
+                    if first_write_error.is_none() {
+                        first_write_error = Some(error);
+                    }
                 }
             }
         }

@@ -1,3 +1,13 @@
+---
+title: "Skill-Maintenance Audit & Improvement Plan"
+audience: [developers, architects, agents, operators]
+last_updated: 2026-12-26
+version: "1.0.1"
+status: "Proposed"
+domain: "Skills & composition"
+mds_categories: [composition, trust, curation]
+---
+
 # Skill-Maintenance Audit & Improvement Plan (2026-12-25)
 
 ## 1. Audit Metadata & Deterministic Baseline
@@ -88,7 +98,7 @@ All 18 shell validators and 4 Rust test suites exited `rc=0`:
 | `crates/agent/src/tools/lisp_eval_tool.rs:149-154` | **Medium / Bug** | `deserialize_form_field_opt` rejects explicit `"form": null` when `form_path` is set. Allow JSON `null` → `None`. |
 | `crates/agent/src/tools/skill_tool.rs:86-91, 200-245` | **Medium / Debt** | `SkillToolInput.task` instructs the model to copy the full user request on every `skill` call (wasting output tokens), yet `SkillTool::run` never reads it. Delete `task` or wire it into telemetry/envelope (preserve `render_skill_envelope` wire parity). |
 | `crates/agent_skills/build.rs:237-469` | **Medium / Bug+Debt** | Checks `description.len() <= 1024` (**bytes**) vs runtime `chars().count()` (`agent_skills.rs:636`) and hand-parses YAML instead of `serde_yaml_ng`. Switch `build.rs` to `serde_yaml_ng` + char count. |
-| `crates/agent/src/tools/lisp_eval_conformance.rs:350-365` | **Medium / Smell** | The 1 `#[ignore]` test hardcodes `.../skill-audit/2026-09-28/steps` and returns `Ok` with `SKIPPED:` when absent. Delete as retired tombstone (fixture test at `:335-348` already covers the logic) or check in a fixture. |
+| `crates/agent/src/tools/lisp_eval_conformance.rs:335-348` | **Medium / Smell** | The 1 `#[ignore]` test (removed after 2026-12-25; file now ends at `:348`) hardcoded `.../skill-audit/2026-09-28/steps` and returned `Ok` with `SKIPPED:` when absent; the fixture test at `:335-348` covers the logic. |
 | `crates/agent/src/tools/lisp_eval_tool.rs:45-46, 56-61, 387-415` | **Low / Smell** | Duplicate 1048576-byte doc sentence; omits `ascii-name-ok` builtin (`hkask_lisp.rs:1122`); passes `&[]` worktree roots while `render_template_tool.rs:577` error claims project worktrees are admitted. |
 | `crates/agent/src/tools/render_template_tool.rs:728-748, 780` | **Low / Debt** | `read_template_file` collapses I/O errors into `"Template not found"`; uses deprecated `serde_yaml` instead of `serde_yaml_ng`. |
 | `crates/agent/src/tools/record_skill_feedback_tool.rs:55-57, 90-95` | **Low / Smell** | Mutating tool declares `ToolKind::Fetch` and omits `canonical_skill_name` normalization. |
@@ -402,6 +412,6 @@ All material `SKILL.md` / template process changes require **Gemba walk** propos
 4. **Fix `hkask-td-probe`** fail-visible errors, nested ignore paths, and git rename numstat parsing.
 
 ### P2 — Technical Debt, Simplification & Hygiene (Planned Batches, Gemba-Walk Gated)
-1. **Delete verified dead surfaces:** `docproc/consolidate-chunks.j2`, `region-routing/decomp-execute.j2`, `refactor-architecture/refactoring-catalog.j2` (or wire in), `composition-partner/graph-scaffold.j2`, `mcp-tool-review/findings-artifact.j2`, stale `#[ignore]` test in `lisp_eval_conformance.rs:350-365`, and evaluate `SkillToolInput.task` + `hkask-research-rubrics` under operator ruling.
+1. **Delete verified dead surfaces:** `docproc/consolidate-chunks.j2`, `region-routing/decomp-execute.j2`, `refactor-architecture/refactoring-catalog.j2` (or wire in), `composition-partner/graph-scaffold.j2`, `mcp-tool-review/findings-artifact.j2`, stale `#[ignore]` test in `lisp_eval_conformance.rs` (since removed; `:335-348` retains the fixture test), and evaluate `SkillToolInput.task` + `hkask-research-rubrics` under operator ruling.
 2. **De-bloat mega-skills (>500L):** `grounding-verify`, `build-corpus-pipeline`, `elicit-rubric` (deduplicate `RUBRIC-ELICIT-1` & `Constraints`), `code-simplifier` (Step 8 technique-refresh), `verification-compression` (merge post-checker gates), `upstream-rebase` (move 160L runbook), `gpui-bench` (move 305L manual), `idiomatic-rust` (move inline bash+jq to `kask/scripts/`), `kata-improvement` (5 coaching templates → 1).
 3. **Corpus-wide hygiene sweep:** Standardize `## Reference models` across 27 skills, standardize `## Initial and target condition` + explicit bounds for scanner parity, replace hardcoded `~/Documents/zk-data/...` paths with `{artifacts_dir}`, deduplicate `lisp-receipts` & redundant `## Regression case` tables, pretty-print >2,000-char single-line Lisp forms, and migrate `agent_skills/build.rs` + `render_template_tool.rs` to `serde_yaml_ng`.

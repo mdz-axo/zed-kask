@@ -553,14 +553,7 @@ fn find_workspace_for_thread(
 ) -> Option<Entity<Workspace>> {
     multi_workspace
         .workspaces()
-        .find(|workspace| {
-            if workspace_path_list(workspace, cx) != *thread.folder_paths() {
-                return false;
-            }
-
-            let project = workspace.read(cx).project().read(cx);
-            !project.is_via_collab()
-        })
+        .find(|workspace| workspace_path_list(workspace, cx) == *thread.folder_paths())
         .cloned()
 }
 
@@ -780,9 +773,7 @@ fn worktree_picker_workspace(
     }
     let has_worktree_picker = |workspace: &Entity<Workspace>| {
         let project = workspace.read(cx).project().read(cx);
-        !project.is_via_collab()
-            && !project.is_disconnected(cx)
-            && project.active_repository(cx).is_some()
+        !project.is_disconnected(cx) && project.active_repository(cx).is_some()
     };
     multi_workspace
         .last_active_workspace_for_group(project_group_key, cx)
@@ -1154,9 +1145,6 @@ impl Sidebar {
         cx: &mut Context<Self>,
     ) {
         let project = workspace.read(cx).project().clone();
-        if project.read(cx).is_via_collab() {
-            return;
-        }
 
         cx.subscribe_in(
             &project,
@@ -1223,10 +1211,6 @@ impl Sidebar {
         old_paths: &WorktreePaths,
         cx: &mut Context<Self>,
     ) {
-        if project.read(cx).is_via_collab() {
-            return;
-        }
-
         let new_paths = project.read(cx).worktree_paths(cx);
         let old_folder_paths = old_paths.folder_path_list().clone();
 
@@ -2816,7 +2800,7 @@ impl Sidebar {
                         // nothing. Mirrors the picker's `creation_blocked_reason`.
                         let creation_blocked = {
                             let project = base_workspace.read(cx).project().read(cx);
-                            project.is_via_collab() || project.repositories(cx).is_empty()
+                            project.repositories(cx).is_empty()
                         };
                         if creation_blocked {
                             continue;

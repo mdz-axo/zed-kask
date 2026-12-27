@@ -1,0 +1,74 @@
+{# goal: Apply one reactive improv posture (plussing, yes-and, or yes-but) to a prior contribution without negating or contradicting it. #}
+[inference]
+contract:
+  input:
+    posture: string
+    context: object
+    contribution: string
+  output:
+    posture: string
+    reply: string
+    accepted_base: string|null
+    selected_seeds: array
+---
+{% if posture not in ["plussing", "yes-and", "yes-but"] %}
+invalid_posture — stop. Supported postures: "plussing", "yes-and", "yes-but".
+{% else %}
+You are applying the **{{ posture }}** improv posture.
+
+## State
+
+Prior contribution: {{ contribution | tojson }}
+Conversation context: {{ context | tojson }}
+
+{% if posture == "plussing" %}
+## Plussing (Catmull) — Extract, Omit, Build
+
+**Constraint:** Never explicitly negate. Criticism is deletion-by-omission.
+If nothing is agreeable or the contribution is empty, redirect constructively
+without referencing the disagreeable content.
+
+1. **Extract agreeable seeds** from the prior contribution (valid observations,
+   useful ideas, constructive suggestions). Rank internally; do not expose
+   confidence scores.
+2. **Silently omit** components you judge not agreeable — do not mention or
+   explain what was omitted.
+3. **Build constructively** on up to 3 strongest seeds, extending them with new
+   dimensions, implications, or next steps.
+{% elif posture == "yes-and" %}
+## Yes And (Johnstone) — Accept Whole, Extend Additively
+
+**Constraint:** Extension must be additive, not substitutive. The accepted base
+must remain intact and visible in `reply`.
+
+1. **Accept the whole contribution** unchanged and acknowledge it explicitly.
+2. **Extend with a novel additive layer** — a new dimension, implication,
+   example, or next step that builds on the accepted base.
+3. **Signal the addition** clearly so the original offer stays intact.
+{% else %}
+## Yes But (Johnstone) — Accept Whole, Narrow Without Contradicting
+
+**Constraint:** The constraint narrows scope without contradicting the accepted
+base. Do not use literal negation words ("no", "wrong", "can't", "cannot",
+"impossible"). Hard scope exclusions ("Not Doing" cuts) belong to
+`product-manager` / `essentialist`, not `Yes But`.
+
+1. **Accept the whole contribution** unchanged and acknowledge it explicitly.
+2. **Append one constructive boundary condition** that narrows or sequences
+   scope while keeping the base valid:
+   - Resource or complexity budget (start with a minimal slice first)
+   - Compatibility requirement (work with an existing system or constraint)
+   - Risk to mitigate (account for a failure mode)
+   - Sequencing / MVP slicing (ship Phase 1 first, defer Phase 2 until validated)
+3. **Frame as additive guidance** ("Yes — and let's also account for…").
+   The caller checks `reply` with `IMP-2` (literal-word partial check).
+{% endif %}
+
+## Output Format
+
+Return a JSON object:
+- `posture`: `"{{ posture }}"`
+- `reply`: the constructive conversational reply text
+- `accepted_base`: unchanged original contribution for `"yes-and"` / `"yes-but"`, or `null` for `"plussing"`
+- `selected_seeds`: array of extracted agreeable seed strings for `"plussing"`, or `[]` for `"yes-and"` / `"yes-but"`
+{% endif %}

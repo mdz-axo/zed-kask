@@ -10,7 +10,7 @@ use nostr_sdk::prelude::{
 };
 use serde_json::{Value, json};
 
-use crate::engine::{Engine, OpCtx, configure_instead_of, optional_str, required_str};
+use crate::engine::{Engine, OpCtx, configure_instead_of_remote, optional_str, required_str};
 use crate::git::Git;
 use crate::store::StageState;
 
@@ -52,11 +52,19 @@ impl Engine {
         let mut resolved = None;
         if raw_url.starts_with("nostr://") {
             let repo = self.nostr.resolve(&raw_url).await?;
-            let clone_url = optional_str(request, "push_url")
-                .or_else(|| repo.clone_urls.first().cloned())
+            let clone_url = repo
+                .clone_urls
+                .first()
+                .cloned()
                 .ok_or_else(|| "repository announcement has no clone URL".to_string())?;
-            let push_url = optional_str(request, "push_url");
-            configure_instead_of(&git, &raw_url, &clone_url, push_url.as_deref()).await?;
+            let existing_push = git
+                .remote_url(&remote, true)
+                .await
+                .ok()
+                .filter(|u| !u.starts_with("nostr://") && u != &clone_url);
+            let push_url = optional_str(request, "push_url").or(existing_push);
+            configure_instead_of_remote(&git, &remote, &raw_url, &clone_url, push_url.as_deref())
+                .await?;
             resolved = Some(repo);
         } else if let Some(override_url) = optional_str(request, "push_url") {
             git.config_set(&format!("url.{override_url}.pushInsteadOf"), &raw_url)

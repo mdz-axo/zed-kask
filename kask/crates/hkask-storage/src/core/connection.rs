@@ -8,7 +8,7 @@
 //!
 //! ```text
 //! Database::open(path, passphrase)  →  validates passphrase, no SQLite connection
-//! Database::sqlite_pool()           →  creates r2d2 pool with encryption + WAL + schema
+//! Database::sqlite_pool()           →  creates SqlitePool with encryption + WAL + schema
 //! ```rust,no_run
 //!
 //! `open()` handles file infrastructure. `sqlite_pool()` handles everything
@@ -16,6 +16,7 @@
 //! `DatabaseRegistry` makes every opener of one canonical path share the
 //! same pool.
 
+use super::pool::SqlitePool;
 use thiserror::Error;
 
 /// How long a pool waits for a connection before giving up. SQLCipher
@@ -90,119 +91,6 @@ pub(crate) fn create_new_private_file(path: &std::path::Path) -> std::io::Result
 const REGISTRY_MMAP_SIZE_BYTES: u64 = 256 * 1024 * 1024;
 const REGISTRY_CACHE_SIZE_KIB: u64 = 64 * 1024;
 const REGISTRY_WAL_AUTOCHECKPOINT_PAGES: u64 = 256;
-
-/// SQLite's connection is dropped before its lease. Keeping the lease on the
-/// pool manager alone is insufficient: r2d2 drops that manager before idle
-/// connections, and background pool workers can outlive the public pool handle.
-pub struct LeasedSqliteConnection {
-    connection: rusqlite::Connection,
-    _lease: Option<std::sync::Arc<std::fs::File>>,
-}
-
-impl std::ops::Deref for LeasedSqliteConnection {
-    type Target = rusqlite::Connection;
-    fn deref(&self) -> &Self::Target {
-        &self.connection
-    }
-}
-
-impl std::ops::DerefMut for LeasedSqliteConnection {
-    fn deref_mut(&mut self) -> &mut Self::Target {
-        &mut self.connection
-    }
-}
-
-/// A pool connection failure carrying the database path it belongs to.
-/// r2d2's default `LoggingErrorHandler` logs only the manager error's
-/// `Display`; for a bare `rusqlite::Error` that is a pathless
-/// `disk I/O error` — the 2026-12-06 incident's 42 log lines could not be
-/// attributed to a database. Carrying the path in the error makes every
-/// r2d2 log line (and the `last_error` surfaced on pool timeout) name its
-/// file.
-#[derive(Debug, Error)]
-#[error("{path}: {source}")]
-pub struct SqlitePoolError {
-    path: String,
-    #[source]
-    source: rusqlite::Error,
-}
-
-/// r2d2 manager whose connections retain the optional maintenance lease.
-/// Unencrypted file and in-memory pools use the same type without a lease.
-pub struct SqliteConnectionManager {
-    inner: r2d2_sqlite::SqliteConnectionManager,
-    lease: Option<std::sync::Arc<std::fs::File>>,
-    path: String,
-}
-
-impl SqliteConnectionManager {
-    pub fn file(path: impl AsRef<std::path::Path>) -> Self {
-        let path = path.as_ref();
-        Self {
-            inner: r2d2_sqlite::SqliteConnectionManager::file(path),
-            lease: None,
-            path: path.to_string_lossy().into_owned(),
-        }
-    }
-
-    pub fn with_flags(self, flags: rusqlite::OpenFlags) -> Self {
-        Self {
-            inner: self.inner.with_flags(flags),
-            ..self
-        }
-    }
-
-    pub fn memory() -> Self {
-        Self {
-            inner: r2d2_sqlite::SqliteConnectionManager::memory(),
-            lease: None,
-            path: ":memory:".to_string(),
-        }
-    }
-
-    pub fn with_init<F>(self, initialize: F) -> Self
-    where
-        F: Fn(&mut rusqlite::Connection) -> rusqlite::Result<()> + Send + Sync + 'static,
-    {
-        Self {
-            inner: self.inner.with_init(initialize),
-            ..self
-        }
-    }
-
-    fn with_lease(mut self, lease: std::sync::Arc<std::fs::File>) -> Self {
-        self.lease = Some(lease);
-        self
-    }
-}
-
-impl r2d2::ManageConnection for SqliteConnectionManager {
-    type Connection = LeasedSqliteConnection;
-    type Error = SqlitePoolError;
-
-    fn connect(&self) -> Result<Self::Connection, Self::Error> {
-        Ok(LeasedSqliteConnection {
-            connection: self.inner.connect().map_err(|source| SqlitePoolError {
-                path: self.path.clone(),
-                source,
-            })?,
-            _lease: self.lease.clone(),
-        })
-    }
-
-    fn is_valid(&self, connection: &mut Self::Connection) -> Result<(), Self::Error> {
-        self.inner
-            .is_valid(&mut connection.connection)
-            .map_err(|source| SqlitePoolError {
-                path: self.path.clone(),
-                source,
-            })
-    }
-
-    fn has_broken(&self, connection: &mut Self::Connection) -> bool {
-        self.inner.has_broken(&mut connection.connection)
-    }
-}
 
 /// Default embedding dimension (configurable via HKASK_EMBEDDING_DIM).
 ///
@@ -381,7 +269,7 @@ fn immutable_sqlite_uri(path: &str) -> String {
 /// One pool per database file per process.
 ///
 /// A `Database` facade is cheap, but each `sqlite_pool()` used to build an
-/// independent r2d2 pool. Two pools on one file in one process are not just
+/// independent SQLite pool. Two pools on one file in one process are not just
 /// waste: they are the enabling condition for the 2026-12-06 curator
 /// corruption, because process-level POSIX lock state and WAL ownership are
 /// shared across pools in ways independent pool creation cannot see.
@@ -393,11 +281,7 @@ fn immutable_sqlite_uri(path: &str) -> String {
 /// its handle cannot strand another store on a different pool.
 #[derive(Clone)]
 pub struct DatabaseRegistry {
-    pools: std::sync::Arc<
-        std::sync::Mutex<
-            std::collections::HashMap<DatabasePoolKey, r2d2::Pool<SqliteConnectionManager>>,
-        >,
-    >,
+    pools: std::sync::Arc<std::sync::Mutex<std::collections::HashMap<DatabasePoolKey, SqlitePool>>>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -423,9 +307,9 @@ impl DatabaseRegistry {
     fn pool_for(
         &self,
         key: DatabasePoolKey,
-        create: impl FnOnce() -> Result<r2d2::Pool<SqliteConnectionManager>, DatabaseError>,
+        create: impl FnOnce() -> Result<SqlitePool, DatabaseError>,
         validate_cached: impl FnOnce() -> Result<(), DatabaseError>,
-    ) -> Result<r2d2::Pool<SqliteConnectionManager>, DatabaseError> {
+    ) -> Result<SqlitePool, DatabaseError> {
         let mut pools = self
             .pools
             .lock()
@@ -463,8 +347,8 @@ pub struct Database {
     access: DatabaseAccess,
     maintenance_lease: Option<std::sync::Arc<std::fs::File>>,
     registry: Option<DatabaseRegistry>,
-    /// Cached r2d2 pool — created on first `sqlite_pool()` call.
-    pool_cache: std::sync::Mutex<Option<r2d2::Pool<SqliteConnectionManager>>>,
+    /// Cached SQLite pool — created on first `sqlite_pool()` call.
+    pool_cache: std::sync::Mutex<Option<SqlitePool>>,
 }
 
 impl Database {
@@ -742,7 +626,7 @@ impl Database {
         Ok(())
     }
 
-    /// Create an r2d2 connection pool for this database.
+    /// Create a SQLite connection pool for this database.
     ///
     /// The pool is cached — subsequent calls return the same pool.
     /// This handles:
@@ -751,7 +635,7 @@ impl Database {
     /// - Schema initialization on the first connection
     ///
     /// For in-memory databases, creates an unencrypted pool.
-    pub fn sqlite_pool(&self) -> Result<r2d2::Pool<SqliteConnectionManager>, DatabaseError> {
+    pub fn sqlite_pool(&self) -> Result<SqlitePool, DatabaseError> {
         {
             let cached = self
                 .pool_cache
@@ -814,18 +698,19 @@ impl Database {
         Ok(())
     }
 
-    fn in_memory_pool(&self) -> Result<r2d2::Pool<SqliteConnectionManager>, DatabaseError> {
-        // Use max_size(1) because SqliteConnectionManager::memory() creates
-        // a separate in-memory database per connection. A pool size >1 would
-        // scatter writes across independent databases.
-        let manager = SqliteConnectionManager::memory().with_init(|conn| {
-            // Load sqlite-vec per-connection before schema init (vec0 tables).
-            init_sqlite_vec_on(conn)?;
-            conn.execute_batch("PRAGMA foreign_keys = ON;")
-        });
-        let pool = r2d2::Pool::builder()
+    fn in_memory_pool(&self) -> Result<SqlitePool, DatabaseError> {
+        // Use max_size(1) because each `:memory:` connection creates a
+        // separate in-memory database. A pool size >1 would scatter writes
+        // across independent databases.
+        let pool = SqlitePool::builder()
+            .memory()
             .max_size(1)
-            .build(manager)
+            .init(|conn| {
+                // Load sqlite-vec per-connection before schema init (vec0 tables).
+                init_sqlite_vec_on(conn)?;
+                conn.execute_batch("PRAGMA foreign_keys = ON;")
+            })
+            .build()
             .map_err(|e| DatabaseError::SqlCipher(e.to_string()))?;
         let conn = pool
             .get()
@@ -855,7 +740,7 @@ impl Database {
         }
     }
 
-    fn read_only_file_pool(&self) -> Result<r2d2::Pool<SqliteConnectionManager>, DatabaseError> {
+    fn read_only_file_pool(&self) -> Result<SqlitePool, DatabaseError> {
         let key_pragma = pragma_key_sql(&self.passphrase)
             .map_err(|message| DatabaseError::KeyDerivation(message.to_string()))?;
         let live = self.access == DatabaseAccess::ReadOnlyLive;
@@ -894,25 +779,7 @@ impl Database {
         }
 
         let key_for_connections = key_pragma;
-        let manager = SqliteConnectionManager::file(&open_path)
-            .with_flags(flags)
-            .with_init(move |connection| {
-                init_sqlite_vec_on(connection)?;
-                connection.execute_batch(&key_for_connections)?;
-                connection.execute_batch(&format!(
-                    "PRAGMA query_only = ON;\n                     PRAGMA busy_timeout = {READ_ONLY_BUSY_TIMEOUT_MS};"
-                ))
-            });
-        let pool = r2d2::Pool::builder()
-            .max_size(Self::configured_pool_size())
-            .min_idle(Some(0))
-            .connection_timeout(POOL_CONNECT_TIMEOUT)
-            .build(manager)
-            .map_err(|error| DatabaseError::ReadOnlyOpen {
-                path: self.path.clone(),
-                reason: error.to_string(),
-            })?;
-        let connection = pool.get().map_err(|error| {
+        let map_ro_err = |error: super::pool::SqlitePoolError| {
             let message = error.to_string().to_lowercase();
             if message.contains("file is not a database") || message.contains("not a database") {
                 classify_open_probe_failure(&self.path, None)
@@ -922,7 +789,22 @@ impl Database {
                     reason: error.to_string(),
                 }
             }
-        })?;
+        };
+        let pool = SqlitePool::builder()
+            .file(&open_path)
+            .flags(flags)
+            .max_size(Self::configured_pool_size())
+            .connection_timeout(POOL_CONNECT_TIMEOUT)
+            .init(move |connection| {
+                init_sqlite_vec_on(connection)?;
+                connection.execute_batch(&key_for_connections)?;
+                connection.execute_batch(&format!(
+                    "PRAGMA query_only = ON;\n                     PRAGMA busy_timeout = {READ_ONLY_BUSY_TIMEOUT_MS};"
+                ))
+            })
+            .build()
+            .map_err(&map_ro_err)?;
+        let connection = pool.get().map_err(&map_ro_err)?;
         connection
             .query_row("SELECT count(*) FROM sqlite_master", [], |_| Ok(()))
             .map_err(|error| DatabaseError::ReadOnlyOpen {
@@ -932,7 +814,7 @@ impl Database {
         Ok(pool)
     }
 
-    fn file_pool(&self) -> Result<r2d2::Pool<SqliteConnectionManager>, DatabaseError> {
+    fn file_pool(&self) -> Result<SqlitePool, DatabaseError> {
         let Some(registry) = &self.registry else {
             return self.file_pool_inner(true);
         };
@@ -991,10 +873,7 @@ impl Database {
         }
     }
 
-    fn file_pool_inner(
-        &self,
-        allow_migration: bool,
-    ) -> Result<r2d2::Pool<SqliteConnectionManager>, DatabaseError> {
+    fn file_pool_inner(&self, allow_migration: bool) -> Result<SqlitePool, DatabaseError> {
         // STO-2, deferred from `open_impl` for writable opens: the registry
         // lock is held here, so a zero-byte file can only be a genuinely
         // truncated database, never another opener's in-progress create.
@@ -1064,9 +943,20 @@ impl Database {
 
         let path = self.path.clone();
 
-        let manager = SqliteConnectionManager::file(&path)
-            .with_lease(lease)
-            .with_init(move |conn| {
+        let map_rw_err = |e: super::pool::SqlitePoolError| {
+            let msg = e.to_string().to_lowercase();
+            if msg.contains("file is not a database") || msg.contains("not a database") {
+                classify_open_probe_failure(&self.path, None)
+            } else {
+                DatabaseError::SqlCipher(e.to_string())
+            }
+        };
+        let pool = SqlitePool::builder()
+            .file(&path)
+            .lease(lease)
+            .max_size(Self::configured_pool_size())
+            .connection_timeout(POOL_CONNECT_TIMEOUT)
+            .init(move |conn| {
                 // Load sqlite-vec per-connection (before schema init — vec0).
                 init_sqlite_vec_on(conn)?;
                 conn.execute_batch(&key_pragma)?;
@@ -1082,44 +972,16 @@ impl Database {
                      PRAGMA auto_vacuum = INCREMENTAL;"
                 );
                 conn.execute_batch(&tuning_pragmas)
-            });
-
-        let pool = r2d2::Pool::builder()
-            .max_size(Self::configured_pool_size())
-            // Establish connections strictly on demand: every established
-            // connection pays the SQLCipher KDF (seconds-scale), so eagerly
-            // opening `min_idle` connections taxes every pool build —
-            // including server startup — with KDF rounds for concurrency that
-            // may never arrive. min_idle(0) also means r2d2 never spawns
-            // background replenish tasks: a replenish task in flight at pool
-            // teardown keeps the manager (and its maintenance lease) alive
-            // past the last handle drop, which blocked exclusive lease
-            // acquisition (rotation) deterministically. With min_idle(0),
-            // establishment happens only while a get() is itself waiting on
-            // the pool, so the pool's lifetime is exactly its handles'.
-            .min_idle(Some(0))
-            // A local SQLite connection is worth waiting for: establishment
-            // is KDF-bound and takes seconds, and under CPU saturation the
-            // r2d2 default 30s timeout turned pool builds into spurious
-            // "timed out waiting for connection" failures. A failed get() is
-            // a broken feedback loop for a recoverable condition.
-            .connection_timeout(POOL_CONNECT_TIMEOUT)
-            .build(manager)
-            .map_err(|e| DatabaseError::SqlCipher(e.to_string()))?;
+            })
+            .build()
+            .map_err(&map_rw_err)?;
 
         // Initialize schema on first connection. Also serves as passphrase
         // verification — a wrong passphrase produces an error here. The
         // standalone probe above is the authoritative verifier; reaching this
         // branch with "not a database" maps to PassphraseMismatch (never
         // destructive — a corrupt file is preserved for manual recovery).
-        let conn = pool.get().map_err(|e| {
-            let msg = e.to_string().to_lowercase();
-            if msg.contains("file is not a database") || msg.contains("not a database") {
-                classify_open_probe_failure(&self.path, None)
-            } else {
-                DatabaseError::SqlCipher(e.to_string())
-            }
-        })?;
+        let conn = pool.get().map_err(&map_rw_err)?;
         Self::initialize_schema(&conn)?;
         if let Some(ext) = &self.extensions {
             conn.execute_batch(ext)?;
@@ -1152,9 +1014,8 @@ impl QuiescedDatabase {
 }
 
 /// How long the exclusive (maintenance) lease waits for a shared lease to
-/// release before reporting failure. r2d2 establishes connections on worker
-/// threads and drops idle pooled connections asynchronously relative to the
-/// caller, and SQLCipher's KDF can hold a worker for seconds; a single
+/// release before reporting failure. Another thread or process may be in the
+/// middle of closing its connection or finishing a SQLCipher KDF; a single
 /// non-blocking probe can therefore observe EWOULDBLOCK while no consumer is
 /// logically open. Waiting converts that recoverable race into a bounded
 /// wait instead of a spurious rotation failure.
@@ -1748,10 +1609,9 @@ mod tests {
         );
     }
 
-    /// expect: "The SQLite connection retains its maintenance lease after the pool manager is gone" [P1]
+    /// expect: "The SQLite connection retains its maintenance lease after the pool handle is gone" [P1]
     #[test]
     fn connection_lease_outlives_manager() {
-        use r2d2::ManageConnection;
         let directory = tempfile::tempdir().expect("temporary database");
         let path = directory
             .path()
@@ -1759,18 +1619,22 @@ mod tests {
             .to_string_lossy()
             .into_owned();
         let lease = database_lease(&path, false).expect("shared lease");
-        let manager = SqliteConnectionManager::file(&path)
-            .with_lease(lease)
-            .with_init(|connection| {
+        let pool = SqlitePool::builder()
+            .file(&path)
+            .lease(lease)
+            .max_size(1)
+            .init(|connection| {
                 connection.execute_batch(
                     "PRAGMA key = 'test-passphrase'; CREATE TABLE retained(value INTEGER);",
                 )
-            });
-        let connection = manager.connect().expect("connection");
-        drop(manager);
+            })
+            .build()
+            .expect("pool");
+        let connection = pool.get().expect("connection");
+        drop(pool);
         assert!(
             QuiescedDatabase::acquire(&path).is_err(),
-            "a live connection must retain the shared lease independently of its manager"
+            "a live connection must retain the shared lease independently of its pool handle"
         );
         connection
             .execute("INSERT INTO retained VALUES (7)", [])
@@ -2064,26 +1928,22 @@ mod tests {
         );
     }
 
-    /// r2d2's default error handler logs the manager error's `Display`, so
-    /// the pool error must carry the database path — a pathless
-    /// `disk I/O error` is what made the 2026-12-06 incident's 42 log lines
-    /// unattributable.
+    /// Pool errors must always carry the database path so failures are
+    /// attributable in logs and recovery paths.
     #[test]
     fn pool_connection_error_names_its_database_path() {
-        use r2d2::ManageConnection as _;
-
         let directory = tempfile::tempdir().expect("temporary directory");
         let path = directory.path().join("attributed.db");
-        let manager = SqliteConnectionManager::file(&path).with_init(|_| {
-            Err(rusqlite::Error::SqliteFailure(
-                rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_IOERR),
-                Some("disk I/O error".to_string()),
-            ))
-        });
-        let error = match manager.connect() {
-            Ok(_) => panic!("init failure must surface"),
-            Err(error) => error,
-        };
+        let error = SqlitePool::builder()
+            .file(&path)
+            .init(|_| {
+                Err(rusqlite::Error::SqliteFailure(
+                    rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_IOERR),
+                    Some("disk I/O error".to_string()),
+                ))
+            })
+            .build()
+            .expect_err("init failure must surface");
         let message = error.to_string();
         assert!(
             message.contains(&*path.to_string_lossy()) && message.contains("disk I/O error"),
@@ -2336,6 +2196,96 @@ mod tests {
             & 0o777;
         assert_eq!(file_mode, 0o600, "database file must be owner-only");
         assert_eq!(dir_mode, 0o700, "database directory must be owner-only");
+    }
+
+    /// Characterization pin (RA-SN-1 / Wave 5a): a saturated pool times out
+    /// within its configured deadline and serves immediately once the holder
+    /// drops.
+    #[test]
+    fn pool_characterization_checkout_timeout_and_recovery_after_release() {
+        let pool = SqlitePool::builder()
+            .memory()
+            .max_size(1)
+            .connection_timeout(std::time::Duration::from_millis(60))
+            .build()
+            .expect("memory pool");
+        assert_eq!(pool.max_size(), 1);
+
+        let held = pool.get().expect("first checkout");
+        let started = std::time::Instant::now();
+        let err = pool
+            .get()
+            .expect_err("second checkout must time out while sole slot is held");
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(5),
+            "timeout took too long: {:?}",
+            started.elapsed()
+        );
+        assert!(
+            err.to_string().to_lowercase().contains("timed out"),
+            "unexpected timeout error: {err}"
+        );
+
+        drop(held);
+        let recovered = pool
+            .get()
+            .expect("pool must serve immediately once holder drops");
+        let one: i64 = recovered
+            .query_row("SELECT 1", [], |row| row.get(0))
+            .expect("query");
+        assert_eq!(one, 1);
+    }
+
+    /// Characterization pin (RA-SN-1 / Wave 5a): concurrent checkouts on a
+    /// bounded file-backed WAL pool never deadlock or leak slots.
+    #[test]
+    fn pool_characterization_concurrent_bounded_checkouts_never_lose_slots() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("concurrent-pool.db");
+        let pool = SqlitePool::builder()
+            .file(&path)
+            .max_size(2)
+            .connection_timeout(std::time::Duration::from_secs(10))
+            .init(crate::init_wal_pragmas)
+            .build()
+            .expect("file pool");
+        assert_eq!(pool.max_size(), 2);
+        {
+            let conn = pool.get().expect("setup conn");
+            conn.execute_batch("CREATE TABLE hits (id INTEGER PRIMARY KEY, worker INTEGER);")
+                .expect("schema");
+        }
+
+        std::thread::scope(|scope| {
+            for worker in 0..4_i64 {
+                let pool = pool.clone();
+                scope.spawn(move || {
+                    for _ in 0..10 {
+                        let conn = pool.get().expect("concurrent checkout");
+                        conn.execute("INSERT INTO hits (worker) VALUES (?1)", [worker])
+                            .expect("insert");
+                    }
+                });
+            }
+        });
+
+        let conn = pool.get().expect("verify conn");
+        let count: i64 = conn
+            .query_row("SELECT COUNT(*) FROM hits", [], |row| row.get(0))
+            .expect("count");
+        assert_eq!(count, 40);
+    }
+
+    /// Characterization pin (RA-SN-1 / Wave 5a): default `build()` fails fast
+    /// when the target path cannot be opened.
+    #[test]
+    fn pool_characterization_eager_build_fails_fast_on_unwritable_path() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let missing_parent = dir.path().join("does-not-exist").join("nested.db");
+        let err = crate::SqliteDriver::file_pool(&missing_parent.to_string_lossy())
+            .err()
+            .expect("eager file_pool build must fail on missing parent directory");
+        assert!(!err.to_string().is_empty());
     }
 
     /// STO-2: an existing zero-length file is refused by every open mode

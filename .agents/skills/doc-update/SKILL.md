@@ -28,10 +28,13 @@ to make every documented claim verifiable against the current tree.
   or say "not yet enforced". A claim without a resolvable citation is
   fabricated until proven otherwise.
 
+- **Writing Excellence** (Hopper, Lovelace, Schriver, Gentle — `DOCUMENTATION_STANDARDS.md` Appendix A; `kask/registry/styles/gentle-lovelace/corpus.yaml`) — every recomposed document must pass **≥ 3 of 4** perspective tests (Accessibility, Precision, 30-second Findability, Agent-Correctness) under an independent decoupled examiner (`examiner != respondent`, `grill-me` discipline).
+- **Bounded PDCA** (Rother, *Toyota Kata* — `kata-improvement` `KI-3`, `derived:pdca_cycle`) — task-level Check is decoupled from Do and bounded to at most 3 cycles per pass; skill evaluation remains separate in post-completion `metacognition` + `skill-maintenance`.
+
 ## Initial and target condition
 
 - **Initial condition:** the current `kask/docs/` inventory and count, governing documentation specs, the code surfaces each selected docs-set describes, and the existing claims/links/citations to classify.
-- **Target condition:** the tree remains below 80 files, every fold/delete names a successor, and all five Phase 6 gates (count, links, citations, frontmatter, no-deleted-surfaces) return true after registries and diagrams are reconciled. A failed gate re-enters its owning phase at most twice; a third failure ends the pass with that failure reported.
+- **Target condition:** the tree remains below 80 files, every fold/delete names a successor, and the script-emitted Phase 6 receipt (`env_path`) satisfies `scripts_failed == 0`, `broken_links == 0`, `deleted_surface_hits == 0`, `unlisted_readme_files == 0`, and `exemplar_ok == true` (verified by a decoupled examiner given the verbatim user request and scope list). Multi-slice passes bind `KI-3` `target_attained` to a frozen `kanban_goal_create` goal rather than a single slice.
 
 ## When to Use
 
@@ -70,8 +73,9 @@ citations were not re-checked is unverified recomposition.
 
 ## Instructions
 
-### Phase 0 — Condensation triage (before any recomposition)
+### Phase 0 — Condensation triage & scope binding (before any recomposition)
 
+0. **Multi-slice scope governance.** If the user's request spans more than one docs-set (for example, a full `kask/docs/` refresh covering `diataxis/`, `diagrams/`, `reference/`, and `architecture/`), anchor the verbatim request as an immutable goal with `kanban_goal_create` (`GOAL_INTERFACE.md`) and track each docs-set as a task via `kanban-task-management`. Never narrow the user's requested scope to a small subset and declare `target_attained` on that slice; bind `KI-3` `target_attained` to the full goal. Freeze the requested scope list (`find kask/docs -type f | sort`, or the requested subtree) before editing.
 1. Count the tree: `find kask/docs -type f | wc -l`. The cap is **< 80**
    (all files, not only Markdown; working target 70 — operator ruling
    2026-12-01).
@@ -144,9 +148,38 @@ citations were not re-checked is unverified recomposition.
 2. Advertised invariants point to their enforcement line (the test, the
    gate, the check). If none exists, the doc says "not yet enforced".
 3. Preserve the Diataxis quadrant purpose of each file and its YAML
-   frontmatter; update `last_updated` to the edit date.
+   frontmatter; update `last_updated` to the edit date. Apply Writing
+   Excellence (`DOCUMENTATION_STANDARDS.md` Appendix A): ≤35-word active
+   sentences, third-person voice in specs, scannable headings, and a top
+   30-second navigation table on substantial documents.
 4. When behavior changed, every doc describing the old behavior is updated
    in the same pass — a stale doc is worse than no doc.
+5. **Protect mechanically-parsed prose invariants.** Some policy sentences
+   are parsed literally by `kask/scripts/check-*.sh` (for example,
+   `capped at **fewer than N files**` in `DOCUMENTATION_STANDARDS.md` §3 is
+   parsed by `check-docs-count-gate.sh`, and `Document count is N` in
+   `kask/docs/README.md` is checked against the live count). Never reword a
+   script-parsed sentence without updating its owning script in the same
+   pass, and always re-run all Phase 6 scripts after any prose polish.
+
+### Phase 3.5 — Decoupled Writing Excellence & Scope Check (`>= 3 of 4`)
+
+Mechanical scripts verify syntax, counts, and link existence, not semantic
+accuracy, scope completeness, or human readability. After recomposing a
+cohort of documents:
+
+1. Spawn an independent examiner via `spawn_agent` (`report_contract: true`,
+   `examiner != respondent` per `grill-me` and `derived:pdca_cycle`) passing:
+   - the **verbatim user request**,
+   - `git diff --stat kask/docs` and the full diff of edited files, and
+   - the Phase 0 `find` scope list (never only the agent's diff or reasoning).
+2. Instruct the examiner to:
+   - check **scope completeness first** against the verbatim user request (any untouched required subtree such as `diataxis/` or `diagrams/` is an automatic `FAIL`, and the examiner must spot-check a sample of untouched in-scope files claimed current against live code);
+   - grade each recomposed doc against the four Appendix A tests (Grace Hopper Accessibility, Ada Lovelace Precision, Karen Schriver 30-second Findability, Anne Gentle Agent-Correctness), IS/OUGHT separation (`pragmatic-semantics`), and expository cohesion (`co-composition`), returning concrete `file:line` defects with a falsifier for every failing dimension.
+3. `exemplar_passed` is `true` only when scope completeness holds and every
+   recomposed doc in the pass scores **≥ 3 of 4** with zero blocking
+   code-to-doc contradictions. If a separate examiner cannot be spawned,
+   record `exemplar_passed: false` (self-checks never satisfy this gate).
 
 ### Phase 4 — Diagrams
 
@@ -165,74 +198,80 @@ citations were not re-checked is unverified recomposition.
 
 ### Phase 5 — Reconcile
 
-1. Update `diataxis/INDEX.md` counts and links to match the tree.
-2. Update the README portal rows.
+1. Update `diataxis/INDEX.md` (or `kask/docs/README.md` Diataxis map) counts
+   and links to match the tree.
+2. Update the `kask/docs/README.md` portal rows and verify **portal
+   coverage**: every active file under `kask/docs/` (except `README.md`
+   itself) must be linked from `kask/docs/README.md`.
 3. Update registries that carry counts (MCP server registry, skills
-   registry, diagram registry) — a count in a doc is a claim like any other.
+   registry, diagram registry, D-seam audit ledger) — a count in a doc is a
+   claim like any other.
 4. Sweep for links to deleted artifacts and repoint them to successors.
+5. **Verification-Gate-Last ordering & tombstone-free gate notes.** Update
+   `kask/docs/README.md`'s `## Verification gate` section **last**, only
+   after all content and citation edits have frozen and every Phase 6 script
+   has been re-run on the final tree. Never echo deleted filenames inside
+   `## Verification gate` notes — doing so trips Gate 5 (git history is the
+   archive).
 
-### Phase 6 — Verify (the gates)
+### Phase 6 — Verify (the gates & bounded PDCA loop)
 
 **D/P labelling.** Phases 0–3 (triage, grounding, comparison, recomposition)
 and Phase 4's diagram content are P — judgment over the tree, critiqued by
-these gates and by the operator's review of the recomposed docs. Phase 0's
-tree count, Phase 4's structural verification (node names exist, counts
-match, flows match the code path), Phase 5's counts, and the Phase 6 gates
-are D (`find`/`wc`, link sweep, `file:line` spot-check against `read_file`,
-frontmatter grep).
+these gates, by the Phase 3.5 decoupled examiner, and by the operator.
+Phase 0's tree count, Phase 4's structural verification, Phase 5's portal
+coverage and counts, and the Phase 6 mechanical gates are D.
 
-Run every gate; all must pass before the pass is done:
+Run all 11 canonical scripts through one non-masking runner that writes a JSON
+receipt (`/tmp/doc-update-phase6-env.json`) consumed by `lisp_eval` via
+`env_path` — never hand-type gate booleans or counts:
 
-1. **Count gate**: `find kask/docs -type f | wc -l` → must be < 80
-   (working target 70).
-2. **Link gate**: sweep every `](target)` relative link in every `.md`;
-   zero may be unresolved.
-3. **Citation gate**: sample at least 5 `file:line` citations per recomposed
-   artifact and verify each resolves to the claimed content (`sed -n` /
-   `grep`). If any fails, re-verify all citations in that artifact.
-4. **Frontmatter gate**: every `.md` has the seven-field metadata header
-   (`title`, `audience`, `last_updated`, `version`, `status`, `domain`,
-   `mds_categories` — §2) with a valid `status`.
-5. **No-deleted-surfaces gate**: search all files in the *current* `kask/docs/`
-   subtree, including new untracked documents, without crossing into nested
-   historical worktrees elsewhere in the repo. Use a literal, subtree-scoped
-   search such as `rg -n --no-ignore --fixed-strings -- "$deleted_identifier" kask/docs`
-   for each exact deleted path or identifier (not a generic basename like
-   `tutorial.md` that also names surviving files). Inspect each hit: any
-   live link or claim about the deleted surface fails — deleted surfaces
-   leave no surviving mentions (git history is the archive). An empty exact-name search
-   is not a substitute for checking the links and claims in affected docs.
+- `kask/scripts/check-docs-count-gate.sh`
+- `kask/scripts/check-docs-frontmatter.sh`
+- `kask/scripts/check-docs-citations.sh`
+- `kask/scripts/check-docs-citation-drift.sh` (CI-wired `@sym` & shifted-region drift gate; subsumes the advisory `check-docs-citation-anchors.sh`)
+- `kask/scripts/check-code-docs-citations.sh` (CI-wired code→docs gate)
+- `kask/scripts/check-diagram-registry-parity.sh` (fences == records == index rows + per-ID `verified_date` parity)
+- `kask/scripts/check-mcp-readme-counts.sh`, `check-mcp-servers.sh`, `check-mcp-registration.sh`
+- `kask/scripts/check-d-seam-audit-ledger.sh`
+- `kask/scripts/check-template-contracts.sh`
 
-Convergence check — call `lisp_eval` with the gate results:
+Emit the mechanical receipt into `/tmp/doc-update-phase6-env.json` (plus the
+relative-link sweep, portal-coverage count, deleted-surface hit count, and
+the Phase 3.5 examiner verdict `exemplar_ok`), then pass `env_path:
+"/tmp/doc-update-phase6-env.json"` to `lisp_eval`:
 
 ```lisp
-(and (eq count_ok true) (eq links_ok true) (eq citations_ok true) (eq frontmatter_ok true) (eq no_deleted_ok true))
+(and (numberp scripts_failed) (= scripts_failed 0)
+     (numberp broken_links) (= broken_links 0)
+     (numberp deleted_surface_hits) (= deleted_surface_hits 0)
+     (numberp unlisted_readme_files) (= unlisted_readme_files 0)
+     (eq exemplar_ok true))
 ```
 
-env: `{ "count_ok": <true|false>, "links_ok": <true|false>, "citations_ok": <true|false>, "frontmatter_ok": <true|false>, "no_deleted_ok": <true|false> }`
+env (`env_path: "/tmp/doc-update-phase6-env.json"`): `{ "scripts_failed": <int from runner>, "broken_links": <int from link sweep>, "deleted_surface_hits": <int from rg sweep>, "unlisted_readme_files": <int from README sweep>, "exemplar_ok": <true|false from Phase 3.5 examiner> }`
 
 ```lisp-receipts
-{"gate":"phase-6-convergence","case":"all-green","env":{"count_ok":true,"links_ok":true,"citations_ok":true,"frontmatter_ok":true,"no_deleted_ok":true},"expected":true}
-{"gate":"phase-6-convergence","case":"citations-failed","env":{"count_ok":true,"links_ok":true,"citations_ok":false,"frontmatter_ok":true,"no_deleted_ok":true},"expected":false}
-{"gate":"phase-6-convergence","case":"string-false-boolean","env":{"count_ok":"false","links_ok":true,"citations_ok":true,"frontmatter_ok":true,"no_deleted_ok":true},"expected":false}
-{"gate":"phase-6-convergence","case":"null-gate","env":{"count_ok":true,"links_ok":null,"citations_ok":true,"frontmatter_ok":true,"no_deleted_ok":true},"expected":false}
+{"gate":"phase-6-convergence","case":"all-green","env":{"scripts_failed":0,"broken_links":0,"deleted_surface_hits":0,"unlisted_readme_files":0,"exemplar_ok":true},"expected":true}
+{"gate":"phase-6-convergence","case":"script-failed","env":{"scripts_failed":1,"broken_links":0,"deleted_surface_hits":0,"unlisted_readme_files":0,"exemplar_ok":true},"expected":false}
+{"gate":"phase-6-convergence","case":"broken-link","env":{"scripts_failed":0,"broken_links":2,"deleted_surface_hits":0,"unlisted_readme_files":0,"exemplar_ok":true},"expected":false}
+{"gate":"phase-6-convergence","case":"deleted-surface-hit","env":{"scripts_failed":0,"broken_links":0,"deleted_surface_hits":1,"unlisted_readme_files":0,"exemplar_ok":true},"expected":false}
+{"gate":"phase-6-convergence","case":"unlisted-readme-file","env":{"scripts_failed":0,"broken_links":0,"deleted_surface_hits":0,"unlisted_readme_files":3,"exemplar_ok":true},"expected":false}
+{"gate":"phase-6-convergence","case":"exemplar-check-failed","env":{"scripts_failed":0,"broken_links":0,"deleted_surface_hits":0,"unlisted_readme_files":0,"exemplar_ok":false},"expected":false}
+{"gate":"phase-6-convergence","case":"string-zero-rejected","env":{"scripts_failed":"0","broken_links":0,"deleted_surface_hits":0,"unlisted_readme_files":0,"exemplar_ok":true},"expected":false}
+{"gate":"phase-6-convergence","case":"null-gate-rejected","env":{"scripts_failed":0,"broken_links":null,"deleted_surface_hits":0,"unlisted_readme_files":0,"exemplar_ok":true},"expected":false}
 ```
 
-If any gate is false, re-enter the failing phase. Do not end the pass with a
-known-failing gate; report the failure instead. Bound: max 2 re-entries per
-failing phase; a third failure ends the pass with the failure reported.
+**Bounded PDCA Act (`kata-improvement` `KI-3`):** Log each cycle (`Plan` focus obstacle + prediction → `Do` edits → decoupled `Check` D+P results → `KI-3` verdict). For multi-slice passes, `KI-3` tracks progress against the full goal (`kanban_goal_create`), never a narrowed slice. If convergence is `false`, re-enter the failing phase for the next cycle (max **3 cycles** per slice). On `stop_bound`, stop and report every remaining failure honestly rather than iterating indefinitely.
 
 ## Regression case
 
-All receipts executed live through `lisp_eval` (2026-10-01, batch-12 audit):
+All receipts evaluated live by `kask/scripts/check-skill-lisp-forms.sh`:
 
-- Convergence gate, all five green: count/links/citations/frontmatter/
-  no-deleted all true → `true`.
-- Convergence gate, one failing: `citations_ok: false` → `false` — a single
-  failing gate re-enters its phase; the pass never ends with a known-failing
-  gate.
+- `DU-1`: Phase 0 triage cap (`<80`) and zero successorless folds.
+- `phase-6-convergence`: `scripts_failed == 0`, `broken_links == 0`, `deleted_surface_hits == 0`, `unlisted_readme_files == 0`, and `exemplar_ok == true` → `true`; any nonzero count, false examiner verdict, string-typed number, or null → `false`.
 
-The skill's form is executed at use time, never anchored in code.
+The skill's forms are executed at use time, never anchored in code.
 
 ## Failure surfacing
 

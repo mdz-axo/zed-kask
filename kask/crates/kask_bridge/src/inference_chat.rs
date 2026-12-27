@@ -15,7 +15,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use futures_util::{FutureExt, StreamExt};
+use futures::{FutureExt, StreamExt};
 use gpui::AsyncApp;
 use hkask_types::template::LLMParameters;
 use hkask_types::{
@@ -1016,11 +1016,11 @@ impl LanguageModelInferencePort {
         model_override: Option<String>,
         timeout_hint_secs: Option<u64>,
     ) -> std::pin::Pin<
-        Box<dyn futures_util::Stream<Item = Result<InferenceStreamChunk, InferenceError>> + Send>,
+        Box<dyn futures::Stream<Item = Result<InferenceStreamChunk, InferenceError>> + Send>,
     > {
         let lifetime = match self.admit(timeout_hint_secs) {
             Ok(lifetime) => lifetime,
-            Err(error) => return Box::pin(futures_util::stream::once(async { Err(error) })),
+            Err(error) => return Box::pin(futures::stream::once(async { Err(error) })),
         };
         let (reply, receiver) = tokio::sync::mpsc::unbounded_channel();
         if self
@@ -1033,13 +1033,13 @@ impl LanguageModelInferencePort {
             })
             .is_err()
         {
-            return Box::pin(futures_util::stream::once(async {
+            return Box::pin(futures::stream::once(async {
                 Err(InferenceError::Connection(
                     "inference stream channel closed".into(),
                 ))
             }));
         }
-        Box::pin(futures_util::stream::unfold(
+        Box::pin(futures::stream::unfold(
             receiver,
             |mut receiver| async move { receiver.recv().await.map(|chunk| (chunk, receiver)) },
         ))
@@ -1252,11 +1252,7 @@ impl InferencePort for LanguageModelInferencePort {
         parameters: &LLMParameters,
         tools: Option<&[ChatToolDefinition]>,
     ) -> std::pin::Pin<
-        Box<
-            dyn futures_util::Stream<Item = Result<InferenceStreamChunk, InferenceError>>
-                + Send
-                + '_,
-        >,
+        Box<dyn futures::Stream<Item = Result<InferenceStreamChunk, InferenceError>> + Send + '_>,
     > {
         let request = self.build_request(&prompt_messages(prompt), parameters, tools);
         self.stream_request(request, None, parameters.timeout_hint_secs)
@@ -1277,11 +1273,7 @@ impl InferencePort for LanguageModelInferencePort {
         model_override: Option<&str>,
         tools: Option<&[ChatToolDefinition]>,
     ) -> std::pin::Pin<
-        Box<
-            dyn futures_util::Stream<Item = Result<InferenceStreamChunk, InferenceError>>
-                + Send
-                + '_,
-        >,
+        Box<dyn futures::Stream<Item = Result<InferenceStreamChunk, InferenceError>> + Send + '_>,
     > {
         let Some(model_override) = model_override else {
             return self.generate_stream(prompt, parameters, tools);
@@ -1313,11 +1305,7 @@ impl InferencePort for LanguageModelInferencePort {
         model_override: Option<&str>,
         tools: Option<&[ChatToolDefinition]>,
     ) -> std::pin::Pin<
-        Box<
-            dyn futures_util::Stream<Item = Result<InferenceStreamChunk, InferenceError>>
-                + Send
-                + '_,
-        >,
+        Box<dyn futures::Stream<Item = Result<InferenceStreamChunk, InferenceError>> + Send + '_>,
     > {
         let request = self.build_request(messages, parameters, tools);
         let model_override = model_override.map(|s| s.to_string());
@@ -2303,7 +2291,7 @@ mod tests {
                 .collect();
             // Drive all 5 concurrently. They will all stay pending because
             // the FakeLanguageModel never completes streams.
-            futures_util::future::join_all(futs).await
+            futures::future::join_all(futs).await
         });
 
         // Let the foreground executor drain the spawned tasks. The first 2
@@ -2376,7 +2364,7 @@ mod tests {
     /// expect: "Streaming deadlines start at admission, even before the receiver polls, and cover the drain" [P1]
     #[gpui::test]
     async fn streaming_deadline_covers_unpolled_queue_and_drain(cx: &mut gpui::TestAppContext) {
-        use futures_util::StreamExt;
+        use futures::StreamExt;
         for poll_receiver in [false, true] {
             let (port, fake, _model, _receiver) =
                 test_port(cx, Duration::from_secs(2), 1, test_resilience_config());

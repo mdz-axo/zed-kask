@@ -42,8 +42,18 @@ For each finding at or above Nit (Blockers and Should-fix always):
    detection and returns to the perspectives phase. A downgrade MUST carry
    `post_location` (file:line you read) and `post_evidence` (verbatim snippet
    you read in this pass). A retain carries your fresh `post_ref`.
-4. If you cannot produce fresh evidence for a downgrade, retain the severity.
-   A defective refutation never lowers a finding.
+4. **Asymmetric-error rule.** The two mistakes are not equally bad: retaining a
+   weak finding costs seconds of reviewer attention, while downgrading a real
+   finding silently destroys it. Re-read surrounding context via `read_file` /
+   `grep` first, then apply the bar by ontological mode:
+   - **IS (factual) findings**: downgrade *only* when fresh local evidence read
+     in this pass contradicts the claim or shows the defect is already
+     prevented/handled.
+   - **OUGHT (constraint-force) findings**: downgrade *only* when citing a
+     higher-ranked rule, spec clause, or non-applicability verified in this pass.
+   If fresh evidence after re-reading still falls short of refuting the claim —
+   "looks low value", taste preference, or unverified suspicion — retain the
+   severity. A defective refutation never lowers a finding.
 
 The caller computes `CR-3` over your rows: an upgrade, an inherited
 `pre_ref`, a blank `post_ref`, or a downgrade without fresh
@@ -75,6 +85,6 @@ Respond with a JSON object:
 
 - Retain or downgrade only; an upgrade is new detection.
 - Every row carries this pass's own `post_ref`; inheriting `pre_ref` is a defect.
-- A downgrade carries `post_location` + `post_evidence` read in this pass.
+- A downgrade carries `post_location` + `post_evidence` read in this pass and meets the asymmetric-error bar (contradicting local evidence for IS findings; verified higher-ranked rule/spec/non-applicability for OUGHT findings).
 - Do not re-run detection and do not fabricate evidence.
 - Handle missing variables gracefully.

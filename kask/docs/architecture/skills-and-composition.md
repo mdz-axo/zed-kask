@@ -1,7 +1,7 @@
 ---
 title: "Agent System and Skills — Prompt Surfaces, Skill Anatomy, and Composition"
 audience: [architects, developers, agents]
-last_updated: 2026-12-24
+last_updated: 2026-12-26
 version: "2.8.0"
 status: "Active"
 domain: "architecture"
@@ -578,7 +578,7 @@ Invoke the skill-listing surface from the agent panel. The output shows the skil
 
 ### Skill Auditing
 
-Run the on-disk skill verification suite to check all **72 skills** and **262 `.j2` templates** (67/72 skills carry **231** executable `lisp-receipts` fences in `SKILL.md` bodies; the `listening` skill's `offline_chat` profile adds 5 more; the on-disk checker scans **339** files and parses **354** Lisp candidates with 0 defects; the 5 skills without a fenced gate in `SKILL.md` are `ardia-mastery`, `grill-me`, `listening` (its offline profile carries the 5 separate fences), `program-manager`, and `speaking`):
+Run the on-disk skill verification suite to check all **72 skills** and **258 `.j2` templates** (67/72 skills carry **231** executable `lisp-receipts` fences in `SKILL.md` bodies; the `listening` skill's `offline_chat` profile adds 5 more; the on-disk checker scans **339** files and parses **354** Lisp candidates with 0 defects; the 5 skills without a fenced gate in `SKILL.md` are `ardia-mastery`, `grill-me`, `listening` (its offline profile carries the 5 separate fences), `program-manager`, and `speaking`):
 - `kask/scripts/check-skill-lisp-forms.sh` — parses every Lisp candidate and evaluates every `lisp-receipts` block against `hkask-lisp`
 - `kask/scripts/check-skill-crossrefs.sh` — verifies skill↔template and retired-skill cross-references
 - `kask/scripts/check-skill-crate-refs.sh` — verifies crate references against the workspace
@@ -715,7 +715,7 @@ The convergence signal is typically produced by a `lisp_eval` call that determin
 
 ### Skill Inventory and Composition Topology (72 Skills)
 
-Orchestrator and meta-skills compose peer skills by invoking them through the `skill` tool or delegating isolated sub-tasks via `spawn_agent` (27 composing skills declare explicit `dependencies:` lists enforced by `crates/agent_skills/build.rs`), while sharing `render_template` (262 `.j2` resources across 65 namespaces) and `lisp_eval` (67/72 skills with 231 executable `lisp-receipts` fences in `SKILL.md`, plus 5 in the `listening` offline profile) as deterministic scaffolding:
+Orchestrator and meta-skills compose peer skills by invoking them through the `skill` tool or delegating isolated sub-tasks via `spawn_agent` (27 composing skills declare explicit `dependencies:` lists enforced by `crates/agent_skills/build.rs`), while sharing `render_template` (258 `.j2` resources across 65 namespaces) and `lisp_eval` (67/72 skills with 231 executable `lisp-receipts` fences in `SKILL.md`, plus 5 in the `listening` offline profile) as deterministic scaffolding:
 
 ```mermaid
 flowchart TD
@@ -1120,7 +1120,7 @@ builds and copies the child binary.
 > containing a `SKILL.md` file with YAML frontmatter (`name`, `description`, required `audience` in
 > `{user, platform, curator}`, optional `core: true`, optional `dependencies: [...]`, and optional
 > `disable-model-invocation: true`) plus a markdown body of process instructions. **72 skills** are
-> authored here and available in every zed-kask install. **262 Jinja2 templates across 65
+> authored here and available in every zed-kask install. **258 Jinja2 templates across 65
 > template namespaces** remain under `kask/registry/templates/` for use by `render_template`; these
 > are companion resources, not the source of truth for skill execution.
 
@@ -1146,7 +1146,7 @@ carrier of the loop itself.
 | Core skills (`core: true` → `CORE_SKILL_NAMES`) | **9** | Derived at build time in `crates/agent_skills/build.rs`: `gemba-walk`, `falsifiability`, `metacognition`, `pragmatic-cybernetics`, `pragmatic-semantics`, `skill-discovery`, `skill-maintenance`, `superforecasting`, `therapy`. Runtime-locked (re-seeded on startup, unshadowable, pre-authorized, non-editable in UI) and closed under `dependencies:` (Rule 3). |
 | Audience breakdown (`audience:`) | **45 `user` · 19 `platform` · 8 `curator`** | Enforced on all 72 shipped skills by `crates/agent_skills/build.rs`; rendered as ordered sections in Settings > Skills (`crates/settings_ui/src/pages/skills_setup.rs@group_skills_by_audience`). |
 | Declared composition edges (`dependencies:`) | **27 / 72 skills** | Validated for target existence, uniqueness, no self-dependencies, and core delegation closure in `crates/agent_skills/build.rs`; checked fail-fast at invocation time by `SkillTool::run`. |
-| Template namespaces (`kask/registry/templates/*/`) | **65** (**262** `.j2` templates) | Companion Jinja2 resources for `render_template` (63 skill namespaces + `docproc` + `experimentation`); counts come directly from the current tree. |
+| Template namespaces (`kask/registry/templates/*/`) | **65** (**258** `.j2` templates) | Companion Jinja2 resources for `render_template` (63 skill namespaces + `docproc` + `experimentation`); counts come directly from the current tree. |
 | Executable Lisp gate receipts (`lisp-receipts`) | **67 / 72 skills** (**231** fenced blocks in `SKILL.md` + 5 in the `listening` offline profile = **236**; checker parses **354** candidates) | Re-verified 2026-12-25 by `kask/scripts/check-skill-lisp-forms.sh` (`0` defects; 339 files scanned). The 5 skills without a fenced gate in `SKILL.md` are `ardia-mastery`, `grill-me`, `listening` (offline profile fences counted separately), `program-manager`, and `speaking`. |
 
 ### Current skill surface
@@ -1161,7 +1161,7 @@ contracts behind the counts above.
 | `production-readiness` / `program-manager` | Removal evidence is a first-class contract: census consumers, migrate, record the pre-deletion oracle, delete in the same change, and prove the post-deletion sweep. The PR-4 gate refuses incomplete removal rows; `zero_references` requires `find_references`, and unknown external consumers block automatic deletion (`.agents/skills/production-readiness/SKILL.md`, `.agents/skills/program-manager/SKILL.md`). |
 | `kanban-task-management` | Durable delegation resumes under the original envelope/assignment approval for a non-terminal execution; a failed execution retries only within `max_retries`, with fresh native approval when `recovery_policy.require_explicit_resume_approval` is true (`.agents/skills/kanban-task-management/SKILL.md`, `crates/agent/src/delegation_ledger.rs:1078-1160`). |
 | `prompt-enhance`, `region-routing`, `self-improvement`, `create-skill`, `elicit-rubric` | `render_template` calls pass complete JSON object documents through `context_path`, or serialize the same object as JSON text for inline `context`; the nested `context` key is template input, not the tool argument (`9a81d70914`, `crates/agent/src/tools/render_template_tool.rs`). |
-| `code-review` / `verification-compression` | Review carries deterministic scope/severity/report gates (`CR-0`–`CR-4`) with optional provider-neutral external-review intake; verification compression must preserve expectation coverage, falsifiers, provenance, and fault-detection signal (`.agents/skills/code-review/SKILL.md`, `.agents/skills/verification-compression/SKILL.md`). |
+| `code-review` / `verification-compression` | Review carries deterministic scope/severity/report/coverage/sharding gates (`CR-0`–`CR-7`, including `CR-6` per-file coverage ledger and `kask/scripts/diff-affinity.sh` + `CR-7` large-diff sharding), asymmetric IS/OUGHT `refute`, optional `behavior_impact`/`maintainer_decisions`, and optional provider-neutral external-review intake; verification compression must preserve expectation coverage, falsifiers, provenance, and fault-detection signal (`.agents/skills/code-review/SKILL.md`, `.agents/skills/verification-compression/SKILL.md`). |
 | `tech-debt-audit` | New in this registry: read-only whole-repo or scoped debt audit and longitudinal ledger over `hkask-td-probe` telemetry, `TD-1`/`TD-2` gates, and Lean-checked governance invariants. It never edits source; approved repayment routes to `refactor-architecture`, `code-simplifier`, `tdd`, or `kanban-task-management` (`.agents/skills/tech-debt-audit/SKILL.md`, `kask/crates/hkask-td-probe/`). |
 
 **Provenance — the numeric-predictions rule (2026-12-24).** The `code-review` contract requires a numeric, pre-registered prediction before detection work begins, so a review whose findings cannot be refuted is not dispatched. The requirement landed in `4eaf75e40b`, a commit whose message (`fix(regulation): bound reliability sample history`) names only the reliability-sample bound alongside a documentation sweep and never mentions the contract; `ea58cf6bee` later re-touched the same `SKILL.md` without naming it either. This paragraph exists because that history does not explain the rule: a reader asking why review demands predictions finds the answer here, and the landing commit is `4eaf75e40b`. The rule's two-layer enforcement — a missing `prediction` key is refused by contract validation, and an empty `{}` trips the template stop — is recorded on gemba card `bc23c9b2`.
@@ -1232,7 +1232,7 @@ The bench instruments — what a zed-kask user (the principal investigator) invo
 |-------|---------|
 | `adhd-mode` | Session-scoped output mode shaping responses for a reader with ADHD: next-action-first, numbered steps, state restated across turns, capped lists, deterministic pre-send gate (render_template + lisp_eval), optional caveman compression variant (absorbed 2026-09-09) |
 | `grill-me` | Socratic questioning to stress-test understanding |
-| `improv` | Agent interaction grammar (Plussing, Yes And, Freestyling, Riffing) |
+| `improv` | Agent interaction grammar (Plussing, Yes And, Yes But, Riffing with optional ideation lenses) |
 | `task-breakdown` | Convergent planning: vertical task slicing with acceptance criteria, checkpoints, and skill_match_query routing |
 | `kanban-task-management` | Unified kanban task management across the full task lifecycle |
 | `prompt-enhance` | General-purpose prompt enhancement: 7-type taxonomy routing with 3-tier effort knob |

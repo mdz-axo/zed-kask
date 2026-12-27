@@ -714,7 +714,7 @@ stub_inference_port! {
 fn test_server(
     pool: Arc<dyn WebSearchPort>,
     cache_capacity: usize,
-    database: Option<r2d2::Pool<hkask_storage::SqliteConnectionManager>>,
+    database: Option<hkask_storage::SqlitePool>,
     inference_port: Option<Arc<dyn InferencePort>>,
     rerank_model: Option<&str>,
     embedding_model: Option<&str>,
@@ -775,14 +775,10 @@ fn make_server_with_pool(pool: Arc<dyn WebSearchPort>) -> ResearchServer {
     test_server(pool, 10, None, None, None, None, None)
 }
 
-fn research_db_pool() -> r2d2::Pool<hkask_storage::SqliteConnectionManager> {
-    let manager = hkask_storage::SqliteConnectionManager::memory();
-    let pool = r2d2::Pool::builder()
-        .max_size(1)
-        .build(manager)
-        .expect("r2d2 pool build");
+fn research_db_pool() -> hkask_storage::SqlitePool {
+    let pool = hkask_storage::SqlitePool::memory().expect("memory pool build");
     {
-        let connection = pool.get().expect("r2d2 pool get");
+        let connection = pool.get().expect("pool get");
         connection
             .execute_batch(RESEARCH_SCHEMA_DDL)
             .expect("research schema init");
@@ -802,16 +798,14 @@ fn make_server_with_research_db() -> ResearchServer {
     )
 }
 
-fn file_research_db_pool(
-    path: &std::path::Path,
-) -> r2d2::Pool<hkask_storage::SqliteConnectionManager> {
-    let manager = hkask_storage::SqliteConnectionManager::file(path);
-    let pool = r2d2::Pool::builder()
+fn file_research_db_pool(path: &std::path::Path) -> hkask_storage::SqlitePool {
+    let pool = hkask_storage::SqlitePool::builder()
+        .file(path)
         .max_size(1)
-        .build(manager)
-        .expect("file r2d2 pool build");
+        .build()
+        .expect("file pool build");
     {
-        let connection = pool.get().expect("file r2d2 pool get");
+        let connection = pool.get().expect("file pool get");
         connection
             .execute_batch(RESEARCH_SCHEMA_DDL)
             .expect("research schema init");
@@ -2440,12 +2434,8 @@ async fn evaluate_evidence_syndication_visible_in_clusters() {
 fn research_schema_creates_run_tables() {
     // The run tables must exist after the schema DDL runs, and the feed
     // tables the server created until 2026-11-12 must not be created.
-    let manager = hkask_storage::SqliteConnectionManager::memory();
-    let pool = r2d2::Pool::builder()
-        .max_size(1)
-        .build(manager)
-        .expect("r2d2 pool build");
-    let connection = pool.get().expect("r2d2 pool get");
+    let pool = hkask_storage::SqlitePool::memory().expect("memory pool build");
+    let connection = pool.get().expect("pool get");
     connection
         .execute_batch(RESEARCH_SCHEMA_DDL)
         .expect("schema init");
@@ -2517,7 +2507,7 @@ fn research_schema_creates_run_tables() {
 
 fn make_server_with_pool_and_db(
     pool: Arc<dyn WebSearchPort>,
-    database: Option<r2d2::Pool<hkask_storage::SqliteConnectionManager>>,
+    database: Option<hkask_storage::SqlitePool>,
 ) -> ResearchServer {
     test_server(pool, 10, database, None, None, None, None)
 }

@@ -1116,6 +1116,13 @@ impl NativeAgent {
     /// `KaskThreadState::inherit_from`, never the Curator action tools (D59)
     /// or the per-session state-block fetch.
     fn apply_session_surface(&self, thread: &Entity<Thread>, cx: &mut Context<Self>) {
+        // Subagent threads inherit only identity/prompt composition via
+        // `KaskThreadState::inherit_from`, never the Curator action tools (D59)
+        // or the per-session state-block fetch — including on resume.
+        if thread.read(cx).is_subagent() {
+            return;
+        }
+
         // One read-only system-status tool for every native agent session.
         // Curator-specific action tools remain behind the Curator overlay.
         thread.update(cx, |thread, _| thread.add_tool(CuratorStatusTool));
@@ -3687,7 +3694,9 @@ impl acp_thread::AgentModelSelector for NativeAgentModelSelector {
         // the settings write below; the typed refusal here precedes every
         // write. The picker's `confirm` and cycle-favorites paths skip
         // disabled entries, so this is the belt for any direct-set path.
-        if thread.read(cx).is_private_inference() && !crate::thread::is_private_leg_model(&model) {
+        if thread.read(cx).is_private_inference()
+            && !crate::thread::is_admitted_private_model(&model, cx)
+        {
             return Task::ready(Err(anyhow::anyhow!(crate::thread::PrivateRoutingError {
                 provider_id: model.provider_id.0.clone().into(),
                 model_id: model.id.0.clone().into(),
@@ -11522,12 +11531,12 @@ mod internal_tests {
 
     #[gpui::test]
     async fn test_project_skills_require_worktree_trust(cx: &mut TestAppContext) {
-        use collections::{HashMap, HashSet};
+        use collections::HashSet;
         use project::trusted_worktrees::{self, PathTrust, TrustedWorktrees};
 
         init_test(cx);
         cx.update(|cx| {
-            trusted_worktrees::init(HashMap::default(), cx);
+            trusted_worktrees::init(HashSet::default(), cx);
         });
 
         let fs = FakeFs::new(cx.executor());
@@ -11939,11 +11948,11 @@ mod internal_tests {
         WorktreeId,
         Entity<AcpThread>,
     ) {
-        use collections::{HashMap, HashSet};
+        use collections::HashSet;
         use project::trusted_worktrees::{self, PathTrust, TrustedWorktrees};
 
         cx.update(|cx| {
-            trusted_worktrees::init(HashMap::default(), cx);
+            trusted_worktrees::init(HashSet::default(), cx);
         });
 
         let project = Project::test_with_worktree_trust(fs.clone(), [Path::new(root)], cx).await;

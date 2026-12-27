@@ -149,7 +149,7 @@ pub(crate) fn owner_webid(owner: &str) -> hkask_types::WebID {
     hkask_types::WebID::from_persona(owner.as_bytes())
 }
 
-/// Minimum word count from pdf-extract to consider text extraction successful
+/// Minimum word count from pdftotext to consider text extraction successful
 /// before falling back to OCR for scanned PDFs.
 pub(crate) const OCR_FALLBACK_WORD_THRESHOLD: usize = 100;
 

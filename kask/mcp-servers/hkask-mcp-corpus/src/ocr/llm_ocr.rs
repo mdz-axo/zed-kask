@@ -26,12 +26,8 @@ const MAX_OCR_TRANSIENT_RETRIES: u32 = 2;
 /// failure, not permission to dispatch a different inline prompt.
 pub(crate) fn build_ocr_prompt() -> Result<String, OcrError> {
     let vars = std::collections::HashMap::new();
-    let rendered = crate::render_docproc_template("ocr-extract", &vars);
-    if rendered.is_empty() {
-        Err(OcrError::TemplateUnavailable)
-    } else {
-        Ok(rendered)
-    }
+    crate::render_docproc_template("ocr-extract", &vars)
+        .map_err(|err| OcrError::TemplateUnavailable(err.to_string()))
 }
 
 /// Encode `bytes` as base64 and dispatch a single OCR vision call via `router`,

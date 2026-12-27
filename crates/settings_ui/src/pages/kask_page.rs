@@ -235,7 +235,7 @@ pub(crate) fn write_credential(
     url: &str,
     value: &str,
     cx: &mut App,
-) -> Task<()> {
+) -> Task<bool> {
     let provider = provider.clone();
     let url = url.to_string();
     let value = value.to_string();
@@ -252,7 +252,7 @@ pub(crate) fn write_credential(
             // Never mark a failed write as Configured, restart the child with
             // a missing key, or include credential contents in the log.
             log::warn!("Credential keychain write failed for {url}");
-            return;
+            return false;
         }
         mark_recently_written(&url);
         cx.update(|cx| cx.refresh_windows());
@@ -267,6 +267,7 @@ pub(crate) fn write_credential(
             // is alive (the spawn's `cx` keeps it alive).
             cx.update(|cx| nudge_mcp_servers(cx));
         }
+        true
     })
 }
 

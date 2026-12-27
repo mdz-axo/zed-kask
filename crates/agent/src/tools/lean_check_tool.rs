@@ -580,6 +580,7 @@ mod tests {
     }
 
     async fn run_public_tool_allow_test(cx: &mut TestAppContext) -> Result<()> {
+        cx.executor().allow_parking();
         cx.update(|cx| {
             gpui_tokio::init(cx);
             let store = SettingsStore::test(cx);

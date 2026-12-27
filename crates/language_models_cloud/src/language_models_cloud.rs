@@ -11,7 +11,6 @@ use futures::{
     AsyncBufReadExt, AsyncReadExt as _, FutureExt, Stream, StreamExt, future::BoxFuture,
     io::BufReader, stream,
 };
-use google_ai::GoogleModelMode;
 use gpui::{App, AppContext, Context, Task};
 use http_client::http::{HeaderMap, HeaderValue};
 use http_client::{
@@ -47,7 +46,6 @@ use thiserror::Error;
 use anthropic::completion::{
     AnthropicEventMapper, AnthropicPromptCacheMode, collect_compaction_result, into_anthropic,
 };
-use google_ai::completion::{GoogleEventMapper, into_google};
 use language_model::chat_completion::ChatCompletionEventMapper;
 use open_ai::completion::{
     ChatCompletionMaxTokensParameter, OpenAiResponseEventMapper, into_open_ai,
@@ -652,7 +650,12 @@ impl<TP: CloudLlmTokenProvider + 'static> CloudModelProvider<TP> {
     }
 
     pub fn update_models(&mut self, response: ListModelsResponse) {
-        let models: Vec<_> = response.models.into_iter().map(Arc::new).collect();
+        let models: Vec<_> = response
+            .models
+            .into_iter()
+            .filter(|model| model.provider != cloud_llm_client::LanguageModelProvider::Google)
+            .map(Arc::new)
+            .collect();
 
         self.default_model = models
             .iter()
@@ -1161,66 +1164,12 @@ impl<TP: CloudLlmTokenProvider + 'static> CloudModelProvider<TP> {
                 });
                 async move { Ok(future.await?.boxed()) }.boxed()
             }
-            cloud_llm_client::LanguageModelProvider::Google => {
-                let http_client = self.http_client.clone();
-                let token_provider = self.token_provider.clone();
-                let mut request = request;
-                // A thread keeps its effort across model switches, and Gemini rejects levels a
-                // model doesn't accept, including any level for thinking-budget models.
-                let effort_supported = request.thinking_effort.as_deref().is_some_and(|effort| {
-                    config
-                        .supported_effort_levels
-                        .iter()
-                        .any(|level| level.value.eq_ignore_ascii_case(effort))
-                });
-                if !effort_supported {
-                    request.thinking_effort = None;
-                }
-                let mode = if config.supports_thinking {
-                    GoogleModelMode::Thinking {
-                        budget_tokens: None,
-                    }
-                } else {
-                    GoogleModelMode::Default
-                };
-                let request = match into_google(request, config.id.to_string(), mode) {
-                    Ok(request) => request,
-                    Err(error) => return async move { Err(error.into()) }.boxed(),
-                };
-                let auth_context = token_provider.auth_context(cx);
-                let future = request_limiter.stream(async move {
-                    let PerformLlmCompletionResponse {
-                        response,
-                        includes_status_messages,
-                    } = Self::perform_llm_completion(
-                        &http_client,
-                        &*token_provider,
-                        auth_context,
-                        app_version,
-                        CompletionBody {
-                            thread_id,
-                            prompt_id,
-                            provider: cloud_llm_client::LanguageModelProvider::Google,
-                            model: request.model.model_id.clone(),
-                            provider_request: serde_json::to_value(&request).map_err(|error| {
-                                LanguageModelCompletionError::SerializeRequest {
-                                    provider: provider_name.clone(),
-                                    error,
-                                }
-                            })?,
-                        },
-                    )
-                    .await?;
-
-                    let mut mapper = GoogleEventMapper::new();
-                    Ok(map_cloud_completion_events(
-                        Box::pin(response_lines(response, includes_status_messages)),
-                        &provider_name,
-                        move |event| mapper.map_event(event),
-                    ))
-                });
-                async move { Ok(future.await?.boxed()) }.boxed()
+            cloud_llm_client::LanguageModelProvider::Google => async move {
+                Err(LanguageModelCompletionError::Other(anyhow::anyhow!(
+                    "Google provider protocol has been removed from zed-kask"
+                )))
             }
+            .boxed(),
         }
     }
 
@@ -1385,145 +1334,75 @@ mod tests {
     use http_client::http::{HeaderMap, StatusCode};
     use language_model::{
         LanguageModelCompletionError, LanguageModelRequestMessage, MessageContent,
-        ProviderErrorCategory, Role, Speed, StopReason,
+        ProviderErrorCategory, Role, Speed,
     };
     use serde_json::json;
     use std::sync::Mutex;
     use std::sync::atomic::{AtomicBool, Ordering};
 
     #[gpui::test]
-    async fn cloud_google_completion_emits_stop(cx: &mut gpui::TestAppContext) {
-        for (finish_reason, expected_stop) in [
-            ("STOP", StopReason::EndTurn),
-            ("MAX_TOKENS", StopReason::MaxTokens),
-            (
-                "SAFETY",
-                StopReason::Refusal(Some(language_model::RefusalDetails {
-                    reason: "SAFETY".into(),
-                    categories: Vec::new(),
-                    stage: Some(language_model::RefusalStage::Output),
-                })),
-            ),
-        ] {
-            let (provider, model) = cloud_google_test_model(vec![
-                json!({"event": {"candidates": [{
-                    "content": {"role": "model", "parts": [{"text": "Hello"}]}
-                }]}}),
-                json!({"status": CompletionRequestStatus::KeepAlive}),
-                json!({"event": {
-                    "candidates": [{
-                        "content": {"role": "model", "parts": [{"text": " world"}]},
-                        "finishReason": finish_reason
-                    }],
-                    "usageMetadata": {"promptTokenCount": 10, "candidatesTokenCount": 2}
-                }}),
-                json!({"status": "stream_ended"}),
-            ]);
-            let mut stream = cx
-                .update(|cx| {
-                    provider.stream_completion(&model, LanguageModelRequest::default(), cx)
-                })
-                .await
-                .unwrap();
-
-            assert!(matches!(
-                stream.next().await,
-                Some(Ok(LanguageModelCompletionEvent::Text(text))) if text == "Hello"
-            ));
-            assert!(matches!(
-                stream.next().await,
-                Some(Ok(LanguageModelCompletionEvent::UsageUpdate(usage)))
-                    if usage.input_tokens == 10 && usage.output_tokens == 2
-            ));
-            assert!(matches!(
-                stream.next().await,
-                Some(Ok(LanguageModelCompletionEvent::Text(text))) if text == " world"
-            ));
-            assert!(matches!(
-                stream.next().await,
-                Some(Ok(LanguageModelCompletionEvent::Stop(reason))) if reason == expected_stop
-            ));
-            assert!(stream.next().await.is_none());
+    async fn cloud_google_protocol_fails_visibly(cx: &mut gpui::TestAppContext) {
+        let mut config = cloud_test_config();
+        config.provider = cloud_llm_client::LanguageModelProvider::Google;
+        let model = language_model(&config);
+        let mut provider = CloudModelProvider::new(
+            Arc::new(TestTokenProvider {
+                data_retention_consent: AtomicBool::new(false),
+            }),
+            Arc::new(HttpClientWithUrl::new(
+                FakeHttpClient::with_404_response(),
+                "https://cloud.zed.dev",
+                None,
+            )),
+            None,
+        );
+        // Bypass `update_models` (which filters Google models out) to exercise
+        // the defense-in-depth refusal in `stream_completion`.
+        provider.models.push(Arc::new(config));
+        let result = cx
+            .update(|cx| provider.stream_completion(&model, LanguageModelRequest::default(), cx))
+            .await;
+        match result {
+            Err(LanguageModelCompletionError::Other(err)) => {
+                assert!(err.to_string().contains("Google provider protocol"));
+            }
+            Ok(_) => panic!("expected Google protocol completion to fail visibly"),
+            Err(other) => panic!("unexpected error variant: {other:?}"),
         }
     }
 
-    #[gpui::test]
-    async fn cloud_google_tool_completion_preserves_transport_errors(
-        cx: &mut gpui::TestAppContext,
-    ) {
-        for stream_ended in [false, true] {
-            let mut events = vec![
-                json!({"event": {"candidates": [{
-                    "content": {"role": "model", "parts": [{
-                        "functionCall": {"name": "list_directory", "args": {"path": "."}}
-                    }]},
-                    "finishReason": "STOP"
-                }]}}),
-                json!({"status": CompletionRequestStatus::KeepAlive}),
-            ];
-            if stream_ended {
-                events.push(json!({"status": "stream_ended"}));
-            }
-            let (provider, model) = cloud_google_test_model(events);
-            let mut stream = cx
-                .update(|cx| {
-                    provider.stream_completion(&model, LanguageModelRequest::default(), cx)
-                })
-                .await
-                .unwrap();
+    #[test]
+    fn cloud_update_models_excludes_google_models() {
+        let mut google = cloud_test_config();
+        google.provider = cloud_llm_client::LanguageModelProvider::Google;
+        google.id = cloud_llm_client::LanguageModelId("gemini-pro".into());
+        let anthropic = cloud_anthropic_test_config();
+        let anthropic_id = anthropic.id.clone();
 
-            assert!(matches!(
-                stream.next().await,
-                Some(Ok(LanguageModelCompletionEvent::ToolUse(tool)))
-                    if tool.name.as_ref() == "list_directory"
-            ));
-            assert!(matches!(
-                stream.next().await,
-                Some(Ok(LanguageModelCompletionEvent::Stop(StopReason::ToolUse)))
-            ));
-            if !stream_ended {
-                assert!(matches!(
-                    stream.next().await,
-                    Some(Err(
-                        LanguageModelCompletionError::StreamEndedUnexpectedly { .. }
-                    ))
-                ));
-            }
-            assert!(stream.next().await.is_none());
-        }
-    }
+        let mut provider = CloudModelProvider::new(
+            Arc::new(TestTokenProvider {
+                data_retention_consent: AtomicBool::new(false),
+            }),
+            Arc::new(HttpClientWithUrl::new(
+                FakeHttpClient::with_404_response(),
+                "https://cloud.zed.dev",
+                None,
+            )),
+            None,
+        );
+        provider.update_models(ListModelsResponse {
+            models: vec![google.clone(), anthropic],
+            default_model: Some(google.id.clone()),
+            default_fast_model: Some(google.id.clone()),
+            recommended_models: vec![google.id, anthropic_id.clone()],
+        });
 
-    #[gpui::test]
-    async fn cloud_google_incomplete_completion_does_not_emit_stop(cx: &mut gpui::TestAppContext) {
-        for stream_ended in [false, true] {
-            let mut events = vec![json!({"event": {"candidates": [{
-                "content": {"role": "model", "parts": [{"text": "Partial answer"}]}
-            }]}})];
-            if stream_ended {
-                events.push(json!({"status": "stream_ended"}));
-            }
-            let (provider, model) = cloud_google_test_model(events);
-            let mut stream = cx
-                .update(|cx| {
-                    provider.stream_completion(&model, LanguageModelRequest::default(), cx)
-                })
-                .await
-                .unwrap();
-
-            assert!(matches!(
-                stream.next().await,
-                Some(Ok(LanguageModelCompletionEvent::Text(text))) if text == "Partial answer"
-            ));
-            if !stream_ended {
-                assert!(matches!(
-                    stream.next().await,
-                    Some(Err(
-                        LanguageModelCompletionError::StreamEndedUnexpectedly { .. }
-                    ))
-                ));
-            }
-            assert!(stream.next().await.is_none());
-        }
+        assert_eq!(provider.models().len(), 1);
+        assert_eq!(provider.models()[0].id, anthropic_id);
+        assert!(provider.default_model().is_none());
+        assert!(provider.default_fast_model().is_none());
+        assert_eq!(provider.recommended_models.len(), 1);
+        assert_eq!(provider.recommended_models[0].id, anthropic_id);
     }
 
     #[gpui::test]
@@ -2558,156 +2437,6 @@ mod tests {
                 event.unwrap();
             }
         }
-    }
-
-    #[gpui::test]
-    async fn hosted_google_requests_summaries_using_catalog_thinking_support(
-        cx: &mut gpui::TestAppContext,
-    ) {
-        let mut config = cloud_test_config();
-        config.provider = cloud_llm_client::LanguageModelProvider::Google;
-        config.id = cloud_llm_client::LanguageModelId("future-google-model".into());
-        config.supports_thinking = true;
-        config.supported_effort_levels = vec![cloud_llm_client::SupportedEffortLevel {
-            name: Arc::from("Medium"),
-            value: Arc::from("medium"),
-            is_default: Some(true),
-            supports_disabling_thinking: None,
-        }];
-        let (provider, model) = bind_test_model(
-            FakeHttpClient::create(|mut request| async move {
-                let mut body = String::new();
-                request.body_mut().read_to_string(&mut body).await?;
-                let body: serde_json::Value = serde_json::from_str(&body)?;
-                assert_eq!(
-                    body["provider_request"]["generationConfig"]["thinkingConfig"],
-                    json!({"thinkingLevel": "MEDIUM", "includeThoughts": true})
-                );
-                let completed = CompletionEvent::Event(json!({
-                    "candidates": [{
-                        "content": {
-                            "role": "model",
-                            "parts": [{"text": "Summary", "thought": true}, {"text": "Answer"}]
-                        },
-                        "finishReason": "STOP"
-                    }]
-                }));
-                let ended = CompletionEvent::<serde_json::Value>::Status(
-                    CompletionRequestStatus::StreamEnded,
-                );
-                Ok(Response::builder()
-                    .status(200)
-                    .header(SERVER_SUPPORTS_STATUS_MESSAGES_HEADER_NAME, "true")
-                    .body(AsyncBody::from(format!(
-                        "{}\n{}\n",
-                        serde_json::to_string(&completed)?,
-                        serde_json::to_string(&ended)?,
-                    )))?)
-            }),
-            config,
-        );
-        let mut request = compact_test_request();
-        request.thinking_allowed = true;
-        request.thinking_effort = Some("medium".into());
-        let mut stream = cx
-            .update(|cx| provider.stream_completion(&model, request, cx))
-            .await
-            .unwrap();
-        let mut summaries = Vec::new();
-        while let Some(event) = stream.next().await {
-            if let LanguageModelCompletionEvent::Thinking { text, .. } = event.unwrap() {
-                summaries.push(text);
-            }
-        }
-        assert_eq!(summaries, ["Summary"]);
-    }
-
-    #[gpui::test]
-    async fn hosted_google_sends_only_effort_levels_the_model_lists(cx: &mut gpui::TestAppContext) {
-        for (listed_efforts, expected_thinking_config) in [
-            (
-                ["low", "medium", "high", "xhigh"].as_slice(),
-                json!({"thinkingLevel": "XHIGH", "includeThoughts": true}),
-            ),
-            (
-                ["low", "medium", "high"].as_slice(),
-                json!({"includeThoughts": true}),
-            ),
-        ] {
-            let thinking_config = Arc::new(Mutex::new(None));
-            let http_client = FakeHttpClient::create({
-                let thinking_config = thinking_config.clone();
-                move |mut request| {
-                    let thinking_config = thinking_config.clone();
-                    async move {
-                        let mut body = String::new();
-                        request.body_mut().read_to_string(&mut body).await?;
-                        let body: serde_json::Value = serde_json::from_str(&body)?;
-                        *thinking_config.lock().unwrap() = Some(
-                            body["provider_request"]["generationConfig"]["thinkingConfig"].clone(),
-                        );
-                        Ok(Response::builder()
-                            .status(200)
-                            .header(SERVER_SUPPORTS_STATUS_MESSAGES_HEADER_NAME, "true")
-                            .body(AsyncBody::from(
-                                json!({"status": "stream_ended"}).to_string(),
-                            ))?)
-                    }
-                }
-            });
-            let mut config = cloud_test_config();
-            config.provider = cloud_llm_client::LanguageModelProvider::Google;
-            config.id = cloud_llm_client::LanguageModelId("future-google-model".into());
-            config.supports_thinking = true;
-            config.supported_effort_levels = listed_efforts
-                .iter()
-                .map(|value| cloud_llm_client::SupportedEffortLevel {
-                    name: Arc::from(*value),
-                    value: Arc::from(*value),
-                    is_default: None,
-                    supports_disabling_thinking: None,
-                })
-                .collect();
-            let (provider, model) = bind_test_model(http_client, config);
-
-            let mut request = compact_test_request();
-            request.thinking_allowed = true;
-            request.thinking_effort = Some("xhigh".into());
-            cx.update(|cx| provider.stream_completion(&model, request, cx))
-                .await
-                .unwrap()
-                .try_collect::<Vec<_>>()
-                .await
-                .unwrap();
-
-            assert_eq!(
-                thinking_config.lock().unwrap().take(),
-                Some(expected_thinking_config),
-                "listed efforts: {listed_efforts:?}"
-            );
-        }
-    }
-
-    fn cloud_google_test_model(
-        events: Vec<serde_json::Value>,
-    ) -> (CloudModelProvider<TestTokenProvider>, LanguageModel) {
-        let body = events
-            .into_iter()
-            .map(|event| format!("{event}\n"))
-            .collect::<String>();
-        let http_client = FakeHttpClient::create(move |_| {
-            let body = body.clone();
-            async move {
-                Ok(Response::builder()
-                    .status(200)
-                    .header(SERVER_SUPPORTS_STATUS_MESSAGES_HEADER_NAME, "true")
-                    .body(AsyncBody::from(body))?)
-            }
-        });
-        let mut config = cloud_test_config();
-        config.provider = cloud_llm_client::LanguageModelProvider::Google;
-        config.id = cloud_llm_client::LanguageModelId(Arc::from("gemini-3.1-pro-preview"));
-        bind_test_model(http_client, config)
     }
 
     fn compact_test_request() -> LanguageModelRequest {

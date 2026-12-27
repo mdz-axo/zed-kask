@@ -797,7 +797,7 @@ impl RealMemoryPort {
             .collect();
         distinct_dims.sort_unstable();
         distinct_dims.dedup();
-        let mut vectors_by_dims: std::collections::HashMap<u32, Vec<f32>> =
+        let mut vectors_by_dims: std::collections::HashMap<u32, (Vec<f32>, String)> =
             std::collections::HashMap::with_capacity(distinct_dims.len());
         for dims in distinct_dims {
             let (outcome, _) = self
@@ -805,12 +805,13 @@ impl RealMemoryPort {
                 .await;
             match outcome {
                 QueryEmbedOutcome::Embedded(batch) => {
+                    let effective_model = batch.actual_model.unwrap_or_else(|| model.clone());
                     let vector = batch
                         .vectors
                         .into_iter()
                         .next()
                         .ok_or("External query embedding returned no vector")?;
-                    vectors_by_dims.insert(dims, vector);
+                    vectors_by_dims.insert(dims, (vector, effective_model));
                 }
                 QueryEmbedOutcome::Unwired(reason) => return Err(reason),
                 QueryEmbedOutcome::Failed(error) => {
@@ -828,14 +829,15 @@ impl RealMemoryPort {
                     .iter()
                     .map(|source| {
                         let dims = source.identity().dimensions as u32;
-                        let vector = vectors_by_dims.get(&dims).ok_or_else(|| {
-                            format!(
-                                "External source '{}': no query embedding at its {dims} dimensions",
-                                source.identity().source_id
-                            )
-                        })?;
+                        let (vector, effective_model) =
+                            vectors_by_dims.get(&dims).ok_or_else(|| {
+                                format!(
+                                    "External source '{}': no query embedding at its {dims} dimensions",
+                                    source.identity().source_id
+                                )
+                            })?;
                         source
-                            .search(&model, &query_text, vector, limit)
+                            .search(effective_model, &query_text, vector, limit)
                             .map_err(|error| {
                                 format!(
                                     "External source '{}': {error}",

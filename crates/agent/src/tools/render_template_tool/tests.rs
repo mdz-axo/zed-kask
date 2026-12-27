@@ -799,6 +799,151 @@ fn grill_assessment_preserves_answer_evidence_and_absent_calibration() {
     );
 }
 
+#[test]
+fn grill_round_and_assess_route_probe_lenses_by_respondent() {
+    let session = grill_input();
+    let mut ask_context = serde_json::json!({
+        "topic": "fixture",
+        "respondent": "agent",
+        "phase": "ask",
+        "mode": "interrogate",
+        "current_level": 3,
+        "round_number": 2,
+        "question_bank": session["question_bank"],
+        "answer_ids": [],
+        "feedback": {"answers": session["answers"], "direction": "hold", "retired_ids": [], "stop": false}
+    });
+    let agent_ask = render_template_for_test("grill-me/grill-me-round", ask_context.clone())
+        .expect("agent ask render");
+    for expected in [
+        "First Principles",
+        "Pre-mortem",
+        "Constraint compression",
+        "feasibility/critical path",
+        "Must Be True",
+    ] {
+        assert!(agent_ask.contains(expected), "agent ask missing {expected}");
+    }
+    assert!(!agent_ask.contains("keep technical"));
+
+    ask_context["respondent"] = serde_json::json!("human");
+    let human_ask = render_template_for_test("grill-me/grill-me-round", ask_context.clone())
+        .expect("human ask render");
+    for expected in [
+        "painkiller vs. vitamin",
+        "Jobs to Be Done",
+        "\"Not Doing\" trade-offs",
+        "keep technical",
+    ] {
+        assert!(human_ask.contains(expected), "human ask missing {expected}");
+    }
+    assert!(!human_ask.contains("feasibility/critical path"));
+    assert!(!human_ask.contains("examiner") && !human_ask.contains("locator"));
+
+    let grade_context = serde_json::json!({
+        "topic": "fixture",
+        "respondent": "agent",
+        "phase": "grade",
+        "mode": "interrogate",
+        "current_level": 3,
+        "round_number": 2,
+        "question_bank": session["question_bank"],
+        "answer_ids": [1],
+        "feedback": {"answers": session["answers"], "direction": "await_grades", "retired_ids": [], "stop": false}
+    });
+    let grade =
+        render_template_for_test("grill-me/grill-me-round", grade_context).expect("grade render");
+    assert!(!grade.contains("Optional probe lenses"));
+
+    let assess = render_template_for_test(
+        "grill-me/grill-me-assess",
+        serde_json::json!({
+            "topic": "fixture",
+            "respondent": "agent",
+            "areas": [{"area": "math", "question_ids": [11], "graded_answer_ids": [1], "latest_ratings": ["Gap"], "assessable": true}],
+            "question_bank": session["question_bank"],
+            "answers": session["answers"],
+            "calibrated_level": 2
+        }),
+    )
+    .expect("assess render");
+    for tier in [
+        "Must Be True (dealbreaker)",
+        "Should Be True",
+        "Might Be True",
+    ] {
+        assert!(assess.contains(tier), "assess missing {tier}");
+    }
+}
+
+#[test]
+fn improv_react_routes_postures_and_rejects_unknown() {
+    let base = |posture: &str| {
+        serde_json::json!({
+            "posture": posture,
+            "context": {"intent": "design"},
+            "contribution": "Deploy the pilot"
+        })
+    };
+
+    let plussing =
+        render_template_for_test("improv/improv-react", base("plussing")).expect("plussing render");
+    assert!(plussing.contains("Plussing (Catmull)"));
+    assert!(plussing.contains("Deploy the pilot"));
+    assert!(!plussing.contains("discarded_count"));
+    assert!(!plussing.contains("Yes And (Johnstone)"));
+
+    let yes_and =
+        render_template_for_test("improv/improv-react", base("yes-and")).expect("yes-and render");
+    assert!(yes_and.contains("Yes And (Johnstone)"));
+    assert!(yes_and.contains("additive, not substitutive"));
+    assert!(!yes_and.contains("Yes But (Johnstone)"));
+
+    let yes_but =
+        render_template_for_test("improv/improv-react", base("yes-but")).expect("yes-but render");
+    assert!(yes_but.contains("Yes But (Johnstone)"));
+    assert!(yes_but.contains("IMP-2"));
+    assert!(yes_but.contains("product-manager"));
+
+    let invalid = render_template_for_test("improv/improv-react", base("freestyling"))
+        .expect("invalid render");
+    assert!(invalid.contains("invalid_posture"));
+    assert!(!invalid.contains("## Output Format"));
+}
+
+#[test]
+fn improv_riffing_renders_optional_lenses_and_json_steps() {
+    let scoped = render_template_for_test(
+        "improv/improv-riffing",
+        serde_json::json!({
+            "seed": {"contribution": "Deploy the pilot"},
+            "steps_taken": ["Checked Phase 1 slice"],
+            "max_steps": 2,
+            "lens": "scamper"
+        }),
+    )
+    .expect("riffing scamper render");
+    assert!(scoped.contains("Apply the requested lens (`scamper`)"));
+    assert!(scoped.contains("[\"Checked Phase 1 slice\"]"));
+    assert!(scoped.contains("Max steps: 2"));
+    assert!(scoped.contains("unverified hypothesis"));
+    assert!(!scoped.contains("SpawnThread") && !scoped.contains("thread_id"));
+
+    let unconstrained = render_template_for_test(
+        "improv/improv-riffing",
+        serde_json::json!({
+            "seed": null,
+            "steps_taken": [],
+            "max_steps": null,
+            "lens": null
+        }),
+    )
+    .expect("riffing unconstrained render");
+    assert!(unconstrained.contains("Optionally pick one selective lens"));
+    assert!(unconstrained.contains("abductive-rivals"));
+    assert!(unconstrained.contains("Max steps: null"));
+}
+
 // One cargo `--message-format=json` record, as clippy prints it.
 fn cargo_message(level: &str, code: Option<&str>, message: &str, line: u32) -> String {
     serde_json::json!({

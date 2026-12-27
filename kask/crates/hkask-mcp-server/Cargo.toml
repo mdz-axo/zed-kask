@@ -32,7 +32,6 @@ webpki-roots = { workspace = true, optional = true }
 [dev-dependencies]
 hkask-storage.workspace = true
 regex.workspace = true
-rustls-pemfile.workspace = true
 
 [features]
 default = []

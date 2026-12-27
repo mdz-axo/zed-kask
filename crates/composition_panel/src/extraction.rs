@@ -262,7 +262,7 @@ mod tests {
         .expect("extraction input");
 
         let output = build_graph(extraction_to_build_input(input)).expect("build");
-        let yaml = serde_yaml::to_string(&output.graph).expect("serialize");
+        let yaml = serde_yaml_ng::to_string(&output.graph).expect("serialize");
         assert!(!yaml.contains("human-private"));
         assert!(!yaml.contains("secret"));
         assert!(!yaml.contains("hidden"));
@@ -325,7 +325,7 @@ mod tests {
 
         let build = extraction_to_build_input(extraction);
         let output = build_graph(build).expect("build graph");
-        let yaml = serde_yaml::to_string(&output.graph).expect("serialize");
+        let yaml = serde_yaml_ng::to_string(&output.graph).expect("serialize");
         let reparsed = crate::graph::parse_graph_yaml(&yaml).expect("panel parse");
         assert_eq!(reparsed.story.nodes.len(), 2);
         assert_eq!(reparsed.story.edges.len(), 1);

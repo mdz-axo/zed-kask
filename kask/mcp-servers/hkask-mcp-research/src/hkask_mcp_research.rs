@@ -51,7 +51,7 @@ hkask_mcp_server::mcp_server!(
         pub pool: Arc<dyn WebSearchPort>,
         pub cache: Arc<ResponseCache>,
         pub rate_limiter: RateLimiter,
-        pub research_db: Option<r2d2::Pool<hkask_storage::SqliteConnectionManager>>,
+        pub research_db: Option<hkask_storage::SqlitePool>,
         /// Inference port for the deep strategy's templated LLM rerank.
         /// Resolved via `hkask_inference::resolve_inference_port()` — a
         /// `LazyInferencePort` that bridges to zed's LanguageModelRegistry
@@ -101,7 +101,7 @@ hkask_mcp_server::mcp_server!(
 // ── Database helpers ──
 
 pub(crate) fn spawn_db<F, T>(
-    pool: r2d2::Pool<hkask_storage::SqliteConnectionManager>,
+    pool: hkask_storage::SqlitePool,
     f: F,
 ) -> tokio::task::JoinHandle<Result<T, anyhow::Error>>
 where
@@ -2439,12 +2439,8 @@ mod search_order_tests {
     /// post: the manifest response carries content_trust.
     #[tokio::test]
     async fn get_research_run_manifest_carries_the_untrusted_content_trust_label() {
-        let manager = hkask_storage::SqliteConnectionManager::memory();
-        let pool = r2d2::Pool::builder()
-            .max_size(1)
-            .build(manager)
-            .expect("r2d2 pool build");
-        let connection = pool.get().expect("r2d2 pool get");
+        let pool = hkask_storage::SqlitePool::memory().expect("memory pool build");
+        let connection = pool.get().expect("pool get");
         connection
             .execute_batch(crate::research::db::RESEARCH_SCHEMA_DDL)
             .expect("research schema init");

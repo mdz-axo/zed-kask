@@ -26,9 +26,6 @@ serde_json.workspace = true
 strum.workspace = true
 thiserror.workspace = true
 
-[target.'cfg(all(target_arch = "wasm32", target_os = "unknown"))'.dependencies]
-async-lock.workspace = true
-
 [target.'cfg(not(all(target_arch = "wasm32", target_os = "unknown")))'.dependencies]
 async-lock = { workspace = true, features = ["std"] }
 

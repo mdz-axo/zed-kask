@@ -4,7 +4,7 @@
 #   rows     a probe rows file (JSONL), slurped
 #   summary  the object `dme-harness summary --rows <file>` prints for that file
 #   receipts the edit receipts leading from the base file to an arm's file, in order
-def per_row: ["ts","problem_id","gold","prompt_tokens","new_tokens","wall_secs","tok_per_sec","hit_limit","extracted","extraction_via","correct","label","tail_distinct_ratio","seed","model","gguf_sha256","lora_adapter_id","lora_adapter_scale","lora_adapter_sha256","model_binding_sha256","lora_adapter_path","rendered_prompt","rendered_prompt_sha256","rendered_prompt_token_ids","rendered_prompt_token_ids_sha256","enable_thinking_evidence"];
+def per_row: ["ts","problem_id","gold","prompt_tokens","new_tokens","wall_secs","tok_per_sec","hit_limit","extracted","extraction_via","correct","label","tail_distinct_ratio","seed","model","gguf_sha256","lora_adapter_id","lora_adapter_scale","lora_adapter_sha256","model_binding_sha256","lora_adapter_path","rendered_prompt","rendered_prompt_sha256","rendered_prompt_tokens","rendered_prompt_token_ids","rendered_prompt_token_ids_sha256","enable_thinking_evidence"];
 def need: ["cap","n_ctx","dtype","param_count","engine_version","harness","penalty_last_n","config_file","server_generation_settings"];
 def cls: if .hit_limit == true and .correct == false then "h" elif .hit_limit == false and .correct == false then "w" elif .hit_limit == false and .correct == true then "c" else "x" end;
 def good: type == "object" and (.problem_id | type) == "string" and (.seed | type) == "number" and cls != "x" and .label == ({h: "hit_limit", w: "wrong_complete", c: "correct_complete"}[cls]);

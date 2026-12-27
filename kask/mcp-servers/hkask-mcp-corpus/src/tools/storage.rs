@@ -267,30 +267,33 @@ impl CorpusServer {
             } else if gen_answer {
                 let context = crate::guard_content(&context);
 
-                // C10: Load prompt from registry template, fall back to inline if unavailable
                 let mut vars = std::collections::HashMap::new();
                 vars.insert("context", context.clone());
                 vars.insert("question", nl_query.clone());
                 // The rag-answer template is required: a missing template
                 // refuses the answer leg naming the template — no inline
                 // prompt fallback (the OCR template policy, CO2-31).
-                let prompt = render_docproc_template("rag-answer", &vars);
-                if prompt.is_empty() {
-                    result["answer_error"] = json!("Required rag-answer template rag-answer is missing or invalid; check HKASK_TEMPLATE_ROOT and host template deployment, then restart the corpus server — generate-answer refuses rather than falling back to an inline prompt (CO2-31)");
-                } else {
-                    let params = LLMParameters {
-                        temperature: 0.3,
-                        ..Default::default()
-                    };
+                match render_docproc_template("rag-answer", &vars) {
+                    Err(err) => {
+                        result["answer_error"] = json!(format!(
+                            "Required rag-answer template rag-answer is missing or invalid ({err}); check HKASK_TEMPLATE_ROOT and host template deployment — generate-answer refuses rather than falling back to an inline prompt (CO2-31)"
+                        ));
+                    }
+                    Ok(prompt) => {
+                        let params = LLMParameters {
+                            temperature: 0.3,
+                            ..Default::default()
+                        };
 
-                    match self.inference_router.generate(&prompt, &params, None).await {
-                        Ok(response) => {
-                            crate::helpers::record_usage(&response);
-                            result["answer"] = json!(response.text);
-                            result["answer_tokens"] = json!(response.usage.total_tokens);
-                        }
-                        Err(e) => {
-                            result["answer_error"] = json!(format!("{}", e));
+                        match self.inference_router.generate(&prompt, &params, None).await {
+                            Ok(response) => {
+                                crate::helpers::record_usage(&response);
+                                result["answer"] = json!(response.text);
+                                result["answer_tokens"] = json!(response.usage.total_tokens);
+                            }
+                            Err(e) => {
+                                result["answer_error"] = json!(format!("{}", e));
+                            }
                         }
                     }
                 }

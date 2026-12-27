@@ -75,7 +75,6 @@ postage.workspace = true
 prettier.workspace = true
 rand.workspace = true
 regex.workspace = true
-release_channel.workspace = true
 rpc.workspace = true
 schemars.workspace = true
 semver.workspace = true
@@ -99,7 +98,6 @@ tracing.workspace = true
 url.workspace = true
 usvg.workspace = true
 util.workspace = true
-watch.workspace = true
 wax.workspace = true
 which.workspace = true
 worktree.workspace = true
@@ -122,6 +120,7 @@ lsp = { workspace = true, features = ["test-support"] }
 prettier = { workspace = true, features = ["test-support"] }
 pretty_assertions.workspace = true
 project = {workspace = true, features = ["test-support"]}
+release_channel.workspace = true
 rpc = { workspace = true, features = ["test-support"] }
 settings = { workspace = true, features = ["test-support"] }
 snippet_provider = { workspace = true, features = ["test-support"] }

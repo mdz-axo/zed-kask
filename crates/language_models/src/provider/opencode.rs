@@ -357,9 +357,7 @@ impl OpenCodeLanguageModelProvider {
             let protocol = match model.protocol {
                 Some(OpenCodeApiProtocol::Anthropic) => ApiProtocol::Anthropic,
                 Some(OpenCodeApiProtocol::OpenAiResponses) => ApiProtocol::OpenAiResponses,
-                Some(OpenCodeApiProtocol::OpenAiChat) => ApiProtocol::OpenAiChat,
-                Some(OpenCodeApiProtocol::Google) => ApiProtocol::Google,
-                None => ApiProtocol::OpenAiChat, // default fallback
+                Some(OpenCodeApiProtocol::OpenAiChat) | None => ApiProtocol::OpenAiChat,
             };
             let subscription = match model.subscription {
                 Some(settings::OpenCodeModelSubscription::Go) => OpenCodeSubscription::Go,
@@ -552,7 +550,6 @@ impl LanguageModelClient for OpenCodeLanguageModelProvider {
         let api_url = self.base_api_url(&config, subscription, cx);
         let api_key = self.current_api_key(cx);
         let executor = cx.background_executor().clone();
-        let stream_in_background = config.model.protocol() != ApiProtocol::Google;
         async move {
             let api_key = api_key.ok_or(LanguageModelCompletionError::NoApiKey {
                 provider: PROVIDER_NAME,
@@ -574,11 +571,10 @@ impl LanguageModelClient for OpenCodeLanguageModelProvider {
                     .await
                 })
                 .await?;
-            Ok(if stream_in_background {
-                language_model::stream_in_background(stream.boxed(), executor)
-            } else {
-                stream.boxed()
-            })
+            Ok(language_model::stream_in_background(
+                stream.boxed(),
+                executor,
+            ))
         }
         .boxed()
     }
@@ -678,8 +674,7 @@ fn language_model(model: &DiscoveredModel, subscription: OpenCodeSubscription) -
         tool_choice_support: LanguageModelToolChoiceSupport {
             auto: true,
             any: true,
-            // Google models don't support None tool choice
-            none: model.protocol() != ApiProtocol::Google,
+            none: true,
         },
         max_output_tokens: model.max_output_tokens(),
         ..LanguageModel::new(

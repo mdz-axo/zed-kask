@@ -13,6 +13,9 @@ contract:
     delegate_architecture: boolean
     delegate_simplification: boolean|null
     predictions: object
+    diff_groups:
+      type: array
+      required: false
   output:
     raw_findings: array
     delegate_instructions: array
@@ -263,6 +266,16 @@ covers); good → at most one targeted delegate for the riskiest area;
 acceptable/too_large → shard instructions by module bundle (group related
 files, one instruction per bundle). Each instruction names the delegate
 skill, the inputs it needs, and the axes it deepens:
+{% if diff_groups %}
+
+### CR-7 Verified Diff Bundles (authoritative sharding)
+```json
+{{ diff_groups | tojson }}
+```
+Shard delegate instructions strictly along these verified bundles (one
+instruction per bundle for each enabled delegate) instead of ad-hoc directory
+grouping.
+{% endif %}
 
 {% if delegate_bug_hunt %}
 - **bug-hunt** (delegate_bug_hunt): quality_criteria from the change_spec.

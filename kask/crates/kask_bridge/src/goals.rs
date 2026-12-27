@@ -227,13 +227,11 @@ impl GoalHost {
         embedding_model: String,
         embedding_dim: u32,
     ) -> anyhow::Result<Self> {
-        let path = std::env::var("HKASK_KANBAN_DB")
-            .map(std::path::PathBuf::from)
-            .unwrap_or_else(|_| {
-                hkask_types::agent_paths::resolve_under_data_dir(
-                    &hkask_types::agent_paths::mcp_server_db("kata-kanban", "kanban"),
-                )
-            });
+        let default_rel = hkask_types::agent_paths::mcp_server_db("kata-kanban", "kanban");
+        let path = std::path::PathBuf::from(crate::identity::resolve_env_db_path(
+            "HKASK_KANBAN_DB",
+            &default_rel.to_string_lossy(),
+        ));
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent)?;
         }

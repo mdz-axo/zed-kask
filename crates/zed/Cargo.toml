@@ -95,12 +95,11 @@ agent.workspace = true
 agent_servers = { workspace = true, optional = true }
 agent_settings.workspace = true
 agent_skills.workspace = true
-agent_ui = { workspace = true, features = ["audio"] }
+agent_ui.workspace = true
 anyhow.workspace = true
 ardia_browser.workspace = true
 askpass.workspace = true
 assets.workspace = true
-audio.workspace = true
 bench_metrics = { workspace = true, optional = true }
 
 breadcrumbs.workspace = true
@@ -137,7 +136,6 @@ git_ui_core.workspace = true
 go_to_line.workspace = true
 gpui = { workspace = true, features = ["profiler", "stacker"] }
 gpui_platform = { workspace = true, features = [
-    "screen-capture",
     "font-kit",
     "wayland",
     "x11",
@@ -181,7 +179,6 @@ menu.workspace = true
 migrator.workspace = true
 mimalloc = { version = "0.1", optional = true }
 miniprofiler_ui.workspace = true
-notifications.workspace = true
 outline.workspace = true
 outline_panel.workspace = true
 parking_lot.workspace = true
@@ -243,17 +240,6 @@ zlog.workspace = true
 zlog_settings.workspace = true
 ztracing.workspace = true
 
-[target.'cfg(target_os = "macos")'.dependencies]
-nix = { workspace = true, features = ["user"] }
-
-[target.'cfg(target_os = "windows")'.dependencies]
-etw_tracing.workspace = true
-windows = { workspace = true, features = ["Win32_System_Console", "Win32_System_Pipes"] }
-gpui = { workspace = true, features = ["profiler", "windows-manifest"] }
-
-[target.'cfg(target_os = "windows")'.build-dependencies]
-windows_resources.workspace = true
-
 [target.'cfg(target_os = "linux")'.dependencies]
 sandbox_linux.workspace = true
 
@@ -264,10 +250,6 @@ image.workspace = true
 
 [target.'cfg(any(target_os = "linux", target_os = "freebsd"))'.build-dependencies]
 image.workspace = true
-
-
-[target.'cfg(target_os = "linux")'.build-dependencies]
-pkg-config = "0.3.22"
 
 [dev-dependencies]
 tempfile.workspace = true
@@ -295,7 +277,7 @@ search = { workspace = true, features = ["test-support"] }
 
 
 [package.metadata.cargo-machete]
-ignored = ["profiling", "zstd", "tracing"]
+ignored = ["profiling", "tracing"]
 
 [package.metadata.cargo-shear]
 ignored = ["profiling", "tracing"]

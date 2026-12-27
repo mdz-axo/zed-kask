@@ -491,6 +491,43 @@ async fn typed_keychain_read(url: &str) -> TypedKeychainRead {
     }
 }
 
+/// Executor-agnostic short async delay: uses Tokio's timer when a Tokio
+/// reactor is active, and a one-shot background timer thread otherwise so
+/// GPUI async tasks never panic with "no reactor running".
+async fn sleep_without_requiring_tokio_reactor(delay: std::time::Duration) {
+    if tokio::runtime::Handle::try_current().is_ok() {
+        tokio::time::sleep(delay).await;
+        return;
+    }
+    let (tx, rx) = tokio::sync::oneshot::channel::<()>();
+    if std::thread::Builder::new()
+        .name("kask-keychain-retry".to_string())
+        .spawn(move || {
+            std::thread::sleep(delay);
+            let _ = tx.send(());
+        })
+        .is_ok()
+    {
+        let _ = rx.await;
+    }
+}
+
+#[cfg(test)]
+mod sleep_tests {
+    use super::*;
+
+    #[test]
+    fn sleep_without_requiring_tokio_reactor_succeeds_outside_tokio() {
+        assert!(
+            tokio::runtime::Handle::try_current().is_err(),
+            "test must run outside a Tokio runtime to exercise the GPUI fallback"
+        );
+        futures::executor::block_on(sleep_without_requiring_tokio_reactor(
+            std::time::Duration::from_millis(5),
+        ));
+    }
+}
+
 /// Read one MCP-server credential from the keychain, classified over the
 /// keystore's typed error taxonomy — every read state the operator can be
 /// warned about maps to exactly one honest remediation.
@@ -505,7 +542,7 @@ pub(super) async fn read_keychain_credential(
         // transient full queue from being memoized as a failure for every
         // server sharing this URL in the sweep. The keystore's own read
         // retries are shorter and can still lose the race.
-        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        sleep_without_requiring_tokio_reactor(std::time::Duration::from_millis(50)).await;
         read = typed_keychain_read(url).await;
     }
     let password = match read {

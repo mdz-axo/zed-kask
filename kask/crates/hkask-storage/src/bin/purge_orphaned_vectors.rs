@@ -147,9 +147,7 @@ fn sweep_one(path: &str, passphrase: &str) -> Result<Outcome, String> {
 
 /// Count vec0 rows with no matching metadata row, read through the shadow
 /// table so the check itself does not depend on the KNN path.
-fn remaining_orphans(
-    pool: &r2d2::Pool<hkask_storage::SqliteConnectionManager>,
-) -> Result<usize, String> {
+fn remaining_orphans(pool: &hkask_storage::SqlitePool) -> Result<usize, String> {
     let connection = pool.get().map_err(|error| format!("pool get: {error}"))?;
     let count: i64 = connection
         .query_row(

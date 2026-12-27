@@ -156,7 +156,6 @@ for src_file in \
     "$repo_root/crates/zed/build.rs" \
     "$repo_root/crates/zed/src/zed.rs" \
     "$repo_root/crates/zed/src/visual_test_runner.rs" \
-    "$repo_root/crates/windows_resources/src/windows_resources.rs" \
     "$repo_root/kask/scripts/build/install.sh" \
     "$repo_root/script/rasterize-zk-icon/src/main.rs"; do
     assert_no_match "$src_file" 'resources/app-icon|resources/windows/app-icon' \

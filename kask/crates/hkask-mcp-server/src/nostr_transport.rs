@@ -467,8 +467,12 @@ mod tests {
         let cert = std::fs::read(fixture.join("server.crt")).expect("server cert");
         let key = std::fs::read(fixture.join("server.key")).expect("server key");
 
+        use tokio_rustls::rustls::pki_types::{CertificateDer, PrivateKeyDer, pem::PemObject};
+
         let mut roots = tokio_rustls::rustls::RootCertStore::empty();
-        roots.add_parsable_certificates(rustls_pemfile::certs(&mut &ca[..]).map(|c| c.unwrap()));
+        roots.add_parsable_certificates(
+            CertificateDer::pem_slice_iter(&ca).map(|c| c.expect("valid CA PEM")),
+        );
         let provider = Arc::new(tokio_rustls::rustls::crypto::aws_lc_rs::default_provider());
         let tls = Arc::new(
             tokio_rustls::rustls::ClientConfig::builder_with_provider(provider)
@@ -483,10 +487,10 @@ mod tests {
             .expect("listener");
         let port = listener.local_addr().unwrap().port();
         let server = tokio::spawn(async move {
-            let certs = rustls_pemfile::certs(&mut &cert[..])
-                .map(|c| c.unwrap())
+            let certs = CertificateDer::pem_slice_iter(&cert)
+                .map(|c| c.expect("valid server cert PEM"))
                 .collect();
-            let key = rustls_pemfile::private_key(&mut &key[..]).unwrap().unwrap();
+            let key = PrivateKeyDer::from_pem_slice(&key).expect("valid server key PEM");
             let provider = Arc::new(tokio_rustls::rustls::crypto::aws_lc_rs::default_provider());
             let config = Arc::new(
                 tokio_rustls::rustls::ServerConfig::builder_with_provider(provider)

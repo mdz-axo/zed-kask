@@ -71,7 +71,6 @@ thiserror.workspace = true
 async-trait.workspace = true
 chrono.workspace = true
 futures.workspace = true
-futures-util.workspace = true
 
 serde = { workspace = true }
 serde_json.workspace = true
@@ -92,7 +91,6 @@ async-wsocket.workspace = true
 hkask-rubric.workspace = true
 # Test-only BOLT11 construction for the approval-binding regression tests.
 lightning-invoice = "=0.34.2"
-r2d2.workspace = true
 # Parses the shipped JSONC `default.json` (comments + trailing commas) for the
 # descriptor/pre-seed api_url cross-pin in `inference_providers` tests — the
 # same parser the agent crate's default.json tests use.

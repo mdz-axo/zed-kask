@@ -2233,6 +2233,7 @@ impl Thread {
     fn inherit_parent_settings(&mut self, parent_thread: &Entity<Thread>, cx: &mut Context<Self>) {
         let parent = parent_thread.read(cx);
         self.speed = parent.speed;
+        self.thinking_enabled = parent.thinking_enabled;
         self.thinking_effort = parent.thinking_effort.clone();
         self.summarization_model = parent.summarization_model.clone();
         self.profile_id = parent.profile_id.clone();
@@ -18837,7 +18838,7 @@ mod tests {
             let settings_store = settings::SettingsStore::test(cx);
             cx.set_global(settings_store);
             LanguageModelRegistry::test(cx);
-            project::trusted_worktrees::init(HashMap::default(), cx);
+            project::trusted_worktrees::init(HashSet::default(), cx);
         });
         let fs = fs::FakeFs::new(cx.background_executor.clone());
         fs.insert_tree("/a", json!({})).await;

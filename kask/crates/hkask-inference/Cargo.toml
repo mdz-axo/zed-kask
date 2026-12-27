@@ -11,12 +11,13 @@ path = "src/hkask_inference.rs"
 [dependencies]
 hkask-types.workspace = true
 hkask-ipc-wire.workspace = true
+hkask-templates.workspace = true
 
 serde.workspace = true
 serde_json.workspace = true
 tracing.workspace = true
 tokio.workspace = true
-futures-util.workspace = true
+futures.workspace = true
 reqwest.workspace = true
 base64.workspace = true
 thiserror.workspace = true

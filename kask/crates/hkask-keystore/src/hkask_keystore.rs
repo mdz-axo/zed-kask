@@ -3,7 +3,7 @@
 //! hKask Keystore — OS keychain access and passphrase provisioning.
 //!
 //! All keychain reads/writes go through `oo7::Keyring` directly.
-//! URL operations offer sync wrappers and async-std-spawned async methods;
+//! URL operations offer sync wrappers and dedicated-Tokio-runtime-backed async methods;
 //! key-based operations remain synchronous. Data-service and passphrase
 //! entries use `kask://credentials/<key>`; inference-provider entries use
 //! their provider API URL. Both use zed's `LinuxPlatform::write_credentials`

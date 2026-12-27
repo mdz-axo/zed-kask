@@ -285,12 +285,30 @@ pub(crate) async fn inject_request_context(
     explicit_memory_system_note: &mut Option<String>,
     cx: &mut AsyncApp,
 ) -> Result<()> {
-    let (private_context, thread_id_for_turn, memory_isolated) =
-        this.read_with(cx, |this, _| {
+    let (private_context, thread_id_for_turn, memory_isolated, latest_user_typed_text) = this
+        .read_with(cx, |this, _| {
+            let typed_text = this
+                .messages
+                .iter()
+                .rev()
+                .find_map(|m| match m.as_ref() {
+                    crate::thread::Message::User(user_msg) => {
+                        let mut parts = Vec::new();
+                        for piece in user_msg.content.iter() {
+                            if let crate::thread::UserMessageContent::Text(text) = piece {
+                                parts.push(text.as_str());
+                            }
+                        }
+                        Some(parts.join("\n"))
+                    }
+                    _ => None,
+                })
+                .unwrap_or_default();
             (
                 this.kask.is_private_inference(),
                 this.id.to_string(),
                 this.memory_isolated,
+                typed_text,
             )
         })?;
 
@@ -298,18 +316,17 @@ pub(crate) async fn inject_request_context(
     // prompt explicitly asks to remember a preference or note, write it
     // synchronously into `curator-private.db` BEFORE generation and
     // surface the verified success/failure outcome in both UI
-    // provenance and the prompt context.
-    if private_context && !*explicit_memory_handled && intent == CompletionIntent::UserPrompt {
+    // provenance and the prompt context. Isolated workers (`memory_isolated`)
+    // never write memory, and only typed user text (never attached/mentioned
+    // file content) is inspected.
+    if private_context
+        && !memory_isolated
+        && !*explicit_memory_handled
+        && intent == CompletionIntent::UserPrompt
+    {
         *explicit_memory_handled = true;
-        let latest_user_text = request
-            .messages
-            .iter()
-            .rev()
-            .find(|m| m.role == Role::User)
-            .map(|m| m.string_contents())
-            .unwrap_or_default();
         if let Some(memory_note) =
-            crate::tool_input_validation::extract_explicit_memory_request(&latest_user_text)
+            crate::tool_input_validation::extract_explicit_memory_request(&latest_user_typed_text)
         {
             let write_outcome = match crate::memory_port() {
                 Some(port) => {

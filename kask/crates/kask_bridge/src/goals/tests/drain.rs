@@ -32,7 +32,7 @@ impl DatabaseDriver for ScanCounter {
     fn as_any(&self) -> &dyn std::any::Any {
         self.inner.as_any()
     }
-    fn sqlite_pool(&self) -> Option<&r2d2::Pool<hkask_storage::SqliteConnectionManager>> {
+    fn sqlite_pool(&self) -> Option<&hkask_storage::SqlitePool> {
         self.inner.sqlite_pool()
     }
     fn transaction(

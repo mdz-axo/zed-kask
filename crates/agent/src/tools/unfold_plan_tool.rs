@@ -23,7 +23,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use crate::kask_compaction::merge_batches;
+use crate::kask_compaction::merge_batch_sizes;
 use crate::{AgentTool, ToolCallEventStream, ToolInput};
 use agent_client_protocol::v2::schema as acp;
 use gpui::{App, Task};
@@ -341,14 +341,11 @@ pub fn plan_unfolded(input: &UnfoldPlanToolInput) -> Result<UnfoldPlanResult, St
             (task.id.as_str(), estimated)
         })
         .collect();
-    let summaries: Vec<String> = order
+    let ordered_sizes: Vec<usize> = order
         .iter()
-        .map(|task| {
-            let size = sizes.get(task.id.as_str()).copied().unwrap_or(0);
-            "x".repeat(size)
-        })
+        .map(|task| sizes.get(task.id.as_str()).copied().unwrap_or(0))
         .collect();
-    let batches = merge_batches(&summaries, input.budget_bytes);
+    let batches = merge_batch_sizes(&ordered_sizes, input.budget_bytes);
     let reduce_batches: Vec<Vec<String>> = batches
         .iter()
         .map(|range| {

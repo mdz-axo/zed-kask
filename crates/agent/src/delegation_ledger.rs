@@ -491,6 +491,7 @@ fn replay_transition(
                     | DelegationEventKind::ResumeClaimed
                     | DelegationEventKind::RetryStarted
                     | DelegationEventKind::Resumed
+                    | DelegationEventKind::BudgetExhausted
             );
         if !failed_retry {
             return Err(anyhow!(
@@ -514,7 +515,8 @@ fn replay_transition(
         DelegationEventKind::ResumeClaimed | DelegationEventKind::RetryStarted => match current {
             DelegationExecutionState::Executing
             | DelegationExecutionState::Suspended
-            | DelegationExecutionState::CheckpointWait => DelegationExecutionState::Executing,
+            | DelegationExecutionState::CheckpointWait
+            | DelegationExecutionState::Failed => DelegationExecutionState::Executing,
             _ => {
                 return Err(anyhow!(
                     "resume claim event {} requires a resumable execution state",
@@ -971,7 +973,7 @@ impl ThreadsDatabase {
                     let event = DelegationLedgerEvent::new(
                         format!(
                             "ledger:{}:turn_budget:{}",
-                            execution.contract_digest, execution.turn_requests
+                            execution.execution_key, execution.turn_requests
                         ),
                         now,
                         DelegationActor {
@@ -1000,7 +1002,7 @@ impl ThreadsDatabase {
                 let event = DelegationLedgerEvent::new(
                     format!(
                         "ledger:{}:turn:{}:{}",
-                        execution.contract_digest, execution.run_index, execution.turn_requests
+                        execution.execution_key, execution.run_index, execution.turn_requests
                     ),
                     now,
                     DelegationActor {
@@ -1050,7 +1052,7 @@ impl ThreadsDatabase {
                 let event = DelegationLedgerEvent::new(
                     format!(
                         "ledger:{}:budget_exhausted:{}",
-                        execution.contract_digest, execution.run_index
+                        execution.execution_key, execution.run_index
                     ),
                     now,
                     DelegationActor {
@@ -1350,7 +1352,7 @@ impl ThreadsDatabase {
                 {
                     let event_id = format!(
                         "ledger:{}:runtime_budget:{}:{}",
-                        execution.contract_digest, execution.run_index, execution.output_tokens
+                        execution.execution_key, execution.run_index, execution.output_tokens
                     );
                     if !ledger_event_exists(&connection, &event_id)? {
                         let event = DelegationLedgerEvent::new(

@@ -18,7 +18,7 @@
 use std::net::IpAddr;
 use std::time::Duration;
 
-use futures_util::StreamExt as _;
+use futures::StreamExt as _;
 use nostr::event::FinalizeEvent as _;
 use nostr::nips::nip44::{self, Version as Nip44Version};
 use nostr_sdk::prelude::{

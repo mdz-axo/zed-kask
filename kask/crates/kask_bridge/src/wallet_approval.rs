@@ -308,8 +308,23 @@ pub(crate) enum WalletApprovalResponse {
 impl std::fmt::Debug for WalletApprovalResponse {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::SpendApproved(w) => f.debug_tuple("SpendApproved").field(w).finish(),
-            Self::NwcResult(w) => f.debug_tuple("NwcResult").field(w).finish(),
+            Self::SpendApproved(w) => f
+                .debug_struct("SpendApproved")
+                .field("approval_id", &w.approval_id)
+                .field("intent_id", &w.intent_id)
+                .field("amount_sats", &w.amount_sats)
+                .field("mac_hex", &"<redacted>")
+                .field(
+                    "nwc_preimage",
+                    &w.nwc_preimage.as_ref().map(|_| "<redacted>"),
+                )
+                .field("won_tx_hex", &w.won_tx_hex.as_ref().map(|_| "<redacted>"))
+                .field("won_psbt", &w.won_psbt.as_ref().map(|_| "<redacted>"))
+                .finish_non_exhaustive(),
+            Self::NwcResult(_) => f
+                .debug_struct("NwcResult")
+                .field("payload", &"<redacted>")
+                .finish_non_exhaustive(),
         }
     }
 }

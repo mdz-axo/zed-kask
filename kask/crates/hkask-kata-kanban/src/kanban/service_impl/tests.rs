@@ -296,7 +296,7 @@ fn legacy_review_name_writes_fail_with_teaching_error_and_create_nothing() -> an
             None,
         )
         .unwrap_err(),
-        svc.board_rename(board.id, LEGACY_ALGEDONIC_REVIEW_BOARD_NAME)
+        svc.board_rename(board.owner, board.id, LEGACY_ALGEDONIC_REVIEW_BOARD_NAME)
             .unwrap_err(),
     ];
     for error in errors {
@@ -351,7 +351,7 @@ fn existing_legacy_review_record_keeps_reserved_done_and_local_only_behavior() -
     let (verified, _) = svc.task_verify(task.id, "reviewed at gemba", owner)?;
     assert_eq!(verified.status, TaskStatus::Done);
     assert!(matches!(
-        svc.board_set_nostr_link(legacy.id, BoardMode::NostrPublic, None),
+        svc.board_set_nostr_link(legacy.owner, legacy.id, BoardMode::NostrPublic, None),
         Err(KanbanError::PermissionDenied(_))
     ));
     Ok(())
@@ -392,7 +392,7 @@ fn duplicate_review_identity_writes_are_refused() -> anyhow::Result<()> {
 
     let other = svc.board_create(owner, "Other Board", &make_default_columns())?;
     let rename_error = svc
-        .board_rename(other.id, GEMBA_WALK_BOARD_NAME)
+        .board_rename(other.owner, other.id, GEMBA_WALK_BOARD_NAME)
         .expect_err("rename cannot introduce a second review identity");
     assert!(
         matches!(rename_error, KanbanError::InvalidInput(message) if message.contains("already exists"))
@@ -409,7 +409,7 @@ fn rename_away_from_legacy_review_preserves_done_and_local_only_protection() -> 
         make_existing_review_record(&svc, owner, LEGACY_ALGEDONIC_REVIEW_BOARD_NAME, false)?;
     assert!(!legacy.done_requires_verification);
 
-    let renamed = svc.board_rename(legacy.id, "Ordinary Name")?;
+    let renamed = svc.board_rename(legacy.owner, legacy.id, "Ordinary Name")?;
     assert!(
         renamed.done_requires_verification,
         "review protection must survive a display-name change"
@@ -430,7 +430,7 @@ fn rename_away_from_legacy_review_preserves_done_and_local_only_protection() -> 
         })
     ));
     assert!(matches!(
-        svc.board_set_nostr_link(legacy.id, BoardMode::NostrPublic, None),
+        svc.board_set_nostr_link(legacy.owner, legacy.id, BoardMode::NostrPublic, None),
         Err(KanbanError::PermissionDenied(_))
     ));
     Ok(())
@@ -506,7 +506,7 @@ fn board_create_accepts_name_at_the_cap() {
 fn board_rename_rejects_name_over_the_cap() {
     let (svc, board, _owner) = make_service_with_board();
     let over_cap = "x".repeat(KANBAN_BOARD_NAME_MAX_CHARS + 1);
-    assert!(svc.board_rename(board.id, &over_cap).is_err());
+    assert!(svc.board_rename(board.owner, board.id, &over_cap).is_err());
     assert_eq!(
         svc.board_list(&board.owner).unwrap().boards[0].name,
         "Test Board",
@@ -525,7 +525,9 @@ fn board_rename_rejects_name_over_the_cap() {
 #[test]
 fn board_rename_round_trips() {
     let (svc, board, _owner) = make_service_with_board();
-    let renamed = svc.board_rename(board.id, "  Renamed Board  ").unwrap();
+    let renamed = svc
+        .board_rename(board.owner, board.id, "  Renamed Board  ")
+        .unwrap();
     assert_eq!(
         renamed.name, "Renamed Board",
         "rename must store the trimmed name"
@@ -549,7 +551,7 @@ fn board_rename_round_trips() {
 #[test]
 fn board_rename_rejects_empty_after_trim() {
     let (svc, board, _owner) = make_service_with_board();
-    assert!(svc.board_rename(board.id, "   ").is_err());
+    assert!(svc.board_rename(board.owner, board.id, "   ").is_err());
     assert_eq!(
         svc.board_list(&board.owner).unwrap().boards[0].name,
         "Test Board",
@@ -561,7 +563,10 @@ fn board_rename_rejects_empty_after_trim() {
 #[test]
 fn board_rename_unknown_board_is_not_found() {
     let svc = KanbanService::new(make_store());
-    assert!(svc.board_rename(BoardId::new(), "New Name").is_err());
+    assert!(
+        svc.board_rename(WebID::new(), BoardId::new(), "New Name")
+            .is_err()
+    );
 }
 
 /// Rename is convergent — renaming to the name the board already has
@@ -569,9 +574,13 @@ fn board_rename_unknown_board_is_not_found() {
 #[test]
 fn board_rename_to_same_name_converges() {
     let (svc, board, _owner) = make_service_with_board();
-    let once = svc.board_rename(board.id, "Test Board").unwrap();
+    let once = svc
+        .board_rename(board.owner, board.id, "Test Board")
+        .unwrap();
     assert_eq!(once.name, "Test Board");
-    let twice = svc.board_rename(board.id, "Test Board").unwrap();
+    let twice = svc
+        .board_rename(board.owner, board.id, "Test Board")
+        .unwrap();
     assert_eq!(twice.name, "Test Board");
     assert_eq!(
         svc.board_list(&board.owner).unwrap().boards.len(),
@@ -870,7 +879,7 @@ fn change_counter_moves_on_every_write_and_not_on_reads() -> anyhow::Result<()> 
         "every task mutation (claim, move, verify, reopen, unassign, update, comment) moves the counter"
     );
 
-    svc.board_rename(board.id, "Renamed Board")?;
+    svc.board_rename(board.owner, board.id, "Renamed Board")?;
     assert!(
         svc.changes_revision()? > after_comment,
         "board_rename moves the counter"
@@ -1481,7 +1490,7 @@ fn renamed_gemba_walk_board_keeps_the_done_gate() -> anyhow::Result<()> {
         board.done_requires_verification,
         "the reserved name stamps the structural flag at creation"
     );
-    svc.board_rename(board.id, "Renamed Review")?;
+    svc.board_rename(board.owner, board.id, "Renamed Review")?;
     let task = svc.task_create(board.id, TaskSpec::new("Gate".into()), owner)?;
     for status in [
         TaskStatus::Ready,
@@ -1501,7 +1510,7 @@ fn renamed_gemba_walk_board_keeps_the_done_gate() -> anyhow::Result<()> {
 #[test]
 fn rename_to_gemba_walk_stamps_the_done_gate() -> anyhow::Result<()> {
     let (svc, board, _owner) = make_service_with_board();
-    let renamed = svc.board_rename(board.id, "  gEmBa WaLk  ")?;
+    let renamed = svc.board_rename(board.owner, board.id, "  gEmBa WaLk  ")?;
     assert_eq!(renamed.name, GEMBA_WALK_BOARD_NAME);
     assert!(renamed.done_requires_verification);
     Ok(())
@@ -2115,7 +2124,7 @@ fn board_rename_preserves_the_board_row_h_mem_id() {
         .next()
         .expect("the board row exists")
         .id;
-    svc.board_rename(board.id, "Renamed").unwrap();
+    svc.board_rename(board.owner, board.id, "Renamed").unwrap();
     let after = svc
         .store
         .query_by_entity_attribute(
@@ -3511,10 +3520,15 @@ fn interleaved_board_rename_and_nostr_link_preserve_each_other() {
     };
     let renamed = interleave_board_writes(
         &svc,
-        || svc.board_rename(board.id, "Renamed while linking"),
+        || svc.board_rename(board.owner, board.id, "Renamed while linking"),
         || {
-            svc.board_set_nostr_link(board.id, BoardMode::NostrPublic, Some(link.clone()))
-                .expect("competing link update");
+            svc.board_set_nostr_link(
+                board.owner,
+                board.id,
+                BoardMode::NostrPublic,
+                Some(link.clone()),
+            )
+            .expect("competing link update");
         },
     )
     .expect("paused rename");
@@ -3540,9 +3554,16 @@ fn interleaved_board_rename_and_nostr_link_preserve_each_other() {
     };
     let linked = interleave_board_writes(
         &svc,
-        || svc.board_set_nostr_link(board.id, BoardMode::NostrPublic, Some(link.clone())),
         || {
-            svc.board_rename(board.id, "Renamed first")
+            svc.board_set_nostr_link(
+                board.owner,
+                board.id,
+                BoardMode::NostrPublic,
+                Some(link.clone()),
+            )
+        },
+        || {
+            svc.board_rename(board.owner, board.id, "Renamed first")
                 .expect("competing rename");
         },
     )
@@ -3724,6 +3745,7 @@ fn nostr_board_mode_guards_readonly_mirror_and_gemba_walk_and_marks_rename_dirty
     for protected in [canonical, legacy] {
         assert!(matches!(
             svc.board_set_nostr_link(
+                owner,
                 protected.id,
                 BoardMode::NostrPublic,
                 Some(NostrBoardLink {
@@ -3740,9 +3762,19 @@ fn nostr_board_mode_guards_readonly_mirror_and_gemba_walk_and_marks_rename_dirty
 
     // Normal board promoted to NostrPublic keeps immutable d_tag and marks dirty on rename.
     let board = svc.board_create(owner, "Public Roadmap", &make_default_columns())?;
+    let stranger = WebID::new();
+    assert!(matches!(
+        svc.board_rename(stranger, board.id, "Hijacked"),
+        Err(KanbanError::PermissionDenied(_))
+    ));
+    assert!(matches!(
+        svc.board_set_nostr_link(stranger, board.id, BoardMode::NostrPublic, None),
+        Err(KanbanError::PermissionDenied(_))
+    ));
     let rev_before = svc.changes_revision()?;
     let d_tag = board.id.to_string();
     let linked = svc.board_set_nostr_link(
+        owner,
         board.id,
         BoardMode::NostrPublic,
         Some(NostrBoardLink {
@@ -3756,16 +3788,16 @@ fn nostr_board_mode_guards_readonly_mirror_and_gemba_walk_and_marks_rename_dirty
     assert_eq!(linked.mode, BoardMode::NostrPublic);
     assert!(svc.changes_revision()? > rev_before);
 
-    let renamed = svc.board_rename(board.id, "Renamed Public Roadmap")?;
+    let renamed = svc.board_rename(owner, board.id, "Renamed Public Roadmap")?;
     let link = renamed.nostr_publication.expect("link preserved");
     assert_eq!(link.d_tag, d_tag);
     assert!(link.dirty);
 
     // ReadOnlyMirror refuses mutations at the service seam.
     let mirror = svc.board_create(owner, "Imported External", &make_default_columns())?;
-    let _ = svc.board_set_nostr_link(mirror.id, BoardMode::ReadOnlyMirror, None)?;
+    let _ = svc.board_set_nostr_link(owner, mirror.id, BoardMode::ReadOnlyMirror, None)?;
     assert!(matches!(
-        svc.board_rename(mirror.id, "Attempted Rename"),
+        svc.board_rename(owner, mirror.id, "Attempted Rename"),
         Err(KanbanError::PermissionDenied(_))
     ));
     assert!(matches!(

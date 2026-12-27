@@ -465,7 +465,7 @@ mod tests {
     use crate::{AgentTool, EditFileTool};
     use agent_settings::{AgentProfileId, CompiledRegex, InvalidRegexPattern, ToolRules};
     use gpui::px;
-    use settings::{DockPosition, NotifyWhenAgentWaiting, PlaySoundWhenAgentDone};
+    use settings::{DockPosition, NotifyWhenAgentWaiting};
     use std::sync::Arc;
 
     fn test_agent_settings(tool_permissions: ToolPermissions) -> AgentSettings {
@@ -490,7 +490,6 @@ mod tests {
             default_profile: AgentProfileId::default(),
             profiles: Default::default(),
             notify_when_agent_waiting: NotifyWhenAgentWaiting::default(),
-            play_sound_when_agent_done: PlaySoundWhenAgentDone::default(),
             prevent_idle_sleep: true,
             single_file_review: false,
             model_parameters: vec![],

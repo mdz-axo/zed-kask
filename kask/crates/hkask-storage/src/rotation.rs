@@ -595,7 +595,7 @@ pub fn verify_database_key(db_path: &str, passphrase: &str) -> Result<(), Rotati
 /// preserves every shadow row. No destination is published until all
 /// checks succeed.
 fn copy_all_tables(
-    source_pool: &r2d2::Pool<crate::SqliteConnectionManager>,
+    source_pool: &crate::SqlitePool,
     source_path: &str,
     new_path: &str,
     new_passphrase: &str,

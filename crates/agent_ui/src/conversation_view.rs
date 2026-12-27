@@ -14,8 +14,6 @@ use agent_client_protocol::{schema::ProtocolVersion, v2::schema as acp_v2};
 use agent_servers::AgentServer;
 use agent_settings::{AgentProfileId, AgentSettings};
 use anyhow::{Context as _, Result, anyhow};
-#[cfg(feature = "audio")]
-use audio::{Audio, Sound};
 use buffer_diff::BufferDiff;
 use client::zed_urls;
 use collections::{HashMap, HashSet, IndexMap};
@@ -1138,13 +1136,6 @@ impl ConnectedServerState {
     }
 }
 
-/// Whether `agent` may run in `project` (S6). Shared projects accept the two
-/// native agents on the shared engine; the non-native test-only Stub is
-/// rejected.
-fn is_agent_supported_in_project(agent: &dyn AgentServer, project: &Project) -> bool {
-    !project.is_via_collab() || agent.is_native()
-}
-
 impl ConversationView {
     pub fn new(
         agent: Rc<dyn AgentServer>,
@@ -1413,13 +1404,6 @@ impl ConversationView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> ServerState {
-        if !is_agent_supported_in_project(agent.as_ref(), &project.read(cx)) {
-            return ServerState::LoadError {
-                error: LoadError::Other(
-                    "Only native agents are supported in shared projects.".into(),
-                ),
-            };
-        }
         let session_work_dirs = work_dirs.unwrap_or_else(|| project.read(cx).default_path_list(cx));
 
         let connection_entry = connection_store.update(cx, |store, cx| {
@@ -2261,7 +2245,7 @@ impl ConversationView {
                         });
                     }
                     if !is_subagent {
-                        self.notify_with_sound(
+                        self.show_notification(
                             "Agent stopped at the output token limit",
                             window,
                             cx,
@@ -2286,7 +2270,7 @@ impl ConversationView {
                         });
                     }
                     if !is_subagent {
-                        self.notify_with_sound(
+                        self.show_notification(
                             "Agent stopped at the per-turn request limit — send a message to continue",
                             window,
                             cx,
@@ -2304,7 +2288,7 @@ impl ConversationView {
                         });
                     }
                     if !is_subagent {
-                        self.notify_with_sound(
+                        self.show_notification(
                             "Agent refused to respond to this request",
                             window,
                             cx,
@@ -2336,7 +2320,7 @@ impl ConversationView {
                         });
                     }
                     if !is_subagent {
-                        self.notify_with_sound("Agent stopped because of an error", window, cx);
+                        self.show_notification("Agent stopped because of an error", window, cx);
                     }
                     return;
                 }
@@ -2351,7 +2335,7 @@ impl ConversationView {
                 // next turn starts.
                 if !sent_queued_message {
                     let used_tools = thread.read(cx).used_tools_since_last_user_message();
-                    self.notify_with_sound(
+                    self.show_notification(
                         if used_tools {
                             "Finished running tools"
                         } else {
@@ -2374,7 +2358,7 @@ impl ConversationView {
                     let model_or_agent_name = self.current_model_name(cx);
                     let notification_message =
                         format!("{} refused to respond to this request", model_or_agent_name);
-                    self.notify_with_sound(&notification_message, window, cx);
+                    self.show_notification(&notification_message, window, cx);
                 }
             }
             AcpThreadEvent::Error => {
@@ -2392,7 +2376,7 @@ impl ConversationView {
                     });
                 }
                 if !is_subagent {
-                    self.notify_with_sound("Agent stopped due to an error", window, cx);
+                    self.show_notification("Agent stopped due to an error", window, cx);
                 }
             }
             AcpThreadEvent::ConnectionLost => {
@@ -3439,17 +3423,6 @@ impl ConversationView {
         )
     }
 
-    fn notify_with_sound(
-        &mut self,
-        caption: impl Into<SharedString>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        #[cfg(feature = "audio")]
-        self.play_notification_sound(window, cx);
-        self.show_notification(caption, window, cx);
-    }
-
     fn notify_for_action(
         &mut self,
         caption: impl Into<SharedString>,
@@ -3457,7 +3430,7 @@ impl ConversationView {
         cx: &mut Context<Self>,
     ) {
         let had_notification = self.notification_tag.is_some();
-        self.notify_with_sound(caption, window, cx);
+        self.show_notification(caption, window, cx);
         if !had_notification && self.notification_tag.is_some() {
             self.notification_for_action = true;
         }
@@ -3499,22 +3472,6 @@ impl ConversationView {
             self.workspace
                 .upgrade()
                 .is_some_and(|workspace| self.is_visible_in_agent_panel(&workspace, cx))
-        }
-    }
-
-    #[cfg(feature = "audio")]
-    fn play_notification_sound(&self, window: &Window, cx: &mut Context<Self>) {
-        let visible = window.is_window_active()
-            && if let Some(mw) = window.root::<MultiWorkspace>().flatten() {
-                self.is_visible(&mw, cx)
-            } else {
-                self.workspace
-                    .upgrade()
-                    .is_some_and(|workspace| self.is_visible_in_agent_panel(&workspace, cx))
-            };
-        let settings = AgentSettings::get_global(cx);
-        if settings.play_sound_when_agent_done.should_play(visible) {
-            Audio::play_sound(Sound::AgentDone, cx);
         }
     }
 
@@ -11105,29 +11062,6 @@ pub(crate) mod tests {
             cx.delivered_system_notifications().is_empty(),
             "Notification should be closed when thread view is dropped"
         );
-    }
-
-    #[gpui::test]
-    async fn collab_gate_allows_native_agents_and_rejects_non_native(cx: &mut TestAppContext) {
-        init_test(cx);
-        let fs = FakeFs::new(cx.executor());
-        let project = Project::test(fs.clone(), [], cx).await;
-        project.update(cx, |project, _cx| project.mark_as_collab_for_testing());
-        let thread_store = cx.new(|cx| ThreadStore::new(cx));
-        let native = NativeAgentServer::new(fs.clone(), thread_store.clone());
-        let curator = agent::CuratorAgentServer::new(fs, thread_store);
-        let non_native = StubAgentServer::new(StubAgentConnection::new());
-
-        let (native_ok, curator_ok, non_native_ok) = project.read_with(cx, |project, _cx| {
-            (
-                is_agent_supported_in_project(&native, project),
-                is_agent_supported_in_project(&curator, project),
-                is_agent_supported_in_project(&non_native, project),
-            )
-        });
-        assert!(native_ok, "the Z-K agent is native in shared projects");
-        assert!(curator_ok, "the Curator is native in shared projects");
-        assert!(!non_native_ok, "non-native agents remain rejected");
     }
 
     async fn setup_conversation_view(

@@ -145,7 +145,7 @@ use hkask_memory::resolve_curator_db_path;
 /// Resolve an operator-overridable DB path: the env var when set
 /// non-blank, else `default`; an absolute value is used as-is, a relative
 /// one resolves under the hKask data dir.
-fn resolve_env_db_path(env_var: &str, default: &str) -> String {
+pub(crate) fn resolve_env_db_path(env_var: &str, default: &str) -> String {
     let raw = std::env::var(env_var)
         .ok()
         .filter(|s| !s.trim().is_empty())
@@ -177,10 +177,15 @@ pub(crate) fn kask_db_paths() -> Vec<(&'static str, String)> {
         .collect()
 }
 
-pub(crate) fn managed_database_layout() -> [(&'static str, &'static str, std::path::PathBuf); 4] {
+pub(crate) fn managed_database_layout() -> [(&'static str, &'static str, std::path::PathBuf); 5] {
     use hkask_types::agent_paths::{agent_db, agent_dir, mcp_server_db};
     [
         ("curator", "HKASK_CURATOR_DB", agent_db("curator")),
+        (
+            "curator_private",
+            "HKASK_CURATOR_PRIVATE_DB",
+            agent_dir("curator").join("curator-private.db"),
+        ),
         (
             "kata_kanban",
             "HKASK_KANBAN_DB",
@@ -240,5 +245,18 @@ mod tests {
         // to read from it.
         // (CI mock replacement lives behind `KeychainHarness` in hkask-keystore.)
         let _ = resolve_curator_db_path; // referenced so the seam stays alive
+    }
+
+    #[test]
+    fn managed_database_layout_includes_curator_private_db() {
+        let layout = managed_database_layout();
+        assert!(
+            layout.iter().any(|(name, env_var, default)| {
+                *name == "curator_private"
+                    && *env_var == "HKASK_CURATOR_PRIVATE_DB"
+                    && default.file_name().and_then(|s| s.to_str()) == Some("curator-private.db")
+            }),
+            "managed_database_layout must include curator-private.db so passphrase rotation rekeys it"
+        );
     }
 }

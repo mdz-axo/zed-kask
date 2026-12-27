@@ -67,6 +67,6 @@ let goal = GoalID::new();
 ## Dependencies
 
 `serde`, `serde_json`, `uuid`, `chrono`, `thiserror`, `dirs`, `zeroize`,
-`hex`, `futures-util`, `async-trait`, `sha2`, `tracing`; optional `rusqlite`
+`hex`, `futures`, `async-trait`, `sha2`, `tracing`; optional `rusqlite`
 (`sql` feature). The `enum_str_ops!` / `enum_snake_str!` macros are the
 canonical string-enum helpers shared by all hKask crates.

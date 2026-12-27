@@ -319,10 +319,6 @@ pub struct AgentSettingsContent {
     ///
     /// Default: "always"
     pub notify_when_agent_waiting: Option<NotifyWhenAgentWaiting>,
-    /// When to play a sound when the agent has either completed its response, or needs user input.
-    ///
-    /// Default: never
-    pub play_sound_when_agent_done: Option<PlaySoundWhenAgentDone>,
     /// Whether to keep the system awake while agent threads are running.
     ///
     /// Default: true
@@ -709,37 +705,6 @@ pub enum NotifyWhenAgentWaiting {
     #[serde(alias = "primary_screen", alias = "all_screens")]
     Always,
     Never,
-}
-
-#[derive(
-    Copy,
-    Clone,
-    Default,
-    Debug,
-    Serialize,
-    Deserialize,
-    JsonSchema,
-    MergeFrom,
-    PartialEq,
-    strum::VariantArray,
-    strum::VariantNames,
-)]
-#[serde(rename_all = "snake_case")]
-pub enum PlaySoundWhenAgentDone {
-    #[default]
-    Never,
-    WhenHidden,
-    Always,
-}
-
-impl PlaySoundWhenAgentDone {
-    pub fn should_play(&self, visible: bool) -> bool {
-        match self {
-            PlaySoundWhenAgentDone::Never => false,
-            PlaySoundWhenAgentDone::WhenHidden => !visible,
-            PlaySoundWhenAgentDone::Always => true,
-        }
-    }
 }
 
 #[with_fallible_options]

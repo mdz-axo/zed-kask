@@ -1439,9 +1439,9 @@ async fn finalize_durable_execution(
         execution = checkpoint_runtime.execution.clone();
     }
 
-    if let Some(runtime) = &runtime {
+    if runtime.is_some() {
         execution = database
-            .merge_delegation_runtime(runtime.execution.clone())
+            .merge_delegation_runtime(execution.clone())
             .await
             .map_err(|error| error.to_string())?;
     }

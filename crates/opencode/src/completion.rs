@@ -5,7 +5,6 @@
 
 use anthropic::completion::{AnthropicEventMapper, AnthropicPromptCacheMode, into_anthropic};
 use futures::StreamExt;
-use google_ai::completion::{GoogleEventMapper, into_google};
 use http_client::{CustomHeaders, HttpClient};
 use language_model_core::{
     LanguageModelCompletionError, LanguageModelCompletionStream, LanguageModelProviderId,
@@ -37,7 +36,7 @@ pub struct CompletionConfig<'a> {
 pub async fn stream_completion(
     client: &dyn HttpClient,
     config: CompletionConfig<'_>,
-    mut request: LanguageModelRequest,
+    request: LanguageModelRequest,
 ) -> Result<LanguageModelCompletionStream, LanguageModelCompletionError> {
     let model = &config.model.model;
     let api_url = config.api_url.trim_end_matches('/');
@@ -136,29 +135,6 @@ pub async fn stream_completion(
                 .map_stream(stream.boxed())
                 .boxed())
         }
-        ApiProtocol::Google => {
-            if request.max_output_tokens.is_some() {
-                request.max_output_tokens =
-                    request.effective_max_output_tokens(model.max_output_tokens());
-            }
-            let mode = if config.model.supports_thinking && request.thinking_allowed {
-                google_ai::GoogleModelMode::Thinking {
-                    budget_tokens: None,
-                }
-            } else {
-                google_ai::GoogleModelMode::Default
-            };
-            let request = into_google(request, model.id().to_string(), mode)?;
-            let stream = crate::stream_generate_content(
-                client,
-                api_url,
-                config.api_key,
-                request,
-                config.custom_headers,
-            )
-            .await?;
-            Ok(GoogleEventMapper::new().map_stream(stream.boxed()).boxed())
-        }
     }
 }
 
@@ -214,12 +190,6 @@ mod tests {
                 "/zen/go/v1/responses",
                 "event: response.output_text.delta\ndata: {\"type\":\"response.output_text.delta\",\"item_id\":\"msg-1\",\"output_index\":0,\"content_index\":0,\"delta\":\"Hello\"}\n\n",
             ),
-            (
-                ApiProtocol::Google,
-                "model",
-                "/zen/go/v1/models/model:streamGenerateContent",
-                "data: {\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"Hello\"}]},\"finishReason\":\"STOP\"}]}\n\n",
-            ),
         ] {
             futures::executor::block_on(async {
                 let client = FakeHttpClient::create(move |mut request| async move {
@@ -231,9 +201,7 @@ mod tests {
                     let mut body = String::new();
                     request.body_mut().read_to_string(&mut body).await?;
                     let body: serde_json::Value = serde_json::from_str(&body)?;
-                    if protocol != ApiProtocol::Google {
-                        assert_eq!(body["model"], model_id);
-                    }
+                    assert_eq!(body["model"], model_id);
                     if protocol == ApiProtocol::Anthropic {
                         assert_eq!(body["thinking"]["type"], "adaptive");
                         assert!(body.pointer("/thinking/block_binding").is_none());

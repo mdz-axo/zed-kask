@@ -448,7 +448,7 @@ fourth release.
   are separate axes; Level 4 is high on both.
 
 Reference models for protected expectations (Level 4), checked at abstract
-level in the same run. What each lends the design is our synthesis, not the
+level in the same run. What each lends the design is this project's synthesis, not the
 authors' claim about human–AI dyads:
 
 - Clark & Chalmers (1998), "The Extended Mind", *Analysis* 58(1):7–19 —

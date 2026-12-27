@@ -70,6 +70,16 @@ fn resolve_pinned(
     if let Some(pinned) = &commit.pinned_events {
         let condition = Event::from_json(&pinned.condition)?;
         let offer = Event::from_json(&pinned.offer)?;
+        if condition.kind() != KIND_WON_CONDITION {
+            return Err(WonError::ReferenceMismatch(
+                "pinned condition has an unexpected kind".into(),
+            ));
+        }
+        if offer.kind() != KIND_WON_OFFER {
+            return Err(WonError::ReferenceMismatch(
+                "pinned offer has an unexpected kind".into(),
+            ));
+        }
         return Ok((condition, offer, PinnedSource::PinnedEvents));
     }
     let bundle_ref = commit
@@ -251,6 +261,8 @@ pub fn verify_work_chain(events: &WorkChainEvents) -> Result<(), WonError> {
     }
     let condition: Condition = serde_json::from_str(events.condition_event.content())
         .map_err(|_| WonError::InvalidJson)?;
+    let offer: Offer =
+        serde_json::from_str(events.offer_event.content()).map_err(|_| WonError::InvalidJson)?;
     let commit: Commit =
         serde_json::from_str(events.commit_event.content()).map_err(|_| WonError::InvalidJson)?;
     let submission: Submission = serde_json::from_str(events.submission_event.content())
@@ -258,11 +270,17 @@ pub fn verify_work_chain(events: &WorkChainEvents) -> Result<(), WonError> {
     let result: RubricResult =
         serde_json::from_str(events.result_event.content()).map_err(|_| WonError::InvalidJson)?;
     validate_condition(&condition)?;
+    validate_offer(&offer)?;
     validate_commit(&commit)?;
     validate_submission(&submission)?;
     validate_rubric_result(&result)?;
 
     let condition_id = hex::encode(events.condition_event.id());
+    if commit.condition_hash != condition_id {
+        return Err(WonError::ReferenceMismatch(
+            "commit condition_hash does not match condition event id".into(),
+        ));
+    }
     let offer_id = hex::encode(events.offer_event.id());
     let commit_id = hex::encode(events.commit_event.id());
     let submission_id = hex::encode(events.submission_event.id());

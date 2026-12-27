@@ -1,14 +1,23 @@
 ---
 title: "Documentation Standards"
 audience: [contributors authoring or editing documentation in `kask/docs/`]
-last_updated: 2026-12-21
-version: "0.41.1"
+last_updated: 2026-12-26
+version: "0.41.2"
 status: "Active"
 domain: "Cross-cutting"
 mds_categories: [domain, composition, trust, lifecycle, curation]
 ---
 
 # Documentation Standards
+
+| Topic | Section |
+| --- | --- |
+| Mandatory 7-field frontmatter | [§2 Metadata header](#2-metadata-header-mandatory) |
+| Lifecycle, `<80` file cap, 70 target | [§3 Lifecycle](#3-lifecycle) |
+| Mermaid-First & `DIAGRAM_ALIGNMENT` | [§4 Mermaid diagrams](#4-mermaid-diagrams) |
+| Footnoted citations & locations | [§5 Sourced-Ideas Mandate](#5-sourced-ideas-mandate) · [§6 Document location policy](#6-document-location-policy) |
+| Four-exemplar Writing Excellence rubric | [§9 Writing Excellence](#9-writing-excellence) · [Appendix A](#appendix-a-writing-excellence-protocol) |
+| Pre-merge verification checklist | [§10 Verification checklist](#10-verification-checklist) |
 
 ## 1. Purpose
 
@@ -103,14 +112,16 @@ stateDiagram-v2
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-STD-001
-verified_date: 2026-12-09
-verified_against: kask/docs/architecture/DOCUMENTATION_STANDARDS.md:51-182; kask/docs/README.md:99-112
+verified_date: 2026-12-26
+verified_against: kask/docs/architecture/DOCUMENTATION_STANDARDS.md:51-182; kask/docs/README.md:57-68
 status: VERIFIED
 -->
 
 **Git history is the archive of record.** No archive index or migration guide is required. Superseded documents are removed from the active tree via lifecycle policy; their content is recoverable from git history. An operator-retained `Proposed` plan is not an archive: it remains under `kask/docs/plans/` while the product decision is open and explicitly states that it is a plan rather than an implementation record. No current-state document may include backward-compatibility references, migration notes, or `formerly`/`previously known as` annotations — git history serves that purpose.
 
-**Condensation requirement (2026-08-28; count basis aligned 2026-09-28; cap and target set 2026-09-30; cap raised 2026-10-07; cap raised 79 → 85 and target raised 60 → 75 by operator ruling 2026-10-07; cap lowered 85 → 80 and target 75 → 70 by operator ruling 2026-12-01):** The docs tree is capped at **fewer than 80 files** on the all-files basis (`find kask/docs -type f | wc -l`). The current tree holds 73 files: 72 Markdown documents plus the live `principle-constraints.yaml` inventory; no plain-text evidence companions remain. with a working **target of 70 files** on the same all-files basis — the cap is operator guidance checked voluntarily with `kask/scripts/check-docs-count-gate.sh` (advisory agent tool; unwired from push/CI enforcement by operator mandate 2026-10-31), the target is the condensation direction (operator ruling 2026-09-30; cap history: set 2026-08-28, raised to 85 on 2026-10-07 to accommodate the post-consolidation corpus, lowered to 80 and target to 70 on 2026-12-01 after the fish-papers relocation and the private-inference plan consolidation; the 2026-10-07 corpus note — 77 Markdown documents plus the YAML inventory = 78 files — is retained as history). A leaf document without a formal role — one that no other document links to, that duplicates an active document's coverage, or that describes a deleted surface — is folded into its successor or deleted. Stale plans and stale prompts are deleted, not archived. Git history preserves full content.
+**Condensation requirement (operator ruling 2026-12-01):** The active docs tree remains capped at **fewer than 80 files** on the all-files basis (`find kask/docs -type f | wc -l`), with a working **target of 70 files**. As of 2026-12-26, the tree holds **76 files**: 75 Markdown documents plus the live `principle-constraints.yaml` inventory. Check the cap voluntarily with `kask/scripts/check-docs-count-gate.sh` (advisory agent tool; unwired from push/CI enforcement by operator mandate 2026-10-31).
+
+Condensation rules apply to every leaf document without a formal role. Fold any unlinked, duplicate, or superseded document into its natural successor, or delete it. Delete stale plans and completed plans rather than archiving them; git history preserves the full content. (Historical cap trajectory: set 2026-08-28, raised to 85 on 2026-10-07, lowered to 80 with a 70-file target on 2026-12-01.)
 
 Git history is the project's Architecture Repository[^archrepo]. Retired
 documents are recoverable through `git log --all --diff-filter=D -- <path>`
@@ -118,7 +129,7 @@ followed by `git show <sha>:<path>`. The `docs/archive/` directory is
 gitignored and kept on disk for personal reference, organized by date
 (`docs/archive/YYYY-MM-DD-<label>/`). Archived documents must not be
 linked from the active tree. No active-tree document may describe retired
-or removed subsystems — per [`AGENTS.md`](../../../AGENTS.md) §2.4.
+or removed subsystems (see [`AGENTS.md`](../../../AGENTS.md) and `.rules`).
 
 ## 4. Mermaid diagrams
 
@@ -264,7 +275,7 @@ For the authoritative MDS category → directory mapping, see [`MDS.md`](../arch
 
 Any `docs/` directory found inside a crate (other than containing solely a
 `README.md`) is a violation. Agents discovering such directories MUST relocate
-the documents to the appropriate `docs/` subtree at the repository root and
+the documents to the appropriate `kask/docs/` subtree and
 remove the crate-level directory.
 
 ## 7. Naming conventions
@@ -323,18 +334,12 @@ poor quality and blocks publication. See Appendix A §A.5 for
 the full rubric, scoring guidance, and strongest-fit mappings per document
 type.
 
-Writing Excellence is integrated into the MDS curation process via two
-mechanisms:
+Planned MDS curation integration (**OUGHT — not yet implemented**):
 
-> **Pragmatic-semantics note (2026-08-01 audit; re-verified 2026-09-28):** The two tools below are **planned (OUGHT)**, not implemented. `spec/curate/writing-excellence` and `spec/curate/evaluate` have zero hits in `kask/crates/` and `crates/` (verified by grep). They are retained as the design specification for the intended curation integration; readers should treat them as the *intended* surface, not a verifiable code reference. The 4-perspective rubric in Appendix A is the live standard reviewers apply manually today.
+> **Pragmatic-semantics note (2026-08-01 audit; re-verified 2026-12-26):** Both tools below are **planned (OUGHT)**, not implemented (`spec/curate/writing-excellence` and `spec/curate/evaluate` have zero hits in `kask/crates/` and `crates/`). Reviewers apply the 4-perspective rubric in Appendix A manually or via decoupled examiner review today.
 
-1. **`spec/curate/writing-excellence`** — Standalone assessment tool that
-   evaluates a specification document against the 4-perspective test and
-   returns `meets_publication_standard` and `blocks_publication` flags.
-2. **`spec/curate/evaluate`** — When `writing_excellence` scores are provided
-   in the request, the curation decision accounts for the publication
-   standard. A document passing only 1 of 4 dimensions forces a `Discard`
-   decision regardless of spec completeness.
+1. **`spec/curate/writing-excellence` (planned)** — intended standalone assessment tool that would evaluate a specification document against the 4-perspective test and return `meets_publication_standard` and `blocks_publication` flags.
+2. **`spec/curate/evaluate` (planned)** — intended curation gate that would consume `writing_excellence` scores and force a `Discard` decision when a document passes only 1 of 4 dimensions.
 
 ## 10. Verification checklist
 
@@ -361,7 +366,7 @@ Before a document is merged:
 
 ## 11. MDS Alignment
 
-All architecture documents MUST map to at least one of the 5 MDS categories defined in [`../architecture/MDS.md`](../architecture/core/MDS.md) §2:
+All architecture documents MUST map to at least one of the 5 MDS categories defined in [`core/MDS.md`](core/MDS.md) §2:
 
 1. **Domain** — Bounded context, ν-events, entities
 2. **Composition** — Registry, cascade rules, template types, MCP/in-process surfaces, equivalence matrix
@@ -566,7 +571,7 @@ Four independent dimensions of documentation quality, each grounded in the work 
 
 > **Provenance:** Content absorbed from `HANDOFF_LIFECYCLE.md` during 2026-06-24 consolidation.
 
-This appendix is the canonical Handoff Lifecycle Policy. §11 above provides a summary; this appendix contains the complete specification including archive procedures, hygiene rules, relationships, and verification commands.
+This appendix is the canonical Handoff Lifecycle Policy, containing the complete specification including archive procedures, hygiene rules, relationships, and verification commands.
 
 **Governing Principles:** P5 (Pared Surface), P6 (No Dead Docs)
 

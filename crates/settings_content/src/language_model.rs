@@ -242,8 +242,6 @@ pub enum OpenCodeApiProtocol {
     OpenAiResponses,
     #[serde(rename = "openai_chat", alias = "open_ai_chat")]
     OpenAiChat,
-    #[serde(rename = "google")]
-    Google,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema, MergeFrom)]
@@ -260,7 +258,7 @@ pub struct OpenCodeAvailableModel {
     pub display_name: Option<String>,
     pub max_tokens: u64,
     pub max_output_tokens: Option<u64>,
-    /// The API protocol to use for this model: "anthropic", "openai_responses", "openai_chat", or "google". Defaults to "openai_chat".
+    /// The API protocol to use for this model: "anthropic", "openai_responses", or "openai_chat". Defaults to "openai_chat".
     pub protocol: Option<OpenCodeApiProtocol>,
     /// The subscription for this model: "zen" or "go". Defaults to Zen.
     pub subscription: Option<OpenCodeModelSubscription>,

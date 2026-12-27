@@ -40,14 +40,6 @@ log.workspace = true
 lsp.workspace = true
 managed_resources.workspace = true
 node_runtime.workspace = true
-parking_lot.workspace = true
-pet-conda.workspace = true
-pet-core.workspace = true
-pet-fs.workspace = true
-pet-poetry.workspace = true
-pet-reporter.workspace = true
-pet-virtualenv.workspace = true
-pet.workspace = true
 project.workspace = true
 regex.workspace = true
 rope.workspace = true
@@ -60,10 +52,8 @@ semver.workspace = true
 smol.workspace = true
 snippet.workspace = true
 task.workspace = true
-terminal.workspace = true
 theme.workspace = true
 tree-sitter = { workspace = true, optional = true , features = ["wasm"] }
-url.workspace = true
 util.workspace = true
 
 [dev-dependencies]

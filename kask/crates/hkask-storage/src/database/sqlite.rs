@@ -1,14 +1,13 @@
 //! SqliteDriver — rusqlite-backed DatabaseDriver implementation.
 //!
-//! Uses `r2d2` connection pooling with WAL mode for concurrent read access.
+//! Uses [`crate::SqlitePool`] connection pooling with WAL mode for concurrent read access.
 //! SQLCipher encryption is handled at the connection level (PRAGMA key)
 //! via the pool's connection initializer.
 
 use super::driver::DatabaseDriver;
 use super::types::DbError;
 use super::value::{DbRow, DbValue};
-use crate::SqliteConnectionManager;
-use r2d2::Pool;
+use crate::{SqlitePool, SqlitePoolError};
 use std::sync::Arc;
 
 /// Standard SQLite PRAGMAs for WAL-mode connections.
@@ -19,8 +18,8 @@ use std::sync::Arc;
 /// contention fails immediately with `SQLITE_BUSY` instead of retrying.
 /// This caused `r2d2: database is locked` errors on per-agent databases.
 ///
-/// Call this on every raw `rusqlite::Connection` or in every r2d2
-/// `with_init` closure before schema operations.
+/// Call this on every raw `rusqlite::Connection` or in every `SqlitePool`
+/// `init` closure before schema operations.
 pub const WAL_PRAGMA_BATCH: &str =
     "PRAGMA busy_timeout = 5000; PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;";
 
@@ -36,11 +35,11 @@ pub fn init_wal_pragmas(conn: &mut rusqlite::Connection) -> rusqlite::Result<()>
 
 /// SQLite implementation of DatabaseDriver.
 ///
-/// Wraps an `r2d2::Pool<SqliteConnectionManager>` with WAL mode enabled.
+/// Wraps a [`SqlitePool`] with WAL mode enabled.
 /// Each `execute`/`query` call acquires a connection from the pool and
-/// returns it on completion, enabling concurrent read access.
+/// runs the operation synchronously.
 pub struct SqliteDriver {
-    pool: Pool<SqliteConnectionManager>,
+    pool: SqlitePool,
     /// Human-readable label (typically the DB file path) prefixed to error
     /// messages so a `SQLITE_BUSY`/lock failure names the offending pool.
     /// `None` for unlabeled pools (in-memory tests); `Some` for file-backed
@@ -64,7 +63,7 @@ impl SqliteDriver {
     /// attributable to a specific database file. The pool should be
     /// configured with WAL mode and any encryption PRAGMAs before being
     /// passed here.
-    pub fn new(pool: Pool<SqliteConnectionManager>) -> Self {
+    pub fn new(pool: SqlitePool) -> Self {
         Self {
             pool,
             label: None,
@@ -76,7 +75,7 @@ impl SqliteDriver {
     /// path) is prefixed to error messages as `[<label>]`, so a
     /// `database is locked` failure names the offending file instead of
     /// leaving operators to guess which pool contended.
-    pub fn new_labeled(pool: Pool<SqliteConnectionManager>, label: impl Into<Arc<str>>) -> Self {
+    pub fn new_labeled(pool: SqlitePool, label: impl Into<Arc<str>>) -> Self {
         Self {
             pool,
             label: Some(label.into()),
@@ -117,12 +116,15 @@ impl SqliteDriver {
         conn.execute_batch(&schema.replace("$DIM", &dim.to_string()))
     }
 
-    pub fn in_memory_pool() -> Result<Pool<SqliteConnectionManager>, r2d2::Error> {
-        let manager = SqliteConnectionManager::memory().with_init(|conn| {
-            conn.execute_batch("PRAGMA foreign_keys = ON;")?;
-            Self::init_canonical_schema(conn)
-        });
-        Pool::builder().max_size(1).build(manager)
+    pub fn in_memory_pool() -> Result<SqlitePool, SqlitePoolError> {
+        SqlitePool::builder()
+            .memory()
+            .max_size(1)
+            .init(|conn| {
+                conn.execute_batch("PRAGMA foreign_keys = ON;")?;
+                Self::init_canonical_schema(conn)
+            })
+            .build()
     }
 
     /// Create an in-memory driver for testing (one-liner convenience).
@@ -135,15 +137,17 @@ impl SqliteDriver {
     /// Create a file-backed pool with WAL mode enabled. Used by MCP servers
     /// that need an unencrypted SQLite DB (e.g. the media gallery metadata DB)
     /// — does NOT use `HKASK_DB_PASSPHRASE` / SQLCipher.
-    pub fn file_pool(path: &str) -> Result<Pool<SqliteConnectionManager>, r2d2::Error> {
-        let manager = SqliteConnectionManager::file(path).with_init(|conn| {
-            // A silently skipped PRAGMA leaves the gallery on SQLite defaults
-            // (no WAL, busy_timeout=0), so contention fails immediately with
-            // SQLITE_BUSY instead of waiting. Fail pool creation instead.
-            init_wal_pragmas(conn)?;
-            Ok(())
-        });
-        Pool::builder().build(manager)
+    pub fn file_pool(path: &str) -> Result<SqlitePool, SqlitePoolError> {
+        SqlitePool::builder()
+            .file(path)
+            .init(|conn| {
+                // A silently skipped PRAGMA leaves the gallery on SQLite defaults
+                // (no WAL, busy_timeout=0), so contention fails immediately with
+                // SQLITE_BUSY instead of waiting. Fail pool creation instead.
+                init_wal_pragmas(conn)?;
+                Ok(())
+            })
+            .build()
     }
 
     /// Create a file-backed pool with WAL mode and the canonical `hmems`
@@ -154,9 +158,12 @@ impl SqliteDriver {
     /// concurrent-writer tests can actually contend — `in_memory_pool` is
     /// `max_size(1)` and serializes everything on a single connection,
     /// where no interleaving is possible.
-    pub fn file_pool_with_schema(path: &str) -> Result<Pool<SqliteConnectionManager>, r2d2::Error> {
-        let manager = SqliteConnectionManager::file(path).with_init(Self::init_canonical_schema);
-        Pool::builder().max_size(8).build(manager)
+    pub fn file_pool_with_schema(path: &str) -> Result<SqlitePool, SqlitePoolError> {
+        SqlitePool::builder()
+            .file(path)
+            .max_size(8)
+            .init(Self::init_canonical_schema)
+            .build()
     }
 
     /// Prefix the pool label (if any) to a connection-acquisition error.
@@ -341,7 +348,7 @@ impl DatabaseDriver for SqliteDriver {
         &self.pool
     }
 
-    fn sqlite_pool(&self) -> Option<&Pool<SqliteConnectionManager>> {
+    fn sqlite_pool(&self) -> Option<&SqlitePool> {
         Some(&self.pool)
     }
 

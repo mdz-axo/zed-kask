@@ -87,7 +87,6 @@ pub fn parse_model_catalog(
                 "@ai-sdk/anthropic" => ApiProtocol::Anthropic,
                 "@ai-sdk/openai" => ApiProtocol::OpenAiResponses,
                 "@ai-sdk/openai-compatible" => ApiProtocol::OpenAiChat,
-                "@ai-sdk/google" => ApiProtocol::Google,
                 _ => return None,
             };
             let reasoning_effort_levels = metadata

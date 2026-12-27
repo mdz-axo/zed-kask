@@ -300,6 +300,10 @@ impl WalletRuntime {
             return server.clone();
         }
 
+        // Clear any previously cached server before recording the new
+        // generation/config so a transient unlock failure cannot resurrect a
+        // stale invalidated instance on the next call.
+        self.server = None;
         self.generation = generation;
         self.config = wallet_settings.clone();
 

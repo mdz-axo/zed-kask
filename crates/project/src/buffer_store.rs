@@ -47,8 +47,6 @@ pub struct BufferStore {
 
 #[derive(Default)]
 struct RemoteProjectSearchState {
-    // List of ongoing project search chunks from our remote host. Used by the side issuing a search RPC request.
-    chunks: HashMap<u64, async_channel::Sender<BufferId>>,
     // Used by the side running the actual search for match candidates to potentially cancel the search prematurely.
     searches_in_progress: HashMap<(PeerId, u64), Task<Result<()>>>,
 }
@@ -1830,48 +1828,6 @@ impl BufferStore {
             this.project_search.searches_in_progress.remove(&id)
         });
         Ok(())
-    }
-
-    pub(crate) async fn handle_find_search_candidates_chunk(
-        this: Entity<Self>,
-        envelope: TypedEnvelope<proto::FindSearchCandidatesChunk>,
-        mut cx: AsyncApp,
-    ) -> Result<proto::Ack> {
-        use proto::find_search_candidates_chunk::Variant;
-        let handle = envelope.payload.handle;
-
-        let buffer_ids = match envelope
-            .payload
-            .variant
-            .context("Expected non-null variant")?
-        {
-            Variant::Matches(find_search_candidates_matches) => find_search_candidates_matches
-                .buffer_ids
-                .into_iter()
-                .filter_map(|buffer_id| BufferId::new(buffer_id).ok())
-                .collect::<Vec<_>>(),
-            Variant::Done(_) => {
-                this.update(&mut cx, |this, _| {
-                    this.project_search.chunks.remove(&handle)
-                });
-                return Ok(proto::Ack {});
-            }
-        };
-        let Some(sender) = this.read_with(&mut cx, |this, _| {
-            this.project_search.chunks.get(&handle).cloned()
-        }) else {
-            return Ok(proto::Ack {});
-        };
-
-        for buffer_id in buffer_ids {
-            let Ok(_) = sender.send(buffer_id).await else {
-                this.update(&mut cx, |this, _| {
-                    this.project_search.chunks.remove(&handle)
-                });
-                return Ok(proto::Ack {});
-            };
-        }
-        Ok(proto::Ack {})
     }
 }
 

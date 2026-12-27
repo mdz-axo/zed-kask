@@ -1,8 +1,8 @@
 //! Format-specific document backends.
 //!
 //! Each backend reads a specific file format and produces a `DocStructure`.
-//! Backends that emit markdown (DOCX, PPTX) share `markdown_to_structure`;
-//! XLSX builds `DocStructure` directly from cell data.
+//! DOCX, PPTX, and XLSX build `DocStructure` directly; vision OCR pages use
+//! `markdown_pages_to_structure`.
 //!
 //! Design (P5 simplicity, P7 deep module):
 //! - One trait, three impls. No registry, no format-option god-object.
@@ -45,25 +45,6 @@ pub(crate) enum BackendError {
         path: String,
         message: String,
     },
-}
-
-/// Convert a markdown string into a `DocStructure` with a single page.
-///
-/// Parses headings (`#`-`######`), tables (pipe-delimited `|` rows), unordered
-/// lists (`- ` / `* `), ordered lists (`1. `), and paragraphs (everything else).
-/// This is a lightweight parser — not a full markdown engine — sufficient for
-/// the structured output produced by `docx-parser` and `pptx-to-md`.
-///
-/// Shared by backends that emit markdown (DOCX, PPTX).
-pub(crate) fn markdown_to_structure(markdown: &str, source_format: &str) -> DocStructure {
-    let blocks = parse_markdown_blocks(markdown);
-    DocStructure {
-        source_format: source_format.to_string(),
-        pages: vec![Page {
-            page_number: 1,
-            blocks,
-        }],
-    }
 }
 
 /// Convert per-page markdown into a `DocStructure` with one `Page` per entry.

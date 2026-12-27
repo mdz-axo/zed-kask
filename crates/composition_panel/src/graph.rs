@@ -141,7 +141,7 @@ pub struct DecisionsParse {
 }
 
 pub fn parse_graph_yaml(input: &str) -> Result<GraphFile> {
-    let graph: GraphFile = serde_yaml::from_str(input)?;
+    let graph: GraphFile = serde_yaml_ng::from_str(input)?;
     validate_graph(&graph)?;
     Ok(graph)
 }

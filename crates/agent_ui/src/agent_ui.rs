@@ -1031,9 +1031,7 @@ mod tests {
     use editor::actions::AcceptEditPrediction;
     use gpui::{BorrowAppContext, TestAppContext, px};
     use project::DisableAiSettings;
-    use settings::{
-        DockPosition, NotifyWhenAgentWaiting, PlaySoundWhenAgentDone, Settings, SettingsStore,
-    };
+    use settings::{DockPosition, NotifyWhenAgentWaiting, Settings, SettingsStore};
 
     #[gpui::test]
     fn test_removed_saved_hosted_default_and_background_model_recovery(cx: &mut TestAppContext) {
@@ -1204,7 +1202,6 @@ mod tests {
             default_profile: AgentProfileId::default(),
             profiles: Default::default(),
             notify_when_agent_waiting: NotifyWhenAgentWaiting::default(),
-            play_sound_when_agent_done: PlaySoundWhenAgentDone::Never,
             prevent_idle_sleep: true,
             single_file_review: false,
             model_parameters: vec![],

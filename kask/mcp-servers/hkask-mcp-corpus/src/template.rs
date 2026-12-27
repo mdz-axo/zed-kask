@@ -1,144 +1,56 @@
-//! Template rendering — cached Jinja2 environment for docproc prompt templates.
+//! Template rendering — owned, `mtime`-checked MiniJinja registry for docproc
+//! prompt templates, backed by `hkask-templates`.
 //!
-//! Templates live in `registry/templates/docproc/` as Jinja2 files.
-//! The environment is lazily initialized on first use and cached for the
-//! server's lifetime. Template names and sources are leaked as `'static`
-//! only on first load — subsequent calls reuse the cached environment with
-//! no leak (the `format!` lookup key allocates a short String per call, but
-//! no `'static` leak occurs).
+//! Templates live in `registry/templates/docproc/` as headerless Jinja2 files.
+//! `HKASK_TEMPLATE_ROOT` names the host-seeded registry; neither the working
+//! directory nor the build checkout is a deployment fallback.
 
-/// Cached template environment — compiled templates are stored and reused.
-static TEMPLATE_CACHE: std::sync::OnceLock<std::sync::Mutex<minijinja::Environment<'static>>> =
-    std::sync::OnceLock::new();
+use hkask_templates::{
+    RenderPolicy, TemplateError, TemplateName, TemplateRegistryCache, TemplateRoot, UndefinedPolicy,
+};
 
-/// Validate a template from owned storage, so a parse failure never leaks the
-/// source into the `'static` cache.
-fn validate_template_source(name: &str, source: &str) -> Result<(), minijinja::Error> {
-    let mut env = minijinja::Environment::new();
-    env.add_template_owned(name.to_string(), source.to_string())
-}
+static DOCPROC_REGISTRY: TemplateRegistryCache =
+    TemplateRegistryCache::new(RenderPolicy::raw_lenient());
 
-/// Load a docproc template from registry and render with minijinja.
+/// Load a docproc template from `HKASK_TEMPLATE_ROOT/templates/docproc/<name>.j2`
+/// and render it with `hkask_templates::TemplateRegistry` (`Lenient` undefined
+/// behavior, raw/headerless).
 ///
-/// Templates live in `registry/templates/docproc/` as Jinja2 files.
-/// Logs failures and returns an empty string when loading or rendering fails.
-/// Callers requiring a template must reject that result before inference.
-///
-/// `HKASK_TEMPLATE_ROOT` names the host-seeded registry. Repository tests must
-/// set it explicitly; neither the working directory nor the build checkout is
-/// a deployment fallback. Restart the server after updating deployed templates.
+/// Never caches failed loads or syntax errors; reloads automatically on file
+/// `mtime`/length change with zero `Box::leak`.
 pub(crate) fn render_docproc_template(
     template_name: &str,
     vars: &std::collections::HashMap<&str, String>,
-) -> String {
-    let env = TEMPLATE_CACHE.get_or_init(|| {
-        let mut env = minijinja::Environment::new();
-        env.set_undefined_behavior(minijinja::UndefinedBehavior::Lenient);
-        std::sync::Mutex::new(env)
-    });
+) -> Result<String, TemplateError> {
+    let basename = TemplateName::parse_basename(template_name)?;
+    let root = TemplateRoot::from_env("HKASK_TEMPLATE_ROOT")?;
+    let relative = TemplateName::parse(&format!("templates/docproc/{}.j2", basename.as_str()))?;
+    let registry = DOCPROC_REGISTRY.get_or_init(root);
 
-    let lookup_key = format!("docproc:{template_name}");
-
-    // Reject path traversal — template names are file basenames, not paths.
-    if template_name.contains('/') || template_name.contains('\\') || template_name.contains("..") {
-        tracing::warn!(target: "hkask.mcp.docproc.template", name = %template_name, "Template name contains path separators");
-        return String::new();
-    }
-
-    let mut env_guard = env.lock().unwrap_or_else(|e| e.into_inner());
-
-    // Load template from disk on first use. The key and source are leaked as
-    // 'static for minijinja's Environment<'static> — bounded by the number of
-    // distinct template names (a small, fixed set). minijinja matches template
-    // names by string value, so the temporary lookup_key finds templates
-    // added under the leaked 'static key.
-    if env_guard.get_template(&lookup_key).is_err() {
-        let Some(template_root) =
-            std::env::var_os("HKASK_TEMPLATE_ROOT").filter(|root| !root.is_empty())
-        else {
-            tracing::warn!(target: "hkask.mcp.docproc.template", "HKASK_TEMPLATE_ROOT is not configured; required templates must be deployed by the host");
-            return String::new();
-        };
-        let template_path = std::path::PathBuf::from(template_root)
-            .join("templates/docproc")
-            .join(format!("{template_name}.j2"));
-
-        let content = match std::fs::read_to_string(&template_path) {
-            Ok(c) => c,
-            Err(e) => {
-                tracing::warn!(target: "hkask.mcp.docproc.template", path = %template_path.display(), error = %e, "Template not found");
-                return String::new();
-            }
-        };
-
-        // Validate with owned storage first: a failed parse must not leak the
-        // source. Only a valid template's name/source become 'static.
-        if let Err(error) = validate_template_source(&lookup_key, &content) {
-            tracing::warn!(target: "hkask.mcp.docproc.template", error = %error, "Invalid template syntax");
-            // Cache a sentinel under a leaked name so subsequent calls skip
-            // the read path; the name is bounded by the template set.
-            let template_key: &'static str = Box::leak(lookup_key.clone().into_boxed_str());
-            if let Err(sentinel_err) =
-                env_guard.add_template(template_key, "{# invalid template #}")
-            {
-                tracing::warn!(target: "hkask.mcp.docproc.template", error = %sentinel_err, "Failed to cache sentinel for invalid template");
-            }
-            return String::new();
-        }
-
-        let template_key: &'static str = Box::leak(lookup_key.clone().into_boxed_str());
-        let source: &'static str = Box::leak(content.into_boxed_str());
-        if let Err(e) = env_guard.add_template(template_key, source) {
-            // The source was validated above, so this should be unreachable;
-            // log it rather than leaking another copy.
-            tracing::warn!(target: "hkask.mcp.docproc.template", error = %e, "Validated template could not be cached");
-            return String::new();
-        }
-    }
-
-    // Render — single path for both freshly-loaded and cached templates.
-    let ctx = match serde_json::to_value(vars) {
-        Ok(v) => v,
-        Err(e) => {
-            tracing::warn!(target: "hkask.mcp.docproc.template", error = %e, "Failed to serialize template vars");
-            return String::new();
-        }
-    };
-    match env_guard
-        .get_template(&lookup_key)
-        .and_then(|t| t.render(minijinja::Value::from_serialize(&ctx)))
-    {
-        Ok(rendered) => rendered.trim().to_string(),
-        Err(e) => {
-            tracing::warn!(target: "hkask.mcp.docproc.template", error = %e, "Template render failed");
-            String::new()
-        }
-    }
+    registry
+        .render_named_non_blank(&relative, vars)
+        .inspect_err(|err| {
+            tracing::warn!(
+                target: "hkask.mcp.docproc.template",
+                name = %template_name,
+                error = %err,
+                "Docproc template render failed"
+            );
+        })
 }
 
 // ── One-shot rendering (Strict, no cache) ───────────────────────────────────
-fn template_error(operation: &str, name: &str, error: minijinja::Error) -> crate::McpToolError {
-    crate::McpToolError::unavailable(format!("Template {operation} failed for '{name}': {error}"))
-}
 
-/// Render a minijinja template from source with `Strict` undefined behavior.
+/// Render a MiniJinja template from source with `Strict` undefined behavior.
 /// Creates a fresh `Environment` per call — no caching, no loader.
-/// Use for one-shot rendering where the template source is already in memory
-/// (loaded from disk or provided inline in config).
 pub(crate) fn render_one_shot(
     name: &str,
-    source: impl Into<String>,
-    ctx: &minijinja::Value,
+    source: &str,
+    ctx: &impl serde::Serialize,
 ) -> Result<String, crate::McpToolError> {
-    let mut env = minijinja::Environment::new();
-    env.set_undefined_behavior(minijinja::UndefinedBehavior::Strict);
-    env.add_template_owned(name, source.into())
-        .map_err(|e| template_error("parse", name, e))?;
-    let tmpl = env
-        .get_template(name)
-        .map_err(|e| template_error("load", name, e))?;
-    tmpl.render(ctx)
-        .map_err(|e| template_error("render", name, e))
+    hkask_templates::render_one_shot(name, source, UndefinedPolicy::Strict, ctx).map_err(|err| {
+        crate::McpToolError::unavailable(format!("Template failed for '{name}': {err}"))
+    })
 }
 
 #[cfg(test)]
@@ -150,26 +62,6 @@ mod tests {
     //! the registry) would leak verbatim into corpus inference prompts
     //! with no error anywhere. This guard pins the convention at the
     //! registry source the host seeds from.
-
-    use super::validate_template_source;
-
-    #[test]
-    fn invalid_template_source_is_rejected_before_it_can_be_cached() {
-        assert!(validate_template_source("bad", "{% if %}").is_err());
-        assert!(validate_template_source("good", "Hello {{ name }}").is_ok());
-
-        let source = include_str!("template.rs");
-        let validate_at = source
-            .find("validate_template_source(&lookup_key")
-            .expect("validation call");
-        let leak_at = source
-            .find("Box::leak(content.into_boxed_str())")
-            .expect("source leak");
-        assert!(
-            validate_at < leak_at,
-            "the source must be validated before it is leaked"
-        );
-    }
 
     #[test]
     fn docproc_templates_stay_headerless() {

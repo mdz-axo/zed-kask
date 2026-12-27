@@ -343,7 +343,7 @@ impl WalletServer {
                 return self.remote_call("wallet_transactions", args).await;
             }
             let engine = self.require_engine()?;
-            let rows = engine
+            let mut rows = engine
                 .transactions(
                     params.rail.map(RailParam::as_str),
                     params.status.as_deref(),
@@ -352,6 +352,10 @@ impl WalletServer {
                     params.offset,
                 )
                 .map_err(map_wallet_err)?;
+            // Never emit Lightning payment preimages in ledger history listings.
+            for row in &mut rows {
+                row.preimage = None;
+            }
             Ok(json!({ "transactions": rows, "count": rows.len() }))
         })
         .await

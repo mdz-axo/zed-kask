@@ -223,18 +223,195 @@ fn body_kind(media_type: Option<&str>, body: &str) -> BodyKind {
     }
 }
 
-/// Extract a PDF's text layer with `pdf-extract` (text layer only, no OCR).
-/// This replaces the former refusal "RawFetch cannot extract PDF content;
-/// use a PDF extraction provider" — that message advertised a PDF
-/// extraction provider that did not exist; this is it (2026-11-01: a Locke
-/// & Latham PDF produced a 153-char scraper shell and a typed refusal from
-/// this leg — the chain had no working PDF route at all).
-fn extract_pdf_content(
+/// Wall-clock bound for one `pdftotext` subprocess invocation, matching
+/// `hkask-mcp-corpus`'s `PDF_TOOL_TIMEOUT`.
+const PDF_TOOL_TIMEOUT: Duration = Duration::from_secs(120);
+
+/// Maximum UTF-8 stdout bytes accepted from `pdftotext - -` before truncating.
+const PDF_MAX_STDOUT_BYTES: usize = 16 * 1024 * 1024;
+
+/// Maximum stderr bytes retained for diagnostics on a `pdftotext` failure.
+const PDF_MAX_STDERR_BYTES: usize = 16 * 1024;
+
+/// Run `pdftotext - -` on in-memory PDF bytes under a wall-clock timeout and
+/// stdout byte cap.
+async fn run_pdftotext_bytes(
+    binary: &str,
+    bytes: &[u8],
+    timeout: Duration,
+    max_output_bytes: usize,
+) -> Result<(String, bool), WebError> {
+    run_pdf_command_bytes(binary, &["-", "-"], bytes, timeout, max_output_bytes).await
+}
+
+/// Inner bounded subprocess runner used by [`run_pdftotext_bytes`].
+///
+/// Uses `kill_on_drop(true)` so a timeout reaps the child rather than leaking
+/// it, and pumps stdin/stdout/stderr concurrently to avoid pipe deadlocks on
+/// multi-megabyte PDFs. Returns `(text, truncated)`.
+async fn run_pdf_command_bytes(
+    binary: &str,
+    args: &[&str],
+    bytes: &[u8],
+    timeout: Duration,
+    max_output_bytes: usize,
+) -> Result<(String, bool), WebError> {
+    use std::process::Stdio;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    let mut command = tokio::process::Command::new(binary);
+    command
+        .args(args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true);
+
+    let mut child = command.spawn().map_err(|e| {
+        WebError::ProviderUnavailable(format!(
+            "PDF text extraction unavailable ({binary} failed to spawn; install poppler-utils): {e}"
+        ))
+    })?;
+
+    let mut stdin = child.stdin.take().ok_or_else(|| {
+        WebError::ProviderError(format!(
+            "PDF text extraction failed: {binary} stdin unavailable"
+        ))
+    })?;
+    let stdout = child.stdout.take().ok_or_else(|| {
+        WebError::ProviderError(format!(
+            "PDF text extraction failed: {binary} stdout unavailable"
+        ))
+    })?;
+    let stderr = child.stderr.take().ok_or_else(|| {
+        WebError::ProviderError(format!(
+            "PDF text extraction failed: {binary} stderr unavailable"
+        ))
+    })?;
+
+    let run = async {
+        let write_stdin = async move {
+            let result = stdin.write_all(bytes).await;
+            let _ = stdin.shutdown().await;
+            drop(stdin);
+            match result {
+                Ok(()) => Ok(()),
+                // pdftotext can exit early on malformed input before draining stdin.
+                Err(e) if e.kind() == std::io::ErrorKind::BrokenPipe => Ok(()),
+                Err(e) => Err(e),
+            }
+        };
+        let read_stdout = async move {
+            let mut out = Vec::new();
+            let mut reader = stdout;
+            (&mut reader)
+                .take(max_output_bytes.saturating_add(1) as u64)
+                .read_to_end(&mut out)
+                .await?;
+            // Drain any remaining stdout into sink so the child exits cleanly
+            // instead of dying with SIGPIPE when output exceeds cap + PIPE_BUF.
+            let _ = tokio::io::copy(&mut reader, &mut tokio::io::sink()).await;
+            Ok::<Vec<u8>, std::io::Error>(out)
+        };
+        let read_stderr = async move {
+            let mut err = Vec::new();
+            let mut reader = stderr;
+            (&mut reader)
+                .take(PDF_MAX_STDERR_BYTES as u64)
+                .read_to_end(&mut err)
+                .await?;
+            let _ = tokio::io::copy(&mut reader, &mut tokio::io::sink()).await;
+            Ok::<Vec<u8>, std::io::Error>(err)
+        };
+
+        let (stdin_res, stdout_res, stderr_res) =
+            tokio::join!(write_stdin, read_stdout, read_stderr);
+        let status = child.wait().await?;
+        Ok::<_, std::io::Error>((stdin_res, stdout_res?, stderr_res?, status))
+    };
+
+    let (stdin_res, mut stdout_bytes, stderr_bytes, status) =
+        match tokio::time::timeout(timeout, run).await {
+            Ok(Ok(outcome)) => outcome,
+            Ok(Err(e)) => {
+                return Err(WebError::ProviderError(format!(
+                    "PDF text extraction failed: {e}"
+                )));
+            }
+            Err(_) => {
+                return Err(WebError::ProviderUnavailable(format!(
+                    "PDF text extraction timed out after {}s",
+                    timeout.as_secs()
+                )));
+            }
+        };
+
+    if !status.success() {
+        let stderr_text = String::from_utf8_lossy(&stderr_bytes).trim().to_string();
+        let detail = if stderr_text.is_empty() {
+            format!("exited with {status}")
+        } else {
+            stderr_text
+        };
+        return Err(WebError::ProviderError(format!(
+            "PDF text extraction failed: {detail}"
+        )));
+    }
+    if let Err(e) = stdin_res {
+        return Err(WebError::ProviderError(format!(
+            "PDF text extraction failed writing stdin: {e}"
+        )));
+    }
+
+    let truncated = stdout_bytes.len() > max_output_bytes;
+    if truncated {
+        stdout_bytes.truncate(utf8_floor_boundary(&stdout_bytes, max_output_bytes));
+    }
+    let text = String::from_utf8_lossy(&stdout_bytes).into_owned();
+    Ok((text, truncated))
+}
+
+/// Largest byte index `<= max_bytes` that does not split a multi-byte UTF-8
+/// sequence at the tail of `bytes`.
+fn utf8_floor_boundary(bytes: &[u8], max_bytes: usize) -> usize {
+    let limit = max_bytes.min(bytes.len());
+    // Walk back past any trailing UTF-8 continuation bytes (10xxxxxx).
+    let mut idx = limit;
+    while idx > 0 && (bytes[idx - 1] & 0xC0) == 0x80 {
+        idx -= 1;
+    }
+    if idx == 0 {
+        return 0;
+    }
+    // Check whether the leading byte at `idx - 1` starts a sequence that fits
+    // within `limit`; if not, drop the incomplete leading byte too.
+    let lead = bytes[idx - 1];
+    let expected_len = if lead < 0x80 {
+        1
+    } else if lead & 0xE0 == 0xC0 {
+        2
+    } else if lead & 0xF0 == 0xE0 {
+        3
+    } else if lead & 0xF8 == 0xF0 {
+        4
+    } else {
+        1
+    };
+    if (idx - 1) + expected_len <= limit {
+        limit
+    } else {
+        idx - 1
+    }
+}
+
+/// Extract a PDF's text layer with bounded `pdftotext - -` (Poppler; text layer
+/// only, no OCR), matching `hkask-mcp-corpus`'s subprocess contract.
+async fn extract_pdf_content(
     final_url: &reqwest::Url,
     bytes: &[u8],
 ) -> Result<ExtractedContent, WebError> {
-    let text = pdf_extract::extract_text_from_mem(bytes)
-        .map_err(|e| WebError::ProviderError(format!("PDF text extraction failed: {e}")))?;
+    let (text, truncated) =
+        run_pdftotext_bytes("pdftotext", bytes, PDF_TOOL_TIMEOUT, PDF_MAX_STDOUT_BYTES).await?;
     // No text layer: a scanned PDF. OCR lives in the corpus server
     // (`corpus_ocr`) — name the route instead of returning an empty
     // "success" (the empty-success defect class this server forbids).
@@ -246,11 +423,15 @@ fn extract_pdf_content(
                 .to_string(),
         ));
     }
+    let mut metadata = serde_json::json!({ EXTRACTED_FROM: FROM_PDF_TEXT_LAYER });
+    if truncated {
+        metadata["truncated"] = serde_json::json!(true);
+    }
     Ok(ExtractedContent {
         url: final_url.to_string(),
         content: text,
         format: "markdown".to_string(),
-        metadata: Some(serde_json::json!({ EXTRACTED_FROM: FROM_PDF_TEXT_LAYER })),
+        metadata: Some(metadata),
     })
 }
 
@@ -302,14 +483,7 @@ impl WebExtractProvider for RawFetchProvider {
         // served it under another type. The bytes are the ones received:
         // before, the second case went through a text decode first.
         if media_type.as_deref() == Some("application/pdf") || bytes.starts_with(b"%PDF-") {
-            let final_url_for_pdf = final_url.clone();
-            return tokio::task::spawn_blocking(move || {
-                extract_pdf_content(&final_url_for_pdf, &bytes)
-            })
-            .await
-            .map_err(|e| {
-                WebError::ProviderError(format!("RawFetch PDF extraction task failed: {e}"))
-            })?;
+            return extract_pdf_content(&final_url, &bytes).await;
         }
         let body = decode_body(&bytes, content_type.as_deref());
         match body_kind(media_type.as_deref(), &body) {
@@ -610,7 +784,7 @@ mod tests {
     }
 
     /// Build a minimal, structurally valid single-page PDF whose content
-    /// stream is `content_stream` — enough for pdf-extract's text-layer
+    /// stream is `content_stream` — enough for pdftotext's text-layer
     /// extraction (correct xref offsets computed at build time).
     fn minimal_pdf(content_stream: &str) -> Vec<u8> {
         let objects: Vec<String> = vec![
@@ -736,6 +910,124 @@ mod tests {
             .await
             .expect_err("garbage PDF must error");
         assert!(error.to_string().contains("PDF text extraction failed"));
+    }
+
+    /// Characterization pin (RA-SN-1 / Wave 2a): exact `WebError` variant
+    /// classification and multi-line text-layer extraction before replacing
+    /// `pdf-extract` with bounded `pdftotext - -`.
+    #[tokio::test]
+    async fn raw_fetch_pdf_characterization_variants_and_multiline_text() {
+        let provider = RawFetchProvider::new().expect("provider");
+
+        // Multi-line text-layer PDF returns format="markdown" with all lines.
+        let multiline = minimal_pdf(
+            "BT /F1 12 Tf 72 720 Td (First Paragraph Line) Tj 0 -18 Td (Second Paragraph Line) Tj ET\n",
+        );
+        let (url, _) = http_fixture(pdf_response(&multiline)).await;
+        let extracted = provider
+            .extract(&url, &extract_options())
+            .await
+            .expect("multi-line PDF extracts");
+        assert_eq!(extracted.format, "markdown");
+        assert!(
+            extracted.content.contains("First Paragraph Line"),
+            "content: {}",
+            extracted.content
+        );
+        assert!(
+            extracted.content.contains("Second Paragraph Line"),
+            "content: {}",
+            extracted.content
+        );
+
+        // Scanned / empty text layer maps specifically to ProviderUnavailable.
+        let empty = minimal_pdf("BT /F1 12 Tf 72 720 Td ET\n");
+        let (url, _) = http_fixture(pdf_response(&empty)).await;
+        let err = provider
+            .extract(&url, &extract_options())
+            .await
+            .expect_err("empty text layer must fail");
+        assert!(
+            matches!(err, WebError::ProviderUnavailable(_)),
+            "expected ProviderUnavailable, got {err:?}"
+        );
+
+        // Malformed PDF bytes map specifically to ProviderError.
+        let (url, _) = http_fixture(pdf_response(b"%PDF-1.7\nnot a valid xref\n")).await;
+        let err = provider
+            .extract(&url, &extract_options())
+            .await
+            .expect_err("corrupt PDF must fail");
+        assert!(
+            matches!(err, WebError::ProviderError(_)),
+            "expected ProviderError, got {err:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn run_pdftotext_bytes_handles_missing_binary_timeout_and_stdout_cap() {
+        // Missing binary surfaces ProviderUnavailable (never empty success).
+        let err = run_pdftotext_bytes(
+            "nonexistent-pdftotext-binary-kask-test",
+            b"%PDF-1.4\n",
+            Duration::from_secs(5),
+            1024,
+        )
+        .await
+        .expect_err("missing binary must fail");
+        assert!(
+            matches!(err, WebError::ProviderUnavailable(_)),
+            "expected ProviderUnavailable, got {err:?}"
+        );
+
+        // Stalled child times out promptly and is reaped via kill_on_drop.
+        let started = std::time::Instant::now();
+        let err = run_pdf_command_bytes("sleep", &["30"], b"", Duration::from_millis(100), 1024)
+            .await
+            .expect_err("stalled child must time out");
+        assert!(
+            matches!(err, WebError::ProviderUnavailable(ref msg) if msg.contains("timed out")),
+            "expected ProviderUnavailable timeout, got {err:?}"
+        );
+        assert!(
+            started.elapsed() < Duration::from_secs(5),
+            "timeout did not fire promptly: {:?}",
+            started.elapsed()
+        );
+
+        // Stdout byte cap truncates cleanly and reports truncated=true.
+        let pdf = minimal_pdf("BT /F1 12 Tf 72 720 Td (ABCDEFGHIJKLMNOPQRSTUVWXYZ) Tj ET\n");
+        let (text, truncated) = run_pdftotext_bytes("pdftotext", &pdf, Duration::from_secs(10), 8)
+            .await
+            .expect("capped extraction succeeds");
+        assert!(
+            truncated,
+            "output exceeding 8 bytes must be flagged truncated"
+        );
+        assert!(text.len() <= 8, "text len {} exceeded cap 8", text.len());
+
+        // Large output exceeding PIPE_BUF (>128 KiB) must truncate cleanly
+        // without SIGPIPE failure, and must not split a multi-byte UTF-8 char.
+        let large_utf8 = "é—中".repeat(25_000); // ~200 KiB of multi-byte UTF-8
+        let (capped, was_truncated) = run_pdf_command_bytes(
+            "cat",
+            &[],
+            large_utf8.as_bytes(),
+            Duration::from_secs(10),
+            10,
+        )
+        .await
+        .expect("large capped output must not fail with SIGPIPE");
+        assert!(was_truncated);
+        assert!(
+            capped.len() <= 10,
+            "capped len {} exceeded 10",
+            capped.len()
+        );
+        assert!(
+            !capped.contains('\u{FFFD}'),
+            "truncation must not split UTF-8 codepoints: {capped:?}"
+        );
     }
 
     /// expect: "A redirect must not carry my fetch into loopback services." [P4]

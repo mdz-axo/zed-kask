@@ -2,7 +2,7 @@
 # Self-test for kask/scripts/check-remote-server-version.sh (D56).
 #
 # Proves the gate fails on both disturbance modes (missing workspace.package
-# reference in compliance_check.rs, or failing build check) and passes on a
+# reference in the version reader file, or failing build check) and passes on a
 # clean tree without compiling Zed inside the fast gate-selftests job.
 set -euo pipefail
 

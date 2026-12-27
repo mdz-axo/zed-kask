@@ -65,7 +65,7 @@ fn run() -> Result<()> {
     let serialized = if args.json {
         serde_json::to_string_pretty(&output.graph).context("serialize graph as JSON")?
     } else {
-        serde_yaml::to_string(&output.graph).context("serialize graph as YAML")?
+        serde_yaml_ng::to_string(&output.graph).context("serialize graph as YAML")?
     };
     fs::write(&output_path, serialized)
         .with_context(|| format!("write {}", output_path.display()))?;
