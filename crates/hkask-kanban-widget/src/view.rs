@@ -533,6 +533,7 @@ impl KanbanWidget {
                         .id(format!("kanban-desc-toggle-{task_id}"))
                         .cursor_pointer()
                         .on_click(cx.listener(move |this, _event, _window, cx| {
+                            cx.stop_propagation();
                             if this.expanded_descriptions.contains(&task_id) {
                                 this.expanded_descriptions.remove(&task_id);
                             } else {
@@ -609,6 +610,7 @@ impl KanbanWidget {
             chip = chip
                 .cursor_pointer()
                 .on_click(cx.listener(move |this, _event, _window, cx| {
+                    cx.stop_propagation();
                     this.stage_move(
                         task_id.clone(),
                         task_title.clone(),

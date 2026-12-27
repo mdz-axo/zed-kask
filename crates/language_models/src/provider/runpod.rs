@@ -162,10 +162,20 @@ impl DiscoveryState {
         let _ = state_read;
 
         if !auto_discover {
+            self.fetch_models_task = None;
+            if !self.fetched_models.is_empty() {
+                self.fetched_models.clear();
+                cx.notify();
+            }
             return;
         }
 
         let Some(api_key) = api_key else {
+            self.fetch_models_task = None;
+            if !self.fetched_models.is_empty() {
+                self.fetched_models.clear();
+                cx.notify();
+            }
             log::warn!(
                 "RunPod provider: auto_discover is enabled but no API key is set — set the RunPod API key (env var {API_KEY_ENV_VAR_NAME}) to discover endpoints"
             );
@@ -565,6 +575,8 @@ fn endpoint_url(_api_url: &str, endpoint_id: &str) -> String {
 struct GraphqlResponse {
     #[serde(default)]
     data: Option<GraphqlData>,
+    #[serde(default)]
+    errors: Option<Vec<serde_json::Value>>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -782,9 +794,18 @@ async fn fetch_runpod_endpoints(
     let parsed: GraphqlResponse = serde_json::from_str(&body)
         .map_err(|error| anyhow!("failed to parse RunPod GraphQL response: {error}"))?;
 
+    if let Some(errors) = parsed.errors.filter(|errs| !errs.is_empty()) {
+        return Err(anyhow!(
+            "RunPod GraphQL response returned {} error(s): {}",
+            errors.len(),
+            serde_json::Value::Array(errors)
+        ));
+    }
+
     let endpoints = parsed
         .data
-        .and_then(|data| data.myself)
+        .ok_or_else(|| anyhow!("RunPod GraphQL response missing `data` field"))?
+        .myself
         .map(|myself| myself.endpoints)
         .unwrap_or_default();
 

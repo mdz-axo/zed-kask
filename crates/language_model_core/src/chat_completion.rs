@@ -658,6 +658,11 @@ impl ChatCompletionEventMapper {
                             } else if !entry.arguments.is_empty()
                                 && arguments.len() > entry.arguments.len()
                                 && arguments.starts_with(&entry.arguments)
+                                && serde_json::from_str::<serde_json::Value>(&format!(
+                                    "{}{}",
+                                    entry.arguments, arguments
+                                ))
+                                .is_err()
                             {
                                 if arguments.len() > MAX_TOOL_CALL_ARGUMENTS_BYTES {
                                     entry.oversized = true;

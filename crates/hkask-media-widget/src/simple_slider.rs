@@ -44,6 +44,7 @@ pub struct SimpleSlider {
     min: f32,
     max: f32,
     step: f32,
+    dragging: bool,
 }
 
 impl SimpleSlider {
@@ -54,6 +55,7 @@ impl SimpleSlider {
             min,
             max,
             step,
+            dragging: false,
         }
     }
 
@@ -120,6 +122,7 @@ impl Render for SimpleSlider {
                     let fraction = ((click_x - track_left) / track_width).clamp(0.0, 1.0);
                     let value = slider.value_from_fraction(fraction);
                     slider.value = value;
+                    slider.dragging = true;
                     cx.emit(SimpleSliderEvent::Change);
                     cx.notify();
                 });
@@ -129,6 +132,7 @@ impl Render for SimpleSlider {
                     return;
                 };
                 entity.update(cx, |slider, cx| {
+                    slider.dragging = false;
                     cx.emit(SimpleSliderEvent::Release(slider.value));
                     cx.notify();
                 });
@@ -138,6 +142,10 @@ impl Render for SimpleSlider {
                     return;
                 };
                 entity.update(cx, |slider, cx| {
+                    if !slider.dragging {
+                        return;
+                    }
+                    slider.dragging = false;
                     cx.emit(SimpleSliderEvent::Release(slider.value));
                     cx.notify();
                 });

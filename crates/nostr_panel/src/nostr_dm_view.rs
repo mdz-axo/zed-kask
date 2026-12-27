@@ -200,9 +200,10 @@ impl NostrDmView {
         let changed = self.selected_peer.as_deref() != Some(peer_hex);
         self.selected_peer = Some(peer_hex.to_string());
         if changed {
-            // Do not leave the previous conversation on screen while the new
-            // peer's messages load.
+            // Do not leave the previous conversation or unsent draft on screen
+            // when switching peers (prevents misdirected private DMs).
             self.messages.clear();
+            self.input_editor = None;
         }
         if let Some(t) = self
             .threads
