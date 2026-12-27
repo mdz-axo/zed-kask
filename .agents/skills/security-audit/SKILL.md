@@ -47,7 +47,7 @@ map-surface phase walks the rows that intersect the target):
 
 | ID | Surface | OWASP LLM 2025 | ATLAS | Current defense state (evidence) |
 |----|---------|---------------|-------|----------------------------------|
-| S1 | Indirect prompt injection — untrusted content (fetched pages, RSS/synthetic feeds, transcripts, memory recall, tool outputs) flowing into agent context | LLM01:2025 | AML.T0051 (indirect) | No deterministic mediation: tool results stored verbatim (`crates/agent/src/agent.rs:3864`); content scanning deleted as inert (2026-10-24 run 2db097380d2005d8) |
+| S1 | Indirect prompt injection — untrusted content (fetched pages, RSS/synthetic feeds, transcripts, memory recall, tool outputs, blind OS pipes, cross-session workspace/memory staging) flowing into agent context or sinks | LLM01:2025 | AML.T0051 (indirect) | Observe-only S1 Phase 1 taint logging present (`kask/crates/hkask-types/src/ifc.rs:1`, `crates/agent/src/tools/tool_permissions.rs:25`), no blocking mediation (`no_enforcement_point`); tool results stored verbatim (`crates/agent/src/agent.rs:3864`); content scanning deleted as inert (2026-10-24 run 2db097380d2005d8) |
 | S2 | Credential resolution and keychain boundary | LLM02, LLM06 | — | Live: two-tier resolution with `permission_denied` contract (`kask/crates/hkask-mcp-server/src/server/credentials.rs:76`, `kask/crates/hkask-keystore/src/keychain.rs:425`) |
 | S3 | Arbitrary-JSON MCP tool inputs | LLM01, LLM06 | AML.T0051 | Live: `AnyJsonValue` contract, schema validation, closed vocabularies, typed `McpToolError` boundary |
 | S4 | Path containment and traversal (file tools, template rendering, server path params) | LLM06 | — | Live: `tool_permissions` canonicalize + symlink-escape detection (`crates/agent/src/tools/tool_permissions.rs`); `render_template` canonicalize+starts_with; symlink alias rejection |
@@ -85,13 +85,7 @@ Live:
 Recorded absences — never report these as present or as missing machinery;
 they are de-advertised with reasons:
 
-- **Information-flow control** — deleted as inert (2026-10-24 run 2db097380d2005d8, card 8f69c30d; both gate inputs
-  were constants). Evolution path if the indirect-injection threat
-  materializes: FIDES-style variable-mediated IFC (Costa, Köpf et al.,
-  arXiv:2505.23643) — tool results enter variables carrying security labels,
-  the conversation history taints only when a variable is inspected, and
-  tool-call arguments that must be trusted (recipients, paths, commands) are
-  gated on the context label.
+- **Information-flow control** — prior inert gate deleted (2026-10-24 run 2db097380d2005d8, card 8f69c30d; both gate inputs were constants). Observe-only S1 Phase 1 taint logging is now in tree (`kask/crates/hkask-types/src/ifc.rs:1`, `crates/agent/src/tools/tool_permissions.rs:25`), but it blocks nothing — report as `no_enforcement_point` / observe-only, never `live`, until blocking enforcement lands. Evolution paths: (a) FIDES-style variable-mediated IFC (Costa, Köpf et al., arXiv:2505.23643) for structured variable labels, or (b) tool-boundary stateful neuro-symbolic monitoring with a Temporal Knowledge Graph (`Trust × Sensitivity` lattice, stdout-gated execution nodes for blind OS pipes, and per-scope `ENFORCE`/`LOG-ONLY`/`OFF` rollout — Brunk et al., Google DeepMind, 2026-12-16) for open-ended shell/coding agents.
 - **Consent gating** — removed with the ABW backend (2026-10-22); local
   delegation has no consent gate by design.
 - **Deception detection** — no production enforcement point (2026-10-24 tree
