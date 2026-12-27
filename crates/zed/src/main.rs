@@ -827,36 +827,48 @@ pub fn run(hosted: bool) {
         // setting, else env, else platform default) — owns where the seeded
         // copy lives; main.rs previously re-derived it with the env-only
         // `resolve_under_data_dir` rule, so a custom `kask.data_dir` diverged
-        // the writer from the reader. The `render_template` tool additionally
-        // prefers the live source tree in dev (CWD = repo root) so template
-        // edits take effect without recompilation; in production both point
-        // at the seeded copy.
+        // the writer from the reader. In debug PTY dev runs, `render_template`
+        // reads the live source tree anchored at startup CWD so template edits
+        // take effect without recompilation; in release and non-PTY launches,
+        // both `render_template` and MCP servers use the seeded copy (wired
+        // after `template_seed_task` completes so early tool calls never race
+        // a fresh seed).
         let template_registry_templates = kask_settings_for_mcp
             .resolved_template_root()
             .join("templates");
-        let dev_templates_dir = std::path::PathBuf::from("kask/registry/templates");
-        let is_dev = dev_templates_dir.is_dir();
-        let template_base_path = if is_dev {
-            dev_templates_dir
-        } else {
-            template_registry_templates.clone()
-        };
-        agent::set_template_base_path(template_base_path);
+        let dev_templates_dir = std::env::current_dir()
+            .ok()
+            .map(|dir| dir.join("kask/registry/templates"));
+        let template_base_path = resolve_template_base_path(
+            cfg!(debug_assertions),
+            stdout_is_a_pty(),
+            dev_templates_dir,
+            template_registry_templates.clone(),
+        );
+        let uses_seeded_templates = template_base_path == template_registry_templates;
+        log::info!(
+            "Resolved kask template base path: {}",
+            template_base_path.display()
+        );
+        if !uses_seeded_templates {
+            agent::set_template_base_path(template_base_path.clone());
+        }
+        let seeded_template_base_for_deferred = uses_seeded_templates.then_some(template_base_path);
 
         // Seed templates to the registry path so MCP servers (e.g. corpus)
         // find them regardless of dev/prod. The `render_template`
-        // tool uses the live source tree in dev (via `template_base_path`
-        // above), so this seeding only affects MCP servers which read
-        // `HKASK_TEMPLATE_ROOT`. In dev, the seeded copy mirrors the
-        // compiled-in source tree; in production, it IS the only copy.
-        // Only changed, missing, or corrupted files are written — an
-        // unchanged registry does not churn writes on every startup.
+        // tool uses the live source tree in debug PTY dev runs (via
+        // `template_base_path` above); in release builds and non-PTY launches
+        // both point at the seeded copy. Only changed, missing, or corrupted
+        // files are written (atomically via temp+rename). The deferred kask
+        // startup task awaits `template_seed_task` before opening
+        // RealMemoryPort or spawning MCP servers so consumers never race a
+        // fresh seed.
         let seed_dir = template_registry_templates;
         let seed_fs = fs.clone();
-        cx.spawn(async move |_cx| {
+        let template_seed_task = cx.spawn(async move |_cx| {
             agent_skills::seed_templates(seed_fs.as_ref(), &seed_dir).await;
-        })
-        .detach();
+        });
 
         // zed-kask: Load shipped skills from the checkout in development (or
         // seed them for an installed build) and publish one global catalog
@@ -1719,6 +1731,15 @@ pub fn run(hosted: bool) {
                         kask_bridge::provision_agent(&username_for_provision)
                     })
                     .await;
+
+                // Ensure the host-seeded template registry is completely
+                // written before `render_template` (in seeded mode),
+                // RealMemoryPort (in-process passage tagging), or MCP server
+                // children read from HKASK_TEMPLATE_ROOT.
+                template_seed_task.await;
+                if let Some(seeded_base) = seeded_template_base_for_deferred {
+                    agent::set_template_base_path(seeded_base);
+                }
 
                 // zed-kask: no separate per-DB passphrase provisioning —
                 // there is ONE passphrase (HKASK_DB_PASSPHRASE, provisioned
@@ -5701,6 +5722,74 @@ pub(crate) static FORCE_CLI_MODE: LazyLock<bool> = LazyLock::new(|| {
 
 fn stdout_is_a_pty() -> bool {
     !*FORCE_CLI_MODE && io::stdout().is_terminal()
+}
+
+/// Mirror `PromptBuilder::resolve_dev_repo_path`: only a debug build launched
+/// from an interactive PTY may read live `kask/registry/templates` from CWD.
+/// Release builds and desktop-launcher invocations always use the host-seeded
+/// template registry so an untrusted CWD cannot shadow deployed templates.
+fn resolve_template_base_path(
+    is_debug_build: bool,
+    stdout_is_a_pty: bool,
+    dev_templates_dir: Option<std::path::PathBuf>,
+    seeded_templates_dir: std::path::PathBuf,
+) -> std::path::PathBuf {
+    if is_debug_build
+        && stdout_is_a_pty
+        && let Some(dev_dir) = dev_templates_dir
+        && dev_dir.is_dir()
+    {
+        dev_dir
+    } else {
+        seeded_templates_dir
+    }
+}
+
+#[cfg(test)]
+mod template_base_path_tests {
+    use super::resolve_template_base_path;
+
+    #[test]
+    fn release_build_and_non_pty_ignore_cwd_templates() {
+        let dev = tempfile::tempdir().unwrap();
+        let seeded = tempfile::tempdir().unwrap();
+
+        // Release build ignores existing CWD dev dir even on a PTY.
+        assert_eq!(
+            resolve_template_base_path(
+                false,
+                true,
+                Some(dev.path().to_path_buf()),
+                seeded.path().to_path_buf()
+            ),
+            seeded.path()
+        );
+        // Debug build without a PTY (e.g. desktop launcher) also ignores CWD.
+        assert_eq!(
+            resolve_template_base_path(
+                true,
+                false,
+                Some(dev.path().to_path_buf()),
+                seeded.path().to_path_buf()
+            ),
+            seeded.path()
+        );
+        // Debug build on a PTY uses the live CWD dev dir when present.
+        assert_eq!(
+            resolve_template_base_path(
+                true,
+                true,
+                Some(dev.path().to_path_buf()),
+                seeded.path().to_path_buf()
+            ),
+            dev.path()
+        );
+        // Missing CWD falls back to seeded even in debug PTY mode.
+        assert_eq!(
+            resolve_template_base_path(true, true, None, seeded.path().to_path_buf()),
+            seeded.path()
+        );
+    }
 }
 
 #[derive(Parser, Debug)]

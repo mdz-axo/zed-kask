@@ -1,0 +1,21 @@
+[package]
+name = "hkask-templates"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Unified MiniJinja template loader, owned mtime-checked cache, and frontmatter splitter for hKask"
+
+[lib]
+path = "src/hkask_templates.rs"
+
+[dependencies]
+minijinja.workspace = true
+serde.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true
+tempfile.workspace = true
+
+[lints]
+workspace = true

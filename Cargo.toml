@@ -235,6 +235,7 @@ members = [
     "kask/crates/hkask-mcp-server",
     "kask/crates/hkask-mcp-test-support",
     "kask/crates/hkask-storage",
+    "kask/crates/hkask-templates",
     "kask/crates/hkask-inference",
     "kask/crates/hkask-bridge-ontology",
     "kask/crates/hkask-condenser",
@@ -720,6 +721,7 @@ blake3 = "1"
 hkask-types = { path = "kask/crates/hkask-types" }
 hkask-keystore = { path = "kask/crates/hkask-keystore" }
 hkask-forecast = { path = "kask/crates/hkask-forecast" }
+hkask-templates = { path = "kask/crates/hkask-templates" }
 hkask-inference = { path = "kask/crates/hkask-inference" }
 
 hkask-bridge-ontology = { path = "kask/crates/hkask-bridge-ontology" }

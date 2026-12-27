@@ -283,6 +283,7 @@ dependencies = [
  "hkask-ipc-wire",
  "hkask-kata-kanban",
  "hkask-lisp",
+ "hkask-templates",
  "hkask-types",
  "html_to_markdown",
  "http_client",
@@ -7458,6 +7459,7 @@ dependencies = [
  "base64 0.22.1",
  "futures 0.3.34",
  "hkask-ipc-wire",
+ "hkask-templates",
  "hkask-types",
  "http",
  "minijinja",
@@ -7598,6 +7600,7 @@ dependencies = [
  "hkask-mcp-test-support",
  "hkask-memory",
  "hkask-storage",
+ "hkask-templates",
  "hkask-types",
  "image",
  "minijinja",
@@ -8241,6 +8244,17 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.21",
  "walkdir",
+]
+
+[[package]]
+name = "hkask-templates"
+version = "0.42.3"
+dependencies = [
+ "minijinja",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
 ]
 
 [[package]]
@@ -17668,7 +17682,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32497e9a4c7b38532efcdebeef879707aa9f794296a4f0244f6f69e9bc8574bd"
 dependencies = [
  "fastrand",
- "getrandom 0.4.1",
+ "getrandom 0.3.4",
  "once_cell",
  "rustix",
  "windows-sys 0.59.0",

@@ -13,6 +13,7 @@ use std::collections::HashMap;
 /// discover the gap at render time, far from the cause).
 pub fn create_env() -> Result<Environment<'static>, crate::MediaError> {
     let mut env = Environment::new();
+    env.set_undefined_behavior(minijinja::UndefinedBehavior::Strict);
     let templates: &[(&str, &str)] = &[
         ("tag_faces", TAG_FACES),
         ("tag_objects", TAG_OBJECTS),

@@ -50,6 +50,7 @@ thiserror.workspace = true
 async-trait.workspace = true
 
 regex.workspace = true
+hkask-templates.workspace = true
 minijinja.workspace = true
 pulldown-cmark.workspace = true
 # Charset detection/transcoding for legacy-encoded text documents (WHATWG

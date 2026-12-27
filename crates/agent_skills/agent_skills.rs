@@ -1422,11 +1422,11 @@ fn template_needs_seed(existing: Option<&str>, shipped: &str) -> bool {
 }
 
 /// Seed shipped prompt templates to the registry templates directory.
-/// The seeded copy is what MCP servers read via `HKASK_TEMPLATE_ROOT` (in
-/// dev the `render_template` tool reads the live source tree instead); in
-/// production it is the only copy. Only changed, missing, or corrupted
-/// files are written; seeded-category files no longer shipped are removed so
-/// a retired template cannot be rendered from the stale copy.
+/// The seeded copy is what MCP servers read via `HKASK_TEMPLATE_ROOT` and what
+/// `render_template` reads in release / non-PTY launches (debug PTY dev runs
+/// read the live source tree instead). Only changed, missing, or corrupted
+/// files are written (atomically); seeded-category files no longer shipped are
+/// removed so a retired template cannot be rendered from the stale copy.
 pub async fn seed_templates(fs: &dyn Fs, templates_dir: &Path) {
     let shipped: HashSet<PathBuf> = shipped_template_seed()
         .iter()
@@ -1448,7 +1448,7 @@ pub async fn seed_templates(fs: &dyn Fs, templates_dir: &Path) {
         if !template_needs_seed(existing.as_deref(), content) {
             continue;
         }
-        if let Err(error) = fs.write(&target, content.as_bytes()).await {
+        if let Err(error) = fs.atomic_write(target, content.to_string()).await {
             log::warn!("Failed to seed template '{}': {error}", rel_path);
         }
     }

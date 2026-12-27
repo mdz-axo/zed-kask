@@ -206,12 +206,11 @@ impl AssertionsService {
             vars.insert("namespace", ns);
             vars.insert("text", crate::guard_content(&chunk_text));
             vars.insert("ontology_context", ontology_context);
-            let prompt = render_docproc_template("extract-hmems", &vars);
-            if prompt.is_empty() {
-                return Err(McpToolError::failed_precondition(
-                    "Required extraction template extract-hmems is missing or invalid; check HKASK_TEMPLATE_ROOT and host template deployment, then restart the corpus server — extraction refuses rather than falling back to an inline prompt (CO2-31)",
-                ));
-            }
+            let prompt = render_docproc_template("extract-hmems", &vars).map_err(|err| {
+                McpToolError::failed_precondition(format!(
+                    "Required extraction template extract-hmems is missing or invalid ({err}); check HKASK_TEMPLATE_ROOT and host template deployment — extraction refuses rather than falling back to an inline prompt (CO2-31)"
+                ))
+            })?;
             let prompt = format!("{}{}", crate::CONTENT_GUARD_INSTRUCTION, prompt);
 
             let handle = tokio::spawn(async move {

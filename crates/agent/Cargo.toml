@@ -46,12 +46,12 @@ handlebars = { workspace = true, features = ["rust-embed"] }
 heck.workspace = true
 hkask-condenser.workspace = true
 hkask-lisp.workspace = true
+hkask-templates.workspace = true
 hkask-types.workspace = true
 hkask-kata-kanban.workspace = true
 hkask-bridge-ontology.workspace = true
 html_to_markdown.workspace = true
 http_client.workspace = true
-minijinja.workspace = true
 http_proxy.workspace = true
 indoc.workspace = true
 itertools.workspace = true
@@ -117,6 +117,7 @@ language = { workspace = true, "features" = ["test-support"] }
 language_model = { workspace = true, "features" = ["test-support"] }
 language_models = { workspace = true, features = ["test-support"] }
 lsp = { workspace = true, "features" = ["test-support"] }
+minijinja.workspace = true
 pretty_assertions.workspace = true
 project = { workspace = true, "features" = ["test-support"] }
 proptest.workspace = true

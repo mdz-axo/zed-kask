@@ -30,9 +30,9 @@ use crate::batch::BreakerFeedback;
 #[derive(Debug, Clone, thiserror::Error)]
 pub(crate) enum OcrError {
     #[error(
-        "Required OCR template ocr-extract is missing or invalid; check HKASK_TEMPLATE_ROOT and host template deployment, then restart the corpus server"
+        "Required OCR template ocr-extract is missing or invalid ({0}); check HKASK_TEMPLATE_ROOT and host template deployment"
     )]
-    TemplateUnavailable,
+    TemplateUnavailable(String),
     #[error("OCR response violates the required page protocol: {0}")]
     InvalidResponse(String),
     /// The model detected a rotated page and proposed a correction in

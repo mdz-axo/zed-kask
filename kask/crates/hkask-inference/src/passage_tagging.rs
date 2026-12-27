@@ -7,6 +7,10 @@
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
+use hkask_templates::{
+    RenderPolicy, TemplateError, TemplateName, TemplateRegistry, TemplateRegistryCache,
+    TemplateRoot,
+};
 use hkask_types::corpus::ExpertiseLevel;
 use serde::Deserialize;
 use thiserror::Error;
@@ -17,12 +21,11 @@ const MIN_CANDIDATE_TERMS: usize = 3;
 const MAX_CANDIDATE_TERMS: usize = 5;
 const MAX_CORRELATION_ID_LEN: usize = 32;
 
-/// One process-lifetime snapshot of the fixed deployed template. Explicit
-/// alternate roots (used by isolated tests) render uncached, so the cache and
-/// leaked source remain strictly bounded to one entry.
-static TEMPLATE_CACHE: std::sync::OnceLock<
-    std::sync::Mutex<HashMap<PathBuf, minijinja::Environment<'static>>>,
-> = std::sync::OnceLock::new();
+/// Owned-storage, `mtime`-checked template registry cache for the deployed root
+/// (zero `Box::leak`). Explicit alternate roots (used by isolated tests)
+/// construct a short-lived registry directly.
+static DEPLOYED_REGISTRY: TemplateRegistryCache =
+    TemplateRegistryCache::new(RenderPolicy::raw_strict());
 
 /// One passage with a caller-generated, batch-local correlation identifier.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
@@ -135,19 +138,36 @@ pub enum PassageTaggingError {
     InvalidResponse(String),
 }
 
+fn map_template_error(err: TemplateError, fallback_path: &Path) -> PassageTaggingError {
+    match err {
+        TemplateError::RootNotConfigured { .. } => PassageTaggingError::TemplateRootNotConfigured,
+        TemplateError::RootInvalid { path, .. } => PassageTaggingError::MissingTemplateRoot(path),
+        TemplateError::InvalidName { .. } => {
+            PassageTaggingError::TemplateTraversal(fallback_path.to_path_buf())
+        }
+        TemplateError::TraversalRejected { path } => PassageTaggingError::TemplateTraversal(path),
+        TemplateError::NotFound { root, template_ref } => PassageTaggingError::TemplateRead {
+            path: root.join(template_ref),
+            source: std::io::Error::new(std::io::ErrorKind::NotFound, "template not found"),
+        },
+        TemplateError::Read { path, source } => PassageTaggingError::TemplateRead { path, source },
+        TemplateError::Syntax { source, .. } => PassageTaggingError::TemplateSyntax(source),
+        TemplateError::Render { source, .. } => PassageTaggingError::TemplateRender(source),
+        TemplateError::BlankOutput { .. } => PassageTaggingError::BlankTemplateOutput,
+    }
+}
+
 /// Resolve the host-deployed template root and render the fixed tagging template.
 pub fn render_deployed_tagging_prompt(
     request: &PassageTaggingRequest,
 ) -> Result<String, PassageTaggingError> {
-    let root = std::env::var_os("HKASK_TEMPLATE_ROOT")
-        .filter(|value| !value.is_empty())
-        .map(PathBuf::from)
-        .ok_or(PassageTaggingError::TemplateRootNotConfigured)?;
-    render_named_template(&root, TEMPLATE_NAME, request, true)
+    let root = TemplateRoot::from_env("HKASK_TEMPLATE_ROOT")
+        .map_err(|err| map_template_error(err, Path::new(TEMPLATE_NAME)))?;
+    render_with_root(root, TEMPLATE_NAME, request, true)
 }
 
 /// Render the fixed deployed tagging template at an explicit host-resolved
-/// root, with the same process-lifetime caching as the env-resolved variant.
+/// root, with owned `mtime`-checked caching.
 ///
 /// The host process (the editor) threads the root from settings because the
 /// env-var seam (`HKASK_TEMPLATE_ROOT`) only reaches MCP server child
@@ -165,103 +185,39 @@ fn render_named_template(
     request: &PassageTaggingRequest,
     cache_deployed: bool,
 ) -> Result<String, PassageTaggingError> {
-    if template_name.contains('/') || template_name.contains('\\') || template_name.contains("..") {
-        return Err(PassageTaggingError::TemplateTraversal(
-            template_root.join(template_name),
-        ));
-    }
-    let canonical_root = template_root
-        .canonicalize()
-        .map_err(|_| PassageTaggingError::MissingTemplateRoot(template_root.to_path_buf()))?;
-    if !canonical_root.is_dir() {
-        return Err(PassageTaggingError::MissingTemplateRoot(canonical_root));
-    }
-    let path = canonical_root
-        .join(TEMPLATE_DIR)
-        .join(format!("{template_name}.j2"));
-    let canonical_path =
-        path.canonicalize()
-            .map_err(|source| PassageTaggingError::TemplateRead {
-                path: path.clone(),
-                source,
-            })?;
-    if !canonical_path.starts_with(&canonical_root) {
-        return Err(PassageTaggingError::TemplateTraversal(canonical_path));
-    }
-    if !cache_deployed {
-        return render_uncached(&canonical_path, request);
-    }
-    let cache = TEMPLATE_CACHE.get_or_init(|| std::sync::Mutex::new(HashMap::new()));
-    let mut cache = cache
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
-    if !cache.contains_key(&canonical_path) && !cache.is_empty() {
-        drop(cache);
-        return render_uncached(&canonical_path, request);
-    }
-    if !cache.contains_key(&canonical_path) {
-        let source = std::fs::read_to_string(&canonical_path).map_err(|source| {
-            PassageTaggingError::TemplateRead {
-                path: canonical_path.clone(),
-                source,
-            }
-        })?;
-        let source: &'static str = Box::leak(source.into_boxed_str());
-        let mut env = minijinja::Environment::new();
-        env.set_undefined_behavior(minijinja::UndefinedBehavior::Strict);
-        env.add_template(TEMPLATE_NAME, source)
-            .map_err(PassageTaggingError::TemplateSyntax)?;
-        cache.insert(canonical_path.clone(), env);
-    }
-    let env = cache.get(&canonical_path).ok_or_else(|| {
-        PassageTaggingError::InvalidRequest("deployed template cache insertion failed".to_string())
-    })?;
-    let template = env
-        .get_template(TEMPLATE_NAME)
-        .map_err(PassageTaggingError::TemplateSyntax)?;
-    render_tag_prompt(&template, request)
+    let fallback_path = template_root.join(template_name);
+    let _ = TemplateName::parse_basename(template_name)
+        .map_err(|err| map_template_error(err, &fallback_path))?;
+    let root =
+        TemplateRoot::open(template_root).map_err(|err| map_template_error(err, template_root))?;
+    render_with_root(root, template_name, request, cache_deployed)
 }
 
-fn render_uncached(
-    canonical_path: &Path,
+fn render_with_root(
+    root: TemplateRoot,
+    template_name: &str,
     request: &PassageTaggingRequest,
+    cache_deployed: bool,
 ) -> Result<String, PassageTaggingError> {
-    let source = std::fs::read_to_string(canonical_path).map_err(|source| {
-        PassageTaggingError::TemplateRead {
-            path: canonical_path.to_path_buf(),
-            source,
-        }
-    })?;
-    let mut env = minijinja::Environment::new();
-    env.set_undefined_behavior(minijinja::UndefinedBehavior::Strict);
-    env.add_template_owned(TEMPLATE_NAME, source)
-        .map_err(PassageTaggingError::TemplateSyntax)?;
-    let template = env
-        .get_template(TEMPLATE_NAME)
-        .map_err(PassageTaggingError::TemplateSyntax)?;
-    render_tag_prompt(&template, request)
-}
+    let fallback_path = root.as_path().join(template_name);
+    let basename = TemplateName::parse_basename(template_name)
+        .map_err(|err| map_template_error(err, &fallback_path))?;
+    let relative = TemplateName::parse(&format!("{TEMPLATE_DIR}/{}.j2", basename.as_str()))
+        .map_err(|err| map_template_error(err, &fallback_path))?;
 
-/// Render the tagging prompt from a prepared template. Both render paths
-/// (the cached deployed env and the uncached ad-hoc env) share the context
-/// shape, the trim, and the blank-output guard — a context-field change at
-/// one caller would silently drift the other.
-fn render_tag_prompt(
-    template: &minijinja::Template<'_, '_>,
-    request: &PassageTaggingRequest,
-) -> Result<String, PassageTaggingError> {
+    let registry = if cache_deployed {
+        DEPLOYED_REGISTRY.get_or_init(root)
+    } else {
+        std::sync::Arc::new(TemplateRegistry::new(root, RenderPolicy::raw_strict()))
+    };
+
     let context = serde_json::json!({
         "passages": request.passages,
         "expertise_mode": request.expertise_mode,
     });
-    let rendered = template
-        .render(minijinja::Value::from_serialize(&context))
-        .map_err(PassageTaggingError::TemplateRender)?;
-    let rendered = rendered.trim().to_string();
-    if rendered.is_empty() {
-        return Err(PassageTaggingError::BlankTemplateOutput);
-    }
-    Ok(rendered)
+    registry
+        .render_named_non_blank(&relative, &context)
+        .map_err(|err| map_template_error(err, &fallback_path))
 }
 
 #[derive(Debug, Deserialize)]
