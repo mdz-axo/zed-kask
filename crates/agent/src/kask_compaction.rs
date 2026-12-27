@@ -339,14 +339,21 @@ pub(crate) fn merge_request(
 /// its own one-summary batch (a batched merge still shrinks it). A zero
 /// budget is the legacy single flat batch.
 pub(crate) fn merge_batches(summaries: &[String], budget_bytes: usize) -> Vec<Range<usize>> {
+    let sizes: Vec<usize> = summaries.iter().map(String::len).collect();
+    merge_batch_sizes(&sizes, budget_bytes)
+}
+
+/// Same greedy packing as [`merge_batches`], operating directly on byte counts
+/// so callers with numeric size estimates never allocate dummy strings.
+pub(crate) fn merge_batch_sizes(sizes: &[usize], budget_bytes: usize) -> Vec<Range<usize>> {
     if budget_bytes == 0 {
-        return vec![0..summaries.len()];
+        return vec![0..sizes.len()];
     }
     let mut batches = Vec::new();
     let mut batch_start = 0;
     let mut batch_bytes = MERGE_FIXED_OVERHEAD;
-    for (index, summary) in summaries.iter().enumerate() {
-        let summary_bytes = MERGE_LABEL_OVERHEAD.saturating_add(summary.len());
+    for (index, &size) in sizes.iter().enumerate() {
+        let summary_bytes = MERGE_LABEL_OVERHEAD.saturating_add(size);
         if batch_bytes.saturating_add(summary_bytes) > budget_bytes && index > batch_start {
             batches.push(batch_start..index);
             batch_start = index;
@@ -354,7 +361,7 @@ pub(crate) fn merge_batches(summaries: &[String], budget_bytes: usize) -> Vec<Ra
         }
         batch_bytes = batch_bytes.saturating_add(summary_bytes);
     }
-    batches.push(batch_start..summaries.len());
+    batches.push(batch_start..sizes.len());
     batches
 }
 
