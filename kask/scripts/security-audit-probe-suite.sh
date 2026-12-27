@@ -12,8 +12,9 @@
 #
 # Rows are JSONL on stdout: one `run` header, one `probe` row per probe, one
 # `summary` footer. Every target match carries file:line, a preview, and a
-# test_scoped stamp (lines after the first #[cfg(test)] marker in their file
-# are counted separately — the .rules file-metrics trap, made mechanical).
+# test_scoped stamp (dedicated test files and brace-balanced #[cfg(test)]
+# blocks are counted separately from production matches — the .rules
+# file-metrics trap, made mechanical).
 #
 # Usage:
 #   bash kask/scripts/security-audit-probe-suite.sh --selftest
@@ -102,26 +103,49 @@ mod tests {
     let _ = fs::remove_file(other);
     let v2 = maybe_result().ok()?;
 }
+// S8-02 (production scope AFTER an inline #[cfg(test)] block — must stay production)
+let after_test_block = maybe_result().ok()?;
 FIXEOF
+    mkdir -p "$FIXTURE_DIR/tests"
+    cat > "$FIXTURE_DIR/tests/sample_test.rs" <<'TESTEOF'
+// Dedicated test file without #[cfg(test)] — must be classified test_scoped=true
+let in_tests_dir = maybe_result().ok()?;
+TESTEOF
 }
 
 # ── Probes ───────────────────────────────────────────────────────────────────
-# Each probe is a function taking a root directory; it emits `file<TAB>line<TAB>preview`
-# rows on stdout for the given root. run_probe validates against fixtures first.
+# Each probe is a function taking a file or root directory; it emits
+# `file<TAB>line<TAB>preview` rows on stdout. Always passes `-H` to grep so
+# single-file targets still include the filename column.
 
-probe_S2_01() { grep -rnE 'env(_)?::var(_os)?\("HKASK_DB_PASSPHRASE"\)|env_var\("HKASK_DB_PASSPHRASE"' "$1" 2>/dev/null | cut -d: -f1,2 --output-delimiter=$'\t' | awk -F'\t' '{print $1"\t"$2"\t"substr($0, length($1)+length($2)+3)}'; }
-probe_S2_02() { grep -rn 'DEFAULT_PASSPHRASE' "$1" 2>/dev/null | grep -v 'hkask-keystore/src/passphrase.rs' | grep -v 'provision' | cut -d: -f1,2 --output-delimiter=$'\t' | awk -F'\t' '{print $1"\t"$2"\t"substr($0, length($1)+length($2)+3)}'; }
-probe_S2_03() { grep -rnE '(resolve_db_passphrase|resolve_credential|passphrase)[^;]*\.ok\(\)|\.ok\(\)[^;]*passphrase' "$1" 2>/dev/null | cut -d: -f1,2 --output-delimiter=$'\t' | awk -F'\t' '{print $1"\t"$2"\t"substr($0, length($1)+length($2)+3)}'; }
-probe_S3_01() { grep -rnE 'pub [a-z_]+: *serde_json::Value[ ,]' "$1" 2>/dev/null | cut -d: -f1,2 --output-delimiter=$'\t' | awk -F'\t' '{print $1"\t"$2"\t"substr($0, length($1)+length($2)+3)}'; }
-probe_S3_02() { grep -rn 'AnyJsonValue' "$1" 2>/dev/null | cut -d: -f1,2 --output-delimiter=$'\t' | awk -F'\t' '{print $1"\t"$2"\t"substr($0, length($1)+length($2)+3)}'; }
-probe_S4_01() { grep -rnE 'pub [a-z_]*(path|dir)[a-z_]*: *String' "$1" 2>/dev/null | cut -d: -f1,2 --output-delimiter=$'\t' | awk -F'\t' '{print $1"\t"$2"\t"substr($0, length($1)+length($2)+3)}'; }
-probe_S4_02() { grep -rn 'canonicalize' "$1" 2>/dev/null | cut -d: -f1,2 --output-delimiter=$'\t' | awk -F'\t' '{print $1"\t"$2"\t"substr($0, length($1)+length($2)+3)}'; }
-probe_S5_01() { grep -rnE '(tokio::process|std::process)?::?Command::new\(' "$1" 2>/dev/null | grep -v 'std::process::Command::new(std::env::current_exe' | cut -d: -f1,2 --output-delimiter=$'\t' | awk -F'\t' '{print $1"\t"$2"\t"substr($0, length($1)+length($2)+3)}'; }
-probe_S5_02() { grep -rnE 'Command::new\(&?format!|Command::new\(&[a-z_]+[,)]' "$1" 2>/dev/null | cut -d: -f1,2 --output-delimiter=$'\t' | awk -F'\t' '{print $1"\t"$2"\t"substr($0, length($1)+length($2)+3)}'; }
-probe_S7_01() { grep -rnE 'fn [a-z_]*(delete|remove|purge|destroy)[a-z_]*\(' "$1" 2>/dev/null | cut -d: -f1,2 --output-delimiter=$'\t' | awk -F'\t' '{print $1"\t"$2"\t"substr($0, length($1)+length($2)+3)}'; }
-probe_S7_02() { grep -rnE 'description = "[^"]*[Dd]elete' "$1" 2>/dev/null | cut -d: -f1,2 --output-delimiter=$'\t' | awk -F'\t' '{print $1"\t"$2"\t"substr($0, length($1)+length($2)+3)}'; }
-probe_S8_01() { grep -rnE 'let _ = [a-z_][0-9a-z_:.]*\(' "$1" 2>/dev/null | grep -v 'let _ = (' | cut -d: -f1,2 --output-delimiter=$'\t' | awk -F'\t' '{print $1"\t"$2"\t"substr($0, length($1)+length($2)+3)}'; }
-probe_S8_02() { grep -rnF '.ok()?' "$1" 2>/dev/null | cut -d: -f1,2 --output-delimiter=$'\t' | awk -F'\t' '{print $1"\t"$2"\t"substr($0, length($1)+length($2)+3)}'; }
+emit_grep_tsv() {
+    awk '{
+        i1 = index($0, ":")
+        if (i1 == 0) next
+        file = substr($0, 1, i1 - 1)
+        rest = substr($0, i1 + 1)
+        i2 = index(rest, ":")
+        if (i2 == 0) next
+        line = substr(rest, 1, i2 - 1)
+        preview = substr(rest, i2 + 1)
+        sub(/^[ \t]+/, "", preview)
+        print file "\t" line "\t" preview
+    }'
+}
+
+probe_S2_01() { grep -rnHE 'env(_)?::var(_os)?\("HKASK_DB_PASSPHRASE"\)|env_var\("HKASK_DB_PASSPHRASE"' "$1" 2>/dev/null | emit_grep_tsv; }
+probe_S2_02() { grep -rnH 'DEFAULT_PASSPHRASE' "$1" 2>/dev/null | grep -v 'hkask-keystore/src/passphrase.rs' | grep -v 'provision' | emit_grep_tsv; }
+probe_S2_03() { grep -rnHE '(resolve_db_passphrase|resolve_credential|passphrase)[^;]*\.ok\(\)|\.ok\(\)[^;]*passphrase' "$1" 2>/dev/null | emit_grep_tsv; }
+probe_S3_01() { grep -rnHE 'pub [a-z_]+: *serde_json::Value[ ,]' "$1" 2>/dev/null | emit_grep_tsv; }
+probe_S3_02() { grep -rnH 'AnyJsonValue' "$1" 2>/dev/null | emit_grep_tsv; }
+probe_S4_01() { grep -rnHE 'pub [a-z_]*(path|dir)[a-z_]*: *String' "$1" 2>/dev/null | emit_grep_tsv; }
+probe_S4_02() { grep -rnH 'canonicalize' "$1" 2>/dev/null | emit_grep_tsv; }
+probe_S5_01() { grep -rnHE '(tokio::process|std::process)?::?Command::new\(' "$1" 2>/dev/null | grep -v 'std::process::Command::new(std::env::current_exe' | emit_grep_tsv; }
+probe_S5_02() { grep -rnHE 'Command::new\(&?format!|Command::new\(&[a-z_]+[,)]' "$1" 2>/dev/null | emit_grep_tsv; }
+probe_S7_01() { grep -rnHE 'fn [a-z_]*(delete|remove|purge|destroy)[a-z_]*\(' "$1" 2>/dev/null | emit_grep_tsv; }
+probe_S7_02() { grep -rnHE 'description = "[^"]*[Dd]elete' "$1" 2>/dev/null | emit_grep_tsv; }
+probe_S8_01() { grep -rnHE 'let _ = [a-z_][0-9a-z_:.]*\(' "$1" 2>/dev/null | grep -v 'let _ = (' | emit_grep_tsv; }
+probe_S8_02() { grep -rnHF '.ok()?' "$1" 2>/dev/null | emit_grep_tsv; }
 
 # probe_id|surface|function|adjudication_note
 PROBES=(
@@ -140,8 +164,43 @@ PROBES=(
     "S8-02|S8|probe_S8_02|.ok()? collapse sites (the .rules silent-discard class)"
 )
 
-first_cfg_test_line() {
-    grep -n -m1 '#\[cfg(test)\]' "$1" 2>/dev/null | cut -d: -f1
+is_test_scoped() {
+    local file="$1" target_line="$2"
+    case "$file" in
+        */tests/*|tests/*|*/tests.rs|tests.rs|*_tests.rs|*_test.rs|*/test_*.rs|test_*.rs)
+            return 0
+            ;;
+    esac
+    awk -v target="$target_line" '
+    BEGIN { pending = 0; in_test = 0; depth = 0; found = 0 }
+    {
+        line = $0
+        sub(/\/\/.*$/, "", line)
+        if (!in_test && line ~ /#\[cfg\(test\)\]/) {
+            pending = 1
+        }
+        if (pending || in_test) {
+            n_open = gsub(/\{/, "{", line)
+            n_close = gsub(/\}/, "}", line)
+            if (pending && !in_test) {
+                if (NR == target) { found = 1; exit }
+                if (n_open > 0) {
+                    in_test = 1
+                    pending = 0
+                    depth = n_open - n_close
+                    if (depth <= 0) { in_test = 0; depth = 0 }
+                } else if (line ~ /;/) {
+                    pending = 0
+                }
+            } else if (in_test) {
+                if (NR == target) { found = 1; exit }
+                depth += n_open - n_close
+                if (depth <= 0) { in_test = 0; depth = 0 }
+            }
+        }
+    }
+    END { exit (found ? 0 : 1) }
+    ' "$file" 2>/dev/null
 }
 
 # The real work: run one probe against a root, emit its JSONL row.
@@ -153,9 +212,8 @@ run_probe() {
         [ -z "${file:-}" ] && continue
         [ -z "${line:-}" ] && continue
         total=$((total + 1))
-        local cfg_line scoped="false"
-        cfg_line="$(first_cfg_test_line "$file")"
-        if [ -n "$cfg_line" ] && [ "$line" -gt "$cfg_line" ] 2>/dev/null; then
+        local scoped="false"
+        if is_test_scoped "$file" "$line"; then
             scoped="true"
             testscoped=$((testscoped + 1))
         else
@@ -180,15 +238,32 @@ BROKEN=0
 declare -A VALIDATED
 for spec in "${PROBES[@]}"; do
     IFS='|' read -r probe_id surface fn note <<< "$spec"
-    fixture_hits="$("$fn" "$FIXTURE_DIR" 2>/dev/null | wc -l | tr -d ' ')"
-    if [ "$fixture_hits" -ge 1 ]; then
+    fixture_out="$("$fn" "$FIXTURE_DIR" 2>/dev/null)"
+    fixture_hits="$(printf '%s\n' "$fixture_out" | awk 'NF > 0 { c++ } END { print c+0 }')"
+    empty_previews="$(printf '%s\n' "$fixture_out" | awk -F'\t' 'NF > 0 && $3 == "" { c++ } END { print c+0 }')"
+    if [ "$fixture_hits" -ge 1 ] && [ "$empty_previews" -eq 0 ]; then
         VALIDATED[$probe_id]="true"
     else
         VALIDATED[$probe_id]="false"
-        echo "FAIL: probe $probe_id did not detect its planted fixture specimen — instrument broken, refusing to run (never a silent pass)." >&2
+        echo "FAIL: probe $probe_id failed fixture validation (hits=$fixture_hits, empty_previews=$empty_previews) — instrument broken, refusing to run (never a silent pass)." >&2
         BROKEN=1
     fi
 done
+# Validate single-file target emission and block/path-aware test scoping on S8-02.
+if [ "$BROKEN" -eq 0 ]; then
+    sf_row="$(run_probe "S8-02" "S8" "probe_S8_02" "selftest single-file" "$FIXTURE_DIR/probe_fixtures.rs" "true")"
+    dir_row="$(run_probe "S8-02" "S8" "probe_S8_02" "selftest dir" "$FIXTURE_DIR" "true")"
+    if command -v jq >/dev/null 2>&1; then
+        if ! printf '%s\n' "$sf_row" | jq -e '.production_matches == 3 and .test_scoped_matches == 1 and (.matches | all(.file | endswith("probe_fixtures.rs")) and all(.line | type == "number") and all(.preview | length > 0))' >/dev/null 2>&1; then
+            echo "FAIL: single-file or block-aware test_scoped selftest failed: $sf_row" >&2
+            BROKEN=1
+        fi
+        if ! printf '%s\n' "$dir_row" | jq -e '.production_matches == 3 and .test_scoped_matches == 2' >/dev/null 2>&1; then
+            echo "FAIL: directory test-path scoping selftest failed: $dir_row" >&2
+            BROKEN=1
+        fi
+    fi
+fi
 rm -rf "$FIXTURE_DIR"
 
 if [ "$MODE" = "selftest" ]; then
