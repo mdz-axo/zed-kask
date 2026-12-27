@@ -1,7 +1,7 @@
 ---
 title: "Curator MCP Server Reference"
 audience: [developers, architects, agents]
-last_updated: 2026-12-24
+last_updated: 2026-12-26
 version: "0.42.5"
 status: "Active"
 domain: "Composition"
@@ -95,19 +95,20 @@ resolution finds the same root the editor uses (`resolve_curator_db_path`,
 ## Tool groups
 
 Read-side line numbers are for
-`kask/mcp-servers/hkask-mcp-curator/src/hkask_mcp_curator.rs`; write-side
+`kask/mcp-servers/hkask-mcp-curator/src/tools_read.rs`; write-side
 line numbers are for `kask/mcp-servers/hkask-mcp-curator/src/tools_write.rs`.
 
-- **Recall and consult** — `curator_semantic_search` (`:939`),
-  `curator_federated_search` (`:986`, sealed corpus sources in one
-  source-aware retrieval), `curator_memory_recall` (`:1203`),
-  `curator_consult` (`:1441`), `curator_ping` (`:687`),
-  `curator_list_skill_use_issues` (the read half of the `skill_use_issue:`
+- **Recall and consult** — `curator_semantic_search` (`:266`),
+  `curator_federated_search` (`:313`, sealed corpus sources in one
+  source-aware retrieval), `curator_memory_recall` (`:530`),
+  `curator_consult` (`:744`), `curator_ping` (`:10`),
+  `curator_list_skill_use_issues` (`:651`, the read half of the `skill_use_issue:`
   incident log `curator_report_skill_use_issue` writes; newest first,
   `skill` / `since` / `failure_origin` / `status` (`open`|`resolved`|`all`)
   filters, `limit` default 50 max 200,
   private rows excluded from public calls with the exclusion count
-  surfaced, decay clocks untouched).
+  surfaced, decay clocks untouched); regulation readback lives alongside them
+  in `tools_read.rs` as `curator_algedonic_log` (`:806`) and `reg_query` (`:862`).
   - Each of the three query tools makes one embedding call per request.
   - `curator_memory_recall` takes an `entity` **or** an `ontology_axis`
     with `ontology_value`, never both. It returns at most `limit` h_mems
@@ -141,10 +142,10 @@ line numbers are for `kask/mcp-servers/hkask-mcp-curator/src/tools_write.rs`.
     when both child stores are open and `degraded` with the reason when one
     is not. The editor's in-process store is reported separately by
     `curator_status.editor_store_degraded`.
-- **Memory writes** — `memory_insert` (`tools_write.rs:149`), `memory_update`
-  (`:347`), `memory_resolve_contradiction` (`:558`),
+- **Memory writes** — `memory_insert` (`tools_write.rs:155`), `memory_update`
+  (`:359`), `memory_resolve_contradiction` (`:687`),
   `curator_report_skill_use_issue` (`:47`), and
-  `curator_resolve_skill_use_issue` (`:467`) — closes a skill-use incident:
+  `curator_resolve_skill_use_issue` (`:479`) — closes a skill-use incident:
   appends a `resolution` block — `outcome` from the closed vocabulary
   `fixed | not_a_defect | wont_fix | superseded` plus `resolved_by` naming
   the fixing card/commit/path — via the `memory_update` row-replacement
@@ -205,21 +206,21 @@ line numbers are for `kask/mcp-servers/hkask-mcp-curator/src/tools_write.rs`.
     2026-11-14): a report filed from a private thread lands private-marked,
     embeds through the private leg's LOCAL model and never recalls into a
     public context; a public call is unchanged.
-- **Maintenance** — `curator_memory_prune` (`tools_write.rs:756,889-931`, age-gated;
+- **Maintenance** — `curator_memory_prune` (`tools_write.rs:875`, age-gated;
   default scope is turn storage; `prefixes` may narrow it to the
   allowlisted episodic namespaces `curator:thread:` and `skill_use_issue:`;
   `all_layers=true` is refused at the tool boundary so a model caller can
   never delete knowledge-layer rows; public calls exclude private-marked
   rows and report `excluded_private_rows`),
-  `curator_memory_dedup` (`:945`, scans the newest `limit` raw rows,
+  `curator_memory_dedup` (`:1064`, scans the newest `limit` raw rows,
   applies the call's admission filter, then groups within
   `(entity, attribute, normalized value, inference provenance)` so private
   and public lanes never delete each other; says `limit_reached` when older
   rows may remain),
-  `curator_memory_backfill_embeddings` (`:964`),
-  `curator_memory_extract` (`:1136`, lists one thread's turns by
+  `curator_memory_backfill_embeddings` (`:1201`),
+  `curator_memory_extract` (`:1253`, lists one thread's turns by
   its complete id; read-only),
-  `curator_citation_staleness_sweep` (`kask/mcp-servers/hkask-mcp-curator/src/tools_write.rs:1342@CuratorServer::curator_citation_staleness_sweep`, therapy category g;
+  `curator_citation_staleness_sweep` (`kask/mcp-servers/hkask-mcp-curator/src/tools_write.rs:1321@CuratorServer::curator_citation_staleness_sweep`, therapy category g;
   read-only — flags knowledge-layer h_mems whose code citations no
   longer resolve against the live workspace tree at `repo_root`: missing
   files, out-of-bounds `file:line`, `D<N>` seams retired from

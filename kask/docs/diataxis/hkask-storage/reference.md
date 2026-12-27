@@ -1,8 +1,8 @@
 ---
 title: "hkask-storage — Reference"
 audience: [architects, developers]
-last_updated: 2026-12-16
-version: "2.6.0"
+last_updated: 2026-12-26
+version: "2.7.0"
 status: "Active"
 domain: "Persistence"
 mds_categories: [domain, trust, lifecycle]
@@ -13,58 +13,71 @@ mds_categories: [domain, trust, lifecycle]
 `hkask-storage` is the SQLite persistence crate. File-backed `Database` pools use
 SQLCipher page encryption and sqlite-vec; in-memory and `SqliteDriver::file_pool`
 paths are unencrypted SQLite
-(`kask/crates/hkask-storage/src/core/connection.rs:701-726,764-880,937-1059`;
-`kask/crates/hkask-storage/src/database/sqlite.rs:120-157`). `DbValue` supplies SQL
+(`kask/crates/hkask-storage/src/core/connection.rs:638-663,701-815,876-990`;
+`kask/crates/hkask-storage/src/database/sqlite.rs:119-167`). `DbValue` supplies SQL
 binding types; SQLCipher-backed connections supply encryption.[^sqlcipher]
 SQLite vector search is supplied by sqlite-vec.[^sqlite-vec]
 
 A process-wide `DatabaseRegistry` keys pools by canonical path and access mode,
-so every opener of one SQLCipher file in a process shares one r2d2 pool. The
+so every opener of one SQLCipher file in a process shares one `SqlitePool`. The
 first open builds the pool; a cache hit verifies the caller's passphrase against
-the file before lending it (`kask/crates/hkask-storage/src/core/connection.rs:361-411,896-935`).
+the file before lending it (`kask/crates/hkask-storage/src/core/connection.rs:283-330,817-874`).
+
+| Topic | Section |
+| --- | --- |
+| Public modules and exports | [Module inventory and exports](#module-inventory-and-exports) |
+| `Database`, `DatabaseRegistry`, and `DatabaseDriver` | [Connection and driver surfaces](#connection-and-driver-surfaces) |
+| Managed catalog, preview, and confirmation | [Maintenance inventory](#maintenance-inventory) |
+| Core tables and `vec_embeddings` | [Core schema](#core-schema) |
+| Single-DB re-encryption | [Passphrase rotation](#passphrase-rotation) |
+| Adding a store / running inventory confirmation | [Procedures](#procedures) |
 
 ## Module inventory and exports
 
 The crate root declares and exports the current modules at
-`kask/crates/hkask-storage/src/hkask_storage.rs:9-45`.
+`kask/crates/hkask-storage/src/hkask_storage.rs:33-75`.
 
 | Module | Public surface | Evidence |
 |---|---|---|
-| `core` | `Database`, `DatabaseError`, `DatabaseRegistry`, `LeasedSqliteConnection`, `SqliteConnectionManager`, `SqlitePoolError`, `embedding_dim`, `open_database`, `open_database_with_registry`, `sanitize_path` | `kask/crates/hkask-storage/src/hkask_storage.rs:37-41` |
-| `database` | `DatabaseDriver`, `SqliteDriver`, `WAL_PRAGMA_BATCH`, `init_wal_pragmas`; typed SQL values. Transactions belong to a leased connection, not the driver | `kask/crates/hkask-storage/src/database.rs:1-14` |
-| `maintenance_inventory` | catalog configuration/read, previews, confirmations, entries, and typed errors | `kask/crates/hkask-storage/src/hkask_storage.rs:13-17` |
-| `rotation` | `rotate_passphrase`, `verify_database_key`, `export_database_keyed`, `strip_producer_tables`, `RotationError` | `kask/crates/hkask-storage/src/hkask_storage.rs:26-29` |
-| `embeddings` | `EmbeddingStore`, `PassageRow`, `SearchOutcome`, `SimilarityResult`, `StoredEmbedding`, `EmbeddingError` | `kask/crates/hkask-storage/src/hkask_storage.rs:36-38` |
-| `vec0` | `Vec0MigrationOutcome`, `Vec0MigrationError`, `migrate_vec0_to_int8`, `decode_int8_blob` (INT8-quantized `sqlite-vec` table management) | `kask/crates/hkask-storage/src/hkask_storage.rs:69-70`; `kask/crates/hkask-storage/src/vec0.rs:14,24,79,238` |
-| `entity_ref` | `EntityRef` | `kask/crates/hkask-storage/src/hkask_storage.rs:72-73` |
-| `hmem` | `HMem`, `HMemStore`, `HMemError`, `Provenance`, `TxnReads` | `kask/crates/hkask-storage/src/hkask_storage.rs:75-76` |
-| `regulation_store` | `RegulationArchive` | `kask/crates/hkask-storage/src/hkask_storage.rs:45` |
+| `core` | `Database`, `DatabaseDriverTrait`, `DatabaseError`, `DatabaseRegistry`, `PooledSqliteConnection`, `SqlitePool`, `SqlitePoolBuilder`, `SqlitePoolError`, `embedding_dim`, `open_database`, `open_database_quiesced`, `open_database_with_registry`, `pragma_key_sql`, `sanitize_path` | `kask/crates/hkask-storage/src/hkask_storage.rs:43-49` |
+| `database` | `DatabaseDriver` (with `transaction` and `is_durable`), `TransactionOps`, `SqliteDriver`, `WAL_PRAGMA_BATCH`, `init_wal_pragmas`; typed SQL values | `kask/crates/hkask-storage/src/database.rs:8-15`; `kask/crates/hkask-storage/src/database/driver.rs:19-92` |
+| `maintenance_inventory` | catalog configuration/read, previews, confirmations, entries, and typed errors | `kask/crates/hkask-storage/src/hkask_storage.rs:37-41` |
+| `rotation` | `rotate_passphrase`, `verify_database_key`, `export_database_keyed`, `strip_producer_tables`, `RotationError` | `kask/crates/hkask-storage/src/hkask_storage.rs:52-55` |
+| `embeddings` | `CorpusPassageBatchEntry`, `EmbeddingStore`, `PassageRow`, `SearchOutcome`, `SimilarityResult`, `StoredEmbedding`, `EmbeddingError` | `kask/crates/hkask-storage/src/hkask_storage.rs:62-65` |
+| `vec0` | `Vec0MigrationOutcome`, `Vec0MigrationError`, `migrate_vec0_to_int8`, `decode_int8_blob` (INT8-quantized `sqlite-vec` table management) | `kask/crates/hkask-storage/src/hkask_storage.rs:67-68`; `kask/crates/hkask-storage/src/vec0.rs:14,24,79,238` |
+| `entity_ref` | `EntityRef`, `is_canonical_entity_key` | `kask/crates/hkask-storage/src/hkask_storage.rs:70-71` |
+| `hmem` | `HMem`, `HMemStore`, `HMemError`, `Provenance`, `TxnReads` | `kask/crates/hkask-storage/src/hkask_storage.rs:74` |
+| `regulation_store` | `RegulationArchive` | `kask/crates/hkask-storage/src/hkask_storage.rs:75` |
 
 ## Connection and driver surfaces
 
 | Item | Contract | Evidence |
 |---|---|---|
-| `Database::open` | validates path/passphrase and returns a handle without opening SQLite | `kask/crates/hkask-storage/src/core/connection.rs:561-569` |
-| `Database::with_registry` | routes this handle's pool through the process-wide `DatabaseRegistry` | `kask/crates/hkask-storage/src/core/connection.rs:554-559` |
-| `Database::sqlite_pool` | lazily creates and caches the SQLCipher/in-memory pool; file pools go through the registry when present | `kask/crates/hkask-storage/src/core/connection.rs:701-726,882-892` |
-| `DatabaseRegistry::pool_for` | one pool per canonical path + access mode; a cache hit verifies the caller's passphrase before lending the pool | `kask/crates/hkask-storage/src/core/connection.rs:361-411,896-935` |
-| `open_database_with_registry` | opens through the registry and forces pool creation; `:memory:` bypasses file pooling | `kask/crates/hkask-storage/src/core/connection.rs:1293-1305` |
-| Core schema | loaded from `core/sql/schema.sql`, then explicit column migrations run | `kask/crates/hkask-storage/src/core/connection.rs:630-690` |
-| Managed inventory registration | file-backed managed opens record the canonical path before pool creation | `kask/crates/hkask-storage/src/core/connection.rs:945-948` |
-| `DatabaseDriver` | provider-neutral single-operation execute/query boundary; no transaction facade | `kask/crates/hkask-storage/src/database/driver.rs:15-47` |
-| `SqliteDriver` | current driver implementation | `kask/crates/hkask-storage/src/database/sqlite.rs:42-117` |
+| `Database::open` | validates path/passphrase and returns a handle without opening SQLite | `kask/crates/hkask-storage/src/core/connection.rs:483-485` |
+| `Database::with_registry` | routes this handle's pool through the process-wide `DatabaseRegistry` | `kask/crates/hkask-storage/src/core/connection.rs:478-481` |
+| `Database::sqlite_pool` | lazily creates and caches the SQLCipher/in-memory `SqlitePool`; file pools go through the registry when present | `kask/crates/hkask-storage/src/core/connection.rs:638-663,817-827` |
+| `DatabaseRegistry::pool_for` | one pool per canonical path + access mode; a cache hit verifies the caller's passphrase before lending the pool | `kask/crates/hkask-storage/src/core/connection.rs:283-330,831-874` |
+| `open_database_with_registry` | opens through the registry and forces pool creation; `:memory:` bypasses file pooling | `kask/crates/hkask-storage/src/core/connection.rs:1244-1255` |
+| `open_database_quiesced` | acquires the exclusive maintenance lease before opening; fails with `MaintenanceLease` if a consumer is active | `kask/crates/hkask-storage/src/core/connection.rs:1232-1240` |
+| Core schema & int8 migration | loaded from `core/sql/schema.sql`; legacy float32 `vec_embeddings` triggers quiesced int8 migration | `kask/crates/hkask-storage/src/core/connection.rs:567-627` |
+| Managed inventory registration | file-backed managed opens record the canonical path before file creation and pool build | `kask/crates/hkask-storage/src/core/connection.rs:893-896` |
+| `DatabaseDriver` | provider-neutral execute/query boundary with connection-pinned `transaction(&self, ...)` over `TransactionOps` and `is_durable()` | `kask/crates/hkask-storage/src/database/driver.rs:19-92` |
+| `SqliteDriver` | current `SqlitePool`-backed driver implementation (`new`, `new_labeled`, `with_durability`) | `kask/crates/hkask-storage/src/database/sqlite.rs:41-167` |
 | `DbValue` / `DbRow` | typed SQL parameter and row values; not encryption | `kask/crates/hkask-storage/src/database/value.rs:7-150` |
 
 ```mermaid
 classDiagram
     class Database {
         +open(path, passphrase) Database
+        +open_existing(path, passphrase) Database
+        +open_read_only(path, passphrase) Database
+        +open_read_only_live(path, passphrase) Database
         +with_registry(registry) Database
-        +sqlite_pool() Pool
+        +sqlite_pool() SqlitePool
         +checkpoint()
     }
     class DatabaseRegistry {
-        +pool_for(canonical_path, access) Pool
+        +pool_for(canonical_path, access) SqlitePool
     }
     class DatabaseDriver {
         <<trait>>
@@ -72,7 +85,16 @@ classDiagram
         +execute_batch()
         +query()
         +query_optional()
+        +transaction()
+        +is_durable()
         +sqlite_pool()
+    }
+    class TransactionOps {
+        <<trait>>
+        +execute()
+        +execute_batch()
+        +query()
+        +query_optional()
     }
     class SqliteDriver
     class DatabaseInventory {
@@ -86,26 +108,26 @@ classDiagram
     class HMemStore
     class EmbeddingStore
     class RegulationArchive
-    class Pool {
-        <<r2d2 SqliteConnectionManager>>
+    class SqlitePool {
+        <<core::pool::SqlitePool>>
     }
 
     SqliteDriver ..|> DatabaseDriver
+    DatabaseDriver ..> TransactionOps : pins one connection
     Database --> DatabaseRegistry : one pool per canonical path
-    DatabaseRegistry --> Pool : owns process-lifetime pool
+    DatabaseRegistry --> SqlitePool : owns process-lifetime pool
     Database --> SqliteDriver : supplies pool
     Database --> DatabaseInventory : records managed path
     DatabaseInventory --> ConfirmedInventory
     HMemStore --> DatabaseDriver
     EmbeddingStore --> DatabaseDriver
     RegulationArchive --> DatabaseDriver
-
 ```
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-STOR-003
-verified_date: 2026-12-09
-verified_against: kask/crates/hkask-storage/src/core/connection.rs:361-411,554-569,630-726,764-880,896-935,937-1059,1284-1305; kask/crates/hkask-storage/src/database/driver.rs:15-47; kask/crates/hkask-storage/src/database/sqlite.rs:42-157; kask/crates/hkask-storage/src/maintenance_inventory.rs:169-205,294-375; kask/crates/hkask-storage/src/hmem.rs:136-163; kask/crates/hkask-storage/src/embeddings.rs:64-110; kask/crates/hkask-storage/src/regulation_store.rs:30-104 — registry node added 2026-12-07: one pool per canonical path + access, cache-hit passphrase verification; open_existing export removed
+verified_date: 2026-12-26
+verified_against: kask/crates/hkask-storage/src/core/connection.rs:283-330,478-539,567-663,701-874,876-990,1214-1255; kask/crates/hkask-storage/src/database/driver.rs:19-92; kask/crates/hkask-storage/src/database/sqlite.rs:41-167; kask/crates/hkask-storage/src/maintenance_inventory.rs:169-205,294-370; kask/crates/hkask-storage/src/hkask_storage.rs:43-75
 status: VERIFIED
 -->
 
@@ -163,6 +185,9 @@ erDiagram
         TEXT action
         TEXT resource
         TEXT outcome
+        TEXT details
+        TEXT ip_address
+        TEXT created_at
     }
     reg_variety_checkpoint {
         TEXT domain PK
@@ -172,19 +197,23 @@ erDiagram
     }
     agent_registry {
         TEXT name PK
+        TEXT agent_kind
         TEXT definition_json
         TEXT token_hash
+        TEXT registered_at
+        TEXT source_yaml
     }
     loop_cursors {
         TEXT key PK
         INTEGER value
+        TEXT updated_at
     }
 ```
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-STOR-008
-verified_date: 2026-12-16
-verified_against: kask/crates/hkask-storage/src/core/sql/schema.sql:1-29
+verified_date: 2026-12-26
+verified_against: kask/crates/hkask-storage/src/core/sql/schema.sql:1-15
 status: VERIFIED
 -->
 
@@ -195,7 +224,7 @@ the `vec_embeddings` virtual table declared as
 diagram denotes that declared column type.
 
 Store-owned schemas add `reg_records` and `reg_cursors` outside the core
-schema (`kask/crates/hkask-storage/src/regulation_store.rs:38-70`). The gallery
+schema (`kask/crates/hkask-storage/src/regulation_store.rs:73-105`). The gallery
 lifecycle tables moved with the gallery store to the media server (2026-10-13,
 commit `c85b1e4896`) — see
 [Media MCP Server Reference](../../reference/mcp-servers/media.md). Escalation alerts do not
@@ -207,7 +236,7 @@ persist as storage rows: they reconcile into kanban board review cards through
 `rotate_passphrase` re-encrypts one quiesced database through SQLCipher export,
 validates the exported database, and replaces the source while retaining recovery
 artifacts on failures that require operator action
-(`kask/crates/hkask-storage/src/rotation.rs:115-302`). The maintenance inventory
+(`kask/crates/hkask-storage/src/rotation.rs:139-320`). The maintenance inventory
 identifies and confirms scope; it does not itself quiesce databases or make a
 multi-database/keychain operation crash-atomic.
 
@@ -225,30 +254,31 @@ flowchart TD
     A[Choose core or store-owned schema] --> B[Add idempotent schema]
     B --> C[Define store with driver-store macro]
     C --> D[Add typed CRUD methods]
-    D --> E[Use one connection for transactions]
+    D --> E[Use DatabaseDriver::transaction or one connection]
     E --> F[Add in-memory behavior tests]
     F --> G[Run crate tests and project clippy]
 ```
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-STOR-002
-verified_date: 2026-12-09
-verified_against: kask/crates/hkask-storage/src/core/store_macros.rs:44-86; kask/crates/hkask-storage/src/core/connection.rs:347-392; kask/crates/hkask-storage/src/database/driver.rs:15-97; kask/crates/hkask-storage/src/hmem.rs:296-352,784-830
+verified_date: 2026-12-26
+verified_against: kask/crates/hkask-storage/src/core/store_macros.rs:51-122; kask/crates/hkask-storage/src/core/connection.rs:567-627; kask/crates/hkask-storage/src/database/driver.rs:19-143; kask/crates/hkask-storage/src/hmem.rs:757,1390,2746
 status: VERIFIED
 -->
 
 #### 1. Choose schema ownership
 
 Put foundational tables used across stores in
-`kask/crates/hkask-storage/src/core/sql/schema.sql:1-29`. Put a domain-specific
+`kask/crates/hkask-storage/src/core/sql/schema.sql:1-15`. Put a domain-specific
 table in that store's `init_schema`, following Regulation or gallery
-(`kask/crates/hkask-storage/src/regulation_store.rs:38-70`;
+(`kask/crates/hkask-storage/src/regulation_store.rs:73-105`;
 `kask/mcp-servers/hkask-mcp-media/src/gallery/store.rs:328-385`).
 
-`CREATE TABLE IF NOT EXISTS` does not add columns to an existing table. For a
-column addition, inspect `PRAGMA table_info` and run an explicit migration, as the
-embedding and forgetting-spec migrations do
-(`kask/crates/hkask-storage/src/core/connection.rs:359-392`).
+`CREATE TABLE IF NOT EXISTS` does not add columns to an existing table or alter a
+virtual-table declaration. For an in-place schema upgrade on existing files,
+inspect `sqlite_master` or `PRAGMA table_info` and run an explicit quiesced
+migration, as `migrate_legacy_vec_embeddings` does for float32-to-int8
+`vec_embeddings` (`kask/crates/hkask-storage/src/core/connection.rs:577-627`).
 
 #### 2. Define the store
 
@@ -257,40 +287,47 @@ Use `define_driver_store!(MyStore)` to generate the driver-backed struct,
 error, and the three-argument form for store-owned state beside the driver
 (extra fields with per-construction initializers — `RegulationArchive`'s rolling
 write-stats window is the reference user). `impl_from_db_error!` handles error
-conversion (`kask/crates/hkask-storage/src/core/store_macros.rs:44-112`).
+conversion (`kask/crates/hkask-storage/src/core/store_macros.rs:51-122`).
 Construction runs `init_schema` and propagates failure.
 
 #### 3. Add operations through `DatabaseDriver`
 
 Use `execute`, `execute_batch`, `query`, and `query_optional` from
 `DatabaseDriver`, plus `query_map` and `query_row` for typed mapping
-(`kask/crates/hkask-storage/src/database/driver.rs:15-97`). Do not present
+(`kask/crates/hkask-storage/src/database/driver.rs:38-143`). Do not present
 `DbValue` as encrypted data; it is the typed SQL parameter/result representation
 (`kask/crates/hkask-storage/src/database/value.rs:7-46`). File encryption is
 provided at the SQLCipher connection layer.
 
-For an atomic multi-statement operation, hold one pooled connection and one RAII
-`rusqlite::Transaction`. `HMemStore::insert_batch_atomic` and `HMemStore::update`
-are the reference shapes
-(`kask/crates/hkask-storage/src/hmem.rs:296-352,784-830`). Separate driver calls may use
-separate pooled connections and therefore do not form one transaction.
-The unused connectionless driver transaction facade was deleted; do not recreate
-it or issue separate BEGIN/write/COMMIT driver calls. Connection ownership and
-rollback-on-drop are supplied by rusqlite's concrete transaction type.[^rusqlite-transaction]
+For an atomic multi-statement operation through the trait, call
+`DatabaseDriver::transaction`, which pins one pooled connection and passes a
+connection-scoped `TransactionOps` handle to the closure (`Ok` commits, `Err`
+rolls back — `kask/crates/hkask-storage/src/database/driver.rs:19-31,78-81`).
+In-crate call sites with direct pool access may alternatively hold one pooled
+connection and one RAII `rusqlite::Transaction`, as `HMemStore::insert_batch_atomic`
+and `HMemStore::update` do
+(`kask/crates/hkask-storage/src/hmem.rs:757,1390`). Separate driver calls may
+use separate pooled connections and therefore do not form one transaction; never
+issue standalone `BEGIN`/`COMMIT` statements across separate driver calls.
+Connection ownership and rollback-on-drop are supplied by rusqlite's concrete
+transaction type.[^rusqlite-transaction]
 
 `atomic_batch_commit_failure_is_rolled_back_before_reuse_and_reopen` in
-`kask/crates/hkask-storage/src/hmem.rs::tests::atomic_batch_commit_failure_is_rolled_back_before_reuse_and_reopen`
-uses a real file, a two-connection pool, and a deferred foreign-key failure to
+`kask/crates/hkask-storage/src/hmem.rs:2746`
+uses a real file, a multi-connection pool, and a deferred foreign-key failure to
 check rollback at COMMIT, subsequent successful reuse, and reopen visibility.
 This is transaction/reopen evidence, not power-loss or multi-resource atomicity.
 
 #### 4. Test the behavior
 
-Use `SqliteDriver::in_memory_pool()` for store tests
-(`kask/crates/hkask-storage/src/database/sqlite.rs:112`). Verify CRUD behavior,
-constraint failures, transaction rollback, and corrupted-row error propagation.
-The in-memory pool has one connection so tests preserve read-your-writes semantics
-(`kask/crates/hkask-storage/src/core/connection.rs:474-483`).
+Use `SqliteDriver::in_memory_pool()` or `SqliteDriver::in_memory_driver()` for
+store tests (`kask/crates/hkask-storage/src/database/sqlite.rs:119-135`). Verify
+CRUD behavior, constraint failures, transaction rollback, and corrupted-row error
+propagation. The in-memory pool has `max_size(1)` so tests preserve
+read-your-writes semantics (`kask/crates/hkask-storage/src/core/connection.rs:701-723`).
+For concurrent-writer tests that need real WAL contention over the canonical
+schema, use `SqliteDriver::file_pool_with_schema`
+(`kask/crates/hkask-storage/src/database/sqlite.rs:161-167`).
 
 Run from the repository root:
 
@@ -319,8 +356,8 @@ flowchart TD
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-STOR-007
-verified_date: 2026-12-09
-verified_against: kask/crates/hkask-storage/src/maintenance_inventory.rs:57-101,169-218,206-293,294-375
+verified_date: 2026-12-26
+verified_against: kask/crates/hkask-storage/src/maintenance_inventory.rs:57-101,169-212,214-289,294-370
 status: VERIFIED
 -->
 
@@ -360,11 +397,63 @@ at the next startup, which classifies each database by key with
 (`kask/crates/kask_bridge/src/passphrase_rotation.rs`). Establish quiescence
 separately; the inventory receipt is not a maintenance lease.
 Single-database rotation itself is implemented by `rotate_passphrase`
-(`kask/crates/hkask-storage/src/rotation.rs:115-302`).
+(`kask/crates/hkask-storage/src/rotation.rs:139-320`).
+
+## Design rationale
+
+`hkask-storage` separates connection infrastructure (`Database`, `DatabaseRegistry`), the provider-neutral `DatabaseDriver` port (`SqliteDriver`), and domain stores — Repository and Data Mapper separation so domain stores never embed connection management (`kask/crates/hkask-storage/src/core/connection.rs:283-330,478-539,638-663,876-990`; `kask/crates/hkask-storage/src/database/driver.rs:19-92`; `kask/crates/hkask-storage/src/database/sqlite.rs:41-167`).[^fowler-poeaa]
+
+### Why database encryption is a connection concern
+
+File-backed `Database` pools apply SQLCipher page encryption via `PRAGMA key` (`connection.rs:908-913,1271-1275`) while `DbValue` stays a typed SQL binding (`value.rs:7-46`).[^sqlcipher] A standalone probe verifies the passphrase before the `SqlitePool` is built (`connection.rs:915-929`), and `DatabaseRegistry` keys pools by canonical path and access mode while re-verifying passphrases before lending a cached pool (`connection.rs:307-329,817-874`). In-memory pools are unencrypted and use `max_size(1)` (`connection.rs:701-723`).
+
+```mermaid
+sequenceDiagram
+    participant Caller
+    participant DB as Database
+    participant Registry as DatabaseRegistry
+    participant Lease as Maintenance lease
+    participant Inventory as Managed inventory
+    participant Probe as SQLCipher probe
+    participant Cache as Cached pool probe
+    participant Pool as SqlitePool
+    Caller->>DB: open(path, passphrase).with_registry(registry)
+    DB-->>Caller: validated handle
+    Caller->>DB: sqlite_pool()
+    DB->>Registry: pool_for(canonical path, access)
+    alt pool already cached
+        Registry->>Cache: PRAGMA key + sqlite_master query
+        Cache-->>Registry: accepted, or PassphraseMismatch (no pool lent)
+        Registry-->>Caller: shared pool clone on acceptance
+    else first open of this canonical path
+        DB->>Lease: acquire shared database lease
+        DB->>Inventory: record canonical managed path
+        DB->>Probe: PRAGMA key + sqlite_master query
+        alt key rejected
+            Probe-->>DB: PassphraseMismatch
+            DB-->>Caller: error - source retained
+        else key accepted
+            DB->>Pool: create initialized leased SqlitePool
+            Registry->>Pool: cache pool under canonical path
+            Pool-->>Caller: cached pool
+        end
+    end
+```
+
+<!-- DIAGRAM_ALIGNMENT
+id: DIAG-STOR-005
+verified_date: 2026-12-26
+verified_against: kask/crates/hkask-storage/src/core/connection.rs:283-330,478-485,638-663,817-874,876-990; kask/crates/hkask-storage/src/maintenance_inventory.rs:41-48,103-152
+status: VERIFIED
+-->
+
+### Why maintenance inventory is an attestation and schemas remain store-owned
+
+- `ConfirmedInventory` (`maintenance_inventory.rs:186-205,294-375`) is a receipt for the selected rotation path set, not a quiescence grant: knowing which files exist does not prove every process has released them.
+- Core tables initialize from `core/sql/schema.sql`, legacy float32 `vec_embeddings` tables migrate to int8 under an exclusive maintenance lease (`connection.rs:567-627`), and domain stores own their own schemas via `define_driver_store!` (`core/store_macros.rs:51-122`; `regulation_store.rs:73-105`).
 
 ## See also
 
-- [Why storage separates connection and inventory concerns](./explanation.md)
 - [Standardized artifact storage](../../architecture/standardized-artifact-storage.md)
 
 ---

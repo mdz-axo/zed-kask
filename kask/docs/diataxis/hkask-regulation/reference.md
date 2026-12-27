@@ -1,8 +1,8 @@
 ---
 title: "hkask-regulation — Reference"
 audience: [developers, architects, agents]
-last_updated: 2026-12-24
-version: "2.6.1"
+last_updated: 2026-12-26
+version: "2.7.0"
 status: "Active"
 domain: "Regulation"
 mds_categories: [domain, trust]
@@ -15,6 +15,13 @@ per-agent call caps, algedonic escalation, metacognition, sensors, policy, and t
 typed inference-resilience observation seam. Its design is constrained by Ashby's
 Law of Requisite Variety.[^ashby]
 
+| Section | Jump to |
+| --- | --- |
+| Modules & exports | [Module inventory](#module-inventory), [Public surface](#public-surface) |
+| Component & disposition maps | [Responsibility map](#responsibility-map), [Central dispositions](#central-dispositions) |
+| Contracts & traceability | [Inference-resilience contract](#inference-resilience-contract), [Reference-model traceability](#reference-model-traceability), [Call-cap contract](#call-cap-contract) |
+| Sensor extension procedure | [Procedures](#procedures) |
+
 ## Module inventory
 
 The crate root declares the current inventory at
@@ -22,39 +29,39 @@ The crate root declares the current inventory at
 
 | Module | Responsibility | Evidence |
 |---|---|---|
-| `algedonic` | runtime alerts, escalation sink traits, and outcome reconciliation | `kask/crates/hkask-regulation/src/algedonic.rs:22-119` |
+| `algedonic` | runtime alerts, escalation sink traits, and outcome reconciliation | `kask/crates/hkask-regulation/src/algedonic.rs:22-186` |
 | `calibration` | baseline climatology, Brier/reliability reports, and shadow forecast records | `kask/crates/hkask-regulation/src/calibration.rs` |
-| `cybernetics_loop` | sense→compare→compute→act orchestration | `kask/crates/hkask-regulation/src/cybernetics_loop.rs:120-320,520-750` |
-| `alert_ledger` | per-condition pending-alert ledger (emission once per transition, bounded board retry, archive retention) | `kask/crates/hkask-regulation/src/cybernetics_loop/alert_ledger.rs:1-398` |
+| `cybernetics_loop` | sense→compare→compute→act orchestration | `kask/crates/hkask-regulation/src/cybernetics_loop.rs:220-320,590-810` |
+| `alert_ledger` | per-condition pending-alert ledger (emission once per transition, bounded board retry, archive retention) | `kask/crates/hkask-regulation/src/cybernetics_loop/alert_ledger.rs:23-125` |
 | `dampener` | directive deduplication and dampening | `kask/crates/hkask-regulation/src/dampener.rs:100-110,181-225` |
-| `energy` | per-agent governed-call caps | `kask/crates/hkask-regulation/src/energy.rs:26-134` |
+| `energy` | per-agent governed-call caps | `kask/crates/hkask-regulation/src/energy.rs:26-134,212-293` |
 | `forecast` | EWMA inference-health forecasting and timeout/saturation event extraction | `kask/crates/hkask-regulation/src/forecast.rs` |
-| `inference_resilience` | typed snapshots, receipts, and observation source | `kask/crates/hkask-regulation/src/inference_resilience.rs:8-80` |
-| `metacognition` | health observation of the regulator itself and S4 label-validity divergence sensing | `kask/crates/hkask-regulation/src/metacognition.rs:78-171,339-510` |
+| `inference_resilience` | typed snapshots, receipts, and observation source | `kask/crates/hkask-regulation/src/inference_resilience.rs:8-93` |
+| `metacognition` | health observation of the regulator itself and S4 label-validity divergence sensing | `kask/crates/hkask-regulation/src/metacognition.rs:242-480` |
 | `regulation_policy` | metric-to-disposition rules | `kask/crates/hkask-regulation/src/regulation_policy.rs:18-63,117-350` |
 | `set_points` | defaults, configuration, loading, and validation | `kask/crates/hkask-regulation/src/set_points.rs:10-119,124-394` |
 | `loops` | shared loop, signal, deviation, and action types | `kask/crates/hkask-regulation/src/loops.rs:9-18` |
-| `sensor_provider` | sensor trait, registry, and built-in sensors | `kask/crates/hkask-regulation/src/sensor_provider.rs:27-71` |
-| `runtime` | ledger, variety/outcome trackers, and event sink | `kask/crates/hkask-regulation/src/runtime.rs:51-153,509-617` |
+| `sensor_provider` | sensor trait, registry, and built-in sensors | `kask/crates/hkask-regulation/src/sensor_provider.rs:22-110` |
+| `runtime` | ledger, variety/outcome trackers, and event sink | `kask/crates/hkask-regulation/src/runtime.rs:840-960` |
 
 ## Public surface
 
 The crate root re-exports its supported cross-crate surface at
-`kask/crates/hkask-regulation/src/hkask_regulation.rs:28-67`.
+`kask/crates/hkask-regulation/src/hkask_regulation.rs:28-69`.
 
 | Cluster | Public items |
 |---|---|
 | Alerts | `AlertDeliveryOutcome`, `AlertEscalationSink`, `AlertPersistError`, `ObservedOutcome`, `OpenConditionCard`, `OutcomeEvidence`, `OutcomeObservation`, `OutcomeProbe`, `Reconciliation`, `RuntimeAlert` |
-| Calibration and forecast | `BaselineClimatology`, `CalibrationReport`, `ShadowForecast`, `EwmaForecaster`, `InferenceHealthForecast`, `brier_score`, `calibration_report`, `reliability_bins`, `DEFAULT_HORIZON_SECS` |
+| Calibration and forecast | `BaselineClimatology`, `BaselineSnapshotError`, `BaselineSnapshotSink`, `BaselineWindowSummary`, `CalibrationCriterion`, `CalibrationReport`, `EventClimatology`, `ForecastKind`, `ReliabilityBin`, `ShadowForecast`, `ShadowOutcome`, `ShadowRecordError`, `ShadowRecorder`, `baseline_climatology`, `brier_score`, `calibration_report`, `reliability_bins`, `DEFAULT_HORIZON_SECS`, `EwmaForecaster`, `ForecastBasis`, `InferenceHealthForecast`, `InferenceSnapshotSource`, `saturation_event`, `timeout_event` |
 | Loop | `CyberneticsLoop` |
-| Loop views | `LivenessTrust`, `LoopModel`, `LoopView`, `OutcomeTrust`, `Reading`, `SenseReading`, `SensorCoverage`, `SignalMetric`, `StageActions`, `TriggerOrigin` |
+| Loop views | `LivenessTrust`, `LoopModel`, `LoopView`, `NoDataReason`, `OutcomeTrust`, `Reading`, `SenseReading`, `SensorCoverage`, `SignalMetric`, `StageActions`, `TriggerOrigin`, `UnobservedMetric` |
 | Call caps | `CallMeterOutcome`, `DEFAULT_RUNAWAY_CALL_CEILING` |
 | Inference resilience | `InferenceCircuitState`, `InferenceInterventionKind`, `InferenceInterventionReceipt`, `InferenceObservation`, `InferenceObservationError`, `InferenceObservationGap`, `InferencePermanentFailureKind`, `InferencePermanentFailureReceipt`, `InferenceResilienceSource`, `InferenceSnapshot` |
 | Metacognition | `AlertEvent`, `AlertSink`, `HealthSnapshot`, `MetacognitionLoop` |
-| Runtime | `NoopEventSink`, `OBSERVATION_WINDOW_SECS`, `OperatorFeedbackObservation`, `RegulationLedger` |
-| Sensor seams | `ContextServerHealthSource`, `MemoryHealthSource`, `OcrHealthError`, `OcrHealthSource` |
+| Runtime | `FeedbackProvenance`, `NoopEventSink`, `OBSERVATION_WINDOW_SECS`, `OperatorFeedbackObservation`, `RegulationLedger`, `SkillPhase` |
+| Sensor seams | `ContextServerHealthSource`, `ExperimentationHealthError`, `ExperimentationHealthSource`, `MemoryHealthSource`, `OcrHealthError`, `OcrHealthSource` |
 | Set-points and alert identity | `SetPoints`, `load_set_points`, `DEFAULT_VARIETY_MAX_DEFICIT`, `alert_condition` |
-| Signals | `Signal` (re-export at `kask/crates/hkask-regulation/src/hkask_regulation.rs:49`) |
+| Signals | `Signal` (re-export at `kask/crates/hkask-regulation/src/hkask_regulation.rs:53`) |
 
 ## Responsibility map
 
@@ -92,7 +99,7 @@ classDiagram
     }
     class AlertEscalationSink {
         <<trait>>
-        +reconcile_conditions(observations)
+        +reconcile(observations, pending) Reconciliation
         +try_persist_alert(output, confidence, error_context) AlertDeliveryOutcome
     }
     CyberneticsLoop --> RegulationLedger
@@ -106,8 +113,8 @@ classDiagram
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-REG-003
-verified_date: 2026-12-09
-verified_against: kask/crates/hkask-regulation/src/cybernetics_loop.rs:737,540,596; kask/crates/hkask-regulation/src/runtime.rs:665-725; kask/crates/hkask-regulation/src/sensor_provider.rs:63-107; kask/crates/hkask-regulation/src/energy.rs:209-293; kask/crates/hkask-regulation/src/inference_resilience.rs:68-80; kask/crates/hkask-regulation/src/metacognition.rs:367-458; kask/crates/hkask-regulation/src/algedonic.rs:89-121
+verified_date: 2026-12-26
+verified_against: kask/crates/hkask-regulation/src/cybernetics_loop.rs:590,646,792; kask/crates/hkask-regulation/src/runtime.rs:840-960; kask/crates/hkask-regulation/src/sensor_provider.rs:33-110; kask/crates/hkask-regulation/src/energy.rs:212-293; kask/crates/hkask-regulation/src/inference_resilience.rs:82-93; kask/crates/hkask-regulation/src/metacognition.rs:242-480; kask/crates/hkask-regulation/src/algedonic.rs:155-186
 status: VERIFIED
 -->
 
@@ -127,6 +134,7 @@ classDiagram
         +action_type: ActionType
         +parameters: RegulatoryActionParams
         +metric: Option~SignalMetric~
+        +severity: EscalationSeverity
     }
     class RegulationData {
         <<enumeration>>
@@ -153,8 +161,8 @@ incompatible by design, not silently reinterpreted.
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-REG-004
-verified_date: 2026-12-09
-verified_against: kask/crates/hkask-regulation/src/loops/actions.rs:14-129,181-186
+verified_date: 2026-12-26
+verified_against: kask/crates/hkask-regulation/src/loops/actions.rs:14-186
 status: VERIFIED
 -->
 
@@ -232,14 +240,14 @@ extractor separation associated here with Fermi's measurement practice.[^fermi]
 
 | Extension point | Current location |
 |---|---|
-| `Sensor` trait | `kask/crates/hkask-regulation/src/sensor_provider.rs:51-59` |
-| `SensorBus` registry | `kask/crates/hkask-regulation/src/sensor_provider.rs:72-114` |
+| `Sensor` trait | `kask/crates/hkask-regulation/src/sensor_provider.rs:44-56` |
+| `SensorBus` registry | `kask/crates/hkask-regulation/src/sensor_provider.rs:65-110` |
 | `SignalMetric` declaration table | `kask/crates/hkask-regulation/src/loops/signals.rs:11-127@signal_metric` |
 | `Signal` and `Deviation` | `kask/crates/hkask-regulation/src/loops/signals.rs:212-270@Signal` |
 | `RegulationPolicy` | `kask/crates/hkask-regulation/src/regulation_policy.rs:145-380@RegulationPolicy::default` |
 | `SetPoints` | `kask/crates/hkask-regulation/src/set_points.rs:135-401@SetPoints` |
-| Sensor wiring | `kask/crates/hkask-regulation/src/cybernetics_loop.rs:222-224@CyberneticsLoop::with_set_points` |
-| Central dispositions | `kask/crates/hkask-regulation/src/loops/actions.rs:122-137@RegulatoryAction` |
+| Sensor wiring | `kask/crates/hkask-regulation/src/cybernetics_loop.rs:222-234@CyberneticsLoop::with_set_points` |
+| Central dispositions | `kask/crates/hkask-regulation/src/loops/actions.rs:122-186@RegulatoryAction` |
 
 `Sensor::observe` returns a typed `SensorOutcome`: `Signal` is a real
 measurement (including a healthy zero), `NoData` is a legitimate quiet state,
@@ -269,8 +277,8 @@ flowchart TD
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-REG-002
-verified_date: 2026-12-09
-verified_against: kask/crates/hkask-regulation/src/sensor_provider.rs:22-112; kask/crates/hkask-regulation/src/cybernetics_loop.rs:196-250; kask/crates/hkask-regulation/src/loops/signals.rs:11-256; kask/crates/hkask-regulation/src/regulation_policy.rs:117-350; kask/crates/hkask-regulation/src/loops/actions.rs:121-172; kask/crates/hkask-regulation/src/set_points.rs:130-401
+verified_date: 2026-12-26
+verified_against: kask/crates/hkask-regulation/src/sensor_provider.rs:22-110; kask/crates/hkask-regulation/src/cybernetics_loop.rs:220-250; kask/crates/hkask-regulation/src/loops/signals.rs:11-270; kask/crates/hkask-regulation/src/regulation_policy.rs:18-63,145-380; kask/crates/hkask-regulation/src/loops/actions.rs:122-186; kask/crates/hkask-regulation/src/set_points.rs:124-401
 status: VERIFIED
 -->
 
@@ -313,11 +321,13 @@ Add the field to `SetPoints` and `SetPointsConfig`, declare its default once as 
 
 #### 4. Implement `Sensor::observe`
 
-Implement `Sensor` in `kask/crates/hkask-regulation/src/sensor_provider.rs`.
-Return healthy and degraded current observations; return `None` only when no
-current observation is available. Healthy readings are required so durable
-conditions can later be reconciled as recovered. `Signal::new` stamps the
-observation time (`kask/crates/hkask-regulation/src/loops/signals.rs:235-246`).
+Implement `Sensor` in `kask/crates/hkask-regulation/src/sensor_provider.rs:44-56`.
+Return `SensorOutcome::Signal(signal)` for both healthy and degraded current
+observations, `SensorOutcome::NoData(reason)` when the source is legitimately
+idle, and `SensorOutcome::Unavailable` when a configured source cannot be read.
+Healthy readings are required so durable conditions can later be reconciled as
+recovered. `Signal::new` stamps the observation time
+(`kask/crates/hkask-regulation/src/loops/signals.rs:235-246`).
 
 For a source exposing several independent conditions, use one sensor identity per
 metric so one deficit cannot hide another metric's recovery.
@@ -325,10 +335,10 @@ metric so one deficit cannot hide another metric's recovery.
 #### 5. Wire the sensor
 
 For a startup-stable source, register the sensor in `CyberneticsLoop::build`
-(`kask/crates/hkask-regulation/src/cybernetics_loop.rs:200-250`). Register every
+(`kask/crates/hkask-regulation/src/cybernetics_loop.rs:230-260`). Register every
 sensor by `SignalMetric` through `SensorBus::register`; re-registering the same
 metric replaces the prior source, so late wiring cannot duplicate a sensor
-(`kask/crates/hkask-regulation/src/sensor_provider.rs`).
+(`kask/crates/hkask-regulation/src/sensor_provider.rs:78-82`).
 
 #### 6. Pin the behavior
 

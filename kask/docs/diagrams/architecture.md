@@ -1,7 +1,7 @@
 ---
 title: "hKask Architecture Diagrams — Ontology Bridge, Skill/MCP/Lisp Seam, Credentials, Tool Port, Event Store, Viz-Core, Skill Learning Loop"
 audience: [architects, developers, agents]
-last_updated: 2026-12-23
+last_updated: 2026-12-26
 version: "1.5.1"
 status: "Active"
 domain: "Cross-cutting"
@@ -22,11 +22,11 @@ owns all ontology vocabulary and the domain-selection logic. No ontology
 vocabulary lives inside any MCP server; every crate that does tagging or
 anchoring depends on this crate.
 
-**Regenerated (2026-11-18):** the crate is organized around the P8.3
+**Regenerated (2026-12-26):** the crate is organized around the P8.3
 ladder — `data_cube.rs` (RDF Data Cube), `derived.rs` (335 `DerivedConcept` entries),
 `ontology_graph.rs`, `published.rs` (89 pinned sources in `sources/SOURCES.lock`), `rdf.rs`, `schema_org.rs`,
-and `term_resolution.rs` (`kask/crates/hkask-bridge-ontology/src/hkask_bridge_ontology.rs:91-110` —
-16 `pub mod` entries, including `disambiguation`). The dependent set spans **19 crates**: 5 `kask/crates/` (`hkask-condenser`, `hkask-kata-kanban`, `hkask-media`, `hkask-types`, `kask_bridge`), 3 Zed-side crates (`crates/agent`, `crates/hkask-composition-graph-widget`, `crates/hkask-media-widget`), and the 11 ontology-dependent members of the 12-server built-in MCP fleet; `hkask-mcp-git-nostr` has no ontology dependency.
+`term_resolution.rs`, and `validation.rs` (`kask/crates/hkask-bridge-ontology/src/hkask_bridge_ontology.rs:73-94` —
+17 `pub mod` entries, including `disambiguation` and `validation`). The dependent set spans **19 crates**: 5 `kask/crates/` (`hkask-condenser`, `hkask-kata-kanban`, `hkask-media`, `hkask-types`, `kask_bridge`), 3 Zed-side crates (`crates/agent`, `crates/hkask-composition-graph-widget`, `crates/hkask-media-widget`), and the 11 ontology-dependent members of the 12-server built-in MCP fleet; `hkask-mcp-git-nostr` has no ontology dependency.
 
 ```mermaid
 flowchart TD
@@ -50,6 +50,7 @@ flowchart TD
             published["published.rs - 89 sources"]
             rdf["rdf.rs - RDF core"]
             term_resolution["term_resolution.rs - P8.3"]
+            validation["validation.rs - claim validation"]
         end
     end
     subgraph kask_deps["kask crates (5)"]
@@ -84,8 +85,8 @@ flowchart TD
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-ONT-001
-verified_date: 2026-12-23
-verified_against: kask/crates/hkask-bridge-ontology/src/hkask_bridge_ontology.rs:91-110; kask/crates/hkask-bridge-ontology/src/derived.rs:46-3458 (335 entries); kask/crates/hkask-condenser/Cargo.toml:14; kask/crates/hkask-kata-kanban/Cargo.toml:16; kask/crates/hkask-media/Cargo.toml:13; kask/crates/hkask-types/Cargo.toml:20; kask/crates/kask_bridge/Cargo.toml:19; crates/agent/Cargo.toml:50; crates/hkask-composition-graph-widget/Cargo.toml; crates/hkask-media-widget/Cargo.toml:31; kask/scripts/build/mcp-servers.txt
+verified_date: 2026-12-26
+verified_against: kask/crates/hkask-bridge-ontology/src/hkask_bridge_ontology.rs:73-94; kask/crates/hkask-bridge-ontology/src/derived.rs:39-3458 (335 entries); kask/crates/hkask-bridge-ontology/src/validation.rs; kask/crates/hkask-condenser/Cargo.toml:14; kask/crates/hkask-kata-kanban/Cargo.toml:18; kask/crates/hkask-media/Cargo.toml:13; kask/crates/hkask-types/Cargo.toml:28; kask/crates/kask_bridge/Cargo.toml:20; crates/agent/Cargo.toml:52; crates/hkask-composition-graph-widget/Cargo.toml:16; crates/hkask-media-widget/Cargo.toml:31; kask/scripts/build/mcp-servers.txt
 status: VERIFIED
 -->
 
@@ -109,7 +110,7 @@ flowchart TD
     domain["domain hint from server or call"] --> select["select_ontology_anchor token match"]
     select -->|"data_cube / statistical_cube"| dcube_anchor["DataCube data_cube::DATA_SET"]
     select -->|"science / research / hypothesis"| sepio_anchor["SEPIO + DC text"]
-    select -->|"narrative / persona / corpus"| golem_anchor["GOLEM + DC text"]
+    select -->|"narrative / persona / corpus"| golem_anchor["GOLEM golem::WORK"]
     select -->|"training / ml / sweep / lora"| ml_anchor["ML-Schema + DC dataset"]
     select -->|"media / image / video / audio"| omc_anchor["OMC omc::CREATIVE_WORK"]
     select -->|"kanban / skill / curator / kata"| pko_anchor["PKO dual-axis procedure"]
@@ -121,7 +122,7 @@ flowchart TD
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-ONT-002
-verified_date: 2026-12-21
+verified_date: 2026-12-26
 verified_against: kask/crates/hkask-bridge-ontology/src/axis.rs:150-293
 status: VERIFIED
 -->
@@ -193,8 +194,8 @@ architecture-beta
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-ARCH-SKILL-MCP-LISP-001
-verified_date: 2026-12-21
-verified_against: crates/agent/src/tools/skill_tool.rs; crates/agent_skills/agent_skills.rs; crates/agent/src/tools/lisp_eval_tool.rs; crates/agent/src/tools/render_template_tool.rs; crates/agent/src/thread.rs; crates/agent/src/tools/list_mcp_tools_tool.rs; kask/crates/hkask-lisp/src/hkask_lisp.rs; kask/crates/hkask-mcp/src/tool_port.rs; kask/crates/hkask-mcp/src/runtime.rs; kask/crates/hkask-regulation/src/energy.rs; kask/crates/hkask-types/src/tool_response.rs; kask/crates/kask_bridge/src/mcp_servers/catalog.rs
+verified_date: 2026-12-26
+verified_against: crates/agent/src/tools/skill_tool.rs; crates/agent_skills/agent_skills.rs; crates/agent/src/tools/lisp_eval_tool.rs; crates/agent/src/tools/render_template_tool.rs; crates/agent/src/thread.rs; crates/agent/src/tools/list_mcp_tools_tool.rs; kask/crates/hkask-lisp/src/hkask_lisp.rs; kask/crates/hkask-mcp/src/tool_port.rs; kask/crates/hkask-mcp/src/runtime.rs; kask/crates/hkask-regulation/src/energy.rs; kask/crates/hkask-types/src/tool_response.rs; kask/crates/kask_bridge/src/mcp_servers/catalog.rs:28-518
 status: VERIFIED
 -->
 
@@ -242,8 +243,8 @@ flowchart TD
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-NOSTR-GIT-001
-verified_date: 2026-12-13
-verified_against: kask/crates/hkask-git-nostr/src/hkask_git_nostr.rs (parse and event builders); kask/mcp-servers/hkask-mcp-nostr-client/src/server/repository.rs (verified resolution); crates/util/src/command.rs (child scrub)
+verified_date: 2026-12-26
+verified_against: kask/crates/hkask-git-nostr/src/hkask_git_nostr.rs (parse and event builders); kask/mcp-servers/hkask-mcp-nostr-client/src/server/repository.rs (verified resolution); crates/util/src/command.rs:23-35 (child scrub)
 status: VERIFIED
 -->
 
@@ -315,8 +316,8 @@ erDiagram
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-ERD-CREDENTIAL-RESOLUTION-001
-verified_date: 2026-12-09
-verified_against: kask/crates/hkask-mcp-server/src/server/credentials.rs; kask/crates/hkask-mcp-server/src/server/context.rs; kask/crates/hkask-keystore/src/keychain.rs; kask/crates/kask_bridge/src/identity.rs; kask/crates/kask_bridge/src/mcp_servers/env.rs:93; crates/settings_ui/src/pages/kask_page.rs:328
+verified_date: 2026-12-26
+verified_against: kask/crates/hkask-mcp-server/src/server/credentials.rs:28,80; kask/crates/hkask-mcp-server/src/server/context.rs:54; kask/crates/hkask-keystore/src/keychain.rs:1241,1256; kask/crates/kask_bridge/src/identity.rs:133; kask/crates/kask_bridge/src/mcp_servers/env.rs:93; crates/settings_ui/src/pages/kask_page.rs:330
 status: VERIFIED
 -->
 
@@ -324,7 +325,7 @@ The 2-tier chain: `hkask_mcp_server::server::resolve_db_passphrase(&credentials)
 returns `McpToolError::permission_denied` naming the env var and keychain URL
 when both tiers are empty — a missing credential is an authorization failure,
 not a transient unavailability. `provision_db_passphrase`
-(`kask/crates/kask_bridge/src/identity.rs:132`) is idempotent (env override →
+(`kask/crates/kask_bridge/src/identity.rs:133`) is idempotent (env override →
 existing keychain entry → generated per-install passphrase) and runs at governed MCP
 server launch (`kask/crates/kask_bridge/src/mcp_servers/env.rs:93@build_mcp_server_env_with_sweep`); a failed
 provision logs a `tracing::warn!` naming the env var and the server fails
@@ -390,8 +391,8 @@ classDiagram
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-CAP-001
-verified_date: 2026-12-21
-verified_against: kask/crates/hkask-mcp/src/tool_port.rs:26 (ToolPortError); kask/crates/hkask-mcp/src/runtime.rs:322 (McpTool),1017 (with_governance),1111 (registered_servers),1147 (tool_surface_changes),1208 (start_server_with_env),2291 (stop_server),2425 (invoke),2468 (invoke_governed); kask/crates/hkask-regulation/src/energy.rs:36 (DEFAULT_RUNAWAY_CALL_CEILING),40 (CallMeterOutcome),212 (CallCapManager)
+verified_date: 2026-12-26
+verified_against: kask/crates/hkask-mcp/src/tool_port.rs:26 (ToolPortError); kask/crates/hkask-mcp/src/runtime.rs:314 (McpTool),1078 (with_governance),1174 (registered_servers),1208 (tool_surface_changes),1283 (start_server_with_env),2396 (stop_server),2525 (invoke),2573 (invoke_governed); kask/crates/hkask-regulation/src/energy.rs:36 (DEFAULT_RUNAWAY_CALL_CEILING),40 (CallMeterOutcome),262-288 (charge_metered)
 status: VERIFIED
 -->
 
@@ -418,16 +419,19 @@ composes every widget into one `BlockRenderer` callback and caches widget
 entities by a hash of the block body so state survives the per-token
 re-renders of the streaming chat.
 
-**Corrections (2026-08-28, updated 2026-10-28):** the per-widget `create_*`
+**Corrections (2026-08-28, updated 2026-10-28, 2026-12-26):** the per-widget `create_*`
 factory functions were replaced by a `VizWidget` trait (`VIZ_TAG` /
 `LOG_PREFIX` / `parse_body` / `viz_of` / `new_widget`) with a shared
 `try_create` guard and an ordered `viz_factories()` registry — now of **three**
 widgets (graph, kanban, scenarios; the portfolio and spreadsheet widgets
 were removed with their capabilities 2026-10-15, and the swarm widget with
 the swarm capability 2026-10-28).
-`block_renderer` tries the media widget
-(`hkask_media_widget::create_media_widget`, discriminates on `kind`, needs
-`Window`) first, then the registered viz widgets (discriminate on `viz`).
+On a `VizCache` miss, `block_renderer` tries media first via
+`shared_media_widget` (backed by a separate 32-entry strong `MediaCache`
+keyed by stable `gallery_asset_id` or body, calling
+`hkask_media_widget::create_media_widget` on miss and driving visibility
+heartbeats `mark_visible`/`suspend`), then iterates the registered viz
+widgets (discriminate on `viz`).
 `CachedWidget` is a single erased render closure (replacing the former
 per-variant enum).
 
@@ -464,6 +468,15 @@ classDiagram
         +get(key) Option~CachedWidget~
         +insert(key, widget)
     }
+    class MediaCache {
+        +widgets: HashMap~String, Entity~MediaWidget~~
+        +order: VecDeque~String~
+        +get(key) Option~Entity~MediaWidget~~
+        +insert(key, entity) Option~Entity~MediaWidget~~
+    }
+    class shared_media_widget {
+        +shared_media_widget(body, window, cx) Option~Entity~MediaWidget~~
+    }
     class cache_key {
         +cache_key(body) u64
     }
@@ -471,12 +484,14 @@ classDiagram
         +hkask_media_widget kind-first
     }
 
-    block_renderer ..> create_media_widget : tries first (needs Window)
+    block_renderer ..> VizCache : thread-local LRU max 32
+    block_renderer ..> cache_key
+    block_renderer ..> shared_media_widget : tries first on miss (needs Window)
+    shared_media_widget ..> MediaCache : Asset ID / body LRU max 32
+    shared_media_widget ..> create_media_widget : creates on miss, marks visible
     block_renderer ..> viz_factories : iterates on miss
     viz_factories ..> try_create
     try_create ..> VizWidget : guard, parse, VIZ_TAG check, construct
-    block_renderer ..> VizCache : thread-local LRU max 32
-    block_renderer ..> cache_key
     VizCache o-- CachedWidget : holds strong refs
     VizWidget <|.. GraphWidget : viz event_tree
     VizWidget <|.. KanbanWidget : viz kanban
@@ -485,8 +500,8 @@ classDiagram
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-VIZ-CORE
-verified_date: 2026-12-10
-verified_against: crates/hkask-viz-core/src/hkask_viz_core.rs; crates/hkask-media-widget/src/hkask_media_widget.rs; crates/agent_ui/src/agent_ui.rs; crates/agent_ui/src/conversation_view.rs; crates/zed/src/main.rs
+verified_date: 2026-12-26
+verified_against: crates/hkask-viz-core/src/hkask_viz_core.rs:59-398 (BlockRenderer, VizWidget, CachedWidget, MediaCache, shared_media_widget, VizCache, block_renderer); crates/hkask-media-widget/src/hkask_media_widget.rs; crates/agent_ui/src/agent_ui.rs; crates/agent_ui/src/conversation_view.rs:4047-4068; crates/zed/src/main.rs:2841
 status: VERIFIED
 -->
 
@@ -561,8 +576,8 @@ flowchart TD
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-ARCH-LEARNING-LOOP-001
-verified_date: 2026-12-09
-verified_against: crates/agent/src/tools/skill_tool.rs; crates/agent/src/agent.rs; crates/agent/src/thread.rs; crates/agent/src/kask_thread_state.rs; crates/zed/src/main.rs; kask/crates/kask_bridge/src/memory/curator_stores.rs; kask/mcp-servers/hkask-mcp-curator/src/hkask_mcp_curator.rs; kask/crates/hkask-regulation/src/cybernetics_loop/directive.rs; kask/crates/hkask-regulation/src/metacognition.rs:339-510; crates/agent/src/curator_agent_server.rs
+verified_date: 2026-12-26
+verified_against: crates/agent/src/tools/skill_tool.rs; crates/agent/src/agent.rs:6212-6224; crates/agent/src/thread.rs; crates/agent/src/kask_thread_state.rs; crates/zed/src/main.rs; kask/crates/kask_bridge/src/memory/curator_stores.rs; kask/mcp-servers/hkask-mcp-curator/src/hkask_mcp_curator.rs; kask/crates/hkask-regulation/src/cybernetics_loop/directive.rs; kask/crates/hkask-regulation/src/metacognition.rs:66-77,537-705; crates/agent/src/curator_agent_server.rs:96-116,908-912,985-994
 status: VERIFIED
 -->
 
@@ -615,8 +630,8 @@ flowchart TD
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-CAP-002
-verified_date: 2026-12-21
-verified_against: kask/crates/hkask-mcp/src/runtime.rs:2425 (invoke),2468 (invoke_governed),2520 (charge_call_metered),2634 (call_tool_inner); kask/crates/hkask-mcp/src/tool_port.rs:26 (ToolPortError); kask/crates/hkask-regulation/src/energy.rs:36 (DEFAULT_RUNAWAY_CALL_CEILING),40 (CallMeterOutcome),275-287 (charge_metered auto-registration)
+verified_date: 2026-12-26
+verified_against: kask/crates/hkask-mcp/src/runtime.rs:2525 (invoke),2573 (invoke_governed),2627 (charge_call_metered),2739 (call_tool_inner); kask/crates/hkask-mcp/src/tool_port.rs:26 (ToolPortError); kask/crates/hkask-regulation/src/energy.rs:36 (DEFAULT_RUNAWAY_CALL_CEILING),40 (CallMeterOutcome),262-288 (charge_metered auto-registration)
 status: VERIFIED
 -->
 
@@ -635,10 +650,10 @@ Where authority is enforced instead:
 - the parent-held delegation grant (`kask.mcp.delegated_tools`, minted at
   `kask/crates/kask_bridge/src/delegation_grants.rs:28`) intersected with the
   request's tool narrowing at the inference IPC `create_worktree_thread`
-  dispatch (`kask/crates/kask_bridge/src/inference_ipc_server.rs:1431-1445`),
+  dispatch (`kask/crates/kask_bridge/src/inference_ipc_server.rs:1500-1515`),
   fail-closed on a missing narrowing
 - the per-server MCP env/credential allowlists
-  (`kask/crates/kask_bridge/src/mcp_servers/catalog.rs:36-527@BUILT_IN_MCP_SERVERS`)
+  (`kask/crates/kask_bridge/src/mcp_servers/catalog.rs:28-518@BUILT_IN_MCP_SERVERS`)
 
 ## MCP Tool Call — enabled_tools to McpRuntime::invoke to unwrap_tool_envelope
 
@@ -696,8 +711,8 @@ sequenceDiagram
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-SEQ-MCP-TOOL-CALL-001
-verified_date: 2026-12-21
-verified_against: crates/agent/src/thread.rs; crates/agent/src/tools/list_mcp_tools_tool.rs; kask/crates/hkask-mcp/src/runtime.rs:2425 (invoke),2468 (invoke_governed),2634 (call_tool_inner); kask/crates/hkask-regulation/src/energy.rs:36,40,275-287; kask/crates/hkask-types/src/tool_response.rs:61 (unwrap_tool_envelope); kask/crates/kask_bridge/src/mcp_servers/catalog.rs:26-488
+verified_date: 2026-12-26
+verified_against: crates/agent/src/thread.rs:7209; crates/agent/src/tools/list_mcp_tools_tool.rs; kask/crates/hkask-mcp/src/runtime.rs:2525 (invoke),2573 (invoke_governed),2739 (call_tool_inner); kask/crates/hkask-regulation/src/energy.rs:36,40,262-288; kask/crates/hkask-types/src/tool_response.rs:61 (unwrap_tool_envelope); kask/crates/kask_bridge/src/mcp_servers/catalog.rs:28-518
 status: VERIFIED
 -->
 

@@ -296,7 +296,7 @@ prior), `scenario_calibrate` (Fermi/outside/inside-view estimate without automat
 - [Research MCP Server Reference](research.md) — 11 `#[tool]` methods: web search, extraction, evidence scoring, APA citation, research-run ledger, paper identity
 - [Scenario Forecasting Pipeline Diagram](scenarios.md) — 28 `#[tool]` methods, scenarios tool flow plus equity forecast loop, EQM rationale scoring, and MCDA weighting (DIAG-RF-005 inline)
 - [The Forecasting Stack: Three-Layer Architecture](#the-forecasting-stack-three-layer-architecture) — how scenarios layers over `hkask-forecast`
-- [MCP Tool Dispatch Sequence](../../diataxis/hkask-mcp-server/explanation.md) — MCP dispatch and governance (replaces the deleted `explanation/architecture-patterns.md`)
+- [MCP Tool Dispatch Sequence](../../diataxis/hkask-mcp-server/reference.md#design-rationale) — MCP dispatch and governance
 - The point-in-time adversarial reviews of the scenarios and research servers (2026-07) are archived in git history; they are not current-state references.
 
 ## Kata-Kanban Server Architecture (DIAG-IC-017)

@@ -1,7 +1,7 @@
 ---
 title: "kask Testing Protocol: Expectation Contracts and Evidence"
 audience: [developers, architects, agents, operators]
-last_updated: 2026-12-18
+last_updated: 2026-12-26
 version: "1.8.0"
 status: "Active"
 domain: "Cross-cutting"
@@ -34,8 +34,8 @@ counts must not substitute for inspection of functional outcomes and evidence.
 
 For each migration, record these fields beside the tests or in the existing
 domain plan; no new manifest or framework is required. The concrete comment
-block and its freshness gate are documented in
-`test-expectation-contracts.md` (`kask/scripts/check-test-contract-freshness.sh`).
+block and its freshness gate (`kask/scripts/check-test-contract-freshness.sh`)
+are specified in [Test Expectation Contracts](#test-expectation-contracts) below.
 `kask/scripts/test --summary-json <path>` records the runner, status, exit
 code, toolchain, source identity, and dirty-tree state for agent evidence:
 
@@ -591,3 +591,49 @@ non-disclosure, failure propagation, external scratch/Cargo paths, local CTest
 result parts, and unchanged source status. It makes no live dashboard request,
 produces no live dashboard result, and does not run the full canonical
 validation suite.
+
+## Test Expectation Contracts
+
+A test expectation contract binds a test file to the **product outcome** it
+protects, the **independent oracle** that can falsify it, and the **live
+disturbance channel** that can still recreate the failure. It lives beside the
+test as a comment block checked by `kask/scripts/check-test-contract-freshness.sh`,
+which hashes the named production source so any source change triggers a
+deliberate reviewer refresh (the hash is a review trigger, not proof of test
+correctness).
+
+### Contract block
+
+One file-level contract is allowed per test file, naming one primary production
+source:
+
+```rust
+// expectation-contract: stable-kebab-case-id
+// contract-source: path/from/repo/root.rs
+// contract-sha256: 64-lowercase-hex-characters
+// expectation: The product outcome a user or caller relies on.
+// falsifier: The observation that would prove the expectation is violated.
+// oracle: The independent state or boundary the test observes.
+// live-disturbance: The reachable producer that can still create the failure.
+// retirement-trigger: The event that makes this contract obsolete.
+// authority: The operator decision or governing protocol that authorizes it.
+```
+
+| Field | Meaning |
+| --- | --- |
+| `expectation-contract` | Stable, unique identifier. |
+| `contract-source` | Primary production source relative to the repository root (never the test file itself). |
+| `contract-sha256` | SHA-256 of the source at the last contract review. |
+| `expectation` | Functional outcome, not an implementation detail. |
+| `falsifier` | Observation that would fail the expectation. |
+| `oracle` | Independent evidence (public response, persisted state, filesystem bytes, CLI status, or external boundary). |
+| `live-disturbance` | Mutable registry, generated input, provider, migration, upstream/rebase path, or other reachable producer. |
+| `retirement-trigger` | Condition under which the contract and its test may be retired. |
+| `authority` | User decision or governing protocol authorizing the contract. |
+
+### Review, refresh, and scope
+
+1. Read the source diff and the contract together; only the operator (or an explicitly delegated curator) changes an expectation contract.
+2. If the expectation survives, update `contract-sha256` with `sha256sum <contract-source>`. If it changes, update test and contract together. If obsolete, remove both with a durable rationale and surviving-signal mapping.
+3. Never refresh a hash merely to make the gate green, and never substitute test counts or coverage for mutation checks and held-out historical defects.
+4. The gate covers files that carry a contract block incrementally; a file without a contract is outside this ratchet until inventoried.

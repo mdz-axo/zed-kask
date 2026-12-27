@@ -1,7 +1,7 @@
 ---
 title: "Standardized Artifact Storage"
 audience: [developers, architects, operators, agents]
-last_updated: 2026-12-18
+last_updated: 2026-12-26
 version: "2.7.0"
 status: "Active"
 domain: "Lifecycle"
@@ -220,7 +220,7 @@ section only defines the resolution precedence.
 `KaskSettings::mcp_env()` emits both `HKASK_DATA_DIR` and
 `HKASK_ARTIFACTS_DIR`; `build_mcp_server_env` filters them through each
 `BuiltinMcpServer.config_env` allowlist before child launch
-(`kask/crates/kask_bridge/src/mcp_servers/env.rs:706-724@filter_config_env_for_server`, allowlists at `kask/crates/kask_bridge/src/mcp_servers/catalog.rs:36-527@BUILT_IN_MCP_SERVERS`). Servers therefore
+(`kask/crates/kask_bridge/src/mcp_servers/env.rs:742-760@filter_config_env_for_server`, allowlists at `kask/crates/kask_bridge/src/mcp_servers/catalog.rs:28-519@BUILT_IN_MCP_SERVERS`). Servers therefore
 receive only the roots they actually resolve.
 
 ## 2. Artifact-class → path mapping
@@ -242,8 +242,8 @@ flowchart TD
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-ARTIFACT-001
-verified_date: 2026-12-09
-verified_against: kask/crates/hkask-types/src/agent_paths.rs:63-75,120-155,157-230,276-309; kask/crates/kask_bridge/src/mcp_servers/catalog.rs:5-21,26-443
+verified_date: 2026-12-26
+verified_against: kask/crates/hkask-types/src/agent_paths.rs:63-89,120-154,157-229,276-312; kask/crates/kask_bridge/src/mcp_servers/catalog.rs:5-23,28-519
 status: VERIFIED
 -->
 

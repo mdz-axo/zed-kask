@@ -1,7 +1,7 @@
 ---
 title: "Memory System Specification"
 audience: [developers, architects, agents, operators]
-last_updated: 2026-12-24
+last_updated: 2026-12-26
 version: "5.4.4"
 status: "Active"
 domain: "Lifecycle"
@@ -131,7 +131,7 @@ narrative generation loop.
   (`kask/crates/kask_bridge/src/memory.rs::RealMemoryPort::recall_from`)
 - Curator-scoped public recall + private-thread preference/context recall (D6 + D100 + D107):
   `BridgeContextInjector::inject_context` returns empty for public non-Curator
-  threads, recalls from `curator.db` for public Curator threads, and recalls standing private preferences and private context from `agents/curator/curator-private.db` on privacy-marked (locked) threads (`kask/crates/kask_bridge/src/context_injector.rs:452-574@BridgeContextInjector::inject_context`; `kask/crates/kask_bridge/src/memory.rs:913@RealMemoryPort::recall_context_curator`).
+  threads, recalls from `curator.db` for public Curator threads, and recalls standing private preferences and private context from `agents/curator/curator-private.db` on privacy-marked (locked) threads (`kask/crates/kask_bridge/src/context_injector.rs:452-574@BridgeContextInjector::inject_context`; `kask/crates/kask_bridge/src/memory.rs:915@RealMemoryPort::recall_context_curator`).
   The `MemoryPort` trait's `recall_context` / `recall_thread` keep their
   default no-op implementations (`kask/crates/hkask-types/src/ports/memory_port.rs:106,136`), while `store_private_memory` (`kask/crates/hkask-types/src/ports/memory_port.rs:113-123`) persists explicit locked-thread preferences synchronously to `curator-private.db`.
 - External-evidence injection is opt-in for Curator chat and off by default.
@@ -200,8 +200,8 @@ flowchart TD
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-MEM-ARCH
-verified_date: 2026-12-09
-verified_against: kask/crates/kask_bridge/src/memory.rs:86-119,219-275; kask/crates/kask_bridge/src/memory/curator_stores.rs:28-69,174-275,405-425; kask/crates/kask_bridge/src/memory/ingest.rs:211-555; kask/crates/hkask-memory/src/memory_store.rs:292; kask/crates/hkask-memory/src/curator_store.rs:171-341; kask/crates/kask_bridge/src/settings.rs:1127@KaskSettings::effective_embedding_model; kask/crates/hkask-storage/src/core/connection.rs:361-411,896-935; kask/crates/hkask-storage/src/core/sql/schema.sql:1-8 — shared CuratorStoreHandle and process registry added 2026-12-07: one store set per canonical path, memory + regulation archive together
+verified_date: 2026-12-26
+verified_against: kask/crates/kask_bridge/src/memory.rs:99-230,1698-1700; kask/crates/kask_bridge/src/memory/curator_stores.rs:28-69; kask/crates/kask_bridge/src/memory/ingest.rs:221-570; kask/crates/hkask-memory/src/memory_store.rs:293-298; kask/crates/hkask-memory/src/curator_store.rs:125-331; kask/crates/kask_bridge/src/settings.rs:1125@KaskSettings::effective_embedding_model; kask/crates/hkask-storage/src/core/connection.rs:283-330; kask/crates/hkask-storage/src/core/sql/schema.sql:1-8
 status: VERIFIED
 -->
 
@@ -434,7 +434,7 @@ erDiagram
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-PL-MEMORY-ERD
-verified_date: 2026-12-17
+verified_date: 2026-12-26
 verified_against: kask/crates/hkask-storage/src/core/sql/schema.sql:1-8
 status: VERIFIED
 -->
@@ -568,8 +568,8 @@ sequenceDiagram
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-PL-MEMORY-INGEST
-verified_date: 2026-12-09
-verified_against: kask/crates/kask_bridge/src/memory/ingest.rs:211-555; kask/crates/kask_bridge/src/goals.rs; kask/crates/kask_bridge/src/memory/curator_stores.rs:28-69,174-275 — public participant named CuratorStoreHandle 2026-12-07
+verified_date: 2026-12-26
+verified_against: kask/crates/kask_bridge/src/memory/ingest.rs:221-570; kask/crates/kask_bridge/src/goals.rs; kask/crates/kask_bridge/src/memory/curator_stores.rs:28-69
 status: VERIFIED
 -->
 
@@ -624,7 +624,7 @@ status: VERIFIED
 
 ## 5. Recall
 
-**Source:** `kask/crates/kask_bridge/src/memory.rs:1217@RealMemoryPort::recall_from` (`RealMemoryPort::recall_from`,
+**Source:** `kask/crates/kask_bridge/src/memory.rs:1219@RealMemoryPort::recall_from` (`RealMemoryPort::recall_from`,
 `RealMemoryPort::recall_thread_from`), and
 `kask/crates/kask_bridge/src/context_injector.rs:452-574@BridgeContextInjector::inject_context`
 (`inject_context`). Each recall function embeds on the async side and hands
@@ -726,8 +726,8 @@ flowchart TD
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-PL-MEMORY-RECALL
-verified_date: 2026-12-09
-verified_against: kask/crates/kask_bridge/src/context_injector.rs:275-560; kask/crates/kask_bridge/src/memory.rs:498-1320
+verified_date: 2026-12-26
+verified_against: kask/crates/kask_bridge/src/context_injector.rs:318-586; kask/crates/kask_bridge/src/memory.rs:911-1350
 status: VERIFIED
 -->
 
@@ -1306,8 +1306,8 @@ graph TD
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-MEM-THERAPY-TOOLS
-verified_against: kask/mcp-servers/hkask-mcp-curator/src/hkask_mcp_curator.rs:941 (curator_semantic_search),988 (curator_federated_search),1205 (curator_memory_recall); kask/mcp-servers/hkask-mcp-curator/src/tools_write.rs:45 (curator_report_skill_use_issue),153 (memory_insert),357 (memory_update),568 (memory_resolve_contradiction),756 (curator_memory_prune),945 (curator_memory_dedup),1082 (curator_memory_backfill_embeddings),1134 (curator_memory_extract); kask/registry/templates/therapy/scan.j2; kask/registry/templates/therapy/classify.j2; kask/registry/templates/therapy/report.j2; crates/agent/src/tests/mod.rs
-verified_date: 2026-12-23
+verified_against: kask/mcp-servers/hkask-mcp-curator/src/tools_read.rs:266 (curator_semantic_search),313 (curator_federated_search),530 (curator_memory_recall); kask/mcp-servers/hkask-mcp-curator/src/tools_write.rs:47 (curator_report_skill_use_issue),155 (memory_insert),359 (memory_update),687 (memory_resolve_contradiction),875 (curator_memory_prune),1064 (curator_memory_dedup),1201 (curator_memory_backfill_embeddings),1253 (curator_memory_extract); kask/registry/templates/therapy/scan.j2; kask/registry/templates/therapy/classify.j2; kask/registry/templates/therapy/report.j2; crates/agent/src/tests/mod.rs
+verified_date: 2026-12-26
 status: VERIFIED
 -->
 
@@ -1388,8 +1388,8 @@ graph TD
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-MEM-WHO
-verified_date: 2026-12-09
-verified_against: kask/crates/kask_bridge/src/memory/ingest.rs:211-555; kask/crates/kask_bridge/src/context_injector.rs:275-560; kask/crates/hkask-types/src/ports/memory_port.rs:106,113,136; kask/crates/hkask-memory/src/curator_store.rs:63-76
+verified_date: 2026-12-26
+verified_against: kask/crates/kask_bridge/src/memory/ingest.rs:221-570; kask/crates/kask_bridge/src/context_injector.rs:318-586; kask/crates/hkask-types/src/ports/memory_port.rs:106,113,135,153; kask/crates/hkask-memory/src/curator_store.rs:125-182
 status: VERIFIED
 -->
 

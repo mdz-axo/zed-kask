@@ -1,8 +1,8 @@
 ---
 title: "hkask-regulation — Explanation"
 audience: [developers, architects, agents]
-last_updated: 2026-12-09
-version: "2.3.0"
+last_updated: 2026-12-26
+version: "2.3.1"
 status: "Active"
 domain: "Regulation"
 mds_categories: [trust, curation]
@@ -16,16 +16,16 @@ routes evidence, and records outcomes. The `RegulationLedger` retains the model
 that the regulator uses to evaluate system health, which follows the Conant–Ashby
 requirement that an effective regulator embody a model of the system it
 regulates.[^conant-ashby] The ledger and its current health surfaces are defined at
-`kask/crates/hkask-regulation/src/runtime.rs:509-617`.
+`kask/crates/hkask-regulation/src/runtime.rs:840-960`.
 
 ## Why the central loop advises rather than impersonates an actuator
 
 The central action vocabulary is deliberately smaller than the system's complete
 response vocabulary. `ActionType` contains only `Escalate` and `Notify` at
-`kask/crates/hkask-regulation/src/loops/actions.rs:167-172`. `Notify` records an
+`kask/crates/hkask-regulation/src/loops/actions.rs:181-186`. `Notify` records an
 informational observation; `Escalate` is accepted only when its target is Curation
 and then follows the evidence-bearing review path
-(`kask/crates/hkask-regulation/src/cybernetics_loop/cycle.rs:702-717`).
+(`kask/crates/hkask-regulation/src/cybernetics_loop/cycle.rs:752-772`).
 
 Automatic control belongs beside the resource it can actually govern. The central
 loop therefore does not claim generic throttle, circuit-break, calibration,
@@ -47,14 +47,14 @@ stateDiagram-v2
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-REG-005
-verified_date: 2026-12-09
-verified_against: kask/crates/hkask-regulation/src/cybernetics_loop/cycle.rs:387-516 (sense),519-552 (compute),554-677 (act),695-897 (route_action_as_alert); kask/crates/hkask-regulation/src/loops/actions.rs:121-172
+verified_date: 2026-12-26
+verified_against: kask/crates/hkask-regulation/src/cybernetics_loop/cycle.rs:384-514 (sense),517-548 (compute),552-720 (act),726-960 (route_action_as_alert); kask/crates/hkask-regulation/src/loops/actions.rs:122-186
 status: VERIFIED
 -->
 
 The separation also preserves the distinction between observation and causation.
 Inference recovery records explicitly carry `"causal_attribution": "unverified"`
-at `kask/crates/hkask-regulation/src/cybernetics_loop/cycle.rs:278`; seeing a
+at `kask/crates/hkask-regulation/src/cybernetics_loop/cycle.rs:312`; seeing a
 condition improve does not prove that advice caused the improvement.
 
 ## Why inference resilience is local
@@ -63,12 +63,12 @@ Inference admission and circuit state live at the Zed-facing inference boundary,
 where work can actually be admitted or rejected. The bridge controller owns the
 closed/open/half-open state machine, concurrency admission, completion receipts,
 and cancellation cleanup
-(`kask/crates/kask_bridge/src/inference_resilience.rs:11-58,60-205,207-275`).
+(`kask/crates/kask_bridge/src/inference_resilience.rs`).
 The bridge retains at most 256 unobserved events and reports any overflow as an
 explicit lost-id interval. `hkask-regulation` exposes a Zed-free observation
 contract—snapshot, ordered intervention receipts, permanent-failure receipts,
 the optional lost-id interval, and a cursor—through `InferenceResilienceSource`
-(`kask/crates/hkask-regulation/src/inference_resilience.rs:8-80`). This is the
+(`kask/crates/hkask-regulation/src/inference_resilience.rs:8-93`). This is the
 circuit-breaker pattern placed at the boundary that can stop work.[^nygard]
 
 ```mermaid
@@ -95,8 +95,8 @@ flowchart TD
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-REG-007
-verified_date: 2026-12-09
-verified_against: kask/crates/kask_bridge/src/inference_resilience.rs; kask/crates/kask_bridge/src/inference_chat.rs; kask/crates/hkask-regulation/src/inference_resilience.rs; kask/crates/hkask-regulation/src/cybernetics_loop/cycle.rs (sense_inference_resilience)
+verified_date: 2026-12-26
+verified_against: kask/crates/kask_bridge/src/inference_resilience.rs; kask/crates/kask_bridge/src/inference_chat.rs; kask/crates/hkask-regulation/src/inference_resilience.rs:8-93; kask/crates/hkask-regulation/src/cybernetics_loop/cycle.rs:168-380 (sense_inference_resilience)
 status: VERIFIED
 -->
 
@@ -139,18 +139,18 @@ primary durable review path: `route_action_as_alert` records the condition in th
 pending-alert ledger and delivers to the board; any board confirmation clears the
 pending retry, and a repeat comment on an open card (`Confirmed(None)`) suppresses
 duplicate live/archive events so the card's review record stays canonical
-(`kask/crates/hkask-regulation/src/cybernetics_loop/cycle.rs:628-824`). The live
+(`kask/crates/hkask-regulation/src/cybernetics_loop/cycle.rs:752-959`). The live
 Curation channel fires once per condition transition; recurrences carry
 `RuntimeAlert::occurrence_count` and do not re-emit
-(`kask/crates/hkask-regulation/src/cybernetics_loop/cycle.rs:744-768`). The
+(`kask/crates/hkask-regulation/src/cybernetics_loop/cycle.rs:825-853`). The
 Regulation archive is the fallback, persisted once per condition with failed
 persistence retried
-(`kask/crates/hkask-regulation/src/cybernetics_loop/cycle.rs:773-808`). When the
+(`kask/crates/hkask-regulation/src/cybernetics_loop/cycle.rs:856-953`). When the
 board is unavailable, archive retention remains the process-local authority while
 the bounded-cadence board retry continues; when no board, no archive, and no live
 channel ever accepted a condition, the `CRITICAL: Algedonic alert LOST` signal is
 emitted per occurrence — emission is deduped, loss never is
-(`kask/crates/hkask-regulation/src/cybernetics_loop/cycle.rs:819-822`).
+(`kask/crates/hkask-regulation/src/cybernetics_loop/cycle.rs:954-958`).
 
 ```mermaid
 sequenceDiagram
@@ -177,8 +177,8 @@ sequenceDiagram
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-REG-006
-verified_date: 2026-12-09
-verified_against: kask/crates/hkask-regulation/src/cybernetics_loop/cycle.rs:693-900 (route_action_as_alert: board delivery 752-773, live channel 825-853, archive fallback 856-891, honest LOST 893-898); kask/crates/hkask-regulation/src/cybernetics_loop/alert_ledger.rs:22-33,97-105 (bounded retry/repeat cadence and board_due); kask/crates/hkask-regulation/src/algedonic.rs:63-121 (AlertDeliveryOutcome, AlertEscalationSink)
+verified_date: 2026-12-26
+verified_against: kask/crates/hkask-regulation/src/cybernetics_loop/cycle.rs:726-959 (route_action_as_alert / route_action_as_alert_inner); kask/crates/hkask-regulation/src/cybernetics_loop/alert_ledger.rs:23-33,102-124 (bounded retry/repeat cadence and board_due); kask/crates/hkask-regulation/src/algedonic.rs:69-186 (AlertDeliveryOutcome, AlertEscalationSink)
 status: VERIFIED
 -->
 
