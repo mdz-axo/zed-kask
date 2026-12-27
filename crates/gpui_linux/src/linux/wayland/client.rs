@@ -3364,6 +3364,7 @@ impl Dispatch<wl_pointer::WlPointer, ()> for WaylandClientStatePtr {
                 }
             }
             wl_pointer::Event::Leave { .. } => {
+                log::warn!("[DIAG-menu] Wayland::wl_pointer::Leave");
                 state.pointer_native_view = None;
                 state.pointer_native_location = None;
                 if let Some(focused_window) = state.mouse_focused_window.clone() {

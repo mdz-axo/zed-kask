@@ -2098,6 +2098,7 @@ impl WaylandWindowStatePtr {
     }
 
     pub fn set_focused(&self, focus: bool) {
+        log::warn!("[DIAG-menu] Wayland::set_focused({})", focus);
         crate::fast::popup_host::wayland::activated(self, focus);
         self.state.borrow_mut().active = focus;
         if focus && self.frame_callbacks.borrow().requested.is_some() {

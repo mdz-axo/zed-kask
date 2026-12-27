@@ -718,6 +718,7 @@ impl FocusHandle {
     }
 
     /// Moves the focus to the element associated with this handle.
+    #[track_caller]
     pub fn focus(&self, window: &mut Window, cx: &mut App) {
         window.focus(self, cx)
     }
@@ -4345,10 +4346,19 @@ impl Window {
     }
 
     /// Move focus to the element associated with the given [`FocusHandle`].
+    #[track_caller]
     pub fn focus(&mut self, handle: &FocusHandle, cx: &mut App) {
         if !self.focus_enabled || self.focus == Some(handle.id) {
             return;
         }
+        let caller = std::panic::Location::caller();
+        log::warn!(
+            "[DIAG-menu] Window::focus {:?} -> {:?} caller={}:{}",
+            self.focus,
+            handle.id,
+            caller.file(),
+            caller.line()
+        );
 
         self.end_composition_before_focusing_native_view(handle.id, cx);
         self.focus = Some(handle.id);
@@ -5919,6 +5929,14 @@ impl Window {
         if previous_focus_path != current_focus_path
             || previous_window_active != current_window_active
         {
+            log::warn!(
+                "[DIAG-menu] Window::draw focus_change self.focus={:?} prev_path={:?} curr_path={:?} prev_active={} curr_active={}",
+                self.focus,
+                previous_focus_path,
+                current_focus_path,
+                previous_window_active,
+                current_window_active
+            );
             if !previous_focus_path.is_empty() && current_focus_path.is_empty() {
                 self.focus_lost_path = previous_focus_path.clone();
                 self.focus_lost_listeners
@@ -10604,6 +10622,26 @@ impl Window {
     fn dispatch_mouse_event(&mut self, event: &dyn Any, cx: &mut App) {
         crate::fast::dependencies::read_pointer(self);
         self.mouse_hit_test = self.pointer_hit_test(&self.rendered_frame);
+        if event.is::<crate::MouseDownEvent>() || event.is::<MouseUpEvent>() {
+            let uncached = if self.pointer_exited {
+                HitTest::default()
+            } else {
+                self.rendered_frame
+                    .hit_test_direct_uncached(self.mouse_position)
+            };
+            if self.mouse_hit_test.ids != uncached.ids
+                || self.mouse_hit_test.hover_hitbox_count != uncached.hover_hitbox_count
+            {
+                log::warn!(
+                    "[DIAG-menu] HitCache mismatch at {:?}: cached={:?} (hover={}) uncached={:?} (hover={})",
+                    self.mouse_position,
+                    self.mouse_hit_test.ids,
+                    self.mouse_hit_test.hover_hitbox_count,
+                    uncached.ids,
+                    uncached.hover_hitbox_count
+                );
+            }
+        }
 
         #[cfg(any(feature = "inspector", debug_assertions))]
         if self.is_inspector_picking(cx) {

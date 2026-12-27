@@ -2280,6 +2280,11 @@ impl ContextMenu {
                     }
                 }
 
+                log::warn!(
+                    "[DIAG-menu] ContextMenu::on_blur -> cancel (focus={:?}, window_focused={:?})",
+                    context_menu.focus_handle,
+                    window.focused(cx)
+                );
                 context_menu.cancel(&menu::Cancel, window, cx)
             },
         );
@@ -2477,6 +2482,10 @@ impl Render for ContextMenu {
                                     }
                                 }
 
+                                log::warn!(
+                                    "[DIAG-menu] ContextMenu::on_mouse_down_out pos={:?} -> cancel",
+                                    event.position
+                                );
                                 this.cancel(&menu::Cancel, window, cx)
                             },
                         ))

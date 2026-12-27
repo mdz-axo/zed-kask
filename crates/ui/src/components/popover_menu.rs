@@ -283,10 +283,22 @@ fn show_menu<M: ManagedView>(
     let Some(new_menu) = (builder)(window, cx) else {
         return;
     };
+    let new_focus = new_menu.focus_handle(cx);
+    log::warn!(
+        "[DIAG-menu] PopoverMenu::show_menu open new_focus={:?} prev_focus={:?}",
+        new_focus,
+        previous_focus_handle
+    );
     let menu2 = menu.clone();
 
     window
         .subscribe(&new_menu, cx, move |modal, _: &DismissEvent, window, cx| {
+            log::warn!(
+                "[DIAG-menu] PopoverMenu DismissEvent modal_focus={:?} contains_focused={} window_focused={:?}",
+                modal.focus_handle(cx),
+                modal.focus_handle(cx).contains_focused(window, cx),
+                window.focused(cx)
+            );
             if modal.focus_handle(cx).contains_focused(window, cx)
                 && let Some(previous_focus_handle) = previous_focus_handle.as_ref()
             {
@@ -369,6 +381,17 @@ impl<M: ManagedView> Element for PopoverMenu<M> {
         window.with_element_state(
             global_id.unwrap(),
             |element_state: Option<PopoverMenuElementState<M>>, window| {
+                if element_state.is_none()
+                    && self
+                        .trigger_handle
+                        .as_ref()
+                        .is_some_and(|h| h.is_deployed())
+                {
+                    log::warn!(
+                        "[DIAG-menu] PopoverMenu::request_layout element_state DROPPED while handle was deployed! id={:?}",
+                        self.id
+                    );
+                }
                 let element_state = element_state.unwrap_or_default();
                 let mut menu_layout_id = None;
 
@@ -491,6 +514,9 @@ impl<M: ManagedView> Element for PopoverMenu<M> {
                 window.on_mouse_event(move |_: &MouseDownEvent, phase, window, cx| {
                     if phase == DispatchPhase::Bubble && child_hitbox.is_hovered(window) {
                         if let Some(menu) = menu_handle.borrow().as_ref() {
+                            log::warn!(
+                                "[DIAG-menu] PopoverMenu::paint trigger MouseDown -> DismissEvent"
+                            );
                             menu.update(cx, |_, cx| {
                                 cx.emit(DismissEvent);
                             });
