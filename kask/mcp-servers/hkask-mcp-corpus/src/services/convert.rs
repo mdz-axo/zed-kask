@@ -436,7 +436,10 @@ impl<'a> ConvertService<'a> {
             }
             for result in &outcome.results {
                 if let Some(slot) = pages.get_mut(result.page_index) {
-                    *slot = result.text.clone();
+                    // Never let a blank OCR page wipe non-empty native text.
+                    if !result.text.trim().is_empty() || slot.trim().is_empty() {
+                        *slot = result.text.clone();
+                    }
                 }
             }
         }
@@ -1655,6 +1658,14 @@ pub(crate) fn filter_outcome_to_pages(
                 .iter()
                 .map(|t| t.split_whitespace().count())
                 .sum();
+            if filtered_plan.is_empty() {
+                let text = filtered_texts.join("\n\u{000c}");
+                return ExtractOutcome::Success {
+                    word_count: wc,
+                    text,
+                    structure: None,
+                };
+            }
             ExtractOutcome::PartialOcr {
                 page_texts: filtered_texts,
                 word_count: wc,

@@ -134,11 +134,16 @@ fn repetition_ratio(words: &[&str]) -> f32 {
         return 0.0;
     }
     let mut counts = std::collections::HashMap::new();
+    let mut total = 0usize;
     for shingle in words.windows(SHINGLE_WORDS) {
         *counts.entry(shingle).or_insert(0usize) += 1;
+        total += 1;
     }
-    let repeated = counts.values().filter(|c| **c > 1).count();
-    repeated as f32 / counts.len() as f32
+    if total == 0 {
+        return 0.0;
+    }
+    let repeated_occurrences: usize = counts.values().copied().filter(|&c| c > 1).sum();
+    repeated_occurrences as f32 / total as f32
 }
 
 #[cfg(test)]
