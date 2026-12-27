@@ -728,6 +728,13 @@ pub(crate) async fn configure_instead_of_remote(
         .await?;
     git.config_set(&format!("url.{clone_url}.insteadOf"), identity_url)
         .await?;
+    // Clear any stale `url.*.pushInsteadOf` entries targeting `identity_url`
+    // before writing the new push override (or resetting push to `clone_url`).
+    for (key, value) in git.config_regexp("^url\\..*\\.pushinsteadof$").await? {
+        if value == identity_url {
+            let _ = git.config_unset_all(&key).await;
+        }
+    }
     if let Some(push_url) = push_url.filter(|push_url| *push_url != clone_url) {
         git.config_set(&format!("url.{push_url}.pushInsteadOf"), identity_url)
             .await?;

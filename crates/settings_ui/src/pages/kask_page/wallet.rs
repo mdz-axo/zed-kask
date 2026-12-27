@@ -387,10 +387,11 @@ fn render_seed_block(window: &mut Window, cx: &mut Context<SettingsWindow>) -> A
             if let Some(error) = error {
                 block = block.child(Label::new(error).size(LabelSize::Small).color(Color::Error));
             }
+            let seed_revealed = cx.global::<WalletSecretState>().seed_revealed;
+            mnemonic_editor.update(cx, |ed, cx| ed.set_masked(!seed_revealed, cx));
             let editor_for_gen = mnemonic_editor.clone();
             let editor_for_toggle = mnemonic_editor.clone();
             let editor_for_save = mnemonic_editor.clone();
-            let seed_revealed = cx.global::<WalletSecretState>().seed_revealed;
             block
                 .child(mnemonic_editor)
                 .child(
