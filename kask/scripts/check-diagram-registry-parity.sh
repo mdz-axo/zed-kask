@@ -62,4 +62,41 @@ fences=$((total_fences - conceptual))
 
 [ "$fences" = "$records" ] || fail "implementation mermaid fences ($fences) != DIAGRAM_ALIGNMENT records ($records; $id_lines id lines minus $placeholders format placeholders)"
 [ "$fences" = "$rows" ] || fail "implementation mermaid fences ($fences) != DIAGRAMS_INDEX rows ($rows)"
-printf 'diagram parity gate: %s implementation fences (%s total - %s conceptual) = %s records = %s index rows\n' "$fences" "$total_fences" "$conceptual" "$records" "$rows"
+
+# Verify per-ID presence and verified_date parity between inline DIAGRAM_ALIGNMENT
+# blocks and DIAGRAMS_INDEX.md rows.
+date_mismatches=$(awk '
+  FNR==NR {
+    if (/^\| `DIAG-/) {
+      n = split($0, cols, "|")
+      id = cols[2]; gsub(/^[[:space:]`]+|[[:space:]`]+$/, "", id)
+      dt = ""
+      for (i = 3; i <= n; i++) {
+        c = cols[i]; gsub(/^[[:space:]]+|[[:space:]]+$/, "", c)
+        if (c ~ /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/) { dt = c; break }
+      }
+      idx[id] = dt
+    }
+    next
+  }
+  /<!-- DIAGRAM_ALIGNMENT/ { in_blk = 1; id = ""; dt = ""; next }
+  in_blk && /^id:[[:space:]]*DIAG-/ { id = $2; next }
+  in_blk && /^verified_date:/ { dt = $2; next }
+  in_blk && /-->/ {
+    in_blk = 0
+    if (id != "" && id !~ /^DIAG-</) {
+      if (!(id in idx)) {
+        printf "missing in index: %s (%s)\n", id, FILENAME
+      } else if (idx[id] != dt) {
+        printf "verified_date mismatch for %s: index=%s inline=%s (%s)\n", id, idx[id], dt, FILENAME
+      }
+    }
+  }
+' "$INDEX" $(find "$DOCS_ROOT" -name '*.md' ! -path "$INDEX" | sort))
+
+if [ -n "$date_mismatches" ]; then
+    printf '%s\n' "$date_mismatches" >&2
+    fail "DIAGRAM_ALIGNMENT vs DIAGRAMS_INDEX.md ID/date parity failed"
+fi
+
+printf 'diagram parity gate: %s implementation fences (%s total - %s conceptual) = %s records = %s index rows (IDs & dates aligned)\n' "$fences" "$total_fences" "$conceptual" "$records" "$rows"

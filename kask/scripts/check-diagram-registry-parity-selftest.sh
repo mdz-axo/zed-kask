@@ -61,4 +61,11 @@ rm "$tmp/docs/unregistered.md"
 DOCS_ROOT="$tmp/docs" bash "$gate" > /dev/null \
     || { echo "FAIL: parity gate aborted on a fence-less Proposed plan" >&2; exit 1; }
 
-echo "diagram parity selftest: passes balance, fails on violation, tolerates a fence-less plan"
+# Negative control: verified_date mismatch between inline DIAGRAM_ALIGNMENT and DIAGRAMS_INDEX.md must fail.
+sed -i 's/2026-10-05/2026-10-06/' "$tmp/docs/registered.md"
+if DOCS_ROOT="$tmp/docs" bash "$gate" > /dev/null 2>&1; then
+    echo "FAIL: parity gate accepted a verified_date mismatch between inline block and index" >&2
+    exit 1
+fi
+
+echo "diagram parity selftest: passes balance, fails on unregistered fence or date mismatch, tolerates a fence-less plan"
