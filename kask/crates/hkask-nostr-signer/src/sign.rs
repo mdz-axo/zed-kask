@@ -1249,11 +1249,11 @@ pub fn sign_nutzap_info(
             reason: "kind 10019 nutzap info must name between 1 and 8 https:// mints",
         });
     }
-    if !is_lower_sha256_hex(p2pk_pubkey_hex) {
-        return Err(SignError::InvalidList {
-            reason: "kind 10019 p2pk_pubkey_hex must be 64 lowercase hex characters",
-        });
-    }
+    let normalized_p2pk = hkask_nostr_core::validate_nip61_p2pk_pubkey(p2pk_pubkey_hex).map_err(
+        |_| SignError::InvalidList {
+            reason: "kind 10019 p2pk_pubkey_hex must be a 66-char 02-prefixed compressed hex key",
+        },
+    )?;
     let mut tags = Vec::with_capacity(relay_urls.len() + mint_urls.len() + 1);
     let mut seen_relays = std::collections::HashSet::new();
     for raw in relay_urls {
@@ -1279,7 +1279,7 @@ pub fn sign_nutzap_info(
             tags.push(vec!["mint".to_string(), url.to_string()]);
         }
     }
-    tags.push(vec!["pubkey".to_string(), p2pk_pubkey_hex.to_string()]);
+    tags.push(vec!["pubkey".to_string(), normalized_p2pk]);
     sign_verified_parts(key, NUTZAP_INFO_KIND, created_at, tags, "")
 }
 
@@ -2324,7 +2324,7 @@ mod tests {
                 1_700_000_000,
                 &["wss://nos.lol".into()],
                 &["https://intranet".into()],
-                &"a".repeat(64),
+                &format!("02{}", "a".repeat(64)),
             ),
             Err(SignError::InvalidList { .. })
         ));
@@ -2435,12 +2435,25 @@ mod tests {
             ]
         );
 
+        let p2pk = format!("02{}", "cc".repeat(32));
+        // Bare 64-hex x-only key must be refused per NIP-61.
+        assert!(matches!(
+            sign_nutzap_info(
+                &key,
+                1_700_000_000,
+                &["wss://nos.lol".into()],
+                &["https://mint.example.com".into()],
+                &"cc".repeat(32),
+            ),
+            Err(SignError::InvalidList { .. })
+        ));
+
         let nz = sign_nutzap_info(
             &key,
             1_700_000_000,
             &["wss://nos.lol".into()],
             &["https://mint.example.com".into()],
-            &"cc".repeat(32),
+            &p2pk,
         )
         .expect("10019 signs");
         assert_eq!(nz.kind(), NUTZAP_INFO_KIND);
@@ -2450,7 +2463,14 @@ mod tests {
                 .iter()
                 .any(|t| t == &["mint", "https://mint.example.com"])
         );
-        assert!(nz.tags().iter().any(|t| t == &["pubkey", &"cc".repeat(32)]));
+        assert!(nz.tags().iter().any(|t| t == &["pubkey", p2pk.as_str()]));
+        let parsed = hkask_nostr_core::parse_nutzap_info_tags(
+            &hex::encode(nz.pubkey()),
+            nz.kind(),
+            nz.tags(),
+        )
+        .expect("signed 10019 round-trips through hkask_nostr_core");
+        assert_eq!(parsed.p2pk_pubkey, p2pk);
     }
 
     #[test]

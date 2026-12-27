@@ -257,19 +257,23 @@ pub fn compose(spec: &ComposeSpec) -> Result<CompositionManifest> {
                 tensor.input == input && tensor.output == output,
                 "{name} dims differ across adapters"
             );
-            for column in 0..input {
-                for r in 0..tensor.rank {
-                    let value = tensor.a[column * tensor.rank + r];
-                    a_combined[column * rank + offset + r] = value;
+            // GGML stores tensors with `ne[0]` contiguous:
+            //   lora_a dims = [input, rank]  => element (col, r) at r * input + col
+            //   lora_b dims = [rank, output] => element (r, out) at out * rank + r
+            for r in 0..tensor.rank {
+                for column in 0..input {
+                    let value = tensor.a[r * input + column];
+                    a_combined[(offset + r) * input + column] = value;
                     if value != 0.0 {
                         union_columns[column] = true;
                     }
                 }
             }
-            for r in 0..tensor.rank {
-                for out in 0..output {
-                    b_combined[(offset + r) * output + out] =
-                        member.receipt.scale * member.receipt.alpha * tensor.b[r * output + out];
+            for out in 0..output {
+                for r in 0..tensor.rank {
+                    b_combined[out * rank + offset + r] = member.receipt.scale
+                        * member.receipt.alpha
+                        * tensor.b[out * tensor.rank + r];
                 }
             }
             offset += tensor.rank;
