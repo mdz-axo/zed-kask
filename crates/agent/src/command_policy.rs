@@ -290,20 +290,91 @@ fn find_rm_command_index(tokens: &[String]) -> Option<usize> {
         if base.eq_ignore_ascii_case("rm") {
             return Some(ix);
         }
-        // Step past transparent command wrappers (`sudo`, `env`, `command`) and their flags.
-        if matches!(
-            base.to_ascii_lowercase().as_str(),
-            "sudo" | "env" | "command"
-        ) {
+        // Step past transparent command wrappers (`sudo`, `env`, `command`),
+        // their flags, and any separate flag arguments (e.g. `sudo -u root`,
+        // `env -C /tmp`).
+        let lower = base.to_ascii_lowercase();
+        if matches!(lower.as_str(), "sudo" | "env" | "command") {
             ix += 1;
-            while ix < tokens.len() && tokens[ix].starts_with('-') {
+            while ix < tokens.len() {
+                let flag = &tokens[ix];
+                if flag == "--" {
+                    ix += 1;
+                    break;
+                }
+                if !flag.starts_with('-') || flag == "-" {
+                    break;
+                }
+                let takes_arg = wrapper_flag_takes_separate_arg(lower.as_str(), flag);
                 ix += 1;
+                if takes_arg && ix < tokens.len() {
+                    ix += 1;
+                }
             }
             continue;
         }
         return None;
     }
     None
+}
+
+fn wrapper_flag_takes_separate_arg(wrapper: &str, flag: &str) -> bool {
+    if flag.contains('=') {
+        return false;
+    }
+    match wrapper {
+        "sudo" => {
+            if let Some(long) = flag.strip_prefix("--") {
+                matches!(
+                    long,
+                    "user"
+                        | "group"
+                        | "host"
+                        | "prompt"
+                        | "role"
+                        | "type"
+                        | "command-timeout"
+                        | "close-from"
+                        | "chdir"
+                        | "chroot"
+                        | "other-user"
+                        | "login-class"
+                )
+            } else {
+                short_cluster_takes_separate_arg(flag, |c| {
+                    matches!(
+                        c,
+                        'u' | 'g' | 'h' | 'p' | 'r' | 't' | 'T' | 'C' | 'D' | 'R' | 'U' | 'c'
+                    )
+                })
+            }
+        }
+        "env" => {
+            if let Some(long) = flag.strip_prefix("--") {
+                matches!(long, "unset" | "chdir" | "split-string")
+            } else {
+                short_cluster_takes_separate_arg(flag, |c| matches!(c, 'u' | 'C' | 'S' | 'P'))
+            }
+        }
+        _ => false,
+    }
+}
+
+/// POSIX `getopt` short-option cluster scan: left-to-right, the first option
+/// that takes an argument consumes either the remainder of the same token
+/// (e.g. `-uroot` → does NOT consume the next token) or the next token (only
+/// when it is the final character of the cluster, e.g. `-nu root`).
+fn short_cluster_takes_separate_arg(flag: &str, takes_arg: impl Fn(char) -> bool) -> bool {
+    let Some(short) = flag.strip_prefix('-') else {
+        return false;
+    };
+    let mut chars = short.chars();
+    while let Some(c) = chars.next() {
+        if takes_arg(c) {
+            return chars.next().is_none();
+        }
+    }
+    false
 }
 
 fn is_catastrophic_rm_target(raw: &str) -> bool {
@@ -442,7 +513,18 @@ mod tests {
             "rm -rf \"/tmp/../../\"",
             "'/bin/rm' -rf /",
             "sudo rm -rf ~/*",
+            "sudo -u root rm -rf /",
+            "sudo -uroot rm -rf /",
+            "sudo -nuroot rm -rf /",
+            "sudo --user root rm -rf /",
+            "sudo -nu root -- rm -rf /",
             "env FOO=1 /usr/bin/rm -rf \"$HOME\"",
+            "env -C /tmp rm -rf /",
+            "env -C/tmp rm -rf /",
+            "env -u HOME rm -rf /",
+            "env -iC /tmp rm -rf /",
+            "env --chdir /tmp FOO=1 rm -rf /",
+            "command -p -- rm -rf /",
             "rm -rf ${HOME}/foo/..",
             "rm -rf .",
             "rm -rf \"./*\"",

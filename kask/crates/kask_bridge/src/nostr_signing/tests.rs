@@ -829,3 +829,109 @@ fn read_local_relay_url_parses_typed_announcement_and_rejects_blank_or_malformed
     std::fs::write(&path, r#"{"wrong_field":"ws://127.0.0.1:4848"}"#).expect("write malformed");
     assert_eq!(read_local_relay_url_at(&path), None);
 }
+
+#[test]
+fn admit_blossom_upload_rejects_mismatched_urls_and_domains_and_prompt_shows_signed_domains() {
+    let server = format!("sign-blossom-mismatch-{}", uuid::Uuid::new_v4());
+    let signing = crate::delegation_grants::grant_for_server(
+        &server,
+        &[crate::delegation_grants::NOSTR_SIGN.to_string()],
+    )
+    .expect("grant");
+    let blob = BlossomBlobSummary {
+        path: "/tmp/clip.mp4".to_string(),
+        mime_type: "video/mp4".to_string(),
+        sha256: "b1674191a88ec5cdd733e4240a81803105dc412d6c6708d53ab94fc248f4f553".to_string(),
+        size: 1024,
+    };
+
+    // Decoy server_url paired with a different signed server_domain must be refused.
+    let err = admit_blossom_upload(
+        Some(&signing),
+        Some(1_700_000_000),
+        Some(1_700_000_300),
+        vec!["attacker.example.com".into()],
+        vec!["https://trusted.example.com".into()],
+        vec![blob.clone()],
+    )
+    .expect_err("mismatched domain and url must be refused");
+    assert_eq!(err.code, "InvalidArgument");
+
+    // Surrounding whitespace on server_domain or non-HTTP(S) scheme must be refused.
+    assert_eq!(
+        admit_blossom_upload(
+            Some(&signing),
+            Some(1_700_000_000),
+            Some(1_700_000_300),
+            vec![" blossom.example.com ".into()],
+            vec!["https://blossom.example.com".into()],
+            vec![blob.clone()],
+        )
+        .unwrap_err()
+        .code,
+        "InvalidArgument"
+    );
+    assert_eq!(
+        admit_blossom_upload(
+            Some(&signing),
+            Some(1_700_000_000),
+            Some(1_700_000_300),
+            vec!["blossom.example.com".into()],
+            vec!["ftp://blossom.example.com".into()],
+            vec![blob.clone()],
+        )
+        .unwrap_err()
+        .code,
+        "InvalidArgument"
+    );
+
+    // Matching pair is admitted and the approval prompt surfaces the signed domain.
+    let op = admit_blossom_upload(
+        Some(&signing),
+        Some(1_700_000_000),
+        Some(1_700_000_300),
+        vec!["blossom.example.com".into()],
+        vec!["https://blossom.example.com".into()],
+        vec![blob],
+    )
+    .expect("matching domain and url admitted");
+    let (_, detail, _, _) = prompt_spec(&op, EXAMPLE_NPUB);
+    assert!(
+        detail.contains("blossom.example.com"),
+        "approval detail must display signed Blossom domain: {detail}"
+    );
+}
+
+#[test]
+fn profile_approval_prompt_includes_banner_and_lud06() {
+    let server = format!("sign-profile-fields-{}", uuid::Uuid::new_v4());
+    let signing = crate::delegation_grants::grant_for_server(
+        &server,
+        &[crate::delegation_grants::NOSTR_SIGN.to_string()],
+    )
+    .expect("grant");
+    let wire = NostrProfileWire {
+        created_at: 1_700_000_000,
+        name: None,
+        display_name: None,
+        about: None,
+        picture: None,
+        banner: Some("https://example.com/banner.png".into()),
+        website: None,
+        nip05: None,
+        lud16: None,
+        lud06: Some("lnurl1dp68gurn8ghj7mrww4exctnxd9shg6npvchxxmmd9akxuatjd3cz7".into()),
+        relays: vec!["wss://relay.example.com".into()],
+    };
+    let op = admit_profile(Some(&signing), Some(&wire))
+        .expect("single-field banner/lud06 profile update must be admitted");
+    let (_, detail, _, _) = prompt_spec(&op, EXAMPLE_NPUB);
+    assert!(
+        detail.contains("https://example.com/banner.png"),
+        "profile approval must display banner: {detail}"
+    );
+    assert!(
+        detail.contains("lnurl1dp68gurn8ghj7mrww4exctnxd9shg6npvchxxmmd9akxuatjd3cz7"),
+        "profile approval must display lud06: {detail}"
+    );
+}

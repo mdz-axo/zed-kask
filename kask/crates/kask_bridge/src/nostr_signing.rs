@@ -367,6 +367,51 @@ pub(crate) fn admit_blossom_upload(
             "the Blossom token must name between 1 and 8 server domains",
         ));
     }
+    if server_urls.len() != server_domains.len() {
+        return Err(refusal(
+            "InvalidArgument",
+            "Blossom server_urls must match server_domains one-to-one",
+        ));
+    }
+    for (raw_url, raw_domain) in server_urls.iter().zip(server_domains.iter()) {
+        let parsed = url::Url::parse(raw_url).map_err(|_| {
+            refusal(
+                "InvalidArgument",
+                format!("invalid Blossom server_url: {raw_url}"),
+            )
+        })?;
+        if !matches!(parsed.scheme(), "https" | "http") {
+            return Err(refusal(
+                "InvalidArgument",
+                format!("Blossom server_url must use http or https: {raw_url}"),
+            ));
+        }
+        let Some(host) = parsed.host_str() else {
+            return Err(refusal(
+                "InvalidArgument",
+                format!("Blossom server_url has no host: {raw_url}"),
+            ));
+        };
+        if raw_domain != raw_domain.trim() {
+            return Err(refusal(
+                "InvalidArgument",
+                format!("Blossom server_domain contains surrounding whitespace: '{raw_domain}'"),
+            ));
+        }
+        let host_lower = host.to_ascii_lowercase();
+        let host_with_port = parsed.port().map(|port| format!("{host_lower}:{port}"));
+        let domain_lower = raw_domain.to_ascii_lowercase();
+        let matches_host =
+            domain_lower == host_lower || host_with_port.as_deref() == Some(domain_lower.as_str());
+        if !matches_host {
+            return Err(refusal(
+                "InvalidArgument",
+                format!(
+                    "Blossom server_domain '{raw_domain}' does not match server_url '{raw_url}'"
+                ),
+            ));
+        }
+    }
     if blobs.is_empty() || blobs.len() > MAX_MEDIA_ATTACHMENTS {
         return Err(refusal(
             "InvalidArgument",
@@ -1173,9 +1218,11 @@ pub(crate) fn admit_profile(
         &payload.display_name,
         &payload.about,
         &payload.picture,
+        &payload.banner,
         &payload.website,
         &payload.nip05,
         &payload.lud16,
+        &payload.lud06,
     ]
     .iter()
     .any(|f| f.as_deref().is_some_and(|s| !s.trim().is_empty()));
@@ -1787,10 +1834,17 @@ fn prompt_spec(
             )
         }
         NostrSignOperation::BlossomUpload {
-            server_urls, blobs, ..
+            server_domains,
+            server_urls,
+            blobs,
+            ..
         } => (
             upload_approval_text(&configured_npub, server_urls),
-            upload_approval_detail(blobs),
+            format!(
+                "Signed Blossom domains: {}\n{}",
+                server_domains.join(", "),
+                upload_approval_detail(blobs)
+            ),
             [UPLOAD_APPROVE_LABEL, UPLOAD_DECLINE_LABEL],
             "the operator did not approve the media upload; nothing was signed or uploaded",
         ),
@@ -1945,11 +1999,17 @@ fn prompt_spec(
             if let Some(v) = &profile.lud16 {
                 lines.push(format!("Lightning Address (lud16): {v}"));
             }
+            if let Some(v) = &profile.lud06 {
+                lines.push(format!("Legacy LNURL (lud06): {v}"));
+            }
             if let Some(v) = &profile.website {
                 lines.push(format!("Website: {v}"));
             }
             if let Some(v) = &profile.picture {
                 lines.push(format!("Picture: {v}"));
+            }
+            if let Some(v) = &profile.banner {
+                lines.push(format!("Banner: {v}"));
             }
             lines.push(format!("Relays: {}", profile.relays.join(", ")));
             (
