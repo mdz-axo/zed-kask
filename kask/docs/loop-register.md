@@ -1,14 +1,21 @@
 ---
 title: "Loop Register — zed-kask canonical loops"
 audience: [developers, architects, agents, operators]
-last_updated: 2026-12-23
-version: "0.27.1"
+last_updated: 2026-12-26
+version: "0.27.2"
 status: "Active"
 domain: "Cross-cutting"
 mds_categories: [domain, composition, trust, lifecycle]
 ---
 
 # Loop Register
+
+| Need | Section |
+| --- | --- |
+| Current L8/L9 goal & forecast cutover rules | [Current goal/forecast cutover](#current-goalforecast-cutover--2026-10-20) |
+| Active inventory of all 21 loop records (20 live + L20 retired) | [Current register](#current-register-2026-12-16) |
+| Re-anchored `file:line@sym` citation table (Pass 4) | [Citation re-map record](#citation-re-map-record--pass-4-2026-10-24-post-drift-wave) |
+| Audit method, row criteria, and scope | [Method and scope](#method-and-scope) |
 
 ## Current goal/forecast cutover — 2026-10-20
 
@@ -71,52 +78,28 @@ shows the continuation error instead of ending silently.
 
 ## Citation re-map record — Pass 4 (2026-10-24, post-drift wave)
 
-The 2026-10-19..24 window (dual-axis scaffold hoist `71c2ce5119`, JSON-text
-tool-argument codec `fd79beb00d`, media workflow and Reduct retirements,
-skill lesson-capture machinery removal, dead-code residue cleanup) shifted
-source lines across most of the tree this register cites. The deep citation
-audit (card 68518cb7 census) found 166 of this register's citations in
-shifted regions. The rows whose cited symbol is recoverable were re-anchored
-to current lines in this pass: `build_mcp_server_env` `kask/crates/kask_bridge/src/mcp_servers/env.rs:315@build_mcp_server_env`;
-the tick telemetry decision `kask/crates/hkask-regulation/src/cybernetics_loop.rs:715-788@CyberneticsLoop::loop_telemetry_decision` (`submit_rollout_impact_check` removed 2026-10-31);
-`set_experimentation_health_source` `kask/crates/hkask-regulation/src/cybernetics_loop.rs:570@CyberneticsLoop::set_experimentation_health_source`; `ExperimentationHealthSensor`
-`kask/crates/hkask-regulation/src/sensor_provider.rs:629@ExperimentationHealthSensor` with `observe` `kask/crates/hkask-regulation/src/sensor_provider.rs:642@ExperimentationHealthSensor::observe`; the IPC `dispatch` call
-`kask/crates/kask_bridge/src/inference_ipc_server.rs:830` with the Embed arm `:961-975`;
-`corpus_ground_generated_qa` `kask/mcp-servers/hkask-mcp-corpus/src/tools/corpus.rs:475@CorpusServer::corpus_ground_generated_qa`; `process_inbox`
-`kask/crates/hkask-regulation/src/cybernetics_loop.rs:665-680@CyberneticsLoop::process_inbox`; `kanban_goal_create`
-`kask/mcp-servers/hkask-mcp-kata-kanban/src/hkask_mcp_kata_kanban.rs:451-488`; `kanban_goal_list`
-`kask/mcp-servers/hkask-mcp-kata-kanban/src/hkask_mcp_kata_kanban.rs:560-600`; `run`/`tick` `kask/crates/hkask-regulation/src/metacognition.rs:264`/`:323`; `Deviation`
-`kask/crates/hkask-regulation/src/loops/signals.rs:248-259` (`escalate_exhausted_checks` removed 2026-10-31).
+The 2026-10-19..24 refactoring window (`71c2ce5119`, `fd79beb00d`, media retirements, and dead-code cleanup) shifted source lines across the tree. The deep citation audit (`68518cb7`) found 166 citations in shifted regions and re-anchored recoverable symbols:
 
-The remaining shifted citations stay as dated evidence: each entry's
-`file:line` addresses describe the tree at that entry's audit date (the
-historical-snapshots rule above). Re-anchor a row with
-`kask/scripts/resolve-citation-anchor.sh` at consultation time when a row
-is used as a live claim. The 2026-09-28 Pass-2 verification rows (e.g. the
-L2 row citing `metacognition.rs:346/:405` as "all exact") record that
-pass's state and predate this wave — the current lines for that row are
-`metacognition.rs:264/:323`.
+| Symbol | Live anchor (verified 2026-12-26) | Notes |
+| --- | --- | --- |
+| `build_mcp_server_env` | `kask/crates/kask_bridge/src/mcp_servers/env.rs:315@build_mcp_server_env` | — |
+| `loop_telemetry_decision` | `kask/crates/hkask-regulation/src/cybernetics_loop.rs:715-788@CyberneticsLoop::loop_telemetry_decision` | `submit_rollout_impact_check` removed 2026-10-31 |
+| `set_experimentation_health_source` | `kask/crates/hkask-regulation/src/cybernetics_loop.rs:570@CyberneticsLoop::set_experimentation_health_source` | — |
+| `ExperimentationHealthSensor` / `observe` | `kask/crates/hkask-regulation/src/sensor_provider.rs:629@ExperimentationHealthSensor`, `:642@ExperimentationHealthSensor::observe` | — |
+| IPC `dispatch` / `dispatch_embed` | `kask/crates/kask_bridge/src/inference_ipc_server.rs:1179`, `:1452` | Re-anchored from Pass-4 `:830` / `:961-975` |
+| `corpus_ground_generated_qa` | `kask/mcp-servers/hkask-mcp-corpus/src/tools/corpus.rs:475@CorpusServer::corpus_ground_generated_qa` | — |
+| `process_inbox` | `kask/crates/hkask-regulation/src/cybernetics_loop.rs:665-680@CyberneticsLoop::process_inbox` | — |
+| `kanban_goal_create` / `kanban_goal_list` | `kask/mcp-servers/hkask-mcp-kata-kanban/src/tools_boards.rs:280`, `:405` | Moved from `hkask_mcp_kata_kanban.rs` |
+| `run` / `tick` | `kask/crates/hkask-regulation/src/metacognition.rs:380`, `:473` | Re-anchored from Pass-4 `:264` / `:323` |
+| `Deviation` | `kask/crates/hkask-regulation/src/loops/signals.rs:265` | `escalate_exhausted_checks` removed 2026-10-31 |
 
+Remaining shifted citations stay as dated historical evidence describing the tree at each entry's audit date. Re-anchor any row with `kask/scripts/resolve-citation-anchor.sh` before citing it as a live claim.
 
-One row per canonical loop: a persistent feedback or control cycle with an
-identifiable sense → orient → decide → act → observe path. This register is
-the audit's worklist for the Canonical Loop Audit & Consolidation program
-(operator spec, 2026-09-27): Phase 1 maps each row's functional graph, Phase 2
-detects bugs/impedances, Phase 3 consolidates under the deletion test, Phase 4
-verifies and scores the Phase 0 predictions recorded here.
+## Method and scope
 
-**Method.** Rows were derived from the tree on 2026-09-27 (directory walks +
-targeted greps; every entry point was located in the working tree, not recalled
-from memory). This Phase 0 refresh also checked all 19 core-crate and 12 MCP
-server package directories against the register and sampled the zed-side
-integration points; it does not claim an exhaustive call-graph proof. A row is
-separate when it has its own trigger, retained state and observable return path;
-a straight-through request or a stage of another cycle stays folded into that
-row. Row detail is entry-point-level for Phase 0; Phase 1 deepens each unaudited
-row to a full functional graph with one IS citation per node. Earlier commits
-already executed Phase 1–3 on L3, L4, L8 and L14; this refresh neither
-retroactively authorizes those commits. The operator subsequently approved proceeding;
-each further slice still has its own graph and validation gate.
+Each row records one canonical loop: a persistent feedback or control cycle with an identifiable `sense → orient → decide → act → observe` path. This register is the worklist for the Canonical Loop Audit & Consolidation program (2026-09-27). Phase 1 maps functional graphs, Phase 2 detects bugs and impedances, Phase 3 consolidates under the deletion test, and Phase 4 verifies Phase 0 predictions.
+
+**Derivation method:** The 2026-09-27 audit derived rows from the working tree via directory walks and targeted greps. That Phase 0 refresh checked all 19 core-crate directories (as of 2026-09-27) and 12 MCP server package directories, plus sampled Zed-side integration points; it is not an exhaustive call-graph proof. A loop earns a separate row only when it owns a distinct trigger, retained state, and observable return path. Straight-through requests stay folded into their parent cycle. Earlier commits executed Phases 1–3 on L3, L4, L8, and L14; each subsequent slice carries its own functional graph and validation gate.
 
 **Prediction semantics.** Each row carries a Phase 0 calibration prior —
 (expected defect count / expected impedance count / confidence). These are

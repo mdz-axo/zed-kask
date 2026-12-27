@@ -195,7 +195,7 @@ vocabulary: `implements`, `constrained-by`, `derived-from`.
 | DIAG-COND-004 | compression + spillover bridge | `kask/crates/kask_bridge/src/condenser_bridge.rs:42-125` | code-only — no published reference model cited | — |
 | DIAG-ERD-CREDENTIAL-RESOLUTION-001 | credential requirement → context resolution | `kask/crates/hkask-mcp-server/src/server/credentials.rs:1-80` | code-only — no published reference model cited | — |
 | DIAG-FUNCTIONAL-001 | ask-trigger, on-demand skills, and D58 goal lifecycle | `crates/agent/src/templates/system_prompt.hbs`; `kask/mcp-servers/hkask-mcp-kata-kanban/src/hkask_mcp_kata_kanban.rs:451,499,540` | code-only — no published reference model cited | — |
-| DIAG-IC-017 | kanban server/service/store/goal model | `kask/mcp-servers/hkask-mcp-kata-kanban/src/hkask_mcp_kata_kanban.rs:2138` | KANBAN_GUIDE, GOAL_MODELS | constrained-by |
+| DIAG-IC-017 | kanban server/service/store/goal model | `kask/mcp-servers/hkask-mcp-kata-kanban/src/hkask_mcp_kata_kanban.rs:21-45` | KANBAN_GUIDE, GOAL_MODELS | constrained-by |
 | DIAG-INF-004 | child → IPC → registry inference | `kask/crates/hkask-inference/src/hkask_inference.rs:219-291` | MCP_SPEC | constrained-by |
 | DIAG-INF-005 | capability routing and media provider selection | `kask/crates/hkask-inference/src/hkask_inference.rs:179-417` | GOOD_REG | constrained-by |
 | DIAG-INF-PROVIDER | provider/config descriptors | `kask/crates/hkask-inference/src/config.rs:38-158` | code-only — no published reference model cited | — |

@@ -1,8 +1,8 @@
 ---
 title: "MCP Server Registry — Reference"
 audience: [developers, architects, agents]
-last_updated: 2026-12-24
-version: "0.50.2"
+last_updated: 2026-12-26
+version: "0.50.3"
 status: "Active"
 domain: "Composition"
 mds_categories: [composition, domain]
@@ -10,8 +10,16 @@ mds_categories: [composition, domain]
 
 # MCP Server Registry
 
-**Diataxis type:** Reference
-**Status:** Active (document revision v0.50.0; product release 0.42.3)
+**Diataxis type:** Reference · **Status:** Active (v0.50.3)
+
+| Need | Section |
+| --- | --- |
+| 12 workspace servers + 273 tool counts | [Server Catalog](#server-catalog) |
+| External Ardia browser server & installer contract | [External built-in executables](#external-built-in-executables) |
+| Per-server `tool_surface_pin!` sites | [Count verification](#count-verification-unified-2026-10-05-re-verified-2026-12-26) |
+| Shared bootstrap, identity, dispatch, and governance patterns | [Common Patterns](#common-patterns) |
+| Mandatory `Parameters<T>` contract-test standard | [Testing standard](#testing-standard) |
+| Superforecasting / `hkask-forecast` / Scenarios stack | [The Forecasting Stack](#the-forecasting-stack-three-layer-architecture) |
 
 > Built-in MCP servers shipped with hKask and launched by the in-process governed
 > `McpRuntime` as child processes over stdio (D3 — single spawn authority since 2026-08-29; kask
@@ -51,11 +59,32 @@ mds_categories: [composition, domain]
 |--------|----------------------|---------|-----------------------|
 | Ardia | `ardia` on `PATH`, launched as `ardia mcp` (loads by default like every other built-in; `kask.mcp.overrides.ardia = false` turns it off); `ARDIA_DATA_DIR` targets the shared embedded profile. Under global `Allow`, destructive curator memory tools (`memory_resolve_contradiction`, `curator_memory_prune`, `curator_memory_dedup`) default to `Confirm` with actual tool input rendered before dispatch (`crates/agent/src/tool_permissions.rs:62-72`, `crates/agent/src/tools/context_server_registry.rs:763-773`). Ardia ships no per-tool entry: browser tools follow the ordinary permission decision — allowed under global `allow`, prompted under `confirm`, blocked under `deny`, with an explicit per-tool rule winning (`crates/agent/src/tool_permissions.rs:1010-1070`) | Browser profiles, persistent JavaScript REPL, and structured browse commands through Ardia's own browse daemon | The pinned upstream [`tools.ts`](https://github.com/ardia-browser/plugins/blob/207ff94264c81a9145e9fd9db26fc831aca06d38/plugins/cli/ts/src/mcp/tools.ts) defines `browser_profiles`, `browser_repl`, and `browser_act`; its separate `--read-only` variant substitutes `browser_read`. Installed-version parity, live discovery, and every recipe are **NOT RUN** in this change |
 
-The installer downloads Ardia's catalog-pinned official `cli-plugin` archive, verifies its checksum record and actual digest, requires the `cli/` plugin layout, and stages it in the shared embedded profile. Public custom version/SHA overrides are refused; an offline URL override must serve bytes matching the bundled catalog pin. At editor startup the custom host sends each non-current stage through Ardia's canonical `install_official_archive` before removing it; Ardia's manager owns manifest validation, receipts, approval, leases, `ProgramsV3` reconciliation, adoption, and program linking. A verified current copy returns before manager mutation and leaves the stage untouched, explicitly not validated or consumed, rather than stopping/reinstalling the plugin or deleting an unvalidated archive. The installer does not extract or execute the plugin archive, manually create `current`, edit shell profiles, refresh skills, or run `ardia computer refresh`; when the program is already current it does record the control approval for every executable in the program folder (the peer Ardia sees is `bin/ardia-core`, not the `ardia` launcher); editor startup records the same entries after Ardia links the program, which covers a fresh profile. Installer, host, and MCP share `HKASK_ARDIA_DATA_DIR` then `ARDIA_DATA_DIR` precedence; relative overrides always resolve under the default zed-kask data root, Rust warns when a custom root is active, and the no-override default profile is unchanged. Fresh-profile headless evidence covers non-current copy verification with no running plugin or program links, plus current-copy no-op preservation, not enabled-plugin runtime, grant/activation, or control-socket state. Verification reports artifact presence; the control-approval probe is opt-in (`HKASK_ARDIA_CONTROL_PROBE=true`) and reports `approved`, `waiting` or `denied`. The MCP handshake itself is always labelled **NOT RUN**. Other external executables are verified on `PATH`. `kask/scripts/build/mcp-servers-external.txt` reconciles this inventory with the canonical catalog, while the workspace tool-count arithmetic below remains limited to the 12 Rust workspace servers.
+#### Ardia plugin staging, startup handoff, and data-root precedence
 
-### Count verification (unified 2026-10-05; re-verified 2026-12-18)
+- **Installer staging:** The installer downloads Ardia's catalog-pinned official `cli-plugin` archive, verifies its checksum record and digest, requires the `cli/` layout, and stages it in the shared embedded profile. Public custom version/SHA overrides are refused; offline URL overrides must serve bytes matching the bundled catalog pin. The installer does not extract or execute the archive, create `current`, edit shell profiles, refresh skills, or run `ardia computer refresh`.
+- **Startup handoff:** At editor startup, the host passes each non-current stage to Ardia's `install_official_archive` before removing it. Ardia's manager owns manifest validation, receipts, approval, leases, `ProgramsV3` reconciliation, adoption, and program linking. A verified current copy returns before manager mutation and leaves the stage untouched (explicitly not validated or consumed).
+- **Control approval:** When the program is already current, the installer records control approval for every executable in the program folder (Ardia sees `bin/ardia-core`, not the `ardia` launcher). Editor startup records the same entries after Ardia links a fresh profile.
+- **Data-root precedence:** Installer, host, and MCP share `HKASK_ARDIA_DATA_DIR`, then `ARDIA_DATA_DIR`. Relative overrides resolve under the default zed-kask data root, Rust warns when a custom root is active, and the default profile is unchanged.
+- **Verification scope:** Fresh-profile headless evidence covers non-current copy verification (without running plugins or program links) and current-copy no-op preservation—not enabled-plugin runtime, grants, or control-socket state. Verification reports artifact presence; the control-approval probe is opt-in (`HKASK_ARDIA_CONTROL_PROBE=true`, reporting `approved`, `waiting`, `denied`, or `absent`). The MCP handshake itself is always labelled **NOT RUN**. Other external executables are verified on `PATH`. `kask/scripts/build/mcp-servers-external.txt` reconciles this inventory with `BUILT_IN_MCP_SERVERS`, while workspace tool-count arithmetic below covers only the 12 Rust workspace servers.
 
-Every server pins its exact tool surface with the shared `tool_surface_pin!` macro (landed `ede1ba0ca8`, 2026-10-05): one macro call pins the exact tool count and the generated `TOOL_NAMES` set against the live router, so additions, drops, and same-count renames fail CI instead of degrading to tool-not-found. `kask/scripts/check-mcp-registration.sh` gates on the pin's presence for every server in `mcp-servers.txt` (CI: `.github/workflows/kask-invariants.yml`). Live pin sites: corpus 20 (`hkask_mcp_corpus.rs` → `tool_surface_is_exactly_20_registered_tools`), curator 19 (`hkask_mcp_curator.rs` → `tool_surface_is_exactly_19_registered_tools`), experimentation 10 (`hkask_mcp_experimentation.rs` → `tool_surface_is_exactly_10_registered_tools`), git-nostr 24 (`hkask_mcp_git_nostr.rs` → `tool_surface_is_exactly_24_registered_tools`), kata-kanban 29 (`hkask_mcp_kata_kanban.rs` → `tool_surface_is_exactly_29_registered_tools`), media 81 (`tool_surface_tests.rs` → `tool_surface_is_exactly_81_registered_tools`), nostr-blossom 3 (`hkask_mcp_nostr_blossom.rs` → `tool_surface_is_exactly_3_registered_tools`), nostr-client 31 (`hkask_mcp_nostr_client.rs` → `tool_surface_is_exactly_31_registered_tools`), nostr-relay 6 (`hkask_mcp_nostr_relay.rs` → `tool_surface_is_exactly_6_registered_tools`), research 11 (`hkask_mcp_research.rs` → `tool_surface_is_exactly_11_registered_tools`), scenarios 28 (`hkask_mcp_scenarios.rs` → `tool_surface_is_exactly_28_registered_tools`), wallet 11 (`hkask_mcp_wallet.rs` → `tool_surface_is_exactly_11_registered_tools`).
+### Count verification (unified 2026-10-05; re-verified 2026-12-26)
+
+Every workspace server pins its exact tool count and generated `TOOL_NAMES` set with `tool_surface_pin!` (`ede1ba0ca8`), so additions, drops, and same-count renames fail CI. `kask/scripts/check-mcp-registration.sh` gates on the pin's presence for every server in `kask/scripts/build/mcp-servers.txt` (CI: `.github/workflows/kask-invariants.yml`).
+
+Live pin sites (parsed by `kask/scripts/check-mcp-readme-counts.sh`):
+
+- corpus 20 (`hkask_mcp_corpus.rs` → `tool_surface_is_exactly_20_registered_tools`)
+- curator 19 (`hkask_mcp_curator.rs` → `tool_surface_is_exactly_19_registered_tools`)
+- experimentation 10 (`hkask_mcp_experimentation.rs` → `tool_surface_is_exactly_10_registered_tools`)
+- git-nostr 24 (`hkask_mcp_git_nostr.rs` → `tool_surface_is_exactly_24_registered_tools`)
+- kata-kanban 29 (`hkask_mcp_kata_kanban.rs` → `tool_surface_is_exactly_29_registered_tools`)
+- media 81 (`tool_surface_tests.rs` → `tool_surface_is_exactly_81_registered_tools`)
+- nostr-blossom 3 (`hkask_mcp_nostr_blossom.rs` → `tool_surface_is_exactly_3_registered_tools`)
+- nostr-client 31 (`hkask_mcp_nostr_client.rs` → `tool_surface_is_exactly_31_registered_tools`)
+- nostr-relay 6 (`hkask_mcp_nostr_relay.rs` → `tool_surface_is_exactly_6_registered_tools`)
+- research 11 (`hkask_mcp_research.rs` → `tool_surface_is_exactly_11_registered_tools`)
+- scenarios 28 (`hkask_mcp_scenarios.rs` → `tool_surface_is_exactly_28_registered_tools`)
+- wallet 11 (`hkask_mcp_wallet.rs` → `tool_surface_is_exactly_11_registered_tools`)
 
 Per-server specifics that survive the unification: the curator pin additionally asserts the removed escalation/advice-review tools stay unregistered (`curator_escalations`, `curator_escalation_resolve`, `curator_escalation_dismiss`, `curator_escalation_dismiss_by_pattern`, `curator_advice_mark_applied`, `curator_advice_reviews`); the experimentation tool-behavior suite drives every tool end-to-end over the real engine actor (`tests/tool_behavior.rs`).
 
@@ -70,7 +99,7 @@ All workspace-built servers follow these patterns (the external Ardia executable
 3. **Tool dispatch:** wrap each tool body in `execute_tool(self, "tool_name", async { ... })`. It emits the `reg.tool` span and serializes errors; ontology concepts belong in structured tool output, not span tags (`kask/crates/hkask-mcp-server/src/server.rs`). Thread-level memory is the richer narrative path; per-tool debug logging remains available at the call site.
 4. **Tool routing:** use rmcp's `#[tool(description = "...")]` on tool methods and `#[tool_router(...)]` on the impl blocks that generate routers. Servers with multiple tool impls sum those sub-routers and wire the result with `#[tool_handler(router = Self::combined_router())]`; single-router servers may use `#[tool_router(server_handler)]` directly. Current examples are Scenarios (`kask/mcp-servers/hkask-mcp-scenarios/src/hkask_mcp_scenarios.rs`, which sums `scenario_router` + `equity_forecast_router`) and Research (`kask/mcp-servers/hkask-mcp-research/src/hkask_mcp_research.rs:179`).
 5. **Error type:** `McpToolError` for tool-level errors, domain `Error` enums (via `thiserror`) for computation errors.
-6. **Governance:** `McpRuntime::invoke` (`kask/crates/hkask-mcp/src/runtime.rs`) **meters and dispatches; it does not authorize.** Every dispatch path first validates arguments against the tool's discovered input schema and returns `invalid_argument` before any side effect (`runtime.rs:2037-2054`). The pipeline then charges one call against the agent's per-window runaway ceiling → dispatch → emit the `reg.tool` span. Its fourth argument, `agent: WebID`, is an accounting identity, not a credential. The only authorization-related pre-dispatch refusal is `EnergyBudgetExceeded` (the runaway-loop breaker; the cap refills on its own monotonic window, independent of regulation ticks); schema validation is a separate binding rung. Tool authority is enforced at boundaries whose list the caller does not choose: the per-request `tool_allowlist` on the inference IPC `CreateWorktreeThread` dispatch (`kask/crates/kask_bridge/src/inference_ipc_server.rs`, fail-closed on missing narrowing) and the per-server MCP env/credential allowlists. The composition root passes the `Arc<McpRuntime>` directly wherever the runtime is needed (no adapter).
+6. **Governance:** `McpRuntime::invoke` (`kask/crates/hkask-mcp/src/runtime.rs`) **meters and dispatches; it does not authorize.** Every dispatch path first validates arguments against the tool's discovered input schema and returns `invalid_argument` before any side effect (`kask/crates/hkask-mcp/src/runtime.rs:2591-2592`). The pipeline then charges one call against the agent's per-window runaway ceiling → dispatch → emit the `reg.tool` span. Its fourth argument, `agent: WebID`, is an accounting identity, not a credential. The only authorization-related pre-dispatch refusal is `EnergyBudgetExceeded` (the runaway-loop breaker; the cap refills on its own monotonic window, independent of regulation ticks); schema validation is a separate binding rung. Tool authority is enforced at boundaries whose list the caller does not choose: the per-request `tool_allowlist` on the inference IPC `CreateWorktreeThread` dispatch (`kask/crates/kask_bridge/src/inference_ipc_server.rs`, fail-closed on missing narrowing) and the per-server MCP env/credential allowlists. The composition root passes the `Arc<McpRuntime>` directly wherever the runtime is needed (no adapter).
 
 ## Testing standard
 
@@ -215,12 +244,10 @@ does not fail CI:[^fagan-inspection]
 4. **Compare:** use declared references on matched events/weights/lead times,
    retaining unresolved fractions and dependence. A lower historical score alone
    does not demonstrate learning. Skill is undefined for zero reference loss.
-### The `compute` action
 
-The deterministic `hkask_forecast::*` primitives are invoked by the model directly via the
-`lisp_eval` agent tool (wrapping `hkask_lisp::eval_sandboxed_with_budget`) when a SKILL.md
-instructs it to. Within the superforecasting skill's eight-stage pipeline, `lisp_eval` drives
-deterministic checks (executed live through `lisp_eval`; receipts in the skill-audit records):
+### Deterministic checks via `lisp_eval`
+
+The model runs deterministic checks directly through the built-in `lisp_eval` agent tool (native host execution routes through `evaluate_lisp_controlled` → `hkask_lisp::eval_sandboxed_with_cancellation`, see [`lisp-eval-dialect.md`](../lisp-eval-dialect.md)) when a `SKILL.md` instructs it to. Within the superforecasting skill's eight-stage pipeline, `lisp_eval` drives these checks:
 
 | Stage | Tool | Form | Role |
 |-------|------|------|------|
