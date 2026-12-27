@@ -29,10 +29,10 @@ impl WebSearchProvider for BraveProvider {
     }
 
     async fn search(&self, query: &SearchQuery) -> Result<ProviderSearchOutput, WebError> {
-        let mut params: Vec<(&str, String)> = vec![
-            ("q", query.query.clone()),
-            ("count", query.num_results.to_string()),
-        ];
+        // Brave Web Search API rejects `count > 20` with HTTP 422/400.
+        let count = query.num_results.clamp(1, 20);
+        let mut params: Vec<(&str, String)> =
+            vec![("q", query.query.clone()), ("count", count.to_string())];
         if let Some(ref freshness) = query.freshness {
             params.push(("freshness", freshness_brave(freshness)));
         }

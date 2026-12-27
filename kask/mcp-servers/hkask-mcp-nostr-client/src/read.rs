@@ -446,8 +446,10 @@ impl Session {
             largest_answer = largest_answer.max(events.len());
             let usable = match outcome {
                 ReadOutcome::Complete | ReadOutcome::OverLimit => true,
-                ReadOutcome::TimedOut | ReadOutcome::Disconnected => !events.is_empty(),
-                ReadOutcome::Closed { .. } | ReadOutcome::NotConnected(_) => false,
+                ReadOutcome::TimedOut | ReadOutcome::Disconnected | ReadOutcome::Closed { .. } => {
+                    !events.is_empty()
+                }
+                ReadOutcome::NotConnected(_) => false,
             };
             if usable {
                 served += 1;

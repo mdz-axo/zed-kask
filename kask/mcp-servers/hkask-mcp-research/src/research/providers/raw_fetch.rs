@@ -213,7 +213,26 @@ fn body_kind(media_type: Option<&str>, body: &str) -> BodyKind {
         Some(mime)
             if ["image/", "audio/", "video/", "font/"]
                 .iter()
-                .any(|prefix| mime.starts_with(prefix)) =>
+                .any(|prefix| mime.starts_with(prefix))
+                || matches!(
+                    mime,
+                    "application/zip"
+                        | "application/gzip"
+                        | "application/x-gzip"
+                        | "application/x-tar"
+                        | "application/x-bzip2"
+                        | "application/x-xz"
+                        | "application/x-7z-compressed"
+                        | "application/x-rar-compressed"
+                        | "application/wasm"
+                        | "application/msword"
+                        | "application/vnd.ms-excel"
+                        | "application/vnd.ms-powerpoint"
+                        | "application/x-executable"
+                        | "application/x-elf"
+                        | "application/x-mach-binary"
+                )
+                || mime.starts_with("application/vnd.openxmlformats-") =>
         {
             BodyKind::NotText
         }

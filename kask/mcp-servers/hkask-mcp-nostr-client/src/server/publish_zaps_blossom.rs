@@ -44,7 +44,7 @@ impl NostrClientServer {
 
             let mut candidates = Vec::new();
             let mut seen_sha = std::collections::BTreeSet::new();
-            for (event, _) in &reading.events {
+            for (event, _) in reading.events.iter().take(limit) {
                 for cand in extract_imeta_candidates(event) {
                     if seen_sha.insert(cand.sha256.clone()) {
                         candidates.push(cand);
