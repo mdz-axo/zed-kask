@@ -2,25 +2,25 @@
   "schema_version": 1,
   "source_id": "zk-ref-open",
   "display_name": "zk-reference-open corpus (fine)",
-  "run_id": "3ac74ecfb031f9d89a093030044a75fc28204de9be1f16f1339bb49fdef59129",
-  "release_tag": "corpus-zk-ref-open-3ac74ecfb031f9d89a093030044a75fc28204de9be1f16f1339bb49fdef59129",
+  "run_id": "6c6855c6b8b727158587fe4b191c2b282fda6fac4b67e866f10794ee18957d50",
+  "release_tag": "corpus-zk-ref-open-6c6855c6b8b727158587fe4b191c2b282fda6fac4b67e866f10794ee18957d50",
   "expected_dimensions": 1024,
-  "expected_passage_count": 311827,
+  "expected_passage_count": 311864,
   "index_name": "fine",
-  "database_sha256": "a437da966ff04c8357289bf31b456db6f4ce5c68b54dfe05236f9b5f333ca37e",
+  "database_sha256": "52702ccc48431399b21f4d466296897961d6ee7f63f6489a5b6ca93a35d519ff",
   "bundle_key": "zkref-open-public-bundle-key-2026-10",
   "assets": [
     {
       "name": "zk-ref-open.db.part-000",
-      "sha256": "a437da966ff04c8357289bf31b456db6f4ce5c68b54dfe05236f9b5f333ca37e"
+      "sha256": "52702ccc48431399b21f4d466296897961d6ee7f63f6489a5b6ca93a35d519ff"
     },
     {
       "name": "run-identity.json",
-      "sha256": "43a601b6ef228ada72c28ad76fcde567174eee7369cf7ec7e4b0622fec1956c9"
+      "sha256": "423212dc73fb114cbd8f56d118e20ad0d6ecde25056030117c9753621f08c906"
     },
     {
       "name": "representations-manifest.json",
-      "sha256": "4c0d3bb803f09fc39014b2daf810286c548a418badc9460e6e3343a457736ef8"
+      "sha256": "fad705ba9a103cddf64e7a69372eedc473f25a183de2893a9e4927918196b636"
     }
   ]
 }
