@@ -61,7 +61,7 @@ pub use runtime::NoopEventSink;
 pub use runtime::{
     FeedbackProvenance, NeurosymbolicOracle, NeurosymbolicReceipt, NeurosymbolicSummary,
     OBSERVATION_WINDOW_SECS, OperatorFeedbackObservation, RegulationLedger, RoutingRegion,
-    SkillPhase,
+    SkillPhase, TurnCostBaselineRatios, TurnCostRecord, TurnCostSummary, TurnEndOutcome,
 };
 pub use sensor_provider::ContextServerHealthSource;
 pub use sensor_provider::MemoryHealthSource;

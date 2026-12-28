@@ -200,7 +200,6 @@ async fn render_run(
     })?;
     let mut command = tokio::process::Command::new("pdftoppm");
     command
-        .kill_on_drop(true)
         .args(["-png", "-scale-to"])
         .arg(long_edge.to_string());
     if let Some((first, last)) = range {
@@ -216,15 +215,16 @@ async fn render_run(
             .arg("-l")
             .arg(last_page.to_string());
     }
-    let output = command
-        .arg(pdf_path)
-        .arg(directory.path().join("page"))
-        .output()
+    command.arg(pdf_path).arg(directory.path().join("page"));
+    let output = crate::ocr::run_pdf_tool(command, crate::ocr::PDF_TOOL_TIMEOUT, "pdftoppm")
         .await
-        .map_err(|e| {
-            PipelineError::DecimationFailed(format!(
-                "Cannot run pdftoppm; install poppler-utils: {e}"
-            ))
+        .map_err(|e| match e {
+            crate::ocr::PdfToolError::Timeout { timeout, .. } => PipelineError::DecimationFailed(
+                format!("pdftoppm timed out after {}s", timeout.as_secs()),
+            ),
+            crate::ocr::PdfToolError::Spawn { source, .. } => PipelineError::DecimationFailed(
+                format!("Cannot run pdftoppm; install poppler-utils: {source}"),
+            ),
         })?;
     if !output.status.success() {
         return Err(PipelineError::DecimationFailed(format!(

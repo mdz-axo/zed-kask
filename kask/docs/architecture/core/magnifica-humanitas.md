@@ -1,7 +1,7 @@
 ---
 title: "Magnifica Humanitas — The Values Charter of hKask"
 audience: [architects, users, agents]
-last_updated: 2026-12-13
+last_updated: 2026-12-28
 version: "0.3.0"
 status: "Active"
 domain: "Cross-cutting"
@@ -106,7 +106,7 @@ This charter is a **grounding charter (interpretive)** — it adds no new enforc
 
 **OUGHT — named, not yet live.** The encyclical asks two things this project does not yet have a surface for. They are recorded here as intended values, not gates:
 
-- **Environmental accounting (§101):** "Current AI systems require enormous amounts of energy and water, significantly influencing carbon dioxide emissions." hKask has no inference energy/cost reporting surface. Intended value; nothing enforces it.
+- **Environmental accounting (§101) — partial:** "Current AI systems require enormous amounts of energy and water, significantly influencing carbon dioxide emissions." **IS:** per-turn token, wall-clock duration, and rework accounting is live in Regulation (`SpanKind::TurnExecutionCost` / `reg.agent.turn_cost`, `ToolCompleted` `duration_ms`/`usage`, and `curator_status.execution_cost_summary`). **OUGHT:** physical electricity, water, and CO₂ accounting (requiring verified provider/hardware energy factors) does not yet exist and is not fabricated.
 - **Attention sobriety (§170):** platforms "designed to capture users' time and attention, exploiting their vulnerabilities and weakening their inner freedom"; "when business models thrive on human weakness, the person is treated as a means rather than as an end." hKask does not audit its own surfaces for attention exploitation. Intended value; nothing enforces it.
 
 ## Source and Register

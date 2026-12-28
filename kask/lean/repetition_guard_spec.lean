@@ -109,10 +109,8 @@ theorem verdict_refuse_implies_streak (st : State) (hintAt refuseAt : Nat)
   unfold verdict at hv
   by_cases h : st.streak ≥ refuseAt
   · exact h
-  · rw [if_neg h] at hv
-    by_cases h' : st.streak ≥ hintAt
-    · rw [if_pos h'] at hv; simp at hv
-    · rw [if_neg h'] at hv; simp at hv
+  · simp [h] at hv
+    by_cases h' : st.streak ≥ hintAt <;> simp [h'] at hv
 
 
 -- Axiom audit (LP-1)

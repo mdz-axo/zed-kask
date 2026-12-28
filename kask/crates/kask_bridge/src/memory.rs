@@ -1193,8 +1193,13 @@ impl RealMemoryPort {
                 match self
                     .tokio_handle
                     .spawn(async move {
-                        port.embed_with_dimensions(&model, &[query_owned], Some(dimensions))
-                            .await
+                        port.embed_with_dimensions_retrying(
+                            &model,
+                            &[query_owned],
+                            Some(dimensions),
+                            1,
+                        )
+                        .await
                     })
                     .await
                 {

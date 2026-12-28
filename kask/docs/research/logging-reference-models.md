@@ -1,7 +1,7 @@
 ---
 title: "Logging and Crash Evidence — Reference Models and Proposed Recomposition"
 audience: [architects, developers, operators, agents]
-last_updated: 2026-12-21
+last_updated: 2026-12-28
 version: "0.2.0"
 status: "Draft"
 domain: "Cross-cutting"
@@ -244,7 +244,7 @@ flowchart TD
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-LOG-001
-verified_date: 2026-12-21
+verified_date: 2026-12-28
 verified_against: crates/zlog/src/jsonl.rs; crates/zlog/src/crash_evidence.rs; crates/zed/src/reliability/crash_evidence.rs; crates/zed/src/main.rs; crates/zed/src/reliability/hang_detection/incident_log.rs
 status: VERIFIED
 -->

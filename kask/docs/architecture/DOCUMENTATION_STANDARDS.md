@@ -1,7 +1,7 @@
 ---
 title: "Documentation Standards"
 audience: [contributors authoring or editing documentation in `kask/docs/`]
-last_updated: 2026-12-26
+last_updated: 2026-12-28
 version: "0.41.2"
 status: "Active"
 domain: "Cross-cutting"
@@ -112,14 +112,14 @@ stateDiagram-v2
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-STD-001
-verified_date: 2026-12-26
+verified_date: 2026-12-28
 verified_against: kask/docs/architecture/DOCUMENTATION_STANDARDS.md:51-182; kask/docs/README.md:57-68
 status: VERIFIED
 -->
 
 **Git history is the archive of record.** No archive index or migration guide is required. Superseded documents are removed from the active tree via lifecycle policy; their content is recoverable from git history. An operator-retained `Proposed` plan is not an archive: it remains under `kask/docs/plans/` while the product decision is open and explicitly states that it is a plan rather than an implementation record. No current-state document may include backward-compatibility references, migration notes, or `formerly`/`previously known as` annotations — git history serves that purpose.
 
-**Condensation requirement (operator ruling 2026-12-01):** The active docs tree remains capped at **fewer than 80 files** on the all-files basis (`find kask/docs -type f | wc -l`), with a working **target of 70 files**. As of 2026-12-26, the tree holds **69 files**: 68 Markdown documents plus the live `principle-constraints.yaml` inventory. Check the cap voluntarily with `kask/scripts/check-docs-count-gate.sh` (advisory agent tool; unwired from push/CI enforcement by operator mandate 2026-10-31).
+**Condensation requirement (operator ruling 2026-12-01):** The active docs tree remains capped at **fewer than 80 files** on the all-files basis (`find kask/docs -type f | wc -l`), with a working **target of 70 files**. As of 2026-12-28, the tree holds **77 files**: 76 Markdown documents plus the live `principle-constraints.yaml` inventory. Check the cap voluntarily with `kask/scripts/check-docs-count-gate.sh` (advisory agent tool; unwired from push/CI enforcement by operator mandate 2026-10-31).
 
 Condensation rules apply to every leaf document without a formal role. Fold any unlinked, duplicate, or superseded document into its natural successor, or delete it. Delete stale plans and completed plans rather than archiving them; git history preserves the full content. (Historical cap trajectory: set 2026-08-28, raised to 85 on 2026-10-07, lowered to 80 with a 70-file target on 2026-12-01.)
 

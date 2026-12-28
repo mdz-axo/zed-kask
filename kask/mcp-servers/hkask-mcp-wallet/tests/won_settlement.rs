@@ -19,6 +19,8 @@ fn proposal(row: SettlementRow) -> WonSettlementProposal {
         max_fee_sats: 1_000,
         destination_summary: format!("WoN {} settlement", row.as_str()),
         destination_hash: "cd".repeat(32),
+        condition_id: None,
+        commit_id: None,
     }
 }
 

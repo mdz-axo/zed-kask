@@ -1,7 +1,7 @@
 ---
 title: "media_panel — Reference: Media Viewer Interaction Model"
 audience: [developers extending the media panel or media widget]
-last_updated: 2026-12-26
+last_updated: 2026-12-28
 version: "3.5.4"
 status: "Active"
 domain: "Media"
@@ -165,8 +165,8 @@ classDiagram
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-MEDIA-PANEL-001
-verified_date: 2026-12-16
-verified_against: crates/media_panel/src/media_panel.rs:97-118 (MediaPanel fields); crates/media_panel/src/media_viewer.rs:112-128 (RequestOwner — eleven variants); crates/media_panel/src/media_viewer.rs:565-577 (ResourceState, RequestLifecycle); crates/media_panel/src/media_viewer.rs:773-1157 (MediaViewer fields and request lifecycles, including export_request)
+verified_date: 2026-12-28
+verified_against: crates/media_panel/src/media_panel.rs:97-118 (MediaPanel fields); crates/media_panel/src/media_viewer.rs:113-127 (RequestOwner — eleven variants); crates/media_panel/src/media_viewer.rs:540-560 (ResourceState, RequestLifecycle); crates/media_panel/src/media_viewer.rs:818-1065 (MediaViewer fields and request lifecycles, including export_request)
 status: VERIFIED
 -->
 
@@ -275,8 +275,8 @@ stateDiagram-v2
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-MEDIA-PANEL-002
-verified_date: 2026-12-26
-verified_against: crates/media_panel/src/media_viewer/gallery.rs:16-140 (request, apply, commit); crates/media_panel/src/media_viewer/wire.rs:39 (parse_gallery_listing validation)
+verified_date: 2026-12-28
+verified_against: crates/media_panel/src/media_viewer/gallery.rs:16-148 (request, apply, commit); crates/media_panel/src/media_viewer/wire.rs:39 (parse_gallery_listing validation)
 status: VERIFIED
 -->
 

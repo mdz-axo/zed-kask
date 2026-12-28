@@ -1,7 +1,7 @@
 ---
 title: "hkask-regulation — Reference"
 audience: [developers, architects, agents]
-last_updated: 2026-12-26
+last_updated: 2026-12-28
 version: "2.7.0"
 status: "Active"
 domain: "Regulation"
@@ -59,8 +59,8 @@ The crate root re-exports its supported cross-crate surface at
 | Call caps | `CallMeterOutcome`, `DEFAULT_RUNAWAY_CALL_CEILING` |
 | Inference resilience | `InferenceCircuitState`, `InferenceInterventionKind`, `InferenceInterventionReceipt`, `InferenceObservation`, `InferenceObservationError`, `InferenceObservationGap`, `InferencePermanentFailureKind`, `InferencePermanentFailureReceipt`, `InferenceResilienceSource`, `InferenceSnapshot` |
 | Metacognition | `AlertEvent`, `AlertSink`, `HealthSnapshot`, `MetacognitionLoop` |
-| Runtime | `FeedbackProvenance`, `NoopEventSink`, `OBSERVATION_WINDOW_SECS`, `OperatorFeedbackObservation`, `RegulationLedger`, `SkillPhase` |
-| Sensor seams | `ContextServerHealthSource`, `ExperimentationHealthError`, `ExperimentationHealthSource`, `MemoryHealthSource`, `OcrHealthError`, `OcrHealthSource` |
+| Runtime | `FeedbackProvenance`, `NeurosymbolicOracle`, `NeurosymbolicReceipt`, `NeurosymbolicSummary`, `NoopEventSink`, `OBSERVATION_WINDOW_SECS`, `OperatorFeedbackObservation`, `RegulationLedger`, `RoutingRegion`, `SkillPhase` |
+| Sensor seams | `ContextServerHealthSource`, `ExperimentationHealthError`, `ExperimentationHealthSource` (including `blocked_running_experiments` queue depth for Option B declared `block_reason`s), `MemoryHealthSource`, `OcrHealthError`, `OcrHealthSource` |
 | Set-points and alert identity | `SetPoints`, `load_set_points`, `DEFAULT_VARIETY_MAX_DEFICIT`, `alert_condition` |
 | Signals | `Signal` (re-export at `kask/crates/hkask-regulation/src/hkask_regulation.rs:53`) |
 
@@ -114,8 +114,8 @@ classDiagram
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-REG-003
-verified_date: 2026-12-26
-verified_against: kask/crates/hkask-regulation/src/cybernetics_loop.rs:590,646,792; kask/crates/hkask-regulation/src/runtime.rs:840-960; kask/crates/hkask-regulation/src/sensor_provider.rs:33-110; kask/crates/hkask-regulation/src/energy.rs:212-293; kask/crates/hkask-regulation/src/inference_resilience.rs:82-93; kask/crates/hkask-regulation/src/metacognition.rs:242-480; kask/crates/hkask-regulation/src/algedonic.rs:155-186
+verified_date: 2026-12-28
+verified_against: kask/crates/hkask-regulation/src/cybernetics_loop.rs:590,646,792; kask/crates/hkask-regulation/src/runtime.rs:840-960; kask/crates/hkask-regulation/src/sensor_provider.rs:33-110,620-632; kask/crates/hkask-regulation/src/energy.rs:212-293; kask/crates/hkask-regulation/src/inference_resilience.rs:82-93; kask/crates/hkask-regulation/src/metacognition.rs:242-480; kask/crates/hkask-regulation/src/algedonic.rs:155-186
 status: VERIFIED
 -->
 
@@ -169,8 +169,8 @@ status: VERIFIED
 
 | Disposition | Implemented behavior | Evidence |
 |---|---|---|
-| `Notify` | Logs an informational observation and returns without incident routing | `kask/crates/hkask-regulation/src/cybernetics_loop/cycle.rs:756-763@CyberneticsLoop::route_action_as_alert_inner` |
-| `Escalate` | Requires target `LoopId::Curation`; otherwise rejects the disposition | `kask/crates/hkask-regulation/src/cybernetics_loop/cycle.rs:764-771@CyberneticsLoop::route_action_as_alert_inner` |
+| `Notify` | Logs an informational observation and returns without incident routing | `kask/crates/hkask-regulation/src/cybernetics_loop/cycle.rs:769-782@CyberneticsLoop::route_action_as_alert_inner` |
+| `Escalate` | Requires target `LoopId::Curation`; otherwise rejects the disposition | `kask/crates/hkask-regulation/src/cybernetics_loop/cycle.rs:783-790@CyberneticsLoop::route_action_as_alert_inner` |
 | `Escalate` to Curation | Live channel emits once per condition transition; recurrences carry `occurrence_count`, retry the board at a bounded cadence while unconfirmed, and retain to the archive once per condition. A `Confirmed(None)` repeat comment suppresses live/archive replay; any board confirmation clears pending; `CRITICAL: Algedonic alert LOST` stays per-occurrence | `kask/crates/hkask-regulation/src/cybernetics_loop/cycle.rs:773-959@CyberneticsLoop::route_action_as_alert_inner` |
 
 No other central disposition or generic automatic-control extension point is
@@ -278,7 +278,7 @@ flowchart TD
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-REG-002
-verified_date: 2026-12-26
+verified_date: 2026-12-28
 verified_against: kask/crates/hkask-regulation/src/sensor_provider.rs:22-110; kask/crates/hkask-regulation/src/cybernetics_loop.rs:220-250; kask/crates/hkask-regulation/src/loops/signals.rs:11-270; kask/crates/hkask-regulation/src/regulation_policy.rs:18-63,145-380; kask/crates/hkask-regulation/src/loops/actions.rs:122-186; kask/crates/hkask-regulation/src/set_points.rs:124-401
 status: VERIFIED
 -->

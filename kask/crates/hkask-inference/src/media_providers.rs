@@ -26,38 +26,66 @@ use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
 
-/// Maximum provider JSON response body retained before parsing. Provider
-/// responses are JSON control data, not media payloads; 8 MiB leaves ample
-/// room for verbose transcription segments while bounding hostile/broken
-/// providers.
+/// Maximum provider JSON response body retained before parsing (kept as a
+/// literal product for `check-security-boundaries.sh` P2.9 witness).
 const MAX_MEDIA_PROVIDER_RESPONSE_BYTES: usize = 8 * 1024 * 1024;
 
-/// Read a media-provider response with the same Content-Length and streamed
-/// byte ceilings as the MCP HTTP guard, without taking a dependency on the
-/// MCP server crate.
-async fn read_response_text_bounded(
+/// Structured failure from [`read_response_text_bounded`].
+#[derive(Debug, thiserror::Error)]
+pub(crate) enum BoundedBodyError {
+    #[error("{label} response Content-Length {content_length} exceeds {max_bytes}-byte limit")]
+    ContentLengthExceeded {
+        label: String,
+        content_length: u64,
+        max_bytes: usize,
+    },
+    #[error("{label} response body exceeded {max_bytes}-byte limit")]
+    BodyExceeded { label: String, max_bytes: usize },
+    #[error("{label} response body read failed: {}", format_error_chain(source))]
+    ReadFailed {
+        label: String,
+        #[source]
+        source: reqwest::Error,
+    },
+}
+
+impl BoundedBodyError {
+    pub(crate) fn is_timeout(&self) -> bool {
+        matches!(self, Self::ReadFailed { source, .. } if source.is_timeout())
+    }
+}
+
+/// Read an HTTP response body into a `String` up to `max_bytes`, failing before
+/// unbounded allocation when `Content-Length` or streamed chunks exceed the cap.
+pub(crate) async fn read_response_text_bounded(
     mut response: reqwest::Response,
     label: &str,
     max_bytes: usize,
-) -> Result<String, InferenceError> {
+) -> Result<String, BoundedBodyError> {
     if let Some(content_length) = response.content_length()
         && content_length > max_bytes as u64
     {
-        return Err(InferenceError::Connection(format!(
-            "{label} response Content-Length {content_length} exceeds {max_bytes}-byte limit"
-        )));
+        return Err(BoundedBodyError::ContentLengthExceeded {
+            label: label.to_string(),
+            content_length,
+            max_bytes,
+        });
     }
     let mut bytes = Vec::new();
-    while let Some(chunk) = response.chunk().await.map_err(|error| {
-        InferenceError::Connection(format!(
-            "{label} response body read failed: {}",
-            format_error_chain(&error)
-        ))
-    })? {
+    loop {
+        let next = response.chunk().await;
+        let Some(chunk) = next.map_err(|source| BoundedBodyError::ReadFailed {
+            label: label.to_string(),
+            source,
+        })?
+        else {
+            break;
+        };
         if bytes.len().saturating_add(chunk.len()) > max_bytes {
-            return Err(InferenceError::Connection(format!(
-                "{label} response body exceeded {max_bytes}-byte limit"
-            )));
+            return Err(BoundedBodyError::BodyExceeded {
+                label: label.to_string(),
+                max_bytes,
+            });
         }
         bytes.extend_from_slice(&chunk);
     }
@@ -197,7 +225,8 @@ impl DeepInfraMediaProvider {
         let status = resp.status();
         let text =
             read_response_text_bounded(resp, "DeepInfra STT", MAX_MEDIA_PROVIDER_RESPONSE_BYTES)
-                .await?;
+                .await
+                .map_err(|error| InferenceError::Connection(error.to_string()))?;
         if !status.is_success() {
             return Err(provider_http_error("DeepInfra STT", status, &text));
         }
@@ -306,8 +335,9 @@ impl OpenRouterMediaProvider {
                 InferenceError::Connection(format!("{label} failed: {}", format_error_chain(&e)))
             })?;
         let status = resp.status();
-        let text =
-            read_response_text_bounded(resp, label, MAX_MEDIA_PROVIDER_RESPONSE_BYTES).await?;
+        let text = read_response_text_bounded(resp, label, MAX_MEDIA_PROVIDER_RESPONSE_BYTES)
+            .await
+            .map_err(|error| InferenceError::Connection(error.to_string()))?;
         Ok((status, text))
     }
 
@@ -579,6 +609,9 @@ async fn download_audio_bytes(
             .no_proxy()
             .redirect_policy(reqwest::redirect::Policy::none())
             .dns_resolver(std::sync::Arc::new(AudioValidatingDnsResolver))
+            .connect_timeout(std::time::Duration::from_secs(
+                crate::PROVIDER_CONNECT_TIMEOUT_SECS,
+            ))
             .timeout(std::time::Duration::from_secs(60))
             .build()
             .map_err(|e| InferenceError::Connection(format!("audio client build failed: {e}")))?;

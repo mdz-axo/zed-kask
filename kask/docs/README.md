@@ -42,7 +42,7 @@ mds_categories: [domain, composition, trust, lifecycle, curation]
 | Derived ontology registry | **335 derived concepts on `HEAD`** | `kask/crates/hkask-bridge-ontology/src/derived.rs` (335 top-level `DerivedConcept` entries) |
 | D-seam register | **D1–D147: 98 active + 15 removal; 34 retired** | [`DIVERGENCE.md`](../../DIVERGENCE.md); `check-d-seam-audit-ledger.sh` |
 
-**Corpus size (measured 2026-12-27):** 70 files total under `find kask/docs -type f | wc -l` — 69 Markdown documents plus the live [`architecture/principle-constraints.yaml`](architecture/principle-constraints.yaml) inventory, at the 70-file working target and under the fewer-than-80 cap.
+**Corpus size (measured 2026-12-27):** 77 files total under `find kask/docs -type f | wc -l` — 76 Markdown documents plus the live [`architecture/principle-constraints.yaml`](architecture/principle-constraints.yaml) inventory, under the fewer-than-80 cap (working target 70).
 `principle-constraints.yaml` is a live governance inventory consumed by
 `kask/scripts/check-principle-constraints.sh`, not a deletion candidate.
 Counts are current-state claims: re-run the named source or gate before
@@ -103,10 +103,10 @@ completed or stale plans are removed, with git history as the archive.
 | [`reference/mcp-servers/corpus.md`](reference/mcp-servers/corpus.md) | Corpus server — process → output pipeline (20 tools). |
 | [`reference/mcp-servers/curator.md`](reference/mcp-servers/curator.md) | Curator server — sovereign memory, regulation readback, algedonic log (19 tools). |
 | [`reference/mcp-servers/experimentation.md`](reference/mcp-servers/experimentation.md) | Experimentation server — registry, continuation, derived stages, review snapshots (10 tools). |
-| [Git Nostr server](#git-nostr-mcp-server-reference) | Git Nostr server — managed Rust-native NIP-34 lifecycle, write path, receipts, backup/restore (24 tools). |
+| [`reference/mcp-servers/git-nostr.md`](reference/mcp-servers/git-nostr.md) | Git Nostr server — managed Rust-native NIP-34 lifecycle, write path, receipts, backup/restore (24 tools). |
 | [`reference/mcp-servers/kata-kanban.md`](reference/mcp-servers/kata-kanban.md) | Kata-kanban server — boards, NIP-100 import/export, and canonical goals (29 tools). |
 | [`reference/mcp-servers/media.md`](reference/mcp-servers/media.md) | Media server — research evidence, gallery, transcription, educt, media layers, voice (81 tools). |
-| [Nostr Blossom sidecar](#nostr-blossom-mcp-server-reference) | Nostr Blossom sidecar — content-addressed media with reference-counted deletes (3 tools). |
+| [`reference/mcp-servers/nostr-blossom.md`](reference/mcp-servers/nostr-blossom.md) | Nostr Blossom sidecar — content-addressed media with reference-counted deletes (3 tools). |
 | [`reference/mcp-servers/nostr-client.md`](reference/mcp-servers/nostr-client.md) | Nostr Client — reads, editor-signed publishing, NIP-34/NIP-100/WoN, Blossom archive/mirror (31 tools). |
 | [`reference/mcp-servers/nostr-relay.md`](reference/mcp-servers/nostr-relay.md) | Nostr Relay — loopback LMDB archive for allowlisted authors plus a separate Following cache (6 tools). |
 | [`reference/mcp-servers/research.md`](reference/mcp-servers/research.md) | Research server — retrieval, evidence scoring, run ledger, paper identity (11 tools). |
@@ -123,7 +123,7 @@ completed or stale plans are removed, with git history as the archive.
 
 | Document | Description |
 | --- | --- |
-| [`DIAGRAMS_INDEX.md`](DIAGRAMS_INDEX.md) | Registry of 81 records / 81 unique IDs: 16 in the two consolidated diagram files and 65 inline. |
+| [`DIAGRAMS_INDEX.md`](DIAGRAMS_INDEX.md) | Registry of 86 records / 86 unique IDs: 16 in the two consolidated diagram files and 70 inline. |
 | [`diagrams/architecture.md`](diagrams/architecture.md) | Cross-cutting architecture, ontology, credential, skill/MCP/Lisp, learning-loop, and MCP-dispatch diagrams. |
 | [`diagrams/ui-widgets.md`](diagrams/ui-widgets.md) | Native UI-widget structures plus task, move-controller, and goal-lifecycle state diagrams. |
 
@@ -141,6 +141,12 @@ completed or stale plans are removed, with git history as the archive.
 | [`research/sakanacode-loop-composition-reference-model.md`](research/sakanacode-loop-composition-reference-model.md) | Operator-elevated design authority for the agent-to-model loop recomposition. |
 | [`research/temporal-bitemporal-and-tbox-reference-models.md`](research/temporal-bitemporal-and-tbox-reference-models.md) | Temporal, bitemporal, and TBox-consistency models backing memory and ontology audit. |
 | [`research/source-driven-development-reference-models.md`](research/source-driven-development-reference-models.md) | Practitioner origin, homonym disambiguation, and four published engineering lineages behind pragmatic source-driven development. |
+| [`research/media-reference-model.md`](research/media-reference-model.md) | Quilted reference model for the Media MCP server (transcript-linked media, OMC/OTIO provenance, time-keyed layers, gallery & biometric consent). |
+| [`research/neurosymbolic-master-loop-reference-model.md`](research/neurosymbolic-master-loop-reference-model.md) | Reference model for the neurosymbolic master loop and deterministic/probabilistic region routing. |
+| [`research/nostr-reference-model.md`](research/nostr-reference-model.md) | Quilted reference model for the four Nostr MCP servers (key custody, client, local relay, Git-Nostr, Blossom sidecar). |
+| [`research/research-reference-model.md`](research/research-reference-model.md) | Quilted reference model for the Research MCP server (RRF search, 3-layer SSRF extraction, scholarly resolution, evidence ledger). |
+| [`research/scenarios-reference-model.md`](research/scenarios-reference-model.md) | Quilted reference model for the Scenarios MCP server (Schwartz/Chermack framing, MAIA bridge, Tetlock Bayesian trees, EQMs, MCDA). |
+| [`research/wallet-reference-model.md`](research/wallet-reference-model.md) | Quilted reference model for the Wallet MCP server (editor custody, native GPUI approval, Cashu NUTs, NWC, NIP-61 nutzaps, WoN settlement). |
 | [`research/rattle-logical-patterns.md`](research/rattle-logical-patterns.md) | Static source reconstruction and zed-kask reinterpretation of Rattle logical verification patterns (research record, not adoption). |
 | [`research/rattle-won-lean-rust-correspondence.md`](research/rattle-won-lean-rust-correspondence.md) | ACN/WoN agreed-outcome framing and bounded formal source-to-model correspondence lessons. |
 | [`.agents/skills/patterns/SKILL.md`](../../.agents/skills/patterns/SKILL.md) | `patterns` skill — eight-pattern set, PD gates, measurement tiers, and routing benchmark. |
@@ -184,15 +190,16 @@ seam register.
 
 ## Verification gate
 
-**Current pass:** full-tree realignment (Tracks A–D) and Phase 3.5 decoupled examination (`exemplar_passed: true`) completed on 2026-12-26; Phase 6 gates re-run via `/tmp/doc-update-phase6-env.json` (`env_path`). Required checks:
+**Current pass:** full-tree realignment (Slice 1 `aaf7cc3dd9` + Slice 2 diagram & `diataxis/` grounding) and Phase 3.5 decoupled examination (`exemplar_passed: true`) completed on 2026-12-28; all 12 Phase 6 scripts re-run via `/tmp/doc-update-phase6-env.json` (`env_path`). Required checks:
 
-- [x] `bash kask/scripts/check-docs-count-gate.sh` — Document count is 70 (69 Markdown + 1 live `principle-constraints.yaml`), at the 70-file working target and under the fewer-than-80 cap; measured 2026-12-27
-- [x] `bash kask/scripts/check-docs-frontmatter.sh` — 69 Markdown files carry the seven-field header, 0 violations (measured 2026-12-27)
-- [x] `bash kask/scripts/check-docs-citations.sh` — 0 rotted failures, 0 line-drift warnings across 68 docs (measured 2026-12-26)
-- [x] `bash kask/scripts/check-docs-citation-drift.sh` — 0 `@sym` mismatches across 68 docs (measured 2026-12-26)
-- [x] `bash kask/scripts/check-code-docs-citations.sh` — 0 rotted code→docs failures (measured 2026-12-26)
-- [x] `bash kask/scripts/check-diagram-registry-parity.sh` — 81 implementation fences (83 total − 2 conceptual) = 81 records = 81 index rows, IDs & dates aligned (measured 2026-12-26)
-- [x] `bash kask/scripts/check-mcp-readme-counts.sh`, `check-mcp-servers.sh`, and `check-mcp-registration.sh` — 12 workspace servers, 0 failed (measured 2026-12-26)
+- [x] `bash kask/scripts/check-docs-count-gate.sh` — Document count is 77 (76 Markdown + 1 live `principle-constraints.yaml`), under the fewer-than-80 cap (working target 70); measured 2026-12-28
+- [x] `bash kask/scripts/check-docs-frontmatter.sh` — 76 Markdown files carry the seven-field header, 0 violations (measured 2026-12-28)
+- [x] `bash kask/scripts/check-docs-citations.sh` — 0 rotted failures, 0 line-drift warnings across 76 docs (measured 2026-12-28)
+- [x] `bash kask/scripts/check-docs-citation-drift.sh` — 0 `@sym` mismatches across 76 docs (measured 2026-12-28)
+- [x] `bash kask/scripts/check-code-docs-citations.sh` — 0 rotted code→docs failures (measured 2026-12-28)
+- [x] `bash kask/scripts/check-diagram-registry-parity.sh` — 86 implementation fences (88 total − 2 conceptual) = 86 records = 86 index rows, IDs & dates aligned (measured 2026-12-28)
+- [x] `bash kask/scripts/check-diagram-git-churn.sh` — 86 diagrams checked, 0 stale, 0 missing paths (measured 2026-12-28)
+- [x] `bash kask/scripts/check-mcp-readme-counts.sh`, `check-mcp-servers.sh`, and `check-mcp-registration.sh` — 12 workspace servers, 0 failed (measured 2026-12-28)
 - [x] `bash kask/scripts/check-d-seam-audit-ledger.sh` — live seams reconciled, 0 failed (measured 2026-12-26)
 - [x] `bash kask/scripts/check-template-contracts.sh` — 0 flagged (measured 2026-12-26)
 - [x] relative-link, no-deleted-surfaces, and README portal-coverage sweeps — 0 broken links, 0 deleted-surface hits, 0 unlisted files (measured 2026-12-26)

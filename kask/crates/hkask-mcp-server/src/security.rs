@@ -362,9 +362,11 @@ pub mod http_guard {
         }
     }
 
+    const DEFAULT_CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+
     /// Build an SSRF-hardened `reqwest::Client` with `.no_proxy()`, redirects
     /// disabled (`Policy::none()`), a connect-time [`ValidatingDnsResolver`],
-    /// and the supplied timeout.
+    /// bounded connect timeout, and the supplied total timeout.
     pub fn build_ssrf_safe_client(
         timeout: Duration,
         allow_loopback: bool,
@@ -375,6 +377,7 @@ pub mod http_guard {
             .dns_resolver(Arc::new(ValidatingDnsResolver::with_loopback(
                 allow_loopback,
             )))
+            .connect_timeout(timeout.min(DEFAULT_CONNECT_TIMEOUT))
             .timeout(timeout)
             .build()
     }

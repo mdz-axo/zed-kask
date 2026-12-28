@@ -22,9 +22,7 @@ pub(crate) fn ensure_embedding_model_env() {
         // the private leg's model — the distillation pin's private-marked
         // lesson needs it set alongside the configured model (the
         // one-shot pattern; a later test cannot unset a sibling's write).
-        unsafe {
-            std::env::set_var("HKASK_PRIVATE_EMBEDDING_MODEL", "ollama/test-private-model")
-        };
+        unsafe { std::env::set_var("HKASK_PRIVATE_EMBEDDING_MODEL", "ollama/test-private-model") };
     });
 }
 
@@ -146,8 +144,7 @@ impl hkask_types::InferencePort for ScriptedDistillPort {
         _prompt: &str,
         _parameters: &LLMParameters,
         _tools: Option<&[hkask_types::ChatToolDefinition]>,
-    ) -> Pin<Box<dyn Future<Output = Result<InferenceResult, InferenceError>> + Send + '_>>
-    {
+    ) -> Pin<Box<dyn Future<Output = Result<InferenceResult, InferenceError>> + Send + '_>> {
         // Decide (and count) the failure synchronously so the returned
         // future captures no reference to self.
         if self
@@ -202,8 +199,7 @@ impl hkask_types::InferencePort for FlakyEmbedPort {
         _prompt: &str,
         _parameters: &LLMParameters,
         _tools: Option<&[hkask_types::ChatToolDefinition]>,
-    ) -> Pin<Box<dyn Future<Output = Result<InferenceResult, InferenceError>> + Send + '_>>
-    {
+    ) -> Pin<Box<dyn Future<Output = Result<InferenceResult, InferenceError>> + Send + '_>> {
         let text = self.response.clone();
         Box::pin(async move { Ok(test_inference_result(text)) })
     }
@@ -474,8 +470,7 @@ impl hkask_types::InferencePort for ModelRecordingPort {
         _prompt: &str,
         _parameters: &LLMParameters,
         _tools: Option<&[hkask_types::ChatToolDefinition]>,
-    ) -> Pin<Box<dyn Future<Output = Result<InferenceResult, InferenceError>> + Send + '_>>
-    {
+    ) -> Pin<Box<dyn Future<Output = Result<InferenceResult, InferenceError>> + Send + '_>> {
         // If distillation regresses to the model-less `generate`, the
         // routing pin below fails with this visible error.
         Box::pin(async move {
@@ -491,8 +486,7 @@ impl hkask_types::InferencePort for ModelRecordingPort {
         _parameters: &LLMParameters,
         model_override: Option<&str>,
         _tools: Option<&[hkask_types::ChatToolDefinition]>,
-    ) -> Pin<Box<dyn Future<Output = Result<InferenceResult, InferenceError>> + Send + '_>>
-    {
+    ) -> Pin<Box<dyn Future<Output = Result<InferenceResult, InferenceError>> + Send + '_>> {
         self.seen_model
             .lock()
             .expect("model recorder mutex")
@@ -644,8 +638,7 @@ impl hkask_types::InferencePort for CallCountingPort {
         _prompt: &str,
         _parameters: &LLMParameters,
         _tools: Option<&[hkask_types::ChatToolDefinition]>,
-    ) -> Pin<Box<dyn Future<Output = Result<InferenceResult, InferenceError>> + Send + '_>>
-    {
+    ) -> Pin<Box<dyn Future<Output = Result<InferenceResult, InferenceError>> + Send + '_>> {
         let call = self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
         if call == self.fail_on_call {
             return Box::pin(async move {
@@ -733,8 +726,7 @@ async fn long_threads_distill_in_batches_with_per_batch_watermarks() {
         .expect("turns")
         .into_iter()
         .find(|h| {
-            h.observed_at
-                == now - chrono::Duration::seconds(600) + chrono::Duration::seconds(14)
+            h.observed_at == now - chrono::Duration::seconds(600) + chrono::Duration::seconds(14)
         })
         .expect("turn 15");
     assert_eq!(
@@ -834,8 +826,7 @@ async fn batch_failure_keeps_earlier_batches_covered_and_remaining_pending() {
         .expect("turns")
         .into_iter()
         .find(|h| {
-            h.observed_at
-                == now - chrono::Duration::seconds(600) + chrono::Duration::seconds(11)
+            h.observed_at == now - chrono::Duration::seconds(600) + chrono::Duration::seconds(11)
         })
         .expect("turn 12");
     assert_eq!(covered, turn12.observed_at);
@@ -865,8 +856,7 @@ async fn batch_failure_keeps_earlier_batches_covered_and_remaining_pending() {
         .expect("turns")
         .into_iter()
         .find(|h| {
-            h.observed_at
-                == now - chrono::Duration::seconds(600) + chrono::Duration::seconds(14)
+            h.observed_at == now - chrono::Duration::seconds(600) + chrono::Duration::seconds(14)
         })
         .expect("turn 15");
     let watermarks_after = store
@@ -903,8 +893,7 @@ impl hkask_types::InferencePort for ScriptedResponsesPort {
         prompt: &str,
         _parameters: &LLMParameters,
         _tools: Option<&[hkask_types::ChatToolDefinition]>,
-    ) -> Pin<Box<dyn Future<Output = Result<InferenceResult, InferenceError>> + Send + '_>>
-    {
+    ) -> Pin<Box<dyn Future<Output = Result<InferenceResult, InferenceError>> + Send + '_>> {
         let call = self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         let text = self
             .responses
@@ -1748,8 +1737,7 @@ async fn embedding_failure_blocks_lesson_publication_and_retries_next_pass() {
         .h_mems_by_entity_prefix("release-hygiene")
         .expect("query lessons");
     assert_eq!(lessons.len(), 1);
-    let passage =
-        hkask_memory::semantic_passage_for_h_mem(&lessons[0]).expect("canonical passage");
+    let passage = hkask_memory::semantic_passage_for_h_mem(&lessons[0]).expect("canonical passage");
     assert!(
         store
             .has_embedding_for_passage("release-hygiene", &passage)
@@ -2652,8 +2640,8 @@ async fn skipped_private_batch_halts_watermark_and_forgetting_preserves_turns() 
             webid,
         );
         if idx == 0 {
-            h_mem = h_mem
-                .with_inference_provenance(hkask_types::InferenceProvenance::PrivateInference);
+            h_mem =
+                h_mem.with_inference_provenance(hkask_types::InferenceProvenance::PrivateInference);
         }
         h_mem.observed_at = now - chrono::Duration::seconds(600 - idx as i64);
         store.store(h_mem).expect("store turn chunk");
@@ -2694,12 +2682,9 @@ async fn skipped_private_batch_halts_watermark_and_forgetting_preserves_turns() 
         "no watermark may advance past un-extracted private turns"
     );
 
-    let forgotten = crate::forgetting::forget_distilled_threads(
-        &store,
-        now + chrono::Duration::days(30),
-        7,
-    )
-    .expect("forgetting pass");
+    let forgotten =
+        crate::forgetting::forget_distilled_threads(&store, now + chrono::Duration::days(30), 7)
+            .expect("forgetting pass");
     assert_eq!(
         forgotten.turns_deleted, 0,
         "forgetting must not delete un-extracted turns: {forgotten:?}"
@@ -2799,12 +2784,9 @@ async fn a_turn_at_the_watermark_timestamp_is_not_forgotten_undistilled() {
         "the replacement watermark must keep the boundary turn covered: {coverage:?}"
     );
 
-    let forgotten = crate::forgetting::forget_distilled_threads(
-        &store,
-        now + chrono::Duration::days(30),
-        7,
-    )
-    .expect("forgetting pass");
+    let forgotten =
+        crate::forgetting::forget_distilled_threads(&store, now + chrono::Duration::days(30), 7)
+            .expect("forgetting pass");
     assert_eq!(
         forgotten.turns_deleted, 2,
         "both turns are now proven distilled and may be forgotten: {forgotten:?}"
@@ -2853,8 +2835,7 @@ async fn legacy_watermark_boundary_turns_are_redistilled_before_forgetting() {
 
     // Legacy coverage has no boundary ids: the boundary turns are not
     // proven, so forgetting must leave them alone.
-    let before =
-        crate::forgetting::forget_distilled_threads(&store, now, 7).expect("forgetting");
+    let before = crate::forgetting::forget_distilled_threads(&store, now, 7).expect("forgetting");
     assert_eq!(before.turns_deleted, 0, "{before:?}");
 
     let port = ScriptedDistillPort {
@@ -2880,12 +2861,9 @@ async fn legacy_watermark_boundary_turns_are_redistilled_before_forgetting() {
     .await;
     assert_eq!(outcome.threads_distilled, 1, "{outcome:?}");
 
-    let after = crate::forgetting::forget_distilled_threads(
-        &store,
-        now + chrono::Duration::days(30),
-        7,
-    )
-    .expect("forgetting");
+    let after =
+        crate::forgetting::forget_distilled_threads(&store, now + chrono::Duration::days(30), 7)
+            .expect("forgetting");
     assert_eq!(
         after.turns_deleted, 2,
         "both boundary turns are proven by the replacement watermark: {after:?}"
@@ -3051,8 +3029,8 @@ async fn public_batch_prompt_excludes_private_prior_lessons() {
             webid,
         );
         if idx == 0 {
-            chunk = chunk
-                .with_inference_provenance(hkask_types::InferenceProvenance::PrivateInference);
+            chunk =
+                chunk.with_inference_provenance(hkask_types::InferenceProvenance::PrivateInference);
             batch1_private_id = Some(chunk.id);
         }
         chunk.observed_at = now - chrono::Duration::seconds(600 - idx as i64);

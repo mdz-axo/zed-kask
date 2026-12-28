@@ -71,7 +71,7 @@ check_boundary() {
                 "file\\.take\\(${ws}max_bytes as u64${ws}\\+${ws}1${ws}\\)" 'local image read must remain bounded after stat'
             ;;
         video-allocation)
-            require "$root/crates/hkask-media-widget/src/video_decoder.rs" \
+            require "$root/crates/hkask-media-widget/src/video_decoder/ffmpeg_impl.rs" \
                 "bgra\\.try_reserve(_exact)?\\(${ws}frame_bytes${ws}\\)" 'video frame reservation must remain fallible'
             ;;
         passphrase-provisioning)

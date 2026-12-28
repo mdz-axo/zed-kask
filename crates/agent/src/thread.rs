@@ -4234,11 +4234,17 @@ impl Thread {
         self.pending_message_owner = Rc::downgrade(&event_stream.lisp_completions);
         let message_ix = self.messages.len().saturating_sub(1);
         self.clear_summary();
+        let cost_baseline = crate::turn_hooks::TurnCostBaseline {
+            started_at: std::time::Instant::now(),
+            start_usage: self.cumulative_token_usage(),
+            agent_id: self.kask.agent_id().to_string(),
+        };
         self.kask.set_turn_hooks(crate::turn_hooks::builtin_hooks(
             crate::turn_hooks::dependencies(),
             self.kask.retry_tracker_handle(),
             self.kask.active_skill_handle(),
             self.skill_invoker(),
+            cost_baseline,
         ));
         let tools = self.enabled_tools(cx);
         let (cancellation_tx, mut cancellation_rx) = watch::channel(false);
@@ -4725,6 +4731,8 @@ impl Thread {
             title_missing,
             auto_generate_titles,
             cumulative_usage,
+            model_id,
+            is_local_model,
         ) = match this.update(cx, |thread, cx| {
             let context_server_tool_names: std::collections::HashSet<String> = thread
                 .context_server_registry
@@ -4736,6 +4744,10 @@ impl Thread {
             let messages = thread.messages[message_ix.min(thread.messages.len())..].to_vec();
             let title_missing = thread.title.is_none();
             let auto_generate_titles = AgentSettings::get_global(cx).auto_generate_thread_titles;
+            let model_id = thread.model().map(|m| m.id().0.to_string());
+            let is_local_model = thread.model().is_some_and(|m| {
+                settings::is_private_thread_local_model(&m.provider_id().0, &m.id().0)
+            });
             (
                 thread.kask.turn_hooks().clone(),
                 context_server_tool_names,
@@ -4743,6 +4755,8 @@ impl Thread {
                 title_missing,
                 auto_generate_titles,
                 thread.cumulative_token_usage(),
+                model_id,
+                is_local_model,
             )
         }) {
             Ok(state) => state,
@@ -4760,6 +4774,8 @@ impl Thread {
             context_server_tool_names: &context_server_tool_names,
             end_state,
             cumulative_usage,
+            model_id,
+            is_local_model,
             summary: None,
             title_missing,
             auto_generate_titles,

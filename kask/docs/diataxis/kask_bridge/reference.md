@@ -1,7 +1,7 @@
 ---
 title: "kask_bridge — Reference"
 audience: [developers, architects, agents working at the zed↔hKask seam]
-last_updated: 2026-12-26
+last_updated: 2026-12-28
 version: "2.0.0"
 status: "Active"
 domain: "Integration"
@@ -25,8 +25,8 @@ runtime facilities. Its governing dependency invariant and module root are at
 
 ## Current module surface
 
-The crate root declares 36 top-level production modules
-(`kask/crates/kask_bridge/src/kask_bridge.rs:26-147`; two additional declarations,
+The crate root declares 35 top-level production modules
+(`kask/crates/kask_bridge/src/kask_bridge.rs:26-145`; two additional declarations,
 `test_support` and `gemba_walk_board_real_tests`, are `#[cfg(test)]`):
 
 `affordance`, `baseline_snapshot`, `condenser_bridge`, `context_injector`,
@@ -115,7 +115,7 @@ classDiagram
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-BRIDGE-003
-verified_date: 2026-12-26
+verified_date: 2026-12-28
 verified_against: kask/crates/kask_bridge/src/settings.rs:41-110@KaskSettings; kask/crates/kask_bridge/src/settings.rs:142-160@KaskGeneralSettings; kask/crates/kask_bridge/src/settings.rs:185-196@KaskMcpSettings; kask/crates/kask_bridge/src/settings.rs:857-907@KaskModelsSettings
 status: VERIFIED
 -->
@@ -290,7 +290,7 @@ Add an allowlist-alignment test beside the existing per-server tests, such as
 #### 3. Declare the non-secret configuration boundary
 
 Set `config_env` to `&[]` or an exact list of non-secret variables emitted
-by `KaskSettings::mcp_env` (`kask/crates/kask_bridge/src/settings.rs:1162@KaskSettings::mcp_env`). The
+by `KaskSettings::mcp_env` (`kask/crates/kask_bridge/src/settings.rs:1163@KaskSettings::mcp_env`). The
 config filter also fails closed for unknown IDs
 (`kask/crates/kask_bridge/src/mcp_servers/env.rs:742@filter_config_env_for_server`). Do not place database
 passphrases or API keys in this list.

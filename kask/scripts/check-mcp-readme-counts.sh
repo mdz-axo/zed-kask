@@ -103,7 +103,7 @@ parse_pin_macro() {
       if (cur != "") { n++; args[n] = cur }
       if (n == 2) {
         printf "OK2\t%s\n", args[2]
-      } else if (n == 4) {
+      } else if (n == 4 || (n == 5 && args[5] ~ /^except:/)) {
         printf "OK4\t%s\t%s\n", args[3], args[4]
       } else {
         printf "ERR\tarity_%d\n", n

@@ -223,6 +223,10 @@ struct EmbedRequest {
     permit: tokio::sync::OwnedSemaphorePermit,
     /// In-flight gauge released when the request is answered or dropped.
     in_flight: InFlightGuard,
+    /// Circuit-breaker permit owned by the worker so caller cancellation
+    /// cannot release a half-open probe while the HTTP call is still running
+    /// or drop transient failure accounting.
+    circuit: hkask_regulation::inference_circuit::InferenceCircuitPermit,
     /// Reply channel.
     reply: oneshot::Sender<Result<EmbeddingBatch, EmbeddingGenerationError>>,
 }
@@ -244,6 +248,40 @@ impl Drop for InFlightGuard {
     }
 }
 
+use hkask_regulation::inference_circuit::{
+    CircuitState, InferenceResilience, InferenceResilienceConfig,
+};
+
+const EMBEDDING_ADMISSION_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
+
+fn default_embedding_resilience_config() -> InferenceResilienceConfig {
+    InferenceResilienceConfig {
+        transient_failure_threshold: 3,
+        open_duration: std::time::Duration::from_secs(30),
+    }
+}
+
+enum EmbedAttemptError {
+    CircuitOpen(std::time::Duration),
+    AdmissionTimeout(std::time::Duration),
+    Other(EmbeddingGenerationError),
+}
+
+impl From<EmbedAttemptError> for EmbeddingGenerationError {
+    fn from(error: EmbedAttemptError) -> Self {
+        match error {
+            EmbedAttemptError::CircuitOpen(retry_after) => Self::Connection(format!(
+                "embedding circuit breaker open; retry after {retry_after:?}"
+            )),
+            EmbedAttemptError::AdmissionTimeout(timeout) => Self::Connection(format!(
+                "embedding admission timed out after {}ms — concurrency capacity saturated",
+                timeout.as_millis()
+            )),
+            EmbedAttemptError::Other(err) => err,
+        }
+    }
+}
+
 /// Embedding generation port over OpenAI-compatible provider credentials.
 ///
 /// Construct with `ResolvedEmbeddingCredentials` resolved from the bridge's
@@ -255,8 +293,12 @@ pub struct LanguageModelEmbeddingPort {
     /// Admission permit source. `embed_with_dimensions` acquires one before
     /// enqueue, so at most `max_concurrency` requests can be queued/running.
     admission: Arc<tokio::sync::Semaphore>,
+    /// Maximum wait for an admission permit before failing fast under saturation.
+    admission_timeout: std::time::Duration,
     /// Requests admitted but not yet answered or dropped.
     in_flight: Arc<AtomicUsize>,
+    /// Circuit breaker tracking transient provider failures (Closed/Open/HalfOpen).
+    resilience: InferenceResilience,
     bound_provider_id: Option<&'static str>,
 }
 
@@ -302,7 +344,10 @@ impl LanguageModelEmbeddingPort {
                     tokio_handle.spawn(async move {
                         let _in_flight = req.in_flight;
                         let _permit = req.permit;
+                        let circuit = req.circuit;
                         let api_url = provider.api_url;
+                        let model_for_log = req.model.clone();
+                        let started = std::time::Instant::now();
                         let result = async move {
                             let (requested_provider, model_id) =
                                 req.model.split_once('/').ok_or_else(|| {
@@ -357,11 +402,12 @@ impl LanguageModelEmbeddingPort {
                             // futex_do_wait indefinitely.
                             const EMBEDDING_HTTP_TIMEOUT: std::time::Duration =
                                 std::time::Duration::from_secs(60);
+                            const MAX_EMBEDDING_RESPONSE_BYTES: usize = 32 * 1024 * 1024;
                             let (status, body_text) =
                                 tokio::time::timeout(EMBEDDING_HTTP_TIMEOUT, async {
                                     // Format `{e:#}` so the full anyhow/reqwest/hyper/TLS/timeout
                                     // causal chain is logged rather than only the top-level URL wrapper.
-                                    let mut response =
+                                    let response =
                                         http_client.send(request).await.map_err(|e| {
                                             EmbeddingGenerationError::Connection(format!(
                                                 "embedding HTTP request failed: {e:#}"
@@ -369,16 +415,11 @@ impl LanguageModelEmbeddingPort {
                                         })?;
 
                                     let status = response.status();
-                                    let mut body_text = String::new();
-                                    response
-                                        .body_mut()
-                                        .read_to_string(&mut body_text)
-                                        .await
-                                        .map_err(|e| {
-                                            EmbeddingGenerationError::Connection(format!(
-                                                "failed to read embedding response body: {e}"
-                                            ))
-                                        })?;
+                                    let body_text = read_embedding_body_bounded(
+                                        response,
+                                        MAX_EMBEDDING_RESPONSE_BYTES,
+                                    )
+                                    .await?;
                                     Ok::<_, EmbeddingGenerationError>((status, body_text))
                                 })
                                 .await
@@ -398,6 +439,35 @@ impl LanguageModelEmbeddingPort {
                         }
                         .await;
 
+                        const SLOW_EMBEDDING_WARN_MS: u64 = 5_000;
+                        let elapsed_ms = started.elapsed().as_millis() as u64;
+                        match &result {
+                            Err(err) => {
+                                tracing::warn!(
+                                    target: "hkask.inference",
+                                    model = %model_for_log,
+                                    elapsed_ms,
+                                    transient = err.is_transient(),
+                                    error = %err,
+                                    "Embedding request failed"
+                                );
+                            }
+                            Ok(_) if elapsed_ms > SLOW_EMBEDDING_WARN_MS => {
+                                tracing::warn!(
+                                    target: "hkask.inference",
+                                    model = %model_for_log,
+                                    elapsed_ms,
+                                    "Slow embedding request"
+                                );
+                            }
+                            Ok(_) => {}
+                        }
+
+                        let transient_failure = result
+                            .as_ref()
+                            .err()
+                            .is_some_and(EmbeddingGenerationError::is_transient);
+                        circuit.complete(result.is_ok(), transient_failure, None);
                         if req.reply.send(result).is_err() {
                             tracing::trace!(target: "hkask.inference", "embedding reply dropped — caller cancelled");
                         }
@@ -409,9 +479,22 @@ impl LanguageModelEmbeddingPort {
         Self {
             tx,
             admission,
+            admission_timeout: EMBEDDING_ADMISSION_TIMEOUT,
             in_flight,
+            resilience: InferenceResilience::new(default_embedding_resilience_config()),
             bound_provider_id: Some(provider.id),
         }
+    }
+
+    #[cfg(test)]
+    fn with_test_resilience(
+        mut self,
+        admission_timeout: std::time::Duration,
+        resilience_config: InferenceResilienceConfig,
+    ) -> Self {
+        self.admission_timeout = admission_timeout;
+        self.resilience = InferenceResilience::new(resilience_config);
+        self
     }
 
     /// Requests admitted but not yet answered or dropped.
@@ -446,7 +529,9 @@ impl LanguageModelEmbeddingPort {
         Self {
             tx,
             admission: Arc::new(tokio::sync::Semaphore::new(1)),
+            admission_timeout: EMBEDDING_ADMISSION_TIMEOUT,
             in_flight: Arc::new(AtomicUsize::new(0)),
+            resilience: InferenceResilience::new(default_embedding_resilience_config()),
             bound_provider_id: None,
         }
     }
@@ -510,12 +595,15 @@ impl LanguageModelEmbeddingPort {
                     })
                 };
                 let _ = req.reply.send(result);
+                req.circuit.complete(true, false, None);
             }
         });
         Self {
             tx,
             admission: Arc::new(tokio::sync::Semaphore::new(1)),
+            admission_timeout: EMBEDDING_ADMISSION_TIMEOUT,
             in_flight: Arc::new(AtomicUsize::new(0)),
+            resilience: InferenceResilience::new(default_embedding_resilience_config()),
             bound_provider_id: None,
         }
     }
@@ -544,20 +632,55 @@ impl LanguageModelEmbeddingPort {
         texts: &[String],
         dimensions: Option<u32>,
     ) -> Result<EmbeddingBatch, EmbeddingGenerationError> {
+        self.embed_with_dimensions_inner(model, texts, dimensions)
+            .await
+            .map_err(Into::into)
+    }
+
+    async fn embed_with_dimensions_inner(
+        &self,
+        model: &str,
+        texts: &[String],
+        dimensions: Option<u32>,
+    ) -> Result<EmbeddingBatch, EmbedAttemptError> {
         if texts.is_empty() {
-            return Err(EmbeddingGenerationError::EmptyResponse);
+            return Err(EmbedAttemptError::Other(
+                EmbeddingGenerationError::EmptyResponse,
+            ));
+        }
+        // Fast-fail if the circuit is already open or a half-open probe is
+        // in flight, without claiming a half-open probe before acquiring the
+        // concurrency semaphore.
+        let now = std::time::Instant::now();
+        match self.resilience.snapshot().state {
+            CircuitState::Open { until } if now < until => {
+                return Err(EmbedAttemptError::CircuitOpen(
+                    until.saturating_duration_since(now),
+                ));
+            }
+            CircuitState::HalfOpen {
+                probe_in_flight: true,
+            } => {
+                return Err(EmbedAttemptError::CircuitOpen(std::time::Duration::ZERO));
+            }
+            _ => {}
         }
         let (tx_reply, rx_reply) = oneshot::channel();
-        let permit = self
-            .admission
-            .clone()
-            .acquire_owned()
-            .await
-            .map_err(|error| {
-                EmbeddingGenerationError::Connection(format!(
-                    "embedding admission semaphore closed: {error}"
-                ))
-            })?;
+        let permit = tokio::time::timeout(
+            self.admission_timeout,
+            self.admission.clone().acquire_owned(),
+        )
+        .await
+        .map_err(|_| EmbedAttemptError::AdmissionTimeout(self.admission_timeout))?
+        .map_err(|error| {
+            EmbedAttemptError::Other(EmbeddingGenerationError::Connection(format!(
+                "embedding admission semaphore closed: {error}"
+            )))
+        })?;
+        let circuit = self
+            .resilience
+            .admit()
+            .map_err(EmbedAttemptError::CircuitOpen)?;
         let in_flight = InFlightGuard::new(&self.in_flight);
         self.tx
             .send(EmbedRequest {
@@ -566,15 +689,122 @@ impl LanguageModelEmbeddingPort {
                 dimensions,
                 permit,
                 in_flight,
+                circuit,
                 reply: tx_reply,
             })
             .map_err(|e| {
-                EmbeddingGenerationError::Connection(format!("embedding port channel closed: {e}"))
+                EmbedAttemptError::Other(EmbeddingGenerationError::Connection(format!(
+                    "embedding port channel closed: {e}"
+                )))
             })?;
-        rx_reply.await.map_err(|e| {
-            EmbeddingGenerationError::Connection(format!("embedding port reply dropped: {e}"))
-        })?
+        rx_reply
+            .await
+            .map_err(|e| {
+                EmbedAttemptError::Other(EmbeddingGenerationError::Connection(format!(
+                    "embedding port reply dropped: {e}"
+                )))
+            })?
+            .map_err(EmbedAttemptError::Other)
     }
+
+    /// Generate embeddings with bounded exponential-backoff retry for transient
+    /// failures (`Connection`, HTTP `408`/`429`/`5xx`).
+    ///
+    /// Retries run *outside* [`Self::embed_with_dimensions`] so the concurrency
+    /// semaphore permit and `in_flight` gauge are released before every backoff
+    /// sleep — preventing semaphore starvation under upstream hiccups. Callers
+    /// that own their own batch retry loop (such as `hkask-mcp-corpus`) should
+    /// continue calling [`Self::embed_with_dimensions`] directly to avoid
+    /// multiplicative retry amplification.
+    pub async fn embed_with_dimensions_retrying(
+        &self,
+        model: &str,
+        texts: &[String],
+        dimensions: Option<u32>,
+        max_retries: u32,
+    ) -> Result<EmbeddingBatch, EmbeddingGenerationError> {
+        self.embed_with_dimensions_retrying_with_base_backoff(
+            model,
+            texts,
+            dimensions,
+            max_retries,
+            std::time::Duration::from_millis(250),
+        )
+        .await
+    }
+
+    async fn embed_with_dimensions_retrying_with_base_backoff(
+        &self,
+        model: &str,
+        texts: &[String],
+        dimensions: Option<u32>,
+        max_retries: u32,
+        base_backoff: std::time::Duration,
+    ) -> Result<EmbeddingBatch, EmbeddingGenerationError> {
+        const MAX_BACKOFF: std::time::Duration = std::time::Duration::from_secs(2);
+        let mut attempt: u32 = 0;
+        loop {
+            match self
+                .embed_with_dimensions_inner(model, texts, dimensions)
+                .await
+            {
+                Ok(batch) => return Ok(batch),
+                Err(EmbedAttemptError::Other(err))
+                    if attempt < max_retries && err.is_transient() =>
+                {
+                    let shift = attempt.min(4);
+                    let scaled = base_backoff.saturating_mul(1u32 << shift).min(MAX_BACKOFF);
+                    let delay = hkask_inference::jittered_backoff(scaled).min(MAX_BACKOFF);
+                    attempt += 1;
+                    tracing::warn!(
+                        target: "hkask.inference",
+                        model = %model,
+                        attempt,
+                        max_retries,
+                        delay_ms = delay.as_millis() as u64,
+                        error = %err,
+                        "Retrying transient embedding failure after backoff"
+                    );
+                    tokio::time::sleep(delay).await;
+                }
+                Err(err) => return Err(err.into()),
+            }
+        }
+    }
+}
+
+async fn read_embedding_body_bounded(
+    mut response: http_client::Response<http_client::AsyncBody>,
+    max_bytes: usize,
+) -> Result<String, EmbeddingGenerationError> {
+    if let Some(content_length) = response
+        .headers()
+        .get(http_client::http::header::CONTENT_LENGTH)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.trim().parse::<u64>().ok())
+        && content_length > max_bytes as u64
+    {
+        return Err(EmbeddingGenerationError::Connection(format!(
+            "embedding response Content-Length {content_length} exceeds {max_bytes}-byte limit"
+        )));
+    }
+    let mut bytes = Vec::new();
+    response
+        .body_mut()
+        .take((max_bytes as u64).saturating_add(1))
+        .read_to_end(&mut bytes)
+        .await
+        .map_err(|e| {
+            EmbeddingGenerationError::Connection(format!(
+                "failed to read embedding response body: {e}"
+            ))
+        })?;
+    if bytes.len() > max_bytes {
+        return Err(EmbeddingGenerationError::Connection(format!(
+            "embedding response body exceeded {max_bytes}-byte limit"
+        )));
+    }
+    Ok(String::from_utf8_lossy(&bytes).into_owned())
 }
 
 #[cfg(test)]
@@ -858,5 +1088,342 @@ mod tests {
             assert_eq!(batch.vectors, vec![vec![1.0, 0.0]]);
         }
         assert_eq!(port.in_flight(), 0, "finished requests release the gauge");
+    }
+
+    #[tokio::test]
+    async fn embedding_response_body_exceeding_cap_is_rejected() {
+        let response = http_client::Response::builder()
+            .status(200)
+            .body(http_client::AsyncBody::from(vec![b'x'; 2_048]))
+            .expect("response fixture");
+        let error = read_embedding_body_bounded(response, 1_024)
+            .await
+            .expect_err("oversized embedding body must fail");
+        assert!(
+            error.to_string().contains("1024-byte limit"),
+            "unexpected error: {error}"
+        );
+    }
+
+    #[tokio::test]
+    async fn embedding_response_content_length_exceeding_cap_is_rejected() {
+        let response = http_client::Response::builder()
+            .status(200)
+            .header(http_client::http::header::CONTENT_LENGTH, "4096")
+            .body(http_client::AsyncBody::empty())
+            .expect("response fixture");
+        let error = read_embedding_body_bounded(response, 1_024)
+            .await
+            .expect_err("oversized Content-Length must fail before body read");
+        assert!(
+            error.to_string().contains("Content-Length 4096"),
+            "unexpected error: {error}"
+        );
+    }
+
+    #[tokio::test]
+    async fn retrying_embed_recovers_from_transient_502_and_releases_permit_between_attempts() {
+        let provider = crate::INFERENCE_PROVIDERS
+            .first()
+            .expect("at least one embedding provider");
+        let calls = Arc::new(AtomicUsize::new(0));
+        let http_client = http_client::FakeHttpClient::create({
+            let calls = calls.clone();
+            move |_| {
+                let calls = calls.clone();
+                async move {
+                    let n = calls.fetch_add(1, Ordering::SeqCst);
+                    if n == 0 {
+                        Ok(http_client::Response::builder()
+                            .status(502)
+                            .body(AsyncBody::from_bytes(b"bad gateway".to_vec().into()))?)
+                    } else {
+                        Ok(http_client::Response::builder().status(200).body(
+                            AsyncBody::from_bytes(
+                                br#"{"data":[{"embedding":[0.25,0.75]}]}"#.to_vec().into(),
+                            ),
+                        )?)
+                    }
+                }
+            }
+        });
+        let port = LanguageModelEmbeddingPort::new(
+            crate::ResolvedEmbeddingCredentials {
+                provider,
+                api_key: "fixture-key".into(),
+            },
+            http_client,
+            tokio::runtime::Handle::current(),
+            1,
+        );
+        let model = format!("{}/organization/embedding", provider.id);
+        let batch = port
+            .embed_with_dimensions_retrying_with_base_backoff(
+                &model,
+                &["hello".to_string()],
+                None,
+                2,
+                std::time::Duration::from_millis(1),
+            )
+            .await
+            .expect("transient 502 recovers on retry");
+        assert_eq!(batch.vectors, vec![vec![0.25, 0.75]]);
+        assert_eq!(calls.load(Ordering::SeqCst), 2);
+        assert_eq!(port.in_flight(), 0);
+    }
+
+    #[tokio::test]
+    async fn retrying_embed_does_not_retry_permanent_401_or_402() {
+        let provider = crate::INFERENCE_PROVIDERS
+            .first()
+            .expect("at least one embedding provider");
+        for status in [401u16, 402u16] {
+            let calls = Arc::new(AtomicUsize::new(0));
+            let http_client = http_client::FakeHttpClient::create({
+                let calls = calls.clone();
+                move |_| {
+                    let calls = calls.clone();
+                    async move {
+                        calls.fetch_add(1, Ordering::SeqCst);
+                        Ok(http_client::Response::builder()
+                            .status(status)
+                            .body(AsyncBody::from_bytes(b"denied".to_vec().into()))?)
+                    }
+                }
+            });
+            let port = LanguageModelEmbeddingPort::new(
+                crate::ResolvedEmbeddingCredentials {
+                    provider,
+                    api_key: "fixture-key".into(),
+                },
+                http_client,
+                tokio::runtime::Handle::current(),
+                1,
+            );
+            let model = format!("{}/organization/embedding", provider.id);
+            let err = port
+                .embed_with_dimensions_retrying_with_base_backoff(
+                    &model,
+                    &["hello".to_string()],
+                    None,
+                    2,
+                    std::time::Duration::from_millis(1),
+                )
+                .await
+                .expect_err("permanent error must fail");
+            assert!(
+                matches!(err, EmbeddingGenerationError::Api(s, _) if s == status),
+                "expected status {status}, got {err:?}"
+            );
+            assert_eq!(
+                calls.load(Ordering::SeqCst),
+                1,
+                "status {status} must not be retried"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn embedding_admission_times_out_under_saturation() {
+        let provider = crate::INFERENCE_PROVIDERS
+            .first()
+            .expect("at least one embedding provider");
+        let gate = Arc::new(tokio::sync::Semaphore::new(0));
+        let started = Arc::new(AtomicUsize::new(0));
+        let http_client = http_client::FakeHttpClient::create({
+            let gate = gate.clone();
+            let started = started.clone();
+            move |_| {
+                let gate = gate.clone();
+                let started = started.clone();
+                async move {
+                    started.fetch_add(1, Ordering::SeqCst);
+                    let _ = gate.acquire().await;
+                    Ok(http_client::Response::builder()
+                        .status(200)
+                        .body(AsyncBody::from_bytes(
+                            br#"{"data":[{"embedding":[1.0]}]}"#.to_vec().into(),
+                        ))?)
+                }
+            }
+        });
+        let port = LanguageModelEmbeddingPort::new(
+            crate::ResolvedEmbeddingCredentials {
+                provider,
+                api_key: "fixture-key".into(),
+            },
+            http_client,
+            tokio::runtime::Handle::current(),
+            1,
+        )
+        .with_test_resilience(
+            std::time::Duration::from_millis(50),
+            default_embedding_resilience_config(),
+        );
+        let model = format!("{}/organization/embedding", provider.id);
+
+        let first = tokio::spawn({
+            let port = port.clone();
+            let model = model.clone();
+            async move { port.embed_with_identity(&model, &["a".into()]).await }
+        });
+        while started.load(Ordering::SeqCst) == 0 {
+            tokio::task::yield_now().await;
+        }
+        let err = port
+            .embed_with_identity(&model, &["b".into()])
+            .await
+            .expect_err("saturated admission must fail fast at admission_timeout");
+        assert!(
+            err.to_string().contains("admission timed out"),
+            "unexpected error: {err}"
+        );
+        gate.add_permits(1);
+        first.await.expect("first join").expect("first ok");
+    }
+
+    #[tokio::test]
+    async fn embedding_circuit_opens_after_transient_failures_and_fails_fast() {
+        let provider = crate::INFERENCE_PROVIDERS
+            .first()
+            .expect("at least one embedding provider");
+        let calls = Arc::new(AtomicUsize::new(0));
+        let http_client = http_client::FakeHttpClient::create({
+            let calls = calls.clone();
+            move |_| {
+                let calls = calls.clone();
+                async move {
+                    calls.fetch_add(1, Ordering::SeqCst);
+                    Ok(http_client::Response::builder()
+                        .status(502)
+                        .body(AsyncBody::from_bytes(b"bad gateway".to_vec().into()))?)
+                }
+            }
+        });
+        let port = LanguageModelEmbeddingPort::new(
+            crate::ResolvedEmbeddingCredentials {
+                provider,
+                api_key: "fixture-key".into(),
+            },
+            http_client,
+            tokio::runtime::Handle::current(),
+            2,
+        )
+        .with_test_resilience(
+            std::time::Duration::from_secs(5),
+            InferenceResilienceConfig {
+                transient_failure_threshold: 2,
+                open_duration: std::time::Duration::from_secs(60),
+            },
+        );
+        let model = format!("{}/organization/embedding", provider.id);
+
+        for _ in 0..2 {
+            let _ = port.embed_with_identity(&model, &["x".into()]).await;
+        }
+        assert_eq!(calls.load(Ordering::SeqCst), 2);
+
+        let err = port
+            .embed_with_dimensions_retrying_with_base_backoff(
+                &model,
+                &["x".into()],
+                None,
+                3,
+                std::time::Duration::from_millis(1),
+            )
+            .await
+            .expect_err("open circuit must fail fast without retrying");
+        assert!(
+            err.to_string().contains("circuit breaker open"),
+            "unexpected error: {err}"
+        );
+        assert_eq!(
+            calls.load(Ordering::SeqCst),
+            2,
+            "open circuit must not dispatch any further HTTP calls"
+        );
+    }
+
+    #[tokio::test]
+    async fn embedding_permanent_errors_do_not_open_circuit_and_half_open_recovers() {
+        let provider = crate::INFERENCE_PROVIDERS
+            .first()
+            .expect("at least one embedding provider");
+        let calls = Arc::new(AtomicUsize::new(0));
+        let http_client = http_client::FakeHttpClient::create({
+            let calls = calls.clone();
+            move |_| {
+                let calls = calls.clone();
+                async move {
+                    let n = calls.fetch_add(1, Ordering::SeqCst);
+                    match n {
+                        // First 3 calls return permanent 401 — must NOT open circuit.
+                        0..=2 => Ok(http_client::Response::builder()
+                            .status(401)
+                            .body(AsyncBody::from_bytes(b"unauthorized".to_vec().into()))?),
+                        // Next 2 calls return transient 502 — opens circuit (threshold = 2).
+                        3..=4 => Ok(http_client::Response::builder()
+                            .status(502)
+                            .body(AsyncBody::from_bytes(b"bad gateway".to_vec().into()))?),
+                        // Half-open probe succeeds and closes circuit.
+                        _ => Ok(http_client::Response::builder().status(200).body(
+                            AsyncBody::from_bytes(
+                                br#"{"data":[{"embedding":[0.5,0.5]}]}"#.to_vec().into(),
+                            ),
+                        )?),
+                    }
+                }
+            }
+        });
+        let port = LanguageModelEmbeddingPort::new(
+            crate::ResolvedEmbeddingCredentials {
+                provider,
+                api_key: "fixture-key".into(),
+            },
+            http_client,
+            tokio::runtime::Handle::current(),
+            2,
+        )
+        .with_test_resilience(
+            std::time::Duration::from_secs(5),
+            InferenceResilienceConfig {
+                transient_failure_threshold: 2,
+                open_duration: std::time::Duration::from_millis(15),
+            },
+        );
+        let model = format!("{}/organization/embedding", provider.id);
+
+        for _ in 0..3 {
+            let err = port
+                .embed_with_identity(&model, &["x".into()])
+                .await
+                .expect_err("401 fails");
+            assert!(matches!(err, EmbeddingGenerationError::Api(401, _)));
+        }
+        assert_eq!(calls.load(Ordering::SeqCst), 3);
+
+        for _ in 0..2 {
+            let err = port
+                .embed_with_identity(&model, &["x".into()])
+                .await
+                .expect_err("502 fails");
+            assert!(matches!(err, EmbeddingGenerationError::Api(502, _)));
+        }
+        assert_eq!(calls.load(Ordering::SeqCst), 5);
+
+        let open_err = port
+            .embed_with_identity(&model, &["x".into()])
+            .await
+            .expect_err("circuit must be open immediately after 2 transient failures");
+        assert!(open_err.to_string().contains("circuit breaker open"));
+        assert_eq!(calls.load(Ordering::SeqCst), 5);
+
+        tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+        let recovered = port
+            .embed_with_identity(&model, &["x".into()])
+            .await
+            .expect("half-open probe must succeed and close the circuit");
+        assert_eq!(recovered.vectors, vec![vec![0.5, 0.5]]);
+        assert_eq!(calls.load(Ordering::SeqCst), 6);
     }
 }

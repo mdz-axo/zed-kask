@@ -275,7 +275,7 @@ pub async fn resolve_embedding_credentials(
             "Embedding model '{}' does not name an embedding-capable provider \
                      (no recognized prefix, or a recognized provider that serves no \
                      OpenAI-compatible /embeddings endpoint — RunPod resolves \
-                     per-endpoint). Set kask.corpus.embedding_model to \
+                     per-endpoint). Set kask.models.embedding_model to \
                      an embedding-capable provider (DeepInfra, OpenRouter, ollama), or \
                      set HKASK_EMBEDDING_MODEL.",
             embedding_model

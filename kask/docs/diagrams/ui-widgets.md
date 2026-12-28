@@ -1,7 +1,7 @@
 ---
 title: "UI Widget Diagrams — Graph, Kanban, Scenarios"
 audience: [architects, developers]
-last_updated: 2026-12-26
+last_updated: 2026-12-28
 version: "1.6.0"
 status: "Active"
 domain: "Composition"
@@ -139,7 +139,7 @@ classDiagram
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-VIZ-GRAPH
-verified_date: 2026-12-26
+verified_date: 2026-12-28
 verified_against: crates/hkask-graph-widget/src/block.rs:18-95 (EvidenceKind, GraphBlockBody, NodeBody, DependencyBody); crates/hkask-graph-widget/src/layout.rs:24-66 (LayoutNode, LayeredLayout, compute_layout); crates/hkask-graph-widget/src/propagate.rs:71-120 (recompute_marginals, is_polytree, fallible recompute_posteriors); crates/hkask-graph-widget/src/view.rs:163-240 (GraphWidget, WhatIfBranch, CommitEvidenceCallback, repropagate, inference_error)
 status: VERIFIED
 -->
@@ -274,8 +274,8 @@ classDiagram
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-VIZ-KANBAN
-verified_date: 2026-12-26
-verified_against: crates/hkask-kanban-widget/src/block.rs (KanbanBlockBody L22, ColumnBody L51, TaskBody L67 — activity L85, no gas fields; CommentBody L116, VerificationBody L130, TaskActivityBody L141, board_with_tasks L154); crates/hkask-kanban-widget/src/view.rs (KanbanWidget L102-131 — no disagree_draft, render_dispatch_status L236, group_tasks_into_columns L798); crates/hkask-kanban-widget/src/move_controller.rs (fields L58-77 including dispatch_generation L64, stage_move L123, confirm_move L144, cancel_move L159, dispatch_move L173, cancel_dispatch L259)
+verified_date: 2026-12-28
+verified_against: crates/hkask-kanban-widget/src/block.rs (KanbanBlockBody L22, ColumnBody L51, TaskBody L67 — activity L85, no gas fields; CommentBody L116, VerificationBody L130, TaskActivityBody L141, board_with_tasks L154); crates/hkask-kanban-widget/src/view.rs (KanbanWidget L102-131 — no disagree_draft, render_dispatch_status L245, group_tasks_into_columns L825); crates/hkask-kanban-widget/src/move_controller.rs (fields L58-77 including dispatch_generation L64, stage_move L123, confirm_move L144, cancel_move L159, dispatch_move L173, cancel_dispatch L264)
 status: VERIFIED
 -->
 
@@ -462,8 +462,8 @@ stateDiagram-v2
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-STATE-TASK-STATUS
-verified_date: 2026-12-26
-verified_against: kask/crates/hkask-types/src/kanban_status.rs:24; kask/crates/hkask-kata-kanban/src/kanban/types/board.rs:98; kask/crates/hkask-kata-kanban/src/kanban/service_impl/service.rs:1161 (task_move + done_requires_verification gate L1186),1410 (task_verify),1641 (task_reopen)
+verified_date: 2026-12-28
+verified_against: kask/crates/hkask-types/src/kanban_status.rs:24; kask/crates/hkask-kata-kanban/src/kanban/types/board.rs:98; kask/crates/hkask-kata-kanban/src/kanban/service_impl/service.rs:1193 (task_move + done_requires_verification gate L1216),1442 (task_verify),1675 (task_reopen)
 status: VERIFIED
 -->
 
@@ -506,8 +506,8 @@ stateDiagram-v2
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-STATE-KANBAN-MOVE
-verified_date: 2026-12-26
-verified_against: crates/hkask-kanban-widget/src/move_controller.rs (dispatch_in_flight L61, dispatch_generation L64, optimistic_move L68, dispatch_error L72, pending_move L76, accessors L99-118, stage_move L123, confirm_move L144, cancel_move L159, dispatch_move L173, cancel_dispatch L259); crates/hkask-kanban-widget/src/view.rs (KanbanWidget L102, render_dispatch_status L236, dispatch_error banner L322); evaluate_move removed with the D21 conversation-injector seam (commit fa95c2b8c7) — no evaluate path remains in crates/hkask-kanban-widget/src/
+verified_date: 2026-12-28
+verified_against: crates/hkask-kanban-widget/src/move_controller.rs (dispatch_in_flight L61, dispatch_generation L64, optimistic_move L68, dispatch_error L72, pending_move L76, accessors L99-118, stage_move L123, confirm_move L144, cancel_move L159, dispatch_move L173, cancel_dispatch L264); crates/hkask-kanban-widget/src/view.rs (KanbanWidget L102, render_dispatch_status L245, dispatch_error banner L347); evaluate_move removed with the D21 conversation-injector seam (commit fa95c2b8c7) — no evaluate path remains in crates/hkask-kanban-widget/src/
 status: VERIFIED
 -->
 
@@ -537,7 +537,7 @@ flowchart TD
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-STATE-GOAL-LIFECYCLE
-verified_date: 2026-12-26
+verified_date: 2026-12-28
 verified_against: kask/crates/hkask-kata-kanban/src/kanban/types/goal.rs; kask/crates/hkask-kata-kanban/src/kanban/service_impl/goals.rs:321,497,535,586,623,746; crates/agent/src/tools/goal_tools.rs:128-174; kask/crates/kask_bridge/src/goals.rs:18-119,265-378,456-472 (per-stage bounded retry/backoff, drainer, projection)
 status: VERIFIED
 -->

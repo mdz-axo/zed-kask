@@ -15,12 +15,72 @@ const MAX_RESULTS: usize = 50;
 /// Timeout for the single SerpApi search request. Named separately from the
 /// asset-download timeout so a retune of one cannot silently move the other.
 const SERPAPI_SEARCH_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(60);
+const SERPAPI_CONNECT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
+const MAX_SERPAPI_RESPONSE_BYTES: usize = 8 * 1024 * 1024;
+const MAX_SERPAPI_ERROR_BODY_CHARS: usize = 256;
 
-/// The HTTP client for the one SerpApi request, bounded by `timeout` —
-/// production passes [`SERPAPI_SEARCH_TIMEOUT`]; a stalled connection must
-/// refuse at the client bound (MD-C2).
+static SERPAPI_HTTP_CLIENT: std::sync::OnceLock<reqwest::Client> = std::sync::OnceLock::new();
+
+/// The HTTP client for SerpApi requests, bounded by both connect and total
+/// timeouts — production caches via [`production_serpapi_client`]; a stalled
+/// connection must refuse at the client bound (MD-C2).
 fn serpapi_client(timeout: std::time::Duration) -> Result<reqwest::Client, reqwest::Error> {
-    reqwest::Client::builder().timeout(timeout).build()
+    reqwest::Client::builder()
+        .connect_timeout(timeout.min(SERPAPI_CONNECT_TIMEOUT))
+        .timeout(timeout)
+        .build()
+}
+
+fn production_serpapi_client() -> Result<&'static reqwest::Client, McpToolError> {
+    if let Some(client) = SERPAPI_HTTP_CLIENT.get() {
+        return Ok(client);
+    }
+    let client = serpapi_client(SERPAPI_SEARCH_TIMEOUT)
+        .map_err(|error| McpToolError::internal(format!("build SerpApi HTTP client: {error}")))?;
+    Ok(SERPAPI_HTTP_CLIENT.get_or_init(|| client))
+}
+
+async fn read_serpapi_response_body(
+    response: reqwest::Response,
+    max_bytes: usize,
+) -> Result<String, McpToolError> {
+    let bytes = hkask_mcp_server::http_guard::read_response_bytes_bounded(response, max_bytes)
+        .await
+        .map_err(|error| {
+            McpToolError::unavailable(format!("SerpApi YouTube search body read failed: {error}"))
+        })?;
+    Ok(String::from_utf8_lossy(&bytes).into_owned())
+}
+
+fn sanitize_serpapi_error_body(body: &str) -> String {
+    let mut out = String::with_capacity(MAX_SERPAPI_ERROR_BODY_CHARS + 3);
+    let mut count = 0usize;
+    let mut truncated = false;
+    for (idx, word) in body.split_whitespace().enumerate() {
+        if idx > 0 {
+            if count >= MAX_SERPAPI_ERROR_BODY_CHARS {
+                truncated = true;
+                break;
+            }
+            out.push(' ');
+            count += 1;
+        }
+        for ch in word.chars() {
+            if count >= MAX_SERPAPI_ERROR_BODY_CHARS {
+                truncated = true;
+                break;
+            }
+            out.push(ch);
+            count += 1;
+        }
+        if truncated {
+            break;
+        }
+    }
+    if truncated {
+        out.push_str("...");
+    }
+    out
 }
 
 #[derive(Debug, Deserialize)]
@@ -195,9 +255,7 @@ impl MediaServer {
                 McpToolError::permission_denied("youtube_search requires HKASK_SERPAPI_API_KEY")
             })?;
 
-            let client = serpapi_client(SERPAPI_SEARCH_TIMEOUT).map_err(
-                |error| McpToolError::internal(format!("build SerpApi HTTP client: {error}")),
-            )?;
+            let client = production_serpapi_client()?;
             let response = client
                 .get(SERPAPI_SEARCH_URL)
                 .query(&[
@@ -214,13 +272,9 @@ impl MediaServer {
                     ))
                 })?;
             let status = response.status();
-            let body = response.text().await.map_err(|error| {
-                McpToolError::unavailable(format!(
-                    "SerpApi YouTube search body read failed: {error}"
-                ))
-            })?;
+            let body = read_serpapi_response_body(response, MAX_SERPAPI_RESPONSE_BYTES).await?;
             if !status.is_success() {
-                let message = format!("HTTP {status}: {}", body.trim());
+                let message = format!("HTTP {status}: {}", sanitize_serpapi_error_body(&body));
                 if matches!(status.as_u16(), 401 | 403) {
                     return Err(McpToolError::permission_denied(format!(
                         "SerpApi YouTube search authorization failed; check HKASK_SERPAPI_API_KEY: {message}"
@@ -363,5 +417,57 @@ mod tests {
             "a stalled connection must refuse at the client timeout"
         );
         drop(hold);
+    }
+
+    async fn assert_oversized_serpapi_response_rejected(with_content_length: bool) {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind loopback");
+        let addr = listener.local_addr().expect("local addr");
+        let server = tokio::spawn(async move {
+            use tokio::io::{AsyncReadExt, AsyncWriteExt};
+            let (mut socket, _) = listener.accept().await.expect("accept");
+            let mut req = [0u8; 512];
+            let _ = socket.read(&mut req).await;
+            let body = "x".repeat(4_096);
+            let resp = if with_content_length {
+                format!(
+                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                )
+            } else {
+                format!("HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n{body}")
+            };
+            let _ = socket.write_all(resp.as_bytes()).await;
+        });
+        let client = serpapi_client(std::time::Duration::from_secs(5)).expect("client");
+        let response = client
+            .get(format!("http://{addr}/"))
+            .send()
+            .await
+            .expect("response");
+        let error = read_serpapi_response_body(response, 1_024)
+            .await
+            .expect_err("oversized body must be rejected");
+        assert!(
+            error.to_string().contains("1024-byte limit"),
+            "unexpected error: {error}"
+        );
+        server.await.expect("server task");
+    }
+
+    #[tokio::test]
+    async fn serpapi_response_reader_rejects_oversized_content_length_and_streamed_body() {
+        assert_oversized_serpapi_response_rejected(true).await;
+        assert_oversized_serpapi_response_rejected(false).await;
+    }
+
+    #[test]
+    fn serpapi_error_body_is_truncated_and_single_line() {
+        let raw = format!("<html>\n  <body>{}</body>\n</html>", "a".repeat(500));
+        let sanitized = sanitize_serpapi_error_body(&raw);
+        assert!(!sanitized.contains('\n'));
+        assert!(sanitized.ends_with("..."));
+        assert!(sanitized.chars().count() <= MAX_SERPAPI_ERROR_BODY_CHARS + 3);
     }
 }

@@ -27,6 +27,32 @@ pub fn strip_provider_prefix(name: &str) -> &str {
     }
 }
 
+/// Provider routing prefixes that may qualify an embedding model ID without
+/// changing the underlying model identity.
+pub const EMBEDDING_PROVIDER_PREFIXES: &[&str] = &["openrouter", "deepinfra", "runpod", "ollama"];
+
+/// Canonical embedding model identity for compatibility and equality checks.
+///
+/// Strips a recognized provider routing prefix case-insensitively and
+/// lowercases the remaining model ID, so `"OpenRouter/qwen/qwen3-embedding-8b"`,
+/// `"openrouter/qwen/qwen3-embedding-8b"`, and `"Qwen/Qwen3-Embedding-8B"` all
+/// resolve to `"qwen/qwen3-embedding-8b"`, while an unrecognized prefix or a
+/// different model remains distinct.
+#[must_use]
+pub fn canonical_embedding_model_identity(model: &str) -> String {
+    let trimmed = model.trim();
+    let bare = trimmed
+        .split_once('/')
+        .and_then(|(prefix, rest)| {
+            EMBEDDING_PROVIDER_PREFIXES
+                .iter()
+                .any(|provider| prefix.eq_ignore_ascii_case(provider))
+                .then_some(rest)
+        })
+        .unwrap_or(trimmed);
+    bare.to_ascii_lowercase()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -53,5 +79,26 @@ mod tests {
         assert_eq!(strip_provider_prefix("no-slash"), "no-slash");
         assert_eq!(strip_provider_prefix("/leading-slash"), "leading-slash");
         assert_eq!(strip_provider_prefix("trailing-slash/"), "");
+    }
+
+    #[test]
+    fn canonical_embedding_identity_normalizes_known_providers_and_case() {
+        let expected = "qwen/qwen3-embedding-8b";
+        for variant in [
+            "OpenRouter/qwen/qwen3-embedding-8b",
+            "openrouter/qwen/qwen3-embedding-8b",
+            "  DeepInfra/Qwen/Qwen3-Embedding-8B  ",
+            "Qwen/Qwen3-Embedding-8B",
+        ] {
+            assert_eq!(canonical_embedding_model_identity(variant), expected);
+        }
+        assert_eq!(
+            canonical_embedding_model_identity("ollama/qwen3-embedding:0.6b"),
+            "qwen3-embedding:0.6b"
+        );
+        assert_eq!(
+            canonical_embedding_model_identity("custom-provider/qwen/qwen3-embedding-8b"),
+            "custom-provider/qwen/qwen3-embedding-8b"
+        );
     }
 }

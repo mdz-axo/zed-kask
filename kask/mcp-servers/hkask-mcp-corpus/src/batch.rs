@@ -100,10 +100,7 @@ impl BatchRetryError for InferenceError {
 
 impl BatchRetryError for hkask_types::EmbeddingGenerationError {
     fn is_transient(&self) -> bool {
-        matches!(
-            self,
-            Self::Connection(_) | Self::Api(408 | 429 | 500..=599, _)
-        )
+        Self::is_transient(self)
     }
 }
 

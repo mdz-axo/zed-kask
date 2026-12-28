@@ -49,6 +49,13 @@ flowchart TD
     B3 -.->|Verified BOLT11 / P2PK proofs| W[hkask-mcp-wallet]
 ```
 
+<!-- DIAGRAM_ALIGNMENT
+id: DIAG-REF-NOSTR-001
+verified_date: 2026-12-27
+verified_against: kask/crates/kask_bridge/src/nostr_signing.rs; kask/mcp-servers/hkask-mcp-nostr-client/src/server.rs; kask/mcp-servers/hkask-mcp-nostr-relay/src/server.rs; kask/mcp-servers/hkask-mcp-git-nostr/src/hkask_mcp_git_nostr.rs; kask/mcp-servers/hkask-mcp-nostr-blossom/src/hkask_mcp_nostr_blossom.rs
+status: VERIFIED
+-->
+
 ---
 
 ## 2. Segment Authority Table

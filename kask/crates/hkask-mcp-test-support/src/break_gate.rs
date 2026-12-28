@@ -289,18 +289,40 @@ pub fn breaks(mutant: &str, proof: &ProofOutcome, options: &BreakOptions) -> Bre
     }
 }
 
+/// Failure returned by [`all_break`] when a fail-first mutation batch does not pass.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum BreakGateError {
+    /// No mutants were supplied to [`all_break`].
+    EmptyMutants,
+    /// A mutant either survived or failed for the wrong reason.
+    MutantNotCaught { why: String },
+}
+
+impl std::fmt::Display for BreakGateError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::EmptyMutants => {
+                f.write_str("no mutants checked: a check you have never seen fail proves nothing")
+            }
+            Self::MutantNotCaught { why } => f.write_str(why),
+        }
+    }
+}
+
+impl std::error::Error for BreakGateError {}
+
 /// Fold a batch of fail-first checks: `Ok(count)` only when at least one mutant was checked and
-/// every single one was `Caught`; `Err(why)` on an empty slice or at the first surviving or
+/// every single one was `Caught`; `Err(err)` on an empty slice or at the first surviving or
 /// wrong-failure mutant.
-pub fn all_break(checks: &[BreakVerdict]) -> Result<usize, String> {
+pub fn all_break(checks: &[BreakVerdict]) -> Result<usize, BreakGateError> {
     if checks.is_empty() {
-        return Err("no mutants checked: a check you have never seen fail proves nothing".into());
+        return Err(BreakGateError::EmptyMutants);
     }
     for check in checks {
         match check {
             BreakVerdict::Caught { .. } => {}
             BreakVerdict::WrongFailure { why, .. } | BreakVerdict::Survived { why, .. } => {
-                return Err(why.clone());
+                return Err(BreakGateError::MutantNotCaught { why: why.clone() });
             }
         }
     }
@@ -321,7 +343,7 @@ mod tests {
     #[test]
     fn empty_mutants_fails_closed() {
         let err = all_break(&[]).expect_err("empty mutant slice must fail closed");
-        assert!(err.contains("no mutants checked"));
+        assert!(err.to_string().contains("no mutants checked"));
     }
 
     #[test]

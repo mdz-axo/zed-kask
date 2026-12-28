@@ -32,7 +32,7 @@ pub mod server_env;
 pub mod similarity;
 pub mod template;
 
-pub use model_names::strip_provider_prefix;
+pub use model_names::{canonical_embedding_model_identity, strip_provider_prefix};
 pub use server_env::ServerEnv;
 
 pub mod ports;

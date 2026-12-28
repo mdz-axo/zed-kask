@@ -117,10 +117,18 @@ pub async fn rerank_documents(
         .map_err(|error| RerankError::Request { source: error })?;
 
     let status = response.status();
-    let body = response
-        .text()
-        .await
-        .map_err(|error| RerankError::Request { source: error })?;
+    let body = crate::read_response_text_bounded(
+        response,
+        "rerank",
+        crate::MAX_PROVIDER_JSON_RESPONSE_BYTES,
+    )
+    .await
+    .map_err(|error| match error {
+        crate::BoundedBodyError::ReadFailed { source, .. } => RerankError::Request { source },
+        other => RerankError::Parse {
+            reason: other.to_string(),
+        },
+    })?;
     if !status.is_success() {
         return Err(RerankError::Status {
             status,
@@ -257,19 +265,30 @@ async fn judge_document(
         .await
         .map_err(|source| RerankError::Request { source })?;
     let status = response.status();
+    let body_text = crate::read_response_text_bounded(
+        response,
+        "ollama rerank",
+        crate::MAX_PROVIDER_JSON_RESPONSE_BYTES,
+    )
+    .await
+    .map_err(|error| match error {
+        crate::BoundedBodyError::ReadFailed { source, .. } => RerankError::Request { source },
+        other => RerankError::Parse {
+            reason: other.to_string(),
+        },
+    })?;
     if !status.is_success() {
-        let body = response
-            .text()
-            .await
-            .unwrap_or_else(|_| "<body read failed>".to_string());
         return Err(RerankError::Status {
             status,
-            body: crate::openai_compat::sanitize_error_body(&body),
+            body: crate::openai_compat::sanitize_error_body(&body_text),
         });
     }
     let parsed: OllamaChatResponse =
-        response.json().await.map_err(|source| RerankError::Parse {
-            reason: crate::openai_compat::format_error_chain(&source),
+        serde_json::from_str(&body_text).map_err(|error| RerankError::Parse {
+            reason: format!(
+                "{error} (body: {})",
+                crate::openai_compat::sanitize_error_body(&body_text)
+            ),
         })?;
     Ok((
         judge_verdict_score(&parsed),

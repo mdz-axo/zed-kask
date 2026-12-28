@@ -167,16 +167,35 @@ pub async fn decide(
         match response {
             Ok(response) => {
                 let status = response.status();
-                let body = response
-                    .text()
-                    .await
-                    .map_err(|error| DecisionError::Request { source: error })?;
                 let transient = status.as_u16() == 429 || status.is_server_error();
                 if transient && attempt < MAX_DECISION_ATTEMPTS {
+                    drop(response);
                     tokio::time::sleep(crate::openai_compat::inference_retry_delay(attempt)).await;
                     continue;
                 }
-                break (status, body);
+                match crate::read_response_text_bounded(
+                    response,
+                    "decisions",
+                    crate::MAX_PROVIDER_JSON_RESPONSE_BYTES,
+                )
+                .await
+                {
+                    Ok(body) => break (status, body),
+                    Err(crate::BoundedBodyError::ReadFailed { .. })
+                        if attempt < MAX_DECISION_ATTEMPTS =>
+                    {
+                        tokio::time::sleep(crate::openai_compat::inference_retry_delay(attempt))
+                            .await;
+                    }
+                    Err(crate::BoundedBodyError::ReadFailed { source, .. }) => {
+                        return Err(DecisionError::Request { source });
+                    }
+                    Err(other) => {
+                        return Err(DecisionError::Parse {
+                            reason: other.to_string(),
+                        });
+                    }
+                }
             }
             Err(_) if attempt < MAX_DECISION_ATTEMPTS => {
                 tokio::time::sleep(crate::openai_compat::inference_retry_delay(attempt)).await;

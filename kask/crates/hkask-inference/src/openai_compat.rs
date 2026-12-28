@@ -670,11 +670,20 @@ pub async fn embed_via_reqwest(
             })?;
 
             let status = response.status().as_u16();
-            let body_text = response.text().await.map_err(|e| {
-                hkask_types::EmbeddingGenerationError::Connection(format!(
-                    "failed to read embedding response body ({uri}): {}",
-                    format_error_chain(&e)
-                ))
+            let body_text = crate::read_response_text_bounded(
+                response,
+                &format!("embedding ({uri})"),
+                crate::MAX_EMBEDDING_RESPONSE_BYTES,
+            )
+            .await
+            .map_err(|e| match e {
+                crate::BoundedBodyError::ReadFailed { .. } => {
+                    hkask_types::EmbeddingGenerationError::Connection(e.to_string())
+                }
+                crate::BoundedBodyError::ContentLengthExceeded { .. }
+                | crate::BoundedBodyError::BodyExceeded { .. } => {
+                    hkask_types::EmbeddingGenerationError::Json(e.to_string())
+                }
             })?;
             Ok::<_, hkask_types::EmbeddingGenerationError>((status, body_text))
         })

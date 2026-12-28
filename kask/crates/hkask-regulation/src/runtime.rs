@@ -765,6 +765,7 @@ struct RegState {
     skill_spans: SkillSpanStore,
     native_first: NativeFirstWindow,
     neurosymbolic_receipts: NeurosymbolicReceiptWindow,
+    turn_costs: TurnCostWindow,
 }
 
 /// The 2x2 syntax/semantic x deterministic/probabilistic routing regions
@@ -900,6 +901,248 @@ impl NativeFirstWindow {
     }
 }
 
+/// Terminal outcome of one agent turn for execution-cost accounting.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TurnEndOutcome {
+    Completed,
+    Cancelled,
+    Failed,
+}
+
+/// Raw orthogonal execution-cost vector for one agent turn.
+///
+/// Stores measured quantities directly (tokens, wall-clock duration, rework
+/// friction, and provenance) without collapsing them into a single weighted
+/// scalar at write time. Derived dimensionless baseline ratios live on
+/// [`TurnCostSummary`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TurnCostRecord {
+    pub agent_id: String,
+    pub model_id: Option<String>,
+    pub is_local_model: bool,
+    pub input_tokens: u64,
+    pub output_tokens: u64,
+    pub cache_read_tokens: u64,
+    pub cache_creation_tokens: u64,
+    pub usage_reported: bool,
+    pub duration_ms: u64,
+    pub tool_calls_total: u64,
+    pub tool_calls_failed: u64,
+    pub retry_warnings: u64,
+    pub retry_refusals: u64,
+    pub end_state: TurnEndOutcome,
+}
+
+impl TurnCostRecord {
+    pub fn total_tokens(&self) -> u64 {
+        self.input_tokens
+            .saturating_add(self.output_tokens)
+            .saturating_add(self.cache_read_tokens)
+            .saturating_add(self.cache_creation_tokens)
+    }
+
+    pub fn rework_events(&self) -> u64 {
+        self.tool_calls_failed
+            .saturating_add(self.retry_warnings)
+            .saturating_add(self.retry_refusals)
+    }
+}
+
+/// Dimensionless baseline ratios for the latest turn relative to the prior
+/// turns in its matching model cohort (Option N1 normalization: `1.0` = prior
+/// cohort median, `< 1.0` = lower cost than baseline).
+///
+/// Each dimension is gated on at least 2 prior cohort observations in that
+/// dimension (excluding `latest` itself so a single spike cannot dampen its own
+/// baseline or fabricate `1.0x`). When prior cohort median rework is `0.0` and
+/// `latest` has nonzero rework, `rework_ratio` stays `None` (no divide-by-zero)
+/// and `rework_above_zero_baseline` surfaces the exact rework event count.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct TurnCostBaselineRatios {
+    pub cohort_prior_turns: usize,
+    pub tokens_ratio: Option<f64>,
+    pub duration_ratio: Option<f64>,
+    pub rework_ratio: Option<f64>,
+    pub rework_above_zero_baseline: Option<u64>,
+    pub action_dimensions: u8,
+    pub equal_weight_action: Option<f64>,
+}
+
+/// Rolling summary over recorded turn execution costs.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct TurnCostSummary {
+    pub turns_recorded: usize,
+    pub usage_reported_turns: usize,
+    pub completed_turns: usize,
+    pub cancelled_turns: usize,
+    pub failed_turns: usize,
+    pub total_input_tokens: u64,
+    pub total_output_tokens: u64,
+    pub total_cache_read_tokens: u64,
+    pub total_cache_creation_tokens: u64,
+    pub total_duration_ms: u64,
+    pub total_tool_calls: u64,
+    pub total_tool_failures: u64,
+    pub total_retry_warnings: u64,
+    pub total_retry_refusals: u64,
+    pub median_tokens: Option<u64>,
+    pub median_duration_ms: Option<u64>,
+    pub median_rework_events: Option<u64>,
+    pub latest_baseline_ratios: Option<TurnCostBaselineRatios>,
+}
+
+const TURN_COST_WINDOW_CAP: usize = 200;
+
+#[derive(Default)]
+struct TurnCostWindow {
+    records: std::collections::VecDeque<TurnCostRecord>,
+}
+
+fn median_f64(values: &mut [u64]) -> Option<f64> {
+    if values.is_empty() {
+        return None;
+    }
+    values.sort_unstable();
+    let mid = values.len() / 2;
+    if values.len() % 2 == 1 {
+        Some(values[mid] as f64)
+    } else {
+        Some((values[mid - 1] as f64 + values[mid] as f64) / 2.0)
+    }
+}
+
+fn median_u64(values: &mut [u64]) -> Option<u64> {
+    median_f64(values).map(|m| m.round() as u64)
+}
+
+fn ratio_against_baseline(value: u64, prior_values: &mut [u64]) -> Option<f64> {
+    if prior_values.len() < 2 {
+        return None;
+    }
+    let base = median_f64(prior_values)?;
+    if base <= 0.0 {
+        return None;
+    }
+    Some(value as f64 / base)
+}
+
+fn same_model_cohort(candidate: &TurnCostRecord, latest: &TurnCostRecord) -> bool {
+    candidate.is_local_model == latest.is_local_model && candidate.model_id == latest.model_id
+}
+
+impl TurnCostWindow {
+    fn record(&mut self, record: TurnCostRecord) {
+        if self.records.len() >= TURN_COST_WINDOW_CAP {
+            self.records.pop_front();
+        }
+        self.records.push_back(record);
+    }
+
+    fn summary(&self) -> TurnCostSummary {
+        let mut s = TurnCostSummary {
+            turns_recorded: self.records.len(),
+            ..Default::default()
+        };
+        if self.records.is_empty() {
+            return s;
+        }
+
+        let mut reported_tokens = Vec::new();
+        let mut durations = Vec::with_capacity(self.records.len());
+        let mut reworks = Vec::with_capacity(self.records.len());
+
+        for r in &self.records {
+            match r.end_state {
+                TurnEndOutcome::Completed => s.completed_turns += 1,
+                TurnEndOutcome::Cancelled => s.cancelled_turns += 1,
+                TurnEndOutcome::Failed => s.failed_turns += 1,
+            }
+            if r.usage_reported {
+                s.usage_reported_turns += 1;
+                s.total_input_tokens = s.total_input_tokens.saturating_add(r.input_tokens);
+                s.total_output_tokens = s.total_output_tokens.saturating_add(r.output_tokens);
+                s.total_cache_read_tokens = s
+                    .total_cache_read_tokens
+                    .saturating_add(r.cache_read_tokens);
+                s.total_cache_creation_tokens = s
+                    .total_cache_creation_tokens
+                    .saturating_add(r.cache_creation_tokens);
+                reported_tokens.push(r.total_tokens());
+            }
+            s.total_duration_ms = s.total_duration_ms.saturating_add(r.duration_ms);
+            s.total_tool_calls = s.total_tool_calls.saturating_add(r.tool_calls_total);
+            s.total_tool_failures = s.total_tool_failures.saturating_add(r.tool_calls_failed);
+            s.total_retry_warnings = s.total_retry_warnings.saturating_add(r.retry_warnings);
+            s.total_retry_refusals = s.total_retry_refusals.saturating_add(r.retry_refusals);
+
+            durations.push(r.duration_ms);
+            reworks.push(r.rework_events());
+        }
+
+        s.median_tokens = median_u64(&mut reported_tokens);
+        s.median_duration_ms = median_u64(&mut durations);
+        s.median_rework_events = median_u64(&mut reworks);
+
+        if let Some(latest) = self.records.back() {
+            let prior_len = self.records.len().saturating_sub(1);
+            let mut cohort_tokens = Vec::new();
+            let mut cohort_durations = Vec::new();
+            let mut cohort_reworks = Vec::new();
+            for r in self.records.iter().take(prior_len) {
+                if !same_model_cohort(r, latest) {
+                    continue;
+                }
+                if r.usage_reported {
+                    cohort_tokens.push(r.total_tokens());
+                }
+                cohort_durations.push(r.duration_ms);
+                cohort_reworks.push(r.rework_events());
+            }
+
+            if cohort_durations.len() >= 2 {
+                let tokens_ratio = if latest.usage_reported {
+                    ratio_against_baseline(latest.total_tokens(), &mut cohort_tokens)
+                } else {
+                    None
+                };
+                let duration_ratio =
+                    ratio_against_baseline(latest.duration_ms, &mut cohort_durations);
+                let prior_rework_median = median_f64(&mut cohort_reworks);
+                let rework_ratio =
+                    ratio_against_baseline(latest.rework_events(), &mut cohort_reworks);
+                let rework_above_zero_baseline =
+                    if prior_rework_median == Some(0.0) && latest.rework_events() > 0 {
+                        Some(latest.rework_events())
+                    } else {
+                        None
+                    };
+                let available: Vec<f64> = [tokens_ratio, duration_ratio, rework_ratio]
+                    .into_iter()
+                    .flatten()
+                    .collect();
+                let action_dimensions = available.len() as u8;
+                let equal_weight_action = if available.is_empty() {
+                    None
+                } else {
+                    Some(available.iter().sum::<f64>() / available.len() as f64)
+                };
+                s.latest_baseline_ratios = Some(TurnCostBaselineRatios {
+                    cohort_prior_turns: cohort_durations.len(),
+                    tokens_ratio,
+                    duration_ratio,
+                    rework_ratio,
+                    rework_above_zero_baseline,
+                    action_dimensions,
+                    equal_weight_action,
+                });
+            }
+        }
+
+        s
+    }
+}
+
 impl RegState {
     fn new(threshold: u64) -> Self {
         Self::with_history_caps(
@@ -928,6 +1171,7 @@ impl RegState {
             skill_spans,
             native_first: NativeFirstWindow::default(),
             neurosymbolic_receipts: NeurosymbolicReceiptWindow::default(),
+            turn_costs: TurnCostWindow::default(),
         }
     }
 }
@@ -1414,6 +1658,21 @@ impl RegulationLedger {
     pub async fn neurosymbolic_summary(&self) -> NeurosymbolicSummary {
         let state = self.state.read().await;
         state.neurosymbolic_receipts.summary()
+    }
+
+    /// Record raw orthogonal execution costs for one completed/cancelled/failed
+    /// agent turn into the bounded rolling window.
+    pub async fn record_turn_cost(&self, record: TurnCostRecord) {
+        let mut state = self.state.write().await;
+        state.turn_costs.record(record);
+    }
+
+    /// Summarize the rolling window of turn execution costs, including
+    /// dimensionless baseline ratios for the latest turn when at least two
+    /// turns have been recorded.
+    pub async fn turn_cost_summary(&self) -> TurnCostSummary {
+        let state = self.state.read().await;
+        state.turn_costs.summary()
     }
 
     /// Check variety health for a domain.

@@ -739,3 +739,113 @@ fn ifc_wallet_verdict_blocks_on_cross_sink_lockout_and_stays_nonblocking_when_di
 
     clear_denial_ledger(&actor);
 }
+
+#[gpui::test]
+async fn ifc_lockout_blocks_won_settlement_and_seed_restore_before_prompt(
+    cx: &mut gpui::TestAppContext,
+) {
+    use hkask_types::WebID;
+    use hkask_types::ifc::{clear_denial_ledger, record_denial_for_actor};
+    use settings::{Settings as _, SettingsStore};
+
+    cx.update(|cx| {
+        let mut store = SettingsStore::test(cx);
+        store
+            .set_user_settings(
+                r#"{
+                    "kask": {
+                        "security": {
+                            "ifc_enabled": true,
+                            "ifc_sink_rollout": {
+                                "wallet_spend_or_restore": "enforce"
+                            }
+                        }
+                    }
+                }"#,
+                cx,
+            )
+            .expect("apply IFC enforce settings");
+        cx.set_global(store);
+        KaskSettings::register(cx);
+    });
+
+    let server = format!("test-wallet-ifc-block-{}", uuid::Uuid::new_v4());
+    let token = grant_for_server(&server, &[WALLET_SPEND_APPROVE.to_string()])
+        .expect("delegation grant token");
+    let actor = WebID::for_agent_name(&format!("ifc-won-restore-{}", uuid::Uuid::new_v4()));
+    clear_denial_ledger(&actor);
+    let actor_str = actor.to_string();
+
+    // Three cross-sink hard denials trip the IFC lockout.
+    record_denial_for_actor(Some(&actor_str), "file:/external/a.txt", true);
+    record_denial_for_actor(Some(&actor_str), "nostr:note", true);
+    record_denial_for_actor(Some(&actor_str), "wallet:Cashu:mint-1", true);
+
+    let tx = bitcoin::Transaction {
+        version: bitcoin::transaction::Version::TWO,
+        lock_time: bitcoin::absolute::LockTime::ZERO,
+        input: vec![],
+        output: vec![bitcoin::TxOut {
+            value: bitcoin::Amount::from_sat(100),
+            script_pubkey: bitcoin::ScriptBuf::new(),
+        }],
+    };
+    let tx_bytes = bitcoin::consensus::encode::serialize(&tx);
+    let mut won_wire = sample_wire("regtest", 100, 10);
+    won_wire.rail = "won-2-of-3-presigned-v1".to_string();
+    won_wire.mint_url = None;
+    won_wire.bolt11 = None;
+    won_wire.is_ecash_send = false;
+    won_wire.is_restore = false;
+    won_wire.won_tx_hex = Some(hex::encode(&tx_bytes));
+    won_wire.destination_hash = sha256_hex(&tx_bytes);
+    let won_op = admit_spend(Some(&token), Some(&won_wire)).expect("WoN admitted");
+
+    let mut restore_wire = sample_wire("regtest", 0, 0);
+    restore_wire.is_restore = true;
+    restore_wire.is_ecash_send = false;
+    restore_wire.bolt11 = None;
+    let restore_op = admit_spend(Some(&token), Some(&restore_wire)).expect("restore admitted");
+
+    let ledger = Mutex::new(RollingSpendLedger::new());
+    let mut async_cx = cx.to_async();
+
+    let won_err = dispatch_operation(
+        won_op,
+        &token,
+        Some(&actor_str),
+        &ledger,
+        &[7u8; 32],
+        1_700_000_000,
+        &mut async_cx,
+    )
+    .await
+    .expect_err("IFC lockout must block WoN settlement before prompt");
+    assert_eq!(won_err.code, "PolicyDenied");
+    assert!(
+        won_err.message.contains("IFC policy blocked"),
+        "unexpected WoN error: {}",
+        won_err.message
+    );
+
+    let restore_err = dispatch_operation(
+        restore_op,
+        &token,
+        Some(&actor_str),
+        &ledger,
+        &[7u8; 32],
+        1_700_000_000,
+        &mut async_cx,
+    )
+    .await
+    .expect_err("IFC lockout must block seed restore before prompt");
+    assert_eq!(restore_err.code, "PolicyDenied");
+    assert!(
+        restore_err.message.contains("IFC policy blocked"),
+        "unexpected restore error: {}",
+        restore_err.message
+    );
+
+    clear_denial_ledger(&actor);
+    revoke_delegation_grant(&server);
+}

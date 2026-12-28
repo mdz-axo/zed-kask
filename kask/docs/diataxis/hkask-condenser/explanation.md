@@ -1,7 +1,7 @@
 ---
 title: "hkask-condenser — Explanation"
 audience: [developers, architects, agents]
-last_updated: 2026-12-27
+last_updated: 2026-12-28
 version: "1.5.2"
 status: "Active"
 domain: "Condensation"
@@ -62,8 +62,8 @@ flowchart TD
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-COND-004
-verified_date: 2026-12-26
-verified_against: kask/crates/kask_bridge/src/condenser_bridge.rs:40-126; kask/crates/hkask-condenser/src/spillover.rs:905-965; crates/agent/src/thread.rs:227-236,9904-9985; crates/zed/src/main.rs:2459-2467
+verified_date: 2026-12-28
+verified_against: kask/crates/kask_bridge/src/condenser_bridge.rs:40-126; kask/crates/hkask-condenser/src/spillover.rs:905-965; crates/agent/src/thread.rs:228-237,10006-10087; crates/zed/src/main.rs:2498-2508
 status: VERIFIED
 -->
 
@@ -105,7 +105,7 @@ implementation
 ## D100-isolated BLAKE3 spillover vault
 
 When tool output is condensed at ingestion (`condense_tool_output_with_spillover`,
-`crates/agent/src/thread.rs:9904-9937`) or truncated in `TerminalTool`
+`crates/agent/src/thread.rs:10006-10039`) or truncated in `TerminalTool`
 (`crates/agent/src/tools/terminal_tool.rs`), the unmodified raw output is stored
 in the thread-scoped in-memory `SpilloverVault`
 (`kask/crates/hkask-condenser/src/spillover.rs:228-235,713-816`; Priority 3
@@ -127,7 +127,7 @@ remaining readable to private turns and inherited subagents (`inherit_from` in
 handle URI and enforces a strict net byte-savings guard
 (`MIN_NET_SAVINGS_BYTES = 64`) so attaching the handle notice never expands the
 delivered payload. On thread reload, `rehydrate_spillover_vault_from_db_messages`
-(`crates/agent/src/thread.rs:9940-9985`) calls `SpilloverVault::rehydrate_verified`
+(`crates/agent/src/thread.rs:10042-10087`) calls `SpilloverVault::rehydrate_verified`
 (`kask/crates/hkask-condenser/src/spillover.rs:753-762`), admitting persisted
 raw tool results only when their `BLAKE3` digest matches the URI. The agent
 inspects elided ranges through `read_file` (`crates/agent/src/tools/read_file_tool.rs`,
@@ -172,7 +172,7 @@ thread lifecycle. Full specification with diagrams and reference models:
 
 The call site bypasses line elision for source code, searches, listings,
 diagnostics, references, code actions, and edits. The exact list is
-`NO_COMPRESS_TOOLS` (`crates/agent/src/thread.rs:227-236`). Terminal output is
+`NO_COMPRESS_TOOLS` (`crates/agent/src/thread.rs:228-237`). Terminal output is
 intentionally eligible because build and test logs are a primary condenser use.
 The short-input floor (`MIN_COMPRESSIBLE_LINES`) is the complement of that
 decision: eligible output is compressed only when there is enough of it to

@@ -49,6 +49,8 @@ fn scenario_params(dir: &std::path::Path) -> WalletWonSettleParams {
         funding_script_pubkey_hex: hex::encode(funding_output.script_pubkey.as_bytes()),
         median_time_past: 0,
         idempotency_key: "idem-won-1".into(),
+        won_condition_id: None,
+        won_commit_id: None,
     }
 }
 
@@ -102,6 +104,8 @@ async fn wallet_won_settle_rejects_a_bad_row() {
             funding_script_pubkey_hex: String::new(),
             median_time_past: 0,
             idempotency_key: "idem-won-2".into(),
+            won_condition_id: None,
+            won_commit_id: None,
         }))
         .await
         .expect_err("bad row must fail");

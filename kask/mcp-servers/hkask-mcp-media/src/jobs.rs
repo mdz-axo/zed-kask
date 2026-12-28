@@ -82,6 +82,8 @@ pub enum JobStoreError {
     CompletionSignalClosed(String),
     #[error("job {job_id} cancellation cleanup failed: {detail}")]
     CancellationCleanupFailed { job_id: String, detail: String },
+    #[error("job {job_id} cancellation timed out after {timeout_ms}ms waiting for teardown")]
+    CancellationTimedOut { job_id: String, timeout_ms: u128 },
     #[error("job rollback failed: {0}")]
     Rollback(String),
 }
@@ -205,8 +207,19 @@ impl JobController {
         Ok(false)
     }
 
-    /// Request cancellation and wait until task teardown has released its active slot.
+    /// Request cancellation and wait (up to `JOB_CANCEL_WAIT_TIMEOUT`) until
+    /// task teardown has released its active slot.
     pub async fn cancel(&self, job_id: &str) -> Result<(), JobStoreError> {
+        const JOB_CANCEL_WAIT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
+        self.cancel_with_timeout(job_id, JOB_CANCEL_WAIT_TIMEOUT)
+            .await
+    }
+
+    async fn cancel_with_timeout(
+        &self,
+        job_id: &str,
+        wait_timeout: std::time::Duration,
+    ) -> Result<(), JobStoreError> {
         let mut completion = {
             let active = self.lock_active()?;
             let mut records = self.lock_records()?;
@@ -247,9 +260,12 @@ impl JobController {
 
         let is_complete = *completion.borrow();
         if !is_complete {
-            completion
-                .changed()
+            tokio::time::timeout(wait_timeout, completion.changed())
                 .await
+                .map_err(|_| JobStoreError::CancellationTimedOut {
+                    job_id: job_id.to_string(),
+                    timeout_ms: wait_timeout.as_millis(),
+                })?
                 .map_err(|_| JobStoreError::CompletionSignalClosed(job_id.to_string()))?;
         }
         let job = self
@@ -584,6 +600,25 @@ mod tests {
         let replacement = store.admit(record(2))?;
         assert_eq!(replacement.job_id, "job-002");
         drop(job);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn cancel_times_out_when_worker_never_signals_completion()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let store = new_job_store();
+        let _lease = store.admit(record(42))?;
+        let error = store
+            .cancel_with_timeout("job-042", std::time::Duration::from_millis(50))
+            .await
+            .expect_err("wedged worker must not hang job_cancel forever");
+        assert!(
+            matches!(
+                error,
+                JobStoreError::CancellationTimedOut { timeout_ms: 50, .. }
+            ),
+            "unexpected error: {error:?}"
+        );
         Ok(())
     }
 

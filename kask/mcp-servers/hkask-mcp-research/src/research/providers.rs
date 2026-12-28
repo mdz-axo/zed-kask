@@ -28,6 +28,8 @@ pub(crate) use semantic_scholar::SemanticScholarProvider;
 pub(crate) use serapi::{SerapiProvider, SerpEngine};
 pub(crate) use tavily::TavilyProvider;
 
+pub(super) const DEFAULT_CONNECT_TIMEOUT_SECS: u64 = 10;
+
 /// Build the shared HTTP client used by all research providers.
 ///
 /// Applies a consistent user-agent and request timeout, eliminating the repeated
@@ -47,6 +49,7 @@ pub(crate) use tavily::TavilyProvider;
 pub(super) fn provider_http_client() -> Result<reqwest::Client, WebError> {
     reqwest::Client::builder()
         .user_agent(format!("hkask-mcp-web/{SERVER_VERSION}"))
+        .connect_timeout(Duration::from_secs(DEFAULT_CONNECT_TIMEOUT_SECS))
         .timeout(Duration::from_secs(DEFAULT_REQUEST_TIMEOUT_SECS))
         .build()
         .map_err(|e| WebError::ProviderError(format!("failed to build HTTP client: {e}")))

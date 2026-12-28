@@ -172,12 +172,14 @@ The outer Kata uses the `kata-improvement` step templates directly; this skill s
    - Extrinsic Experience: when the environment provides grounded feedback (unit tests, task success, rewards).
 4. Generate a concrete improvement plan: what operator 𝒰 will be applied, what signal 𝒮_t will drive it, what experiment scope and explicitly authorized resource constraints apply, and what acceptance criteria will gate the update. Do not invent token quotas; token usage is measured, not budgeted.
 5. On PDCA iteration 2+, compute variety repetition and route target deterministically with `lisp_eval` (`SI-1` — sub-pathway routing + variety check):
-   - form: `(let ((repeated (if (and (string= pathway prev_pathway) (string= scaffold_component prev_component) (string= primary_signal prev_signal)) 1 0)) (route (cond ((string= pathway "sigma") (cond ((string= scaffold_component "p") "self-improvement/si-exec-scaffold-prompt") ((string= scaffold_component "m") "self-improvement/si-exec-scaffold-memory") ((string= scaffold_component "T") "self-improvement/si-exec-scaffold-tool") ((string= scaffold_component "sigma") "self-improvement/si-exec-scaffold-full") (t "invalid_route"))) (t "invalid_route")))) (list route repeated))`
+   - form: `(let ((repeated (if (and (string= pathway prev_pathway) (string= scaffold_component prev_component) (string= primary_signal prev_signal)) 1 0)) (route (if (and (string= pathway "sigma") (or (string= scaffold_component "p") (string= scaffold_component "m") (string= scaffold_component "T") (string= scaffold_component "sigma"))) "self-improvement/si-exec-scaffold" "invalid_route"))) (list route repeated))`
    - env: `{ "pathway": <"sigma">, "scaffold_component": <"p"|"m"|"T"|"sigma">, "primary_signal": <"D_t"|"e_t"|"tau_t">, "prev_pathway": <prior or "">, "prev_component": <prior or "">, "prev_signal": <prior or ""> }`
    - receipts:
      ```lisp-receipts
-     {"gate":"SI-1","case":"sigma-prompt-repeated","env":{"pathway":"sigma","scaffold_component":"p","primary_signal":"e_t","prev_pathway":"sigma","prev_component":"p","prev_signal":"e_t"},"expected":["self-improvement/si-exec-scaffold-prompt",1]}
-     {"gate":"SI-1","case":"sigma-memory-new","env":{"pathway":"sigma","scaffold_component":"m","primary_signal":"tau_t","prev_pathway":"sigma","prev_component":"p","prev_signal":"e_t"},"expected":["self-improvement/si-exec-scaffold-memory",0]}
+     {"gate":"SI-1","case":"sigma-prompt-repeated","env":{"pathway":"sigma","scaffold_component":"p","primary_signal":"e_t","prev_pathway":"sigma","prev_component":"p","prev_signal":"e_t"},"expected":["self-improvement/si-exec-scaffold",1]}
+     {"gate":"SI-1","case":"sigma-memory-new","env":{"pathway":"sigma","scaffold_component":"m","primary_signal":"tau_t","prev_pathway":"sigma","prev_component":"p","prev_signal":"e_t"},"expected":["self-improvement/si-exec-scaffold",0]}
+     {"gate":"SI-1","case":"sigma-tool-new","env":{"pathway":"sigma","scaffold_component":"T","primary_signal":"tau_t","prev_pathway":"sigma","prev_component":"m","prev_signal":"tau_t"},"expected":["self-improvement/si-exec-scaffold",0]}
+     {"gate":"SI-1","case":"sigma-full-new","env":{"pathway":"sigma","scaffold_component":"sigma","primary_signal":"D_t","prev_pathway":"sigma","prev_component":"T","prev_signal":"tau_t"},"expected":["self-improvement/si-exec-scaffold",0]}
      {"gate":"SI-1","case":"theta-out-of-scope","env":{"pathway":"theta","scaffold_component":"p","primary_signal":"e_t","prev_pathway":"","prev_component":"","prev_signal":""},"expected":["invalid_route",0]}
      {"gate":"SI-1","case":"unknown-component-invalid","env":{"pathway":"sigma","scaffold_component":"x","primary_signal":"e_t","prev_pathway":"","prev_component":"","prev_signal":""},"expected":["invalid_route",0]}
      ```
@@ -223,16 +225,17 @@ When improvement work has no single named target — the operator asked for self
 ### si-execute-improvement (PDCA Do)
 
 1. Route deterministically using the `SI-1` `lisp_eval` route result from `si-select-pathway` (step 5) — no LLM router template is called.
-2. Render the selected sub-pathway template with `improvement_plan`, `current_config`, and `context`:
-   - **Scaffolding Improvement**:
-     - `si-exec-scaffold-prompt.j2` (§6.1): Apply one of four paradigms (scalar/qualitative/experimentation/textual-gradient). For population-based experimentation with a Pareto frontier, run the "Prompt experimentation (GEPA)" sub-loop below.
-     - `si-exec-scaffold-memory.j2` (§6.2): Apply signal-driven CRUD operations (Create/Read/Update/Delete).
-     - `si-exec-scaffold-tool.j2` (§6.3): Apply dynamic tool routing, iterative refinement, or autonomous creation.
-     - `si-exec-scaffold-full.j2` (§6.4): Treat entire scaffold as mutable program, generate patches, gate through verifier. Delegates to `diagnose` for reproduce→hypothesize→fix loops.
+2. Render `self-improvement/si-exec-scaffold` with `scaffold_component`, `improvement_plan`, `current_config`, and `context`:
+   - **Scaffolding Improvement** (parameterized by `scaffold_component`):
+     - `"p"` (§6.1 Prompt Optimization): Apply one of four paradigms (scalar/qualitative/experimentation/textual-gradient). For population-based experimentation with a Pareto frontier, run the "Prompt experimentation (GEPA)" sub-loop below.
+     - `"m"` (§6.2 Memory Evolution): Apply signal-driven CRUD operations (Create/Read/Update/Delete).
+     - `"T"` (§6.3 Tool Governance): Apply dynamic tool routing, iterative refinement, or autonomous creation.
+     - `"sigma"` (§6.4 Full Scaffolding): Treat entire scaffold as mutable program, generate patches, gate through verifier. Delegates to `diagnose` for reproduce→hypothesize→fix loops.
    
-   Set `template_ref` to the SI-1 route result (for example, `self-improvement/si-exec-scaffold-prompt`). Write the following block unchanged to an absolute path as one UTF-8 JSON object document and pass that path as `context_path`; for inline use, serialize the same object as complete JSON text for the tool's `context` string:
+   Set `template_ref` to the SI-1 route result (`self-improvement/si-exec-scaffold`). Write the following block unchanged to an absolute path as one UTF-8 JSON object document and pass that path as `context_path`; for inline use, serialize the same object as complete JSON text for the tool's `context` string:
    ```json
    {
+     "scaffold_component": "<'p', 'm', 'T', or 'sigma'>",
      "improvement_plan": "<the improvement_plan from si-select-pathway step 6>",
      "current_config": "<the configuration being improved>",
      "context": "<the session's framing>"
@@ -385,12 +388,9 @@ The skill implements the paper's safety recommendations (Section 9.1):
 | `si-agenda-generator.j2` | Plan-step extension: design and prioritize the experiment agenda from regulation signals and registry history, with pre-registered predictions and headroom-aware eval sets. |
 | `si-evaluate-improvement.j2` | Report measured before/after harness pass rates, transfer, cost and safety for the Act gate (`regressions` is emitted null — the invoking agent computes it with `lisp_eval`); no verdict or Brier score. |
 | `si-propose-or-discard.j2` | From the measured evaluation and the deterministic gate result, either file a proposal for the gemba walk or discard the candidate; never commit. |
-| `si-exec-scaffold-full.j2` | Scaffolding Improvement pathway — update the full scaffold (prompt, memory, tool configuration) based on the improvement evaluation. |
-| `si-exec-scaffold-memory.j2` | Scaffolding Improvement pathway — update the agent's memory configuration based on the improvement evaluation. |
-| `si-exec-scaffold-prompt.j2` | Scaffolding Improvement pathway — update the agent's system prompt based on the improvement evaluation. |
+| `si-exec-scaffold.j2` | Scaffolding Improvement pathway — parameterized by `scaffold_component` (`"p"`, `"m"`, `"T"`, or `"sigma"`) to update prompts, memory, tools, or the full scaffold. |
 | `gpa-reflect.j2` | GEPA sub-loop step 2: natural-language diagnosis and transferable rules. |
 | `gpa-propose-mutations.j2` | GEPA sub-loop step 3: mutation and crossover variants, one hypothesis each. |
-| `si-exec-scaffold-tool.j2` | Scaffolding Improvement pathway — update the agent's tool configuration based on the improvement evaluation. |
 
 To render a template, call the `render_template` tool with the template ref (e.g., `self-improvement/si-select-pathway`) and `context` as a JSON text string encoding an object with the required variables. Pass complete JSON text such as `"{\"task\":\"simplify\",\"items\":[1,2]}"`, not a wire-format object.
 
@@ -422,4 +422,4 @@ The skill's forms are executed at use time, never anchored in code.
 - `next_step` field must be exactly "re-enter", "exit", or "refine" (lowercase).
 - `signal_type` may be a single value or an array for multi-signal support.
 - Variety engineering: PDCA iteration 2+ must check for repeated pathway/signal combinations and justify or diversify.
-- Delegation: `si-exec-scaffold-prompt.j2` routes population-based experimentation to the Prompt experimentation (GEPA) sub-loop and its `gpa-*` templates. `si-exec-scaffold-full.j2` delegates to `diagnose` for debugging loops.
+- Delegation: `si-exec-scaffold.j2` (`scaffold_component = "p"`) routes population-based experimentation to the Prompt experimentation (GEPA) sub-loop and its `gpa-*` templates; `scaffold_component = "sigma"` delegates to `diagnose` for debugging loops.

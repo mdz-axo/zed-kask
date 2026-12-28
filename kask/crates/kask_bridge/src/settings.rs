@@ -373,9 +373,9 @@ pub struct KaskCorpusSettings {
     /// Embedding dimensionality (must match the embedding model's output).
     pub embedding_dim: u32,
 
-    /// Embedding model. Empty = not configured — embedding-dependent
-    /// calls fail visibly naming the setting (the operator's
-    /// no-hidden-models spec: no constant fallback).
+    /// Deprecated: moved to `kask.models.embedding_model`. Retained only as a
+    /// read-only fallback when `kask.models.embedding_model` is explicitly
+    /// empty so legacy `settings.json` files continue to deserialize.
     pub embedding_model: String,
 
     /// Template root directory for Jinja2 templates.
@@ -386,7 +386,7 @@ impl Default for KaskCorpusSettings {
     fn default() -> Self {
         Self {
             embedding_dim: 1024,
-            embedding_model: default_embedding_model(),
+            embedding_model: String::new(),
             template_root: "kask/registry".to_string(),
         }
     }
@@ -927,7 +927,7 @@ impl Default for KaskModelsSettings {
     fn default() -> Self {
         Self {
             default_model: "OpenRouter/z-ai/glm-5.3".to_string(),
-            embedding_model: String::new(),
+            embedding_model: default_embedding_model(),
             // glm-5.2, not the operator's glm-5.3-flash: the classifier must
             // be a non-thinking model (or one where thinking is disable-able
             // via `reasoning_effort: "none"`) — classification, tagging, and
@@ -1124,18 +1124,19 @@ impl KaskSettings {
     /// by statement order — a silent reorder would flip which setting won.
     /// The precedence is now explicit and pinned by
     /// `mcp_env_models_embedding_model_overrides_corpus`.
+    /// Effective embedding model: `kask.models.embedding_model` is the single
+    /// canonical setting (carrying `DEFAULT_EMBEDDING_MODEL` in its `Default`).
+    /// `kask.corpus.embedding_model` is deprecated — if set in a legacy
+    /// `settings.json`, a deprecation warning is logged; it only supplies a
+    /// fallback when `models.embedding_model` is explicitly emptied.
     #[must_use]
     pub fn effective_embedding_model(&self) -> String {
-        if !self.models.embedding_model.is_empty()
-            && !self.corpus.embedding_model.is_empty()
-            && self.models.embedding_model != self.corpus.embedding_model
-        {
+        if !self.corpus.embedding_model.is_empty() {
             tracing::warn!(
                 target: "kask.settings",
-                models_embedding_model = %self.models.embedding_model,
                 corpus_embedding_model = %self.corpus.embedding_model,
-                "kask.models.embedding_model and kask.corpus.embedding_model disagree — \
-                 models wins; set both to the same value"
+                models_embedding_model = %self.models.embedding_model,
+                "kask.corpus.embedding_model is deprecated — configure kask.models.embedding_model instead"
             );
         }
         if !self.models.embedding_model.is_empty() {

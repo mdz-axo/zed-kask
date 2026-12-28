@@ -20,11 +20,38 @@ pub enum SensitiveSettingsKind {
 }
 
 /// Canonical target key for `DenialLedger` quarantine on file-write sinks.
-/// Normalizes `.` / `..` segments so lexical path variants cannot bypass
-/// target quarantine.
+/// Canonicalizes the deepest existing ancestor on disk so symlink aliases
+/// cannot bypass per-target quarantine, falling back to lexical normalization
+/// when no ancestor exists on the host filesystem (e.g. in-memory test FS).
 fn file_write_target_key(target_path: &Path) -> String {
     let normalized = normalize_path(target_path);
-    format!("file:{}", normalized.to_string_lossy())
+    let canonical = canonicalize_best_effort(&normalized);
+    format!("file:{}", canonical.to_string_lossy())
+}
+
+fn canonicalize_best_effort(normalized: &Path) -> PathBuf {
+    let mut suffix_components = Vec::new();
+    let mut current = normalized;
+    loop {
+        if let Ok(resolved) = std::fs::canonicalize(current) {
+            let mut full = resolved;
+            for component in suffix_components.into_iter().rev() {
+                full.push(component);
+            }
+            return full;
+        }
+        let Some(file_name) = current.file_name() else {
+            return normalized.to_path_buf();
+        };
+        suffix_components.push(file_name.to_os_string());
+        let Some(parent) = current.parent() else {
+            return normalized.to_path_buf();
+        };
+        if parent == current {
+            return normalized.to_path_buf();
+        }
+        current = parent;
+    }
 }
 
 fn ifc_deny_error(tool_name: &str, target_path: &Path) -> anyhow::Error {
@@ -629,20 +656,35 @@ pub fn resolve_project_path(
         .worktree_for_id(project_path.worktree_id, cx)
         .ok_or_else(|| anyhow!("Could not resolve path {}", path.display()))?;
     let snapshot = worktree.read(cx);
+    resolve_project_path_from_entries(project_path, path, canonical_worktree_roots, |rel| {
+        snapshot
+            .entry_for_path(rel)
+            .map(|entry| (entry.is_external, entry.canonical_path.as_deref()))
+    })
+}
+
+fn resolve_project_path_from_entries<'a>(
+    project_path: ProjectPath,
+    display_path: &Path,
+    canonical_worktree_roots: &[PathBuf],
+    entry_for_path: impl Fn(&RelPath) -> Option<(bool, Option<&'a Path>)>,
+) -> Result<ResolvedProjectPath> {
+    let mut saw_unverified_external = false;
 
     // Fast path: if the entry exists in the snapshot and is not marked
     // external, we know it's safe (the background scanner already verified).
-    if let Some(entry) = snapshot.entry_for_path(&project_path.path) {
-        if !entry.is_external {
+    if let Some((is_external, canonical_path)) = entry_for_path(&project_path.path) {
+        if !is_external {
             return Ok(ResolvedProjectPath::Safe(project_path));
         }
 
         // Entry is external (set by the worktree scanner when a symlink's
         // canonical target is outside the worktree root). Return the
-        // canonical path if the entry has one, otherwise fall through to
-        // filesystem-level canonicalization.
-        if let Some(canonical) = &entry.canonical_path {
-            if is_within_any_worktree(canonical.as_ref(), canonical_worktree_roots) {
+        // canonical path if the entry has one, otherwise walk ancestors for
+        // the owning external symlink's canonical target — failing closed if
+        // none carries one.
+        if let Some(canonical) = canonical_path {
+            if is_within_any_worktree(canonical, canonical_worktree_roots) {
                 return Ok(ResolvedProjectPath::Safe(project_path));
             }
 
@@ -651,6 +693,7 @@ pub fn resolve_project_path(
                 canonical_target: canonical.to_path_buf(),
             });
         }
+        saw_unverified_external = true;
     }
 
     // For missing/create-mode paths (or external descendants without their own
@@ -658,22 +701,29 @@ pub fn resolve_project_path(
     // than std::fs canonicalization. This keeps behavior correct for non-local
     // worktrees and in-memory fs backends.
     for ancestor in project_path.path.ancestors() {
-        let Some(ancestor_entry) = snapshot.entry_for_path(ancestor) else {
+        let Some((is_external, canonical_ancestor)) = entry_for_path(ancestor) else {
             continue;
         };
 
-        if !ancestor_entry.is_external {
+        if !is_external {
+            if saw_unverified_external {
+                return Err(anyhow!(
+                    "Path {} is marked external but its canonical target could not be verified",
+                    display_path.display()
+                ));
+            }
             return Ok(ResolvedProjectPath::Safe(project_path));
         }
 
-        let Some(canonical_ancestor) = ancestor_entry.canonical_path.as_ref() else {
+        let Some(canonical_ancestor) = canonical_ancestor else {
+            saw_unverified_external = true;
             continue;
         };
 
         let suffix = project_path.path.strip_prefix(ancestor).map_err(|_| {
             anyhow!(
                 "Path {} could not be resolved in the project",
-                path.display()
+                display_path.display()
             )
         })?;
 
@@ -691,6 +741,13 @@ pub fn resolve_project_path(
             project_path,
             canonical_target,
         });
+    }
+
+    if saw_unverified_external {
+        return Err(anyhow!(
+            "Path {} is marked external but its canonical target could not be verified",
+            display_path.display()
+        ));
     }
 
     Ok(ResolvedProjectPath::Safe(project_path))
@@ -1780,6 +1837,75 @@ mod tests {
         });
     }
 
+    #[test]
+    fn test_resolve_project_path_fails_closed_on_external_without_canonical_path() {
+        let roots = vec![PathBuf::from(path!("/root/project"))];
+        let project_path = ProjectPath {
+            worktree_id: project::WorktreeId::from_usize(1),
+            path: RelPath::new(
+                Path::new("dir/ext_link/child.txt"),
+                util::paths::PathStyle::Unix,
+            )
+            .unwrap()
+            .into(),
+        };
+
+        // External ancestor with canonical_path = None under a non-external parent must fail closed.
+        let err = resolve_project_path_from_entries(
+            project_path.clone(),
+            Path::new("project/dir/ext_link/child.txt"),
+            &roots,
+            |rel| match rel.as_unix_str() {
+                "dir/ext_link" => Some((true, None)),
+                "dir" => Some((false, None)),
+                _ => None,
+            },
+        )
+        .expect_err("external ancestor without canonical_path must fail closed, not return Safe");
+        assert!(
+            err.to_string().contains("marked external"),
+            "unexpected error: {err}"
+        );
+
+        // External descendant without canonical_path whose external parent HAS canonical_path
+        // must still resolve to SymlinkEscape.
+        let outside = PathBuf::from(path!("/root/outside"));
+        let escaped = resolve_project_path_from_entries(
+            project_path,
+            Path::new("project/dir/ext_link/child.txt"),
+            &roots,
+            |rel| match rel.as_unix_str() {
+                "dir/ext_link/child.txt" => Some((true, None)),
+                "dir/ext_link" => Some((true, Some(outside.as_path()))),
+                "dir" => Some((false, None)),
+                _ => None,
+            },
+        )
+        .expect("external descendant with canonical parent should resolve");
+        assert!(
+            matches!(escaped, ResolvedProjectPath::SymlinkEscape { .. }),
+            "expected SymlinkEscape, got: {escaped:?}"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn test_file_write_target_key_resolves_symlink_aliases() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let real_dir = dir.path().join("real");
+        std::fs::create_dir_all(&real_dir).unwrap();
+        let alias_dir = dir.path().join("alias");
+        std::os::unix::fs::symlink(&real_dir, &alias_dir).unwrap();
+
+        let real_target = real_dir.join("new_file.txt");
+        let alias_target = alias_dir.join("new_file.txt");
+        assert_eq!(
+            file_write_target_key(&real_target),
+            file_write_target_key(&alias_target),
+            "symlink alias must map to the same DenialLedger quarantine key"
+        );
+    }
+
     #[gpui::test]
     async fn test_resolve_project_path_allows_cross_worktree_symlinks(cx: &mut TestAppContext) {
         init_test(cx);
@@ -1913,7 +2039,7 @@ mod tests {
 
         // 1. Default Observe rollout logs only and never escalates.
         let (mut stream, _rx) = ToolCallEventStream::test();
-        stream.set_ifc_context(Some(tainted_ctx.clone()));
+        stream.set_ifc_context(Some(tainted_ctx));
         stream.set_ifc_enforcement(Some(crate::thread::IfcPermissionHandle {
             sensitivity: SensitivityLabel::Public,
             rollout: SinkRolloutConfig::default(),
@@ -1946,7 +2072,7 @@ mod tests {
             taint: TurnTaint::default(),
             sensitivity: SensitivityLabel::Public,
         };
-        stream.set_ifc_context(Some(clean_ctx.clone()));
+        stream.set_ifc_context(Some(clean_ctx));
         stream.set_ifc_enforcement(Some(crate::thread::IfcPermissionHandle {
             sensitivity: SensitivityLabel::for_path(Path::new("/ws/.env")),
             rollout: enforce_rollout.clone(),
@@ -1959,8 +2085,8 @@ mod tests {
 
         stream.set_ifc_enforcement(Some(crate::thread::IfcPermissionHandle {
             sensitivity: SensitivityLabel::for_path(Path::new("/ws/.env.example")),
-            rollout: enforce_rollout.clone(),
-            denial_ledger: ledger.clone(),
+            rollout: enforce_rollout,
+            denial_ledger: ledger,
         }));
         assert_eq!(
             evaluate_file_write_sink("write_file", Path::new("/external/public.txt"), &stream),

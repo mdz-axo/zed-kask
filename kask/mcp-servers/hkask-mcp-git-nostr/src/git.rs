@@ -17,7 +17,7 @@ pub const NETWORK_TIMEOUT: Duration = Duration::from_secs(300);
 /// user-selected helper protocols, and scrubbed of Nostr signing variables.
 /// Every Git child in this crate starts here so the hardening and scrub
 /// invariants cannot drift between call sites.
-fn git_command() -> Command {
+pub(crate) fn git_command() -> Command {
     let mut command = Command::new("git");
     command.env("GIT_TERMINAL_PROMPT", "0");
     command.env("GIT_OPTIONAL_LOCKS", "0");
@@ -128,24 +128,46 @@ impl Git {
         let mut child = command
             .spawn()
             .map_err(|error| format!("could not run git {}: {error}", args.join(" ")))?;
-        if let Some(input) = stdin {
-            let mut writer = child
-                .stdin
-                .take()
-                .ok_or_else(|| "git stdin was not piped".to_string())?;
-            writer
-                .write_all(input.as_bytes())
-                .await
-                .map_err(|error| format!("write git stdin: {error}"))?;
-            writer
-                .shutdown()
-                .await
-                .map_err(|error| format!("close git stdin: {error}"))?;
-        }
-        let output = tokio::time::timeout(timeout, child.wait_with_output())
-            .await
-            .map_err(|_| format!("git {} timed out", args.join(" ")))?
-            .map_err(|error| format!("git {} failed: {error}", args.join(" ")))?;
+        let stdin_pipe = stdin
+            .map(|input| {
+                child
+                    .stdin
+                    .take()
+                    .ok_or_else(|| "git stdin was not piped".to_string())
+                    .map(|writer| (writer, input))
+            })
+            .transpose()?;
+        let output = tokio::time::timeout(timeout, async {
+            let write_stdin = async {
+                if let Some((mut writer, input)) = stdin_pipe {
+                    if let Err(error) = writer.write_all(input.as_bytes()).await {
+                        if error.kind() != std::io::ErrorKind::BrokenPipe {
+                            return Err(format!("write git stdin: {error}"));
+                        }
+                        return Ok(Some(error));
+                    }
+                    if let Err(error) = writer.shutdown().await {
+                        if error.kind() != std::io::ErrorKind::BrokenPipe {
+                            return Err(format!("close git stdin: {error}"));
+                        }
+                        return Ok(Some(error));
+                    }
+                    drop(writer);
+                }
+                Ok(None)
+            };
+            let (write_result, wait_result) = tokio::join!(write_stdin, child.wait_with_output());
+            let output =
+                wait_result.map_err(|error| format!("git {} failed: {error}", args.join(" ")))?;
+            match write_result? {
+                Some(broken_pipe) if output.status.success() => {
+                    Err(format!("write git stdin: {broken_pipe}"))
+                }
+                _ => Ok(output),
+            }
+        })
+        .await
+        .map_err(|_| format!("git {} timed out", args.join(" ")))??;
         Ok(GitOutput {
             stdout: String::from_utf8_lossy(&output.stdout).to_string(),
             stderr: String::from_utf8_lossy(&output.stderr).to_string(),
@@ -179,8 +201,9 @@ impl Git {
     }
 
     pub async fn rev_parse(&self, rev: &str) -> StringResult<String> {
+        reject_dash_prefixed("git rev-parse revision", rev)?;
         Ok(self
-            .ok(&["rev-parse", rev], DEFAULT_TIMEOUT)
+            .ok(&["rev-parse", "--end-of-options", rev], DEFAULT_TIMEOUT)
             .await?
             .trim()
             .to_string())
@@ -198,10 +221,12 @@ impl Git {
     }
 
     pub async fn remote_urls(&self, remote: &str, push: bool) -> StringResult<Vec<String>> {
+        reject_dash_prefixed("git remote name", remote)?;
         let mut args = vec!["remote", "get-url", "--all"];
         if push {
             args.push("--push");
         }
+        args.push("--");
         args.push(remote);
         Ok(self
             .ok(&args, DEFAULT_TIMEOUT)
@@ -222,13 +247,17 @@ impl Git {
     }
 
     pub async fn add_remote(&self, name: &str, url: &str) -> StringResult<()> {
-        self.ok(&["remote", "add", name, url], DEFAULT_TIMEOUT)
+        reject_dash_prefixed("git remote name", name)?;
+        reject_dash_prefixed("git remote url", url)?;
+        self.ok(&["remote", "add", "--", name, url], DEFAULT_TIMEOUT)
             .await?;
         Ok(())
     }
 
     pub async fn rename_remote(&self, old: &str, new: &str) -> StringResult<()> {
-        self.ok(&["remote", "rename", old, new], DEFAULT_TIMEOUT)
+        reject_dash_prefixed("git remote old name", old)?;
+        reject_dash_prefixed("git remote new name", new)?;
+        self.ok(&["remote", "rename", "--", old, new], DEFAULT_TIMEOUT)
             .await?;
         Ok(())
     }
@@ -276,7 +305,7 @@ impl Git {
     pub async fn config_regexp(&self, pattern: &str) -> StringResult<Vec<(String, String)>> {
         let output = self
             .run(
-                &["config", "--local", "--null", "--get-regexp", pattern],
+                &["config", "--local", "--null", "--get-regexp", "--", pattern],
                 None,
                 DEFAULT_TIMEOUT,
             )
@@ -385,8 +414,13 @@ impl Git {
     }
 
     pub async fn ls_remote(&self, target: &str) -> StringResult<RemoteSnapshot> {
+        reject_dash_prefixed("git ls-remote target", target)?;
         let output = self
-            .run(&["ls-remote", "--symref", target], None, NETWORK_TIMEOUT)
+            .run(
+                &["ls-remote", "--symref", "--", target],
+                None,
+                NETWORK_TIMEOUT,
+            )
             .await?;
         output.ensure(&format!("git ls-remote {target}"))?;
         Ok(parse_ls_remote(&output.stdout))
@@ -402,16 +436,23 @@ impl Git {
     }
 
     pub async fn push(&self, target: &str, refspec: &str, force: bool) -> StringResult<GitOutput> {
+        reject_dash_prefixed("git push target", target)?;
+        reject_dash_prefixed("git push refspec", refspec)?;
         let mut args = vec!["push", "--porcelain"];
         if force {
             args.push("--force-with-lease");
         }
+        args.push("--");
         args.push(target);
         args.push(refspec);
         self.run(&args, None, NETWORK_TIMEOUT).await
     }
 
     pub async fn fetch(&self, remote: &str, refspec: Option<&str>) -> StringResult<GitOutput> {
+        reject_dash_prefixed("git fetch remote", remote)?;
+        if let Some(refspec) = refspec {
+            reject_dash_prefixed("git fetch refspec", refspec)?;
+        }
         let mut args = vec!["fetch", "--", remote];
         if let Some(refspec) = refspec {
             args.push(refspec);
@@ -425,10 +466,15 @@ impl Git {
         branch: Option<&str>,
         rebase: bool,
     ) -> StringResult<GitOutput> {
+        reject_dash_prefixed("git pull remote", remote)?;
+        if let Some(branch) = branch {
+            reject_dash_prefixed("git pull branch", branch)?;
+        }
         let mut args = vec!["pull"];
         if rebase {
             args.push("--rebase");
         }
+        args.push("--");
         args.push(remote);
         if let Some(branch) = branch {
             args.push(branch);
@@ -781,6 +827,18 @@ pub fn split_format_patches(raw: &str) -> Vec<String> {
     patches
 }
 
+pub(crate) fn reject_dash_prefixed(label: &str, value: &str) -> StringResult<()> {
+    if value.trim().is_empty() {
+        return Err(format!("{label} must not be empty"));
+    }
+    if value.starts_with('-') {
+        return Err(format!(
+            "{label} must not start with '-' (refusing option-like argument)"
+        ));
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -832,5 +890,146 @@ mod tests {
             .await
             .expect("git add");
         assert_eq!(std::fs::read_to_string(&log).unwrap_or_default(), "");
+    }
+
+    #[tokio::test]
+    async fn rejects_dash_prefixed_arguments_in_ls_remote_push_and_pull() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let git = Git::new(dir.path());
+
+        let ls_err = git
+            .ls_remote("--upload-pack=touch /tmp/should-not-run")
+            .await
+            .expect_err("dash-prefixed ls_remote target must be rejected");
+        assert!(ls_err.contains("must not start with '-'"), "{ls_err}");
+
+        let push_target_err = git
+            .push("--receive-pack=evil", "refs/heads/main", false)
+            .await
+            .expect_err("dash-prefixed push target must be rejected");
+        assert!(
+            push_target_err.contains("must not start with '-'"),
+            "{push_target_err}"
+        );
+
+        let push_ref_err = git
+            .push("origin", "--exec=evil", false)
+            .await
+            .expect_err("dash-prefixed push refspec must be rejected");
+        assert!(
+            push_ref_err.contains("must not start with '-'"),
+            "{push_ref_err}"
+        );
+
+        let pull_remote_err = git
+            .pull("--upload-pack=evil", Some("main"), false)
+            .await
+            .expect_err("dash-prefixed pull remote must be rejected");
+        assert!(
+            pull_remote_err.contains("must not start with '-'"),
+            "{pull_remote_err}"
+        );
+
+        let pull_branch_err = git
+            .pull("origin", Some("--upload-pack=evil"), false)
+            .await
+            .expect_err("dash-prefixed pull branch must be rejected");
+        assert!(
+            pull_branch_err.contains("must not start with '-'"),
+            "{pull_branch_err}"
+        );
+    }
+
+    #[tokio::test]
+    async fn benign_local_ls_remote_push_and_pull_succeed_with_end_of_options() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let bare = dir.path().join("remote.git");
+        let work = dir.path().join("work");
+        std::fs::create_dir_all(&bare).unwrap();
+        std::fs::create_dir_all(&work).unwrap();
+
+        let bare_git = Git::new(&bare);
+        bare_git
+            .ok(&["init", "--bare", "-b", "main"], DEFAULT_TIMEOUT)
+            .await
+            .expect("bare init");
+
+        let work_git = Git::new(&work);
+        work_git.init().await.expect("work init");
+        work_git
+            .ok(&["config", "user.name", "Test"], DEFAULT_TIMEOUT)
+            .await
+            .expect("user.name");
+        work_git
+            .ok(
+                &["config", "user.email", "test@example.com"],
+                DEFAULT_TIMEOUT,
+            )
+            .await
+            .expect("user.email");
+        std::fs::write(work.join("README.md"), "hello\n").unwrap();
+        work_git
+            .ok(&["add", "README.md"], DEFAULT_TIMEOUT)
+            .await
+            .expect("add");
+        work_git
+            .ok(&["commit", "-m", "initial"], DEFAULT_TIMEOUT)
+            .await
+            .expect("commit");
+        let bare_str = bare.to_string_lossy().to_string();
+        work_git
+            .add_remote("origin", &bare_str)
+            .await
+            .expect("add remote");
+
+        let push_out = work_git
+            .push("origin", "refs/heads/main:refs/heads/main", false)
+            .await
+            .expect("push");
+        push_out.ensure("push").expect("push ok");
+
+        let snapshot = work_git.ls_remote("origin").await.expect("ls_remote");
+        assert!(
+            snapshot
+                .refs
+                .iter()
+                .any(|(name, _)| name == "refs/heads/main"),
+            "expected main ref in {:?}",
+            snapshot.refs
+        );
+
+        let pull_out = work_git
+            .pull("origin", Some("main"), false)
+            .await
+            .expect("pull");
+        pull_out.ensure("pull").expect("pull ok");
+    }
+
+    #[tokio::test]
+    async fn run_times_out_when_stdin_write_stalls() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let git = Git::new(dir.path());
+        // 2 MiB exceeds the Linux pipe buffer so write_all blocks when the
+        // child never reads stdin; timeout must bound stdin write + wait.
+        let payload = "x".repeat(2 * 1024 * 1024);
+        let started = std::time::Instant::now();
+        let error = git
+            .run(
+                &[
+                    "-c",
+                    "alias.stall=!p=$PPID; i=0; while [ $i -lt 100 ] && kill -0 \"$p\" 2>/dev/null; do sleep 0.05; i=$((i+1)); done",
+                    "stall",
+                ],
+                Some(&payload),
+                Duration::from_millis(200),
+            )
+            .await
+            .expect_err("stalled stdin write must time out");
+        assert!(error.contains("timed out"), "unexpected error: {error}");
+        assert!(
+            started.elapsed() < Duration::from_secs(5),
+            "timeout took too long: {:?}",
+            started.elapsed()
+        );
     }
 }

@@ -30,8 +30,8 @@ pub(crate) use config::*;
 pub(crate) use document::*;
 
 /// Wall-clock bound for one local PDF tool invocation (`pdftotext`,
-/// `pdfimages`). A malformed or hung PDF must not block the corpus server
-/// indefinitely, and concurrent conversions must not accumulate
+/// `pdfimages`, `pdftoppm`). A malformed or hung PDF must not block the corpus
+/// server indefinitely, and concurrent conversions must not accumulate
 /// unbounded child processes.
 pub(crate) const PDF_TOOL_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(120);
 

@@ -84,8 +84,8 @@ persist_spend_ledger(ledger_guard)?;' 'WoN persistence call is missing'
 entry.take(entry_limit.saturating_add(1));'
             put "$file" "$budgets$reads"
             backend="$(dirname "$file")"
-            put "$backend/docx.rs" 'archive::read_compressed(path)?; archive::preflight_bytes(&bytes, path, "docx")?;'
-            put "$backend/pptx.rs" 'archive::preflight_path(path, "pptx")?;'
+            put "$backend/docx.rs" 'archive::VerifiedZip::open_path(path, "docx")?;'
+            put "$backend/pptx.rs" 'archive::VerifiedZip::open_path(path, "pptx")?;'
             put "$backend/xlsx.rs" 'archive::preflight_path_if_zip(path, "xlsx")?;'
             valid
             for field in entries entry_uncompressed_bytes total_uncompressed_bytes; do
@@ -99,9 +99,8 @@ entry.take(entry_limit.saturating_add(1));'
             done
             bad "$file" "${budgets}entry.take(entry_limit.saturating_add(1));" 'compressed archive read must be bounded'
             bad "$file" "${budgets}file.take(budget.max_compressed_bytes.saturating_add(1));" 'expanded archive entry read must be bounded'
-            bad "$backend/docx.rs" 'archive::preflight_bytes(&bytes, path, "docx")?;' 'DOCX compressed read must use the bound'
-            bad "$backend/docx.rs" 'archive::read_compressed(path)?;' 'DOCX archive preflight is missing'
-            bad "$backend/pptx.rs" 'PptxContainer::open(path)?;' 'PPTX archive preflight is missing'
+            bad "$backend/docx.rs" 'zip::ZipArchive::new(file)?;' 'DOCX must open via bounded VerifiedZip'
+            bad "$backend/pptx.rs" 'PptxContainer::open(path)?;' 'PPTX must open via bounded VerifiedZip'
             bad "$backend/xlsx.rs" 'open_workbook_auto(path)?;' 'XLSX archive preflight is missing'
             ;;
         media-read)
@@ -113,7 +112,7 @@ entry.take(entry_limit.saturating_add(1));'
 mod tests { file.take(max_bytes as u64 + 1); }' 'local image read must remain bounded after stat'
             ;;
         video-allocation)
-            file="$root/crates/hkask-media-widget/src/video_decoder.rs"
+            file="$root/crates/hkask-media-widget/src/video_decoder/ffmpeg_impl.rs"
             put "$file" 'bgra.try_reserve_exact(frame_bytes)?;'
             valid
             bad "$file" 'bgra.reserve_exact(frame_bytes);' 'video frame reservation must remain fallible'

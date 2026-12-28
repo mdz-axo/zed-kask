@@ -53,6 +53,13 @@ flowchart TD
     A3 -->|Learning back-edge| A1
 ```
 
+<!-- DIAGRAM_ALIGNMENT
+id: DIAG-REF-SCENARIOS-001
+verified_date: 2026-12-27
+verified_against: kask/mcp-servers/hkask-mcp-scenarios/src/hkask_mcp_scenarios.rs
+status: VERIFIED
+-->
+
 ---
 
 ## 2. Segment Authority Table

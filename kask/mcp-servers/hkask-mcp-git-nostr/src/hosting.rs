@@ -298,7 +298,7 @@ impl HostingProvider {
                 ];
                 if !settings.namespace.is_empty() {
                     let namespace_id =
-                        gitlab_namespace_id(&client, &token, base, &settings.namespace).await?;
+                        gitlab_namespace_id(client, &token, base, &settings.namespace).await?;
                     form.push(("namespace_id", namespace_id.to_string()));
                 }
                 let response = client
@@ -329,13 +329,31 @@ impl HostingProvider {
                     if PathBuf::from(&repo_path).exists() {
                         return Err(format!("custom repository already exists: {repo_path}"));
                     }
-                    let output = Command::new("git")
-                        .args(["init", "--bare", "-b", "main", &repo_path])
-                        .env("GIT_TERMINAL_PROMPT", "0")
-                        .output()
-                        .await
-                        .map_err(|error| format!("initialize custom bare repository: {error}"))?;
+                    crate::git::reject_dash_prefixed("custom bare repository path", &repo_path)?;
+                    let mut init_cmd = crate::git::git_command();
+                    init_cmd
+                        .args(["init", "--bare", "-b", "main", "--", &repo_path])
+                        .kill_on_drop(true);
+                    let output = match tokio::time::timeout(
+                        Duration::from_secs(30),
+                        init_cmd.output(),
+                    )
+                    .await
+                    {
+                        Ok(Ok(output)) => output,
+                        Ok(Err(error)) => {
+                            let _ = tokio::fs::remove_dir_all(&repo_path).await;
+                            return Err(format!("initialize custom bare repository: {error}"));
+                        }
+                        Err(_) => {
+                            let _ = tokio::fs::remove_dir_all(&repo_path).await;
+                            return Err(
+                                "initialize custom bare repository timed out after 30s".to_string()
+                            );
+                        }
+                    };
                     if !output.status.success() {
+                        let _ = tokio::fs::remove_dir_all(&repo_path).await;
                         return Err(format!(
                             "initialize custom bare repository: {}",
                             String::from_utf8_lossy(&output.stderr)
@@ -373,12 +391,34 @@ impl HostingProvider {
     }
 }
 
-fn http_client() -> StringResult<reqwest::Client> {
-    reqwest::Client::builder()
+const MAX_HOSTING_RESPONSE_BYTES: usize = 4 * 1024 * 1024;
+static HOSTING_HTTP_CLIENT: std::sync::OnceLock<reqwest::Client> = std::sync::OnceLock::new();
+
+fn http_client() -> StringResult<&'static reqwest::Client> {
+    if let Some(client) = HOSTING_HTTP_CLIENT.get() {
+        return Ok(client);
+    }
+    let client = reqwest::Client::builder()
+        .connect_timeout(Duration::from_secs(10))
         .timeout(Duration::from_secs(30))
         .redirect_policy(reqwest::redirect::Policy::none())
         .build()
-        .map_err(|error| format!("HTTP client: {error}"))
+        .map_err(|error| format!("HTTP client: {error}"))?;
+    Ok(HOSTING_HTTP_CLIENT.get_or_init(|| client))
+}
+
+async fn read_hosting_json_bounded<T: serde::de::DeserializeOwned>(
+    response: reqwest::Response,
+    label: &str,
+) -> StringResult<T> {
+    let bytes = hkask_mcp_server::http_guard::read_response_bytes_bounded(
+        response,
+        MAX_HOSTING_RESPONSE_BYTES,
+    )
+    .await
+    .map_err(|error| format!("{label} response body read failed: {error}"))?;
+    serde_json::from_slice(&bytes)
+        .map_err(|error| format!("{label} response was not valid JSON: {error}"))
 }
 
 #[derive(Debug, Deserialize)]
@@ -403,16 +443,12 @@ async fn github_get<T: serde::de::DeserializeOwned>(token: &str, url: &str) -> S
     if response.status() != reqwest::StatusCode::OK {
         return Err(github_error("GitHub request", response).await);
     }
-    response
-        .json()
-        .await
-        .map_err(|error| format!("GitHub response was not valid JSON: {error}"))
+    read_hosting_json_bounded(response, "GitHub").await
 }
 
 async fn github_error(action: &str, response: reqwest::Response) -> String {
     let status = response.status();
-    let message = response
-        .json::<serde_json::Value>()
+    let message = read_hosting_json_bounded::<serde_json::Value>(response, "GitHub error")
         .await
         .ok()
         .and_then(|body| {
@@ -436,10 +472,7 @@ async fn gitlab_get<T: serde::de::DeserializeOwned>(token: &str, url: &str) -> S
     if response.status() != reqwest::StatusCode::OK {
         return Err(gitlab_error("GitLab request", response).await);
     }
-    response
-        .json()
-        .await
-        .map_err(|error| format!("GitLab response was not valid JSON: {error}"))
+    read_hosting_json_bounded(response, "GitLab").await
 }
 
 async fn gitlab_namespace_id(
@@ -458,10 +491,8 @@ async fn gitlab_namespace_id(
     if response.status() != reqwest::StatusCode::OK {
         return Err(gitlab_error("GitLab namespace lookup", response).await);
     }
-    let namespaces: Vec<serde_json::Value> = response
-        .json()
-        .await
-        .map_err(|error| format!("GitLab namespace response: {error}"))?;
+    let namespaces: Vec<serde_json::Value> =
+        read_hosting_json_bounded(response, "GitLab namespace").await?;
     namespaces
         .iter()
         .find(|entry| entry.get("full_path").and_then(|v| v.as_str()) == Some(namespace))
@@ -472,8 +503,7 @@ async fn gitlab_namespace_id(
 
 async fn gitlab_error(action: &str, response: reqwest::Response) -> String {
     let status = response.status();
-    let message = response
-        .json::<serde_json::Value>()
+    let message = read_hosting_json_bounded::<serde_json::Value>(response, "GitLab error")
         .await
         .ok()
         .and_then(|body| {

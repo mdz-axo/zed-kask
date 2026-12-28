@@ -232,7 +232,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn wallet_tool_names_has_all_ten_tools_in_sorted_order() {
+    fn wallet_tool_names_has_all_eleven_tools_in_sorted_order() {
         assert_eq!(WALLET_TOOL_NAMES.len(), 11);
         let mut sorted = WALLET_TOOL_NAMES.to_vec();
         sorted.sort_unstable();

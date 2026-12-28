@@ -150,7 +150,7 @@ async fn embed_chunk_batch(
     let port = port.clone();
     match tokio_handle
         .spawn(async move {
-            port.embed_with_dimensions(&model, &texts, Some(dimensions))
+            port.embed_with_dimensions_retrying(&model, &texts, Some(dimensions), 2)
                 .await
                 .map(|batch| {
                     let label = embedding_model_label(batch.requested_model, batch.actual_model);

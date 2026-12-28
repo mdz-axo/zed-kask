@@ -9,9 +9,9 @@ use std::sync::Arc;
 
 use agent::{
     BaselineAnalysis, BaselineClimatologyStatus, BaselineCoverageStatus,
-    BaselineEventClimatologyStatus, BaselineWindowStatus, DeclaredDoor, ForecastBasisStatus,
-    InferenceForecastStatus, MetacognitionSnapshot, NeurosymbolicStatusSummary,
-    SensorCoverageStatus, UnobservedMetricStatus,
+    BaselineEventClimatologyStatus, BaselineWindowStatus, DeclaredDoor, ExecutionCostStatusSummary,
+    ForecastBasisStatus, InferenceForecastStatus, MetacognitionSnapshot,
+    NeurosymbolicStatusSummary, SensorCoverageStatus, UnobservedMetricStatus,
 };
 use gpui::Task;
 use hkask_regulation::{
@@ -419,7 +419,7 @@ mod tests {
             .expect("append baseline snapshot");
         store
             .append(&InferenceSnapshot {
-                observed_at: chrono::DateTime::from_timestamp(2, 0)
+                observed_at: chrono::DateTime::from_timestamp(61, 0)
                     .expect("timestamp")
                     .with_timezone(&chrono::Utc),
                 in_flight: 10,
@@ -435,7 +435,7 @@ mod tests {
             Some(BaselineWindowStatus::collecting(
                 2,
                 Some("1970-01-01T00:00:01+00:00".to_string()),
-                Some("1970-01-01T00:00:02+00:00".to_string()),
+                Some("1970-01-01T00:01:01+00:00".to_string()),
             ))
         );
         let analysis = provider
@@ -448,7 +448,7 @@ mod tests {
                 coverage: BaselineCoverageStatus {
                     timeout_transition_count: 1,
                     saturation_snapshot_count: 1,
-                    largest_observation_gap_secs: Some(1),
+                    largest_observation_gap_secs: Some(60),
                     scored_windows: 1,
                     missing_windows: 1,
                 },
@@ -550,6 +550,56 @@ impl agent::MetacognitionProvider for BridgeMetacognitionProvider {
                         failed: s.neurosymbolic_summary.failed,
                         translation_gaps: s.neurosymbolic_summary.translation_gaps,
                         shortcut_risks: s.neurosymbolic_summary.shortcut_risks,
+                    },
+                ),
+                execution_cost_summary: (s.turn_cost_summary.turns_recorded > 0).then_some(
+                    ExecutionCostStatusSummary {
+                        turns_recorded: s.turn_cost_summary.turns_recorded,
+                        usage_reported_turns: s.turn_cost_summary.usage_reported_turns,
+                        total_input_tokens: s.turn_cost_summary.total_input_tokens,
+                        total_output_tokens: s.turn_cost_summary.total_output_tokens,
+                        total_cache_read_tokens: s.turn_cost_summary.total_cache_read_tokens,
+                        total_cache_creation_tokens: s
+                            .turn_cost_summary
+                            .total_cache_creation_tokens,
+                        total_duration_ms: s.turn_cost_summary.total_duration_ms,
+                        total_tool_calls: s.turn_cost_summary.total_tool_calls,
+                        total_tool_failures: s.turn_cost_summary.total_tool_failures,
+                        total_retry_warnings: s.turn_cost_summary.total_retry_warnings,
+                        total_retry_refusals: s.turn_cost_summary.total_retry_refusals,
+                        median_tokens: s.turn_cost_summary.median_tokens,
+                        median_duration_ms: s.turn_cost_summary.median_duration_ms,
+                        median_rework_events: s.turn_cost_summary.median_rework_events,
+                        latest_tokens_ratio: s
+                            .turn_cost_summary
+                            .latest_baseline_ratios
+                            .as_ref()
+                            .and_then(|r| r.tokens_ratio),
+                        latest_duration_ratio: s
+                            .turn_cost_summary
+                            .latest_baseline_ratios
+                            .as_ref()
+                            .and_then(|r| r.duration_ratio),
+                        latest_rework_ratio: s
+                            .turn_cost_summary
+                            .latest_baseline_ratios
+                            .as_ref()
+                            .and_then(|r| r.rework_ratio),
+                        latest_rework_above_zero_baseline: s
+                            .turn_cost_summary
+                            .latest_baseline_ratios
+                            .as_ref()
+                            .and_then(|r| r.rework_above_zero_baseline),
+                        latest_action_dimensions: s
+                            .turn_cost_summary
+                            .latest_baseline_ratios
+                            .as_ref()
+                            .map_or(0, |r| r.action_dimensions),
+                        latest_equal_weight_action: s
+                            .turn_cost_summary
+                            .latest_baseline_ratios
+                            .as_ref()
+                            .and_then(|r| r.equal_weight_action),
                     },
                 ),
             }

@@ -1,7 +1,7 @@
 ---
 title: "Experimentation Reference Model — vary locally, select centrally, retain durably"
 audience: [developers, architects, operators, agents]
-last_updated: 2026-12-16
+last_updated: 2026-12-28
 version: "1.1.0"
 status: "Active"
 domain: "Cross-cutting"
@@ -121,8 +121,8 @@ The wiring records — the six steps' landed state, the follow-up fixes (selecti
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-ARCH-EUREKA-001
-verified_date: 2026-12-09
-verified_against: kask/mcp-servers/hkask-mcp-experimentation/src/hkask_mcp_experimentation.rs:35; kask/crates/hkask-experimentation/src/store.rs
+verified_date: 2026-12-28
+verified_against: kask/mcp-servers/hkask-mcp-experimentation/src/hkask_mcp_experimentation.rs:34-39; kask/crates/hkask-experimentation/src/store.rs
 status: VERIFIED
 -->
 

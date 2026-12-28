@@ -1,7 +1,7 @@
 ---
 title: "hkask-condenser — Reference"
 audience: [developers, architects, agents]
-last_updated: 2026-12-26
+last_updated: 2026-12-28
 version: "1.6.2"
 status: "Active"
 domain: "Condensation"
@@ -87,7 +87,7 @@ classDiagram
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-COND-003
-verified_date: 2026-12-26
+verified_date: 2026-12-28
 verified_against: kask/crates/hkask-condenser/src/engine.rs:22-120; kask/crates/hkask-condenser/src/algorithms.rs:80-119,225,445,965; kask/crates/hkask-condenser/src/spillover.rs:228-235,713-816,905-965; kask/crates/kask_bridge/src/condenser_bridge.rs:18-72
 status: VERIFIED
 -->
@@ -139,7 +139,7 @@ gate:
 | --- | --- | --- | --- |
 | `compress_tool_result` | `auto_compress_tool_results` must be true | incoming stored result text | `kask/crates/kask_bridge/src/condenser_bridge.rs:42-73` |
 
-The exact protected source-tool list is at `crates/agent/src/thread.rs:227-236`
+The exact protected source-tool list is at `crates/agent/src/thread.rs:228-237`
 (`NO_COMPRESS_TOOLS`) — an ingestion policy.
 
 ## Compaction
@@ -178,8 +178,8 @@ flowchart TD
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-COND-002
-verified_date: 2026-12-26
-verified_against: kask/crates/hkask-condenser/src/types.rs:27-82; kask/crates/hkask-condenser/src/engine.rs:22-120; kask/crates/kask_bridge/src/condenser_bridge.rs:40-126; crates/agent/src/thread.rs:227-236,9904-9985
+verified_date: 2026-12-28
+verified_against: kask/crates/hkask-condenser/src/types.rs:27-82; kask/crates/hkask-condenser/src/engine.rs:22-120; kask/crates/kask_bridge/src/condenser_bridge.rs:40-126; crates/agent/src/thread.rs:228-237,10006-10087
 status: VERIFIED
 -->
 
@@ -203,7 +203,7 @@ The bridge defaults to `normal`; incoming-result compression defaults off
 (`kask/crates/kask_bridge/src/settings.rs:329-348`). The composition root
 installs the condenser even when that flag is false so enabling it later needs
 no restart beyond the settings observer
-(`crates/zed/src/main.rs:2459-2467`).
+(`crates/zed/src/main.rs:2498-2508`).
 
 #### 2. Verify algorithm selection
 

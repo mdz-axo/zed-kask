@@ -60,6 +60,20 @@ pub use inference_ipc_client::InferenceIpcClient;
 /// (the slowest legitimate call class).
 pub(crate) const PROVIDER_REQUEST_TIMEOUT_SECS: u64 = 120;
 
+/// TCP/TLS connect deadline for direct provider HTTP calls so a blackholed
+/// or SYN-dropped endpoint fails fast instead of burning the full 120s budget.
+pub(crate) const PROVIDER_CONNECT_TIMEOUT_SECS: u64 = 10;
+
+/// Maximum JSON control response body retained before parsing (decisions,
+/// rerank, direct chat, media metadata).
+pub(crate) const MAX_PROVIDER_JSON_RESPONSE_BYTES: usize = 8 * 1024 * 1024;
+
+/// Maximum embedding response body retained before parsing (large float
+/// vector batches can legitimately exceed 8 MiB).
+pub(crate) const MAX_EMBEDDING_RESPONSE_BYTES: usize = 32 * 1024 * 1024;
+
+pub(crate) use media_providers::{BoundedBodyError, read_response_text_bounded};
+
 /// Build the shared provider-call client carrying the per-request deadline.
 /// Panics on TLS-backend init failure — the same failure class
 /// `reqwest::Client::new()` already panics on, surfaced at first use.
@@ -75,6 +89,9 @@ pub(crate) const PROVIDER_REQUEST_TIMEOUT_SECS: u64 = 120;
 /// helper with the sibling in view (2026-11-16 kask audit, finding 5).
 pub fn provider_http_client() -> reqwest::Client {
     reqwest::Client::builder()
+        .connect_timeout(std::time::Duration::from_secs(
+            PROVIDER_CONNECT_TIMEOUT_SECS,
+        ))
         .timeout(std::time::Duration::from_secs(
             PROVIDER_REQUEST_TIMEOUT_SECS,
         ))
@@ -83,9 +100,12 @@ pub fn provider_http_client() -> reqwest::Client {
 }
 
 /// Apply the retry jitter policy to a scaled backoff: up to 25% positive
-/// jitter so concurrent callers do not retry in lockstep. Shared by the
-/// direct-embedding retry delay and the media provider circuit breaker.
-pub(crate) fn jittered_backoff(scaled: std::time::Duration) -> std::time::Duration {
+/// jitter so concurrent callers do not retry in lockstep. Shared across
+/// embedding retries and media provider circuit breakers.
+pub fn jittered_backoff(scaled: std::time::Duration) -> std::time::Duration {
+    if scaled.is_zero() {
+        return scaled;
+    }
     let jitter_ceiling_ms = (scaled.as_millis() as u64 / 4).max(1);
     let jitter_ms = u64::from(
         std::time::SystemTime::now()
@@ -674,6 +694,9 @@ impl DirectEmbeddingPort {
         };
 
         let client = reqwest::Client::builder()
+            .connect_timeout(std::time::Duration::from_secs(
+                PROVIDER_CONNECT_TIMEOUT_SECS,
+            ))
             .timeout(std::time::Duration::from_secs(
                 PROVIDER_REQUEST_TIMEOUT_SECS,
             ))
@@ -973,11 +996,14 @@ impl hkask_types::InferencePort for DirectEmbeddingPort {
                 })?;
 
             let status = response.status();
-            let body_text = response.text().await.map_err(|e| {
-                let message = format!(
-                    "failed to read direct chat response body: {}",
-                    crate::openai_compat::format_error_chain(&e)
-                );
+            let body_text = read_response_text_bounded(
+                response,
+                "direct chat",
+                MAX_PROVIDER_JSON_RESPONSE_BYTES,
+            )
+            .await
+            .map_err(|e| {
+                let message = e.to_string();
                 if e.is_timeout() {
                     hkask_types::InferenceError::Timeout(message)
                 } else {

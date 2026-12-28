@@ -1,7 +1,7 @@
 ---
 title: "Memory System Specification"
 audience: [developers, architects, agents, operators]
-last_updated: 2026-12-26
+last_updated: 2026-12-28
 version: "5.4.4"
 status: "Active"
 domain: "Lifecycle"
@@ -171,7 +171,7 @@ flowchart TD
     end
     subgraph Storage["hkask-storage SQLCipher"]
         Registry["DatabaseRegistry"]
-        Pool["one r2d2 pool per canonical path"]
+        Pool["one SqlitePool per canonical path"]
         HMemStore["HMemStore (hmems)"]
         EmbedStore["EmbeddingStore (embeddings + vec0)"]
     end
@@ -200,8 +200,8 @@ flowchart TD
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-MEM-ARCH
-verified_date: 2026-12-26
-verified_against: kask/crates/kask_bridge/src/memory.rs:99-230,1698-1700; kask/crates/kask_bridge/src/memory/curator_stores.rs:28-69; kask/crates/kask_bridge/src/memory/ingest.rs:221-570; kask/crates/hkask-memory/src/memory_store.rs:293-298; kask/crates/hkask-memory/src/curator_store.rs:125-331; kask/crates/kask_bridge/src/settings.rs:1128@KaskSettings::effective_embedding_model; kask/crates/hkask-storage/src/core/connection.rs:283-330; kask/crates/hkask-storage/src/core/sql/schema.sql:1-8
+verified_date: 2026-12-28
+verified_against: kask/crates/kask_bridge/src/memory.rs:99-230,1698-1700; kask/crates/kask_bridge/src/memory/curator_stores.rs:28-69; kask/crates/kask_bridge/src/memory/ingest.rs:221-570; kask/crates/hkask-memory/src/memory_store.rs:293-298; kask/crates/hkask-memory/src/curator_store.rs:125-331; kask/crates/kask_bridge/src/settings.rs:1133@KaskSettings::effective_embedding_model; kask/crates/hkask-storage/src/core/connection.rs:283-330; kask/crates/hkask-storage/src/core/sql/schema.sql:1-8
 status: VERIFIED
 -->
 
@@ -215,7 +215,7 @@ status: VERIFIED
 | `BridgeContextInjector`      | `kask_bridge`   | Implements `agent::ContextInjector`; recalls public Curator memory and locked-thread private preferences/context (`kask/crates/kask_bridge/src/context_injector.rs:373@BridgeContextInjector::new_curator`, `kask/crates/kask_bridge/src/context_injector.rs:452-574@BridgeContextInjector::inject_context`) |
 | `CuratorStoreHandle`         | `kask_bridge`   | Clone-shared public handle over one `CuratorStoreSet` (memory + regulation archive) and one self-healing state (`kask/crates/kask_bridge/src/memory/curator_stores.rs:28-69`) |
 | `CuratorStore`               | `kask_bridge`   | Bridge adapter over `hkask_memory::SelfHealingStore<CuratorStoreSet>`; public handle and private sibling each own one store set (`kask/crates/kask_bridge/src/memory/curator_stores.rs:174-275`; `kask/crates/hkask-memory/src/curator_store.rs:347@SelfHealingStore`) |
-| `DatabaseRegistry`           | `hkask-storage` | Process-lifetime pool per canonical path + access mode; cache hits verify the caller's passphrase (`kask/crates/hkask-storage/src/core/connection.rs:361-411`) |
+| `DatabaseRegistry`           | `hkask-storage` | Process-lifetime pool per canonical path + access mode; cache hits verify the caller's passphrase (`kask/crates/hkask-storage/src/core/connection.rs:283-330`) |
 | `MemoryStore`                | `hkask-memory`  | Wraps `HMemStore` + `EmbeddingStore`; `store`, `query_deduped`, `search_similar` (`kask/crates/hkask-memory/src/memory_store.rs:293@MemoryStore`) |
 | `MemoryConsolidator`         | `hkask-memory`  | Confidence-floor cleanup (`kask/crates/hkask-memory/src/consolidation_service.rs`) |
 | `HMemStore`                  | `hkask-storage` | Relational EAV table (`hmems`, `kask/crates/hkask-storage/src/hmem.rs:135`)                 |
@@ -624,7 +624,7 @@ status: VERIFIED
 
 ## 5. Recall
 
-**Source:** `kask/crates/kask_bridge/src/memory.rs:1219@RealMemoryPort::recall_from` (`RealMemoryPort::recall_from`,
+**Source:** `kask/crates/kask_bridge/src/memory.rs:1224@RealMemoryPort::recall_from` (`RealMemoryPort::recall_from`,
 `RealMemoryPort::recall_thread_from`), and
 `kask/crates/kask_bridge/src/context_injector.rs:452-574@BridgeContextInjector::inject_context`
 (`inject_context`). Each recall function embeds on the async side and hands
@@ -726,7 +726,7 @@ flowchart TD
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-PL-MEMORY-RECALL
-verified_date: 2026-12-26
+verified_date: 2026-12-28
 verified_against: kask/crates/kask_bridge/src/context_injector.rs:318-586; kask/crates/kask_bridge/src/memory.rs:911-1350
 status: VERIFIED
 -->
@@ -1425,7 +1425,7 @@ share one passphrase architecture:
   keychain entry → generate-and-store via the one canonical keystore chain
   (`kask/crates/kask_bridge/src/identity.rs:106-110`, backed by
   `hkask_keystore::provision_db_passphrase_string`,
-  `kask/crates/hkask-keystore/src/keychain.rs:1289@provision_db_passphrase_string`). The username-independent
+  `kask/crates/hkask-keystore/src/keychain.rs:1376@provision_db_passphrase_string`). The username-independent
   half (`provision_db_passphrase`, `kask/crates/kask_bridge/src/identity.rs:132`) is spawned by
   `build_mcp_server_env_with_sweep` at MCP launch time so servers get a
   passphrase
@@ -1452,7 +1452,7 @@ share one passphrase architecture:
   2-tier chain (credentials map → `resolve_credential`, which for
   `HKASK_DB_PASSPHRASE` delegates to the keystore's env → keychain chain)
   (`kask/crates/hkask-mcp-server/src/server/credentials.rs:80-90`,
-  `:27-30`; keystore chain `kask/crates/hkask-keystore/src/keychain.rs:1247-1256@resolve_db_passphrase`).
+  `:27-30`; keystore chain `kask/crates/hkask-keystore/src/keychain.rs:1334-1343@resolve_db_passphrase`).
 - **Rotation ordering invariant:** `run_pending_db_passphrase_rotation`
   (`kask/crates/kask_bridge/src/passphrase_rotation.rs:303`, called at
   startup from `crates/zed/src/main.rs:400@run`) must complete — every
@@ -1506,7 +1506,7 @@ already exposes this field; no UI omission is intended.
 | `HKASK_EMBEDDING_DIM`             | 1024                                  | Embedding vector dimension — the width embed requests ask MRL models for (`kask/crates/hkask-storage/src/core/connection.rs:105-116`) |
 | `HKASK_CURATOR_DB`                | `agents/curator/curator.db` under data dir | Public Curator DB path override (`kask/crates/hkask-memory/src/curator_store.rs:63-68`) |
 | `HKASK_CURATOR_PRIVATE_DB`        | `agents/curator/curator-private.db` under data dir | Private Curator DB path override (`kask/crates/hkask-memory/src/curator_store.rs:70-76`) |
-| `HKASK_DB_PASSPHRASE`             | keychain / generated per-install      | SQLCipher passphrase override — the ONE passphrase for every kask SQLCipher DB (`kask/crates/hkask-keystore/src/keychain.rs:1247-1256@resolve_db_passphrase`) |
+| `HKASK_DB_PASSPHRASE`             | keychain / generated per-install      | SQLCipher passphrase override — the ONE passphrase for every kask SQLCipher DB (`kask/crates/hkask-keystore/src/keychain.rs:1334-1343@resolve_db_passphrase`) |
 
 ### Settings UI
 

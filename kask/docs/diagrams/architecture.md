@@ -1,7 +1,7 @@
 ---
 title: "hKask Architecture Diagrams — Ontology Bridge, Skill/MCP/Lisp Seam, Credentials, Tool Port, Event Store, Viz-Core, Skill Learning Loop"
 audience: [architects, developers, agents]
-last_updated: 2026-12-26
+last_updated: 2026-12-28
 version: "1.5.1"
 status: "Active"
 domain: "Cross-cutting"
@@ -194,7 +194,7 @@ architecture-beta
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-ARCH-SKILL-MCP-LISP-001
-verified_date: 2026-12-26
+verified_date: 2026-12-28
 verified_against: crates/agent/src/tools/skill_tool.rs; crates/agent_skills/agent_skills.rs; crates/agent/src/tools/lisp_eval_tool.rs; crates/agent/src/tools/render_template_tool.rs; crates/agent/src/thread.rs; crates/agent/src/tools/list_mcp_tools_tool.rs; kask/crates/hkask-lisp/src/hkask_lisp.rs; kask/crates/hkask-mcp/src/tool_port.rs; kask/crates/hkask-mcp/src/runtime.rs; kask/crates/hkask-regulation/src/energy.rs; kask/crates/hkask-types/src/tool_response.rs; kask/crates/kask_bridge/src/mcp_servers/catalog.rs:28-518
 status: VERIFIED
 -->
@@ -243,7 +243,7 @@ flowchart TD
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-NOSTR-GIT-001
-verified_date: 2026-12-26
+verified_date: 2026-12-28
 verified_against: kask/crates/hkask-git-nostr/src/hkask_git_nostr.rs (parse and event builders); kask/mcp-servers/hkask-mcp-nostr-client/src/server/repository.rs (verified resolution); crates/util/src/command.rs:23-35 (child scrub)
 status: VERIFIED
 -->
@@ -316,8 +316,8 @@ erDiagram
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-ERD-CREDENTIAL-RESOLUTION-001
-verified_date: 2026-12-26
-verified_against: kask/crates/hkask-mcp-server/src/server/credentials.rs:28,80; kask/crates/hkask-mcp-server/src/server/context.rs:54; kask/crates/hkask-keystore/src/keychain.rs:1241,1256; kask/crates/kask_bridge/src/identity.rs:133; kask/crates/kask_bridge/src/mcp_servers/env.rs:93; crates/settings_ui/src/pages/kask_page.rs:330
+verified_date: 2026-12-28
+verified_against: kask/crates/hkask-mcp-server/src/server/credentials.rs:28,80; kask/crates/hkask-mcp-server/src/server/context.rs:54; kask/crates/hkask-keystore/src/keychain.rs:1247,1262; kask/crates/kask_bridge/src/identity.rs:133; kask/crates/kask_bridge/src/mcp_servers/env.rs:93; crates/settings_ui/src/pages/kask_page.rs:364
 status: VERIFIED
 -->
 
@@ -391,8 +391,8 @@ classDiagram
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-CAP-001
-verified_date: 2026-12-26
-verified_against: kask/crates/hkask-mcp/src/tool_port.rs:26 (ToolPortError); kask/crates/hkask-mcp/src/runtime.rs:314 (McpTool),1078 (with_governance),1174 (registered_servers),1208 (tool_surface_changes),1283 (start_server_with_env),2396 (stop_server),2525 (invoke),2573 (invoke_governed); kask/crates/hkask-regulation/src/energy.rs:36 (DEFAULT_RUNAWAY_CALL_CEILING),40 (CallMeterOutcome),262-288 (charge_metered)
+verified_date: 2026-12-28
+verified_against: kask/crates/hkask-mcp/src/tool_port.rs:26 (ToolPortError); kask/crates/hkask-mcp/src/runtime.rs:313 (McpTool),494 (with_governance),588 (registered_servers),624 (tool_surface_changes),699 (start_server_with_env),1812 (stop_server),1946 (invoke),1989 (invoke_governed); kask/crates/hkask-regulation/src/energy.rs:36 (DEFAULT_RUNAWAY_CALL_CEILING),40 (CallMeterOutcome),262-288 (charge_metered)
 status: VERIFIED
 -->
 
@@ -500,8 +500,8 @@ classDiagram
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-VIZ-CORE
-verified_date: 2026-12-26
-verified_against: crates/hkask-viz-core/src/hkask_viz_core.rs:59-398 (BlockRenderer, VizWidget, CachedWidget, MediaCache, shared_media_widget, VizCache, block_renderer); crates/hkask-media-widget/src/hkask_media_widget.rs; crates/agent_ui/src/agent_ui.rs; crates/agent_ui/src/conversation_view.rs:4047-4068; crates/zed/src/main.rs:2841
+verified_date: 2026-12-28
+verified_against: crates/hkask-viz-core/src/hkask_viz_core.rs:61-315 (BlockRenderer, VizWidget, CachedWidget, viz_factories, shared_media_widget re-export, VizCache, block_renderer); crates/hkask-media-widget/src/hkask_media_widget.rs; crates/agent_ui/src/agent_ui.rs; crates/agent_ui/src/conversation_view.rs:4047-4068; crates/zed/src/main.rs:2881
 status: VERIFIED
 -->
 
@@ -576,7 +576,7 @@ flowchart TD
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-ARCH-LEARNING-LOOP-001
-verified_date: 2026-12-26
+verified_date: 2026-12-28
 verified_against: crates/agent/src/tools/skill_tool.rs; crates/agent/src/agent.rs:6212-6224; crates/agent/src/thread.rs; crates/agent/src/kask_thread_state.rs; crates/zed/src/main.rs; kask/crates/kask_bridge/src/memory/curator_stores.rs; kask/mcp-servers/hkask-mcp-curator/src/hkask_mcp_curator.rs; kask/crates/hkask-regulation/src/cybernetics_loop/directive.rs; kask/crates/hkask-regulation/src/metacognition.rs:66-77,537-705; crates/agent/src/curator_agent_server.rs:96-116,908-912,985-994
 status: VERIFIED
 -->
@@ -630,7 +630,7 @@ flowchart TD
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-CAP-002
-verified_date: 2026-12-26
+verified_date: 2026-12-28
 verified_against: kask/crates/hkask-mcp/src/runtime.rs:1946 (invoke),1989 (invoke_governed),2041 (charge_call_metered),2157 (call_tool_inner); kask/crates/hkask-mcp/src/tool_port.rs:26 (ToolPortError); kask/crates/hkask-regulation/src/energy.rs:36 (DEFAULT_RUNAWAY_CALL_CEILING),40 (CallMeterOutcome),262-288 (charge_metered auto-registration)
 status: VERIFIED
 -->
@@ -711,8 +711,8 @@ sequenceDiagram
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-SEQ-MCP-TOOL-CALL-001
-verified_date: 2026-12-26
-verified_against: crates/agent/src/thread.rs:7209; crates/agent/src/tools/list_mcp_tools_tool.rs; kask/crates/hkask-mcp/src/runtime.rs:1946 (invoke),1989 (invoke_governed),2157 (call_tool_inner); kask/crates/hkask-regulation/src/energy.rs:36,40,262-288; kask/crates/hkask-types/src/tool_response.rs:61 (unwrap_tool_envelope); kask/crates/kask_bridge/src/mcp_servers/catalog.rs:28-518
+verified_date: 2026-12-28
+verified_against: crates/agent/src/thread.rs:7292; crates/agent/src/tools/list_mcp_tools_tool.rs; kask/crates/hkask-mcp/src/runtime.rs:1946 (invoke),1989 (invoke_governed),2157 (call_tool_inner); kask/crates/hkask-regulation/src/energy.rs:36,40,262-288; kask/crates/hkask-types/src/tool_response.rs:61 (unwrap_tool_envelope); kask/crates/kask_bridge/src/mcp_servers/catalog.rs:28-518
 status: VERIFIED
 -->
 

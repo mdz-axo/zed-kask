@@ -75,6 +75,9 @@ const MAX_CONCURRENT_CONNECTIONS: usize = 64;
 /// The GPUI side creates a worktree and thread; a wedged workspace must not
 /// leave the child's request pending forever after its own IPC deadline.
 const WORKTREE_REPLY_TIMEOUT: Duration = Duration::from_secs(300);
+/// Bound non-interactive GPUI reply channels (credential lookup, list_models)
+/// so a stalled UI loop cannot pin an IPC handler slot indefinitely.
+const GPUI_REPLY_TIMEOUT: Duration = Duration::from_secs(30);
 /// A connected child must send its request line within this window. Without
 /// it, a same-UID peer can hold a server task open without dispatching work.
 const IPC_REQUEST_READ_TIMEOUT: Duration = Duration::from_secs(30);
@@ -1152,9 +1155,9 @@ async fn read_provider_api_key(
             status: None,
         });
     }
-    match rx_reply.await {
-        Ok(Ok(key)) => Ok(key),
-        Ok(Err(e)) => Err(InferenceErrorPayload {
+    match tokio::time::timeout(GPUI_REPLY_TIMEOUT, rx_reply).await {
+        Ok(Ok(Ok(key))) => Ok(key),
+        Ok(Ok(Err(e))) => Err(InferenceErrorPayload {
             code: "PermissionDenied".to_string(),
             message: format!(
                 "{op_label} requires {} (keychain slot {credential_url}): {e}. Set the API key via Settings → AI → LLM Providers.",
@@ -1162,9 +1165,18 @@ async fn read_provider_api_key(
             ),
             status: None,
         }),
-        Err(e) => Err(InferenceErrorPayload {
+        Ok(Err(e)) => Err(InferenceErrorPayload {
             code: "Connection".to_string(),
             message: format!("credential channel failed: {e}"),
+            status: None,
+        }),
+        Err(_) => Err(InferenceErrorPayload {
+            code: "Timeout".to_string(),
+            message: format!(
+                "GPUI credential lookup for {} timed out after {}s",
+                descriptor.env_var,
+                GPUI_REPLY_TIMEOUT.as_secs()
+            ),
             status: None,
         }),
     }
@@ -1514,9 +1526,16 @@ async fn dispatch_list_models(
             "GPUI-side list_models task dropped — channel closed (task cancelled or app shutting down)",
         );
     }
-    match rx_reply.await {
-        Ok(models) => InferenceOutcome::ModelList { models },
-        Err(e) => ipc_error("Connection", format!("list_models channel failed: {e}")),
+    match tokio::time::timeout(GPUI_REPLY_TIMEOUT, rx_reply).await {
+        Ok(Ok(models)) => InferenceOutcome::ModelList { models },
+        Ok(Err(e)) => ipc_error("Connection", format!("list_models channel failed: {e}")),
+        Err(_) => ipc_error(
+            "Timeout",
+            format!(
+                "GPUI list_models lookup timed out after {}s",
+                GPUI_REPLY_TIMEOUT.as_secs()
+            ),
+        ),
     }
 }
 

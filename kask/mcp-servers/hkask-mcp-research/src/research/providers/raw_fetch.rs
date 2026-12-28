@@ -41,6 +41,7 @@ pub(crate) fn validated_fetch_client() -> Result<reqwest::Client, WebError> {
     warn_if_proxy_configured();
     reqwest::Client::builder()
         .user_agent(format!("hkask-mcp-web/{SERVER_VERSION}"))
+        .connect_timeout(Duration::from_secs(super::DEFAULT_CONNECT_TIMEOUT_SECS))
         .timeout(Duration::from_secs(DEFAULT_REQUEST_TIMEOUT_SECS))
         .redirect_policy(reqwest::redirect::Policy::custom(redirect_policy))
         .dns_resolver(Arc::new(

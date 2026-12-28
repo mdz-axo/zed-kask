@@ -10,6 +10,25 @@ fn nonblank(value: &str) -> bool {
     !value.trim().is_empty()
 }
 
+fn validate_non_compensatory_shape(criterion: &Criterion, label: &str) -> Result<(), RubricError> {
+    if criterion.weight != 0 || criterion.tier.is_some() {
+        return Err(RubricError::field(
+            "criterion.weight",
+            format!(
+                "{label} `{}` must have zero weight and no tier",
+                criterion.id
+            ),
+        ));
+    }
+    if criterion.scale != Scale::Binary {
+        return Err(RubricError::field(
+            "criterion.scale",
+            format!("{label} `{}` must use the binary scale", criterion.id),
+        ));
+    }
+    Ok(())
+}
+
 pub fn validate_criteria(criteria: &[Criterion]) -> Result<(), RubricError> {
     if criteria.is_empty() {
         return Err(RubricError::field(
@@ -48,18 +67,7 @@ pub fn validate_criteria(criteria: &[Criterion]) -> Result<(), RubricError> {
                         format!("gate `{}` requires deterministic authority", criterion.id),
                     ));
                 }
-                if criterion.weight != 0 || criterion.tier.is_some() {
-                    return Err(RubricError::field(
-                        "criterion.weight",
-                        format!("gate `{}` must have zero weight and no tier", criterion.id),
-                    ));
-                }
-                if criterion.scale != Scale::Binary {
-                    return Err(RubricError::field(
-                        "criterion.scale",
-                        format!("gate `{}` must use the binary scale", criterion.id),
-                    ));
-                }
+                validate_non_compensatory_shape(criterion, "gate")?;
             }
             CriterionClass::Disqualifier => {
                 if !matches!(
@@ -74,21 +82,7 @@ pub fn validate_criteria(criteria: &[Criterion]) -> Result<(), RubricError> {
                         ),
                     ));
                 }
-                if criterion.weight != 0 || criterion.tier.is_some() {
-                    return Err(RubricError::field(
-                        "criterion.weight",
-                        format!(
-                            "disqualifier `{}` must have zero weight and no tier",
-                            criterion.id
-                        ),
-                    ));
-                }
-                if criterion.scale != Scale::Binary {
-                    return Err(RubricError::field(
-                        "criterion.scale",
-                        format!("disqualifier `{}` must use the binary scale", criterion.id),
-                    ));
-                }
+                validate_non_compensatory_shape(criterion, "disqualifier")?;
             }
             CriterionClass::Quality => {
                 if criterion.weight == 0 {

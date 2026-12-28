@@ -1093,6 +1093,78 @@ pub fn run(hosted: bool) {
             ));
         }
 
+        // zed-kask: turn-end execution-cost telemetry wiring (tokens, wall-clock
+        // duration, rework counters) -> RegulationLedger + TurnExecutionCost span.
+        // Resolves the live sink from `mcp_runtime.event_sink()` on every turn so
+        // `upgrade_regulation_archive` upgrades persistence atomically (CR-01).
+        {
+            let tokio_handle = gpui_tokio::Tokio::handle(&*cx);
+            let ledger_for_turn_costs = regulation_ledger.clone();
+            let runtime_for_turn_costs = mcp_runtime.clone();
+            agent::set_turn_cost_recorder(std::sync::Arc::new(move |obs| {
+                let end_state = match obs.end_state {
+                    agent::turn_hooks::TurnEndState::Completed => {
+                        hkask_regulation::TurnEndOutcome::Completed
+                    }
+                    agent::turn_hooks::TurnEndState::Cancelled => {
+                        hkask_regulation::TurnEndOutcome::Cancelled
+                    }
+                    agent::turn_hooks::TurnEndState::Failed => {
+                        hkask_regulation::TurnEndOutcome::Failed
+                    }
+                };
+                let record = hkask_regulation::TurnCostRecord {
+                    agent_id: obs.agent_id,
+                    model_id: obs.model_id,
+                    is_local_model: obs.is_local_model,
+                    input_tokens: obs.input_tokens,
+                    output_tokens: obs.output_tokens,
+                    cache_read_tokens: obs.cache_read_tokens,
+                    cache_creation_tokens: obs.cache_creation_tokens,
+                    usage_reported: obs.usage_reported,
+                    duration_ms: obs.duration_ms,
+                    tool_calls_total: obs.tool_calls_total,
+                    tool_calls_failed: obs.tool_calls_failed,
+                    retry_warnings: obs.retry_warnings,
+                    retry_refusals: obs.retry_refusals,
+                    end_state,
+                };
+                tracing::trace!(
+                    target: "reg.agent",
+                    agent_id = %record.agent_id,
+                    duration_ms = record.duration_ms,
+                    total_tokens = record.total_tokens(),
+                    usage_reported = record.usage_reported,
+                    rework_events = record.rework_events(),
+                    "agent turn execution cost recorded"
+                );
+                let ledger = ledger_for_turn_costs.clone();
+                let runtime = runtime_for_turn_costs.clone();
+                tokio_handle.spawn(async move {
+                    if let Some(sink) = runtime.event_sink() {
+                        let span_record = hkask_types::event::RegulationRecord::new(
+                            hkask_types::WebID::for_agent_name(&record.agent_id),
+                            hkask_types::event::Span::from_kind(
+                                hkask_types::event::SpanKind::TurnExecutionCost,
+                            ),
+                            hkask_types::event::CyclePhase::Act,
+                            serde_json::to_value(&record).unwrap_or(serde_json::Value::Null),
+                            0,
+                        );
+                        if let Err(e) = sink.persist(&span_record) {
+                            tracing::warn!(
+                                target: "reg.agent",
+                                error = %e,
+                                "Failed to persist reg.agent.turn_cost span"
+                            );
+                        }
+                    }
+                    let ledger = ledger.read().await;
+                    ledger.record_turn_cost(record).await;
+                });
+            }));
+        }
+
         // zed-kask: neuro-symbolic oracle receipt wiring (closes S1->S4
         // loop for onto_anchor / lisp_eval / lean_check).
         {

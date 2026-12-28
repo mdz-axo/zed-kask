@@ -158,6 +158,9 @@ pub struct HealthSnapshot {
     /// Rolling neuro-symbolic oracle receipt summary from
     /// `RegulationLedger::neurosymbolic_summary`.
     pub neurosymbolic_summary: crate::NeurosymbolicSummary,
+    /// Rolling turn execution-cost summary (tokens, duration, rework, and
+    /// dimensionless baseline ratios) from `RegulationLedger::turn_cost_summary`.
+    pub turn_cost_summary: crate::TurnCostSummary,
 }
 
 /// Escalation alert emitted when a threshold is breached.
@@ -481,6 +484,7 @@ impl MetacognitionLoop {
         let drift_alerts = self.sense_feedback_drift(&ledger).await;
         let native_first_rate = ledger.native_first_rate().await;
         let neurosymbolic_summary = ledger.neurosymbolic_summary().await;
+        let turn_cost_summary = ledger.turn_cost_summary().await;
         drop(ledger); // release the read lock before acting
 
         let sensor_coverage = self.sensor_coverage.read().clone();
@@ -509,6 +513,7 @@ impl MetacognitionLoop {
             metacognition_delivery_failures: 0,
             native_first_rate,
             neurosymbolic_summary,
+            turn_cost_summary,
         };
 
         // ── Compare + Compute ──────────────────────────────────────────

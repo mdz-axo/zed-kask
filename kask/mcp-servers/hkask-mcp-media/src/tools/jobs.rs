@@ -84,6 +84,9 @@ fn map_job_store_error(error: crate::jobs::JobStoreError) -> McpToolError {
         crate::jobs::JobStoreError::AlreadyTerminal { .. } => {
             McpToolError::failed_precondition(error.to_string())
         }
+        crate::jobs::JobStoreError::CancellationTimedOut { .. } => {
+            McpToolError::new(hkask_types::McpErrorKind::Timeout, error.to_string())
+        }
         crate::jobs::JobStoreError::LockPoisoned { .. }
         | crate::jobs::JobStoreError::Duplicate(_)
         | crate::jobs::JobStoreError::AdmissionClosed
@@ -1134,6 +1137,42 @@ mod tests {
         );
         drop(permits);
         assert!(server.job_store.admit_direct().is_ok());
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn layers_store_respects_heavy_operation_bulkhead()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let server = server(TestStt {
+            barrier: None,
+            dropped: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            fail: false,
+        })?;
+        let permits = (0..MAX_CONCURRENT_HEAVY_OPERATIONS)
+            .map(|_| server.job_store.admit_direct())
+            .collect::<Result<Vec<_>, _>>()?;
+        let error = server
+            .layers_store(Parameters(crate::types::LayersStoreRequest {
+                media_path: "https://example.com/recording.mp4".to_string(),
+                gallery_asset_id: None,
+                kind: crate::layer_store::MediaLayerKind::Researcher,
+                label: Some("bulkhead check".to_string()),
+                provenance: crate::types::LayersProvenanceRequest {
+                    model: "user".to_string(),
+                    prompt_template: "manual".to_string(),
+                },
+                items: vec![crate::types::LayersStoreItemRequest {
+                    start_sec: 0.0,
+                    end_sec: Some(1.0),
+                    searchable_text: "test".to_string(),
+                    payload: hkask_types::AnyJsonValue(serde_json::json!({})),
+                    frame_asset_ids: None,
+                }],
+            }))
+            .await
+            .expect_err("layers_store must refuse when all four heavy slots are held");
+        assert_eq!(error.kind, hkask_types::McpErrorKind::RateLimited);
+        drop(permits);
         Ok(())
     }
 

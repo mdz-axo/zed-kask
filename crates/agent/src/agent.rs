@@ -6182,6 +6182,30 @@ recorder_hook!(OPERATOR_FEEDBACK_RECORDER, OperatorFeedbackRecorder);
 pub type NativeFirstTurnRecorder = Arc<dyn Fn(bool, bool) + Send + Sync>;
 recorder_hook!(NATIVE_FIRST_TURN_RECORDER, NativeFirstTurnRecorder);
 
+/// Raw orthogonal execution-cost observation emitted at the end of every agent
+/// turn (Completed, Cancelled, or Failed) so Regulation can track tokens,
+/// wall-clock latency, and rework friction without collapsing them at write time.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TurnCostObservation {
+    pub agent_id: String,
+    pub model_id: Option<String>,
+    pub is_local_model: bool,
+    pub input_tokens: u64,
+    pub output_tokens: u64,
+    pub cache_read_tokens: u64,
+    pub cache_creation_tokens: u64,
+    pub usage_reported: bool,
+    pub duration_ms: u64,
+    pub tool_calls_total: u64,
+    pub tool_calls_failed: u64,
+    pub retry_warnings: u64,
+    pub retry_refusals: u64,
+    pub end_state: crate::turn_hooks::TurnEndState,
+}
+
+pub type TurnCostRecorder = Arc<dyn Fn(TurnCostObservation) + Send + Sync>;
+recorder_hook!(TURN_COST_RECORDER, TurnCostRecorder);
+
 /// Neuro-symbolic oracle receipt recorder:
 /// `(region, oracle, passed, translation_gap, shortcut_risk, note)`.
 /// Fired by `onto_anchor`, `lisp_eval`, and `lean_check` tool completions;
@@ -6196,6 +6220,10 @@ pub fn set_mcp_tool_outcome_recorder(recorder: McpToolOutcomeRecorder) {
 
 pub fn set_native_first_turn_recorder(recorder: NativeFirstTurnRecorder) {
     NATIVE_FIRST_TURN_RECORDER.set(recorder);
+}
+
+pub fn set_turn_cost_recorder(recorder: TurnCostRecorder) {
+    TURN_COST_RECORDER.set(recorder);
 }
 
 pub fn set_neurosymbolic_receipt_recorder(recorder: NeurosymbolicReceiptRecorder) {
@@ -6234,6 +6262,19 @@ pub fn record_agent_turn_native_first(substantive: bool, native_first: bool) {
     match NATIVE_FIRST_TURN_RECORDER.get() {
         Some(record) => record(substantive, native_first),
         None => log::debug!("agent turn summary (substantive={substantive}) not recorded: unwired"),
+    }
+}
+
+/// Telemetry recorders are best-effort: an unwired hook (tests, non-kask
+/// embedders) drops the record with a debug log, never failing the turn.
+pub fn record_turn_cost(observation: TurnCostObservation) {
+    match TURN_COST_RECORDER.get() {
+        Some(record) => record(observation),
+        None => log::debug!(
+            "turn execution cost (agent={}, duration_ms={}) not recorded: unwired",
+            observation.agent_id,
+            observation.duration_ms
+        ),
     }
 }
 

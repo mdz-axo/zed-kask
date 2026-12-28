@@ -59,16 +59,16 @@ pub(crate) fn validate_extraction(
     actual_format: Option<&str>,
     content: Option<&str>,
 ) -> Result<(), McpToolError> {
-    let content = content.ok_or_else(|| McpToolError::internal("Extraction has no content"))?;
+    let content = content.ok_or_else(|| McpToolError::unavailable("Extraction has no content"))?;
     if content.starts_with("%PDF-") {
-        return Err(McpToolError::internal(
+        return Err(McpToolError::unavailable(
             "Provider returned raw PDF bytes as content — the extract chain must \
              extract PDF text, never pass raw bytes; retry, or download the file and \
              run it through the corpus server's corpus_convert pipeline",
         ));
     }
     if actual_format != Some(requested_format) {
-        return Err(McpToolError::internal(format!(
+        return Err(McpToolError::unavailable(format!(
             "Provider returned {:?} instead of requested {requested_format} extraction",
             actual_format
         )));

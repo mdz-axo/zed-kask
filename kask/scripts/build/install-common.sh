@@ -478,12 +478,14 @@ strip_jsonc_comments() {
 # purpose of the former prepare_install_dir: servers renamed or removed
 # between releases must not linger).
 #
-# This is PER-FILE atomicity, not whole-install atomicity: a failure between
-# renames leaves a mixed version set, reported loudly; re-running the
-# installer repairs it. A failure BEFORE the renames leaves the working
-# installation fully intact. Running processes keep their inode across the
-# rename (no ETXTBSY — the failure mode of a direct cp onto a live binary);
-# they pick up the new binary on next launch.
+# Each existing binary is snapshotted as a same-filesystem hard link
+# (<name>.prev) before the rename loop so a mid-loop rename failure rolls back
+# every already-moved binary to its exact prior inode (preserving running
+# processes and avoiding a mixed version set unless rollback itself fails).
+# A failure BEFORE the renames leaves the working installation fully intact.
+# Running processes keep their inode across the rename (no ETXTBSY — the
+# failure mode of a direct cp onto a live binary); they pick up the new binary
+# on next launch.
 #
 # Strip policy is the caller's ($3): release builds strip (binary size);
 # release-fast keeps the full debug symbols its profile promises (debugger
@@ -576,21 +578,69 @@ publish_binaries() {
         log "$symbol_note"
     fi
 
-    # Atomic rename per file (mv within one filesystem is rename(2)).
-    local published=0
+    # Snapshot existing binaries as same-filesystem hard links (<name>.prev) so
+    # a mid-loop rename failure can roll back to the exact prior inodes without
+    # disturbing running processes or leaving a mixed version set (PR-H12).
+    local backed_up=()
+    local prev
     for name in "${inventory[@]}"; do
-        if mv "$BIN_DIR/$name.new" "$BIN_DIR/$name"; then
-            published=$((published + 1))
-        else
-            log_error "Failed to publish $name (rename failed in $BIN_DIR)"
+        rm -f "$BIN_DIR/$name.prev"
+        if [ -e "$BIN_DIR/$name" ]; then
+            if ! ln -f "$BIN_DIR/$name" "$BIN_DIR/$name.prev"; then
+                log_error "Failed to snapshot prior binary $name before publication"
+                if [ "${#backed_up[@]}" -gt 0 ]; then
+                    for prev in "${backed_up[@]}"; do
+                        rm -f "$BIN_DIR/$prev.prev"
+                    done
+                fi
+                publish_cleanup "${inventory[@]}"
+                return 1
+            fi
+            backed_up+=("$name")
         fi
     done
-    if [ "$published" -ne "${#inventory[@]}" ]; then
+
+    # Atomic rename per file (mv within one filesystem is rename(2)) with
+    # immediate rollback on the first failure.
+    local moved_names=()
+    local publish_failed=false
+    for name in "${inventory[@]}"; do
+        if mv "$BIN_DIR/$name.new" "$BIN_DIR/$name"; then
+            moved_names+=("$name")
+        else
+            log_error "Failed to publish $name (rename failed in $BIN_DIR)"
+            publish_failed=true
+            break
+        fi
+    done
+    if [ "$publish_failed" = "true" ]; then
+        local rollback_errors=0
+        if [ "${#moved_names[@]}" -gt 0 ]; then
+            for prev in "${moved_names[@]}"; do
+                if [ -e "$BIN_DIR/$prev.prev" ]; then
+                    if ! mv -f "$BIN_DIR/$prev.prev" "$BIN_DIR/$prev"; then
+                        log_error "Rollback failed for $prev"
+                        rollback_errors=$((rollback_errors + 1))
+                    fi
+                else
+                    rm -f "$BIN_DIR/$prev"
+                fi
+            done
+        fi
+        for name in "${inventory[@]}"; do
+            rm -f "$BIN_DIR/$name.prev"
+        done
         publish_cleanup "${inventory[@]}"
-        log_error "Publication incomplete: $published/${#inventory[@]} binaries published — $BIN_DIR holds a MIXED version set"
-        log_error "Re-run the installer to repair it; the binaries that remain are untouched."
+        if [ "$rollback_errors" -eq 0 ]; then
+            log_error "Publication aborted after ${#moved_names[@]}/${#inventory[@]} binaries — rolled back cleanly to previous installation"
+        else
+            log_error "Publication aborted and rollback hit $rollback_errors error(s) — $BIN_DIR may hold a mixed version set; re-run the installer"
+        fi
         return 1
     fi
+    for name in "${inventory[@]}"; do
+        rm -f "$BIN_DIR/$name.prev"
+    done
 
     # Stale sweep — only after a fully successful publish, and never touching
     # current inventory names. Also removes <name>.new orphans of NON-inventory

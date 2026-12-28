@@ -162,6 +162,10 @@ pub struct TurnEndContext<'a> {
     pub end_state: TurnEndState,
     /// The thread's cumulative token usage at turn end.
     pub cumulative_usage: TokenUsage,
+    /// Active model identity at turn end (captures mid-turn switches / refusal fallbacks).
+    pub model_id: Option<String>,
+    /// Whether the active model at turn end is a local private-thread model.
+    pub is_local_model: bool,
     /// Set by `NativeFirstHook`; read by `ClaimGateHook`.
     pub(crate) summary: Option<TurnInstrumentSummary>,
     /// Whether the thread still has no title at turn end.
@@ -368,24 +372,43 @@ pub(crate) fn update_dependencies(update: impl FnOnce(&mut TurnHookDependencies)
     update(&mut deps);
 }
 
+/// Start-of-turn baseline captured when `builtin_hooks` is constructed for a
+/// turn so `TurnCostHook` can compute per-turn delta tokens and wall-clock
+/// duration without double-counting cumulative thread usage.
+#[derive(Clone, Debug)]
+pub struct TurnCostBaseline {
+    pub started_at: std::time::Instant,
+    pub start_usage: TokenUsage,
+    pub agent_id: String,
+}
+
 /// Build the per-thread registry from the current dependencies.
 pub fn builtin_hooks(
     deps: TurnHookDependencies,
     retry_tracker: Rc<RefCell<ToolRetryTracker>>,
     active_skill: Rc<RefCell<Option<SharedString>>>,
     invoker: SharedString,
+    cost_baseline: TurnCostBaseline,
 ) -> HookRegistry {
+    let rework_counters = Rc::new(RefCell::new(builtin::TurnReworkCounters::default()));
     let mut registry = HookRegistry::new();
     registry.register(Rc::new(builtin::MemoryInjectionHook::new()));
     registry.register(Rc::new(builtin::AffordanceHook::new(deps.clone())));
     registry.register(Rc::new(builtin::CondenserHook::new(deps.clone())));
-    registry.register(Rc::new(builtin::RetryGuardHook::new(retry_tracker)));
+    registry.register(Rc::new(builtin::RetryGuardHook::new(
+        retry_tracker,
+        rework_counters.clone(),
+    )));
     registry.register(Rc::new(builtin::SkillOutcomeHook::new(
         active_skill,
         invoker,
     )));
     registry.register(Rc::new(builtin::NativeFirstHook));
     registry.register(Rc::new(builtin::ClaimGateHook));
+    registry.register(Rc::new(builtin::TurnCostHook::new(
+        cost_baseline,
+        rework_counters,
+    )));
     registry.register(Rc::new(builtin::RegulationStateHook::new(deps)));
     registry.register(Rc::new(builtin::TitleHook));
     registry
@@ -497,6 +520,8 @@ mod tests {
             context_server_tool_names: &names,
             end_state: TurnEndState::Completed,
             cumulative_usage: language_model::TokenUsage::default(),
+            model_id: None,
+            is_local_model: false,
             summary: None,
             title_missing: false,
             auto_generate_titles: false,
@@ -525,6 +550,8 @@ mod tests {
             context_server_tool_names: &names,
             end_state: TurnEndState::Completed,
             cumulative_usage: language_model::TokenUsage::default(),
+            model_id: None,
+            is_local_model: false,
             summary: None,
             title_missing: false,
             auto_generate_titles: false,
@@ -533,6 +560,148 @@ mod tests {
         let report = registry.invoke_sync(HookCall::TurnEnd(&mut turn_end));
         assert_eq!(calls.load(std::sync::atomic::Ordering::Relaxed), 0);
         assert!(report.audits.is_empty());
+    }
+
+    #[test]
+    fn turn_cost_hook_computes_delta_tokens_and_rework_across_end_states() {
+        let recorded = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let sink = recorded.clone();
+        crate::set_turn_cost_recorder(Arc::new(move |obs| {
+            sink.lock().unwrap().push(obs);
+        }));
+
+        let tracker = Rc::new(RefCell::new(ToolRetryTracker::default()));
+        let active_skill = Rc::new(RefCell::new(None));
+        let registry = builtin_hooks(
+            TurnHookDependencies::default(),
+            tracker,
+            active_skill,
+            SharedString::from("Curator"),
+            TurnCostBaseline {
+                started_at: std::time::Instant::now(),
+                start_usage: language_model::TokenUsage {
+                    input_tokens: 500,
+                    output_tokens: 100,
+                    cache_read_input_tokens: 50,
+                    cache_creation_input_tokens: 10,
+                },
+                agent_id: "Curator".into(),
+            },
+        );
+
+        let vault = hkask_condenser::spillover::SpilloverVault::new();
+        let ok_output = AgentToolOutput {
+            llm_output: Vec::new(),
+            raw_output: serde_json::json!("ok"),
+        };
+        let err_output = AgentToolOutput {
+            llm_output: Vec::new(),
+            raw_output: serde_json::json!("failed"),
+        };
+        let input = serde_json::json!({"path": "a.rs"});
+        let tool_use_id = language_model::LanguageModelToolUseId::from("tu_1");
+
+        let mut content = Vec::new();
+        registry.invoke_sync(HookCall::AfterTool(&mut ToolAfterContext {
+            tool_name: "read_file",
+            input: &input,
+            owning_message_ix: 0,
+            is_error: false,
+            abandoned: false,
+            interrupted: false,
+            output: &ok_output,
+            content: &mut content,
+            spillover_vault: &vault,
+            calling_provenance: hkask_types::InferenceProvenance::PublicProvider,
+        }));
+
+        for msg_ix in 1..=3 {
+            let mut retry_warning = None;
+            registry.invoke_sync(HookCall::BeforeTool(&mut ToolBeforeContext {
+                tool_use_id: tool_use_id.clone(),
+                tool_name: "read_file",
+                input: &input,
+                owning_message_ix: msg_ix,
+                retry_warning: &mut retry_warning,
+            }));
+            let mut content = Vec::new();
+            registry.invoke_sync(HookCall::AfterTool(&mut ToolAfterContext {
+                tool_name: "read_file",
+                input: &input,
+                owning_message_ix: msg_ix,
+                is_error: true,
+                abandoned: false,
+                interrupted: false,
+                output: &err_output,
+                content: &mut content,
+                spillover_vault: &vault,
+                calling_provenance: hkask_types::InferenceProvenance::PublicProvider,
+            }));
+        }
+
+        // 4th attempt after 3 failures triggers RetryGuardHook AllowWithWarning
+        let mut retry_warning = None;
+        registry.invoke_sync(HookCall::BeforeTool(&mut ToolBeforeContext {
+            tool_use_id: tool_use_id.clone(),
+            tool_name: "read_file",
+            input: &input,
+            owning_message_ix: 4,
+            retry_warning: &mut retry_warning,
+        }));
+        assert!(retry_warning.is_some());
+
+        // Abandoned call must not increment tool_calls_total
+        let mut content = Vec::new();
+        registry.invoke_sync(HookCall::AfterTool(&mut ToolAfterContext {
+            tool_name: "read_file",
+            input: &input,
+            owning_message_ix: 4,
+            is_error: true,
+            abandoned: true,
+            interrupted: false,
+            output: &err_output,
+            content: &mut content,
+            spillover_vault: &vault,
+            calling_provenance: hkask_types::InferenceProvenance::PublicProvider,
+        }));
+
+        let mut title_update = None;
+        let messages = Vec::new();
+        let names = HashSet::new();
+        let mut turn_end = TurnEndContext {
+            messages: &messages,
+            context_server_tool_names: &names,
+            end_state: TurnEndState::Cancelled,
+            cumulative_usage: language_model::TokenUsage {
+                input_tokens: 900,
+                output_tokens: 250,
+                cache_read_input_tokens: 70,
+                cache_creation_input_tokens: 10,
+            },
+            model_id: Some("openrouter/fallback-b".into()),
+            is_local_model: false,
+            summary: None,
+            title_missing: false,
+            auto_generate_titles: false,
+            title_update: &mut title_update,
+        };
+        registry.invoke_sync(HookCall::TurnEnd(&mut turn_end));
+
+        let rows = recorded.lock().unwrap();
+        assert_eq!(rows.len(), 1);
+        let obs = &rows[0];
+        assert_eq!(obs.agent_id, "Curator");
+        assert_eq!(obs.model_id.as_deref(), Some("openrouter/fallback-b"));
+        assert_eq!(obs.input_tokens, 400);
+        assert_eq!(obs.output_tokens, 150);
+        assert_eq!(obs.cache_read_tokens, 20);
+        assert_eq!(obs.cache_creation_tokens, 0);
+        assert!(obs.usage_reported);
+        assert_eq!(obs.tool_calls_total, 4);
+        assert_eq!(obs.tool_calls_failed, 3);
+        assert_eq!(obs.retry_warnings, 1);
+        assert_eq!(obs.retry_refusals, 0);
+        assert_eq!(obs.end_state, TurnEndState::Cancelled);
     }
 
     #[test]

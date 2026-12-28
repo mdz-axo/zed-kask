@@ -433,3 +433,173 @@ async fn neurosymbolic_receipt_window_is_bounded() {
     assert_eq!(summary.passed, 200);
     assert_eq!(summary.failed, 56);
 }
+
+#[tokio::test]
+async fn turn_cost_summary_handles_empty_unreported_and_baseline_ratios() {
+    let ledger = RegulationLedger::default();
+    let empty = ledger.turn_cost_summary().await;
+    assert_eq!(empty.turns_recorded, 0);
+    assert_eq!(empty.median_tokens, None);
+    assert_eq!(empty.median_duration_ms, None);
+    assert_eq!(empty.latest_baseline_ratios, None);
+
+    // Turn 1: unreported cloud turn
+    let cloud_turn = |input: u64,
+                      output: u64,
+                      reported: bool,
+                      duration_ms: u64,
+                      failed: u64,
+                      warnings: u64,
+                      end_state: TurnEndOutcome| TurnCostRecord {
+        agent_id: "curator".into(),
+        model_id: Some("openrouter/model-a".into()),
+        is_local_model: false,
+        input_tokens: input,
+        output_tokens: output,
+        cache_read_tokens: 0,
+        cache_creation_tokens: 0,
+        usage_reported: reported,
+        duration_ms,
+        tool_calls_total: 2,
+        tool_calls_failed: failed,
+        retry_warnings: warnings,
+        retry_refusals: 0,
+        end_state,
+    };
+
+    ledger
+        .record_turn_cost(cloud_turn(
+            999_999,
+            999_999,
+            false,
+            1000,
+            0,
+            0,
+            TurnEndOutcome::Completed,
+        ))
+        .await;
+    ledger
+        .record_turn_cost(cloud_turn(
+            1000,
+            200,
+            true,
+            2000,
+            0,
+            0,
+            TurnEndOutcome::Completed,
+        ))
+        .await;
+    let two = ledger.turn_cost_summary().await;
+    assert_eq!(two.turns_recorded, 2);
+    assert_eq!(two.usage_reported_turns, 1);
+    assert_eq!(
+        two.total_input_tokens, 1000,
+        "unreported turn must not pollute token totals"
+    );
+    assert_eq!(
+        two.latest_baseline_ratios, None,
+        "fewer than 2 prior cohort turns must not fabricate baseline ratios"
+    );
+
+    // Turn 3: 2 prior cohort turns (1 unreported, 1 reported) ->
+    // tokens_ratio stays None (only 1 prior reported sample),
+    // duration_ratio = 3000 / median([1000, 2000]) = 2.0,
+    // zero prior rework + 3 latest rework -> rework_above_zero_baseline = Some(3).
+    ledger
+        .record_turn_cost(cloud_turn(
+            2000,
+            400,
+            true,
+            3000,
+            2,
+            1,
+            TurnEndOutcome::Failed,
+        ))
+        .await;
+    let three = ledger.turn_cost_summary().await;
+    let r3 = three
+        .latest_baseline_ratios
+        .expect("2 prior cohort turns yield baseline ratios");
+    assert_eq!(r3.cohort_prior_turns, 2);
+    assert_eq!(
+        r3.tokens_ratio, None,
+        "only 1 prior reported token turn must stay None, never 1.0x"
+    );
+    assert!((r3.duration_ratio.unwrap() - 2.0).abs() < 1e-9);
+    assert_eq!(r3.rework_ratio, None);
+    assert_eq!(r3.rework_above_zero_baseline, Some(3));
+    assert_eq!(r3.action_dimensions, 1);
+
+    // Turn 4: 3 prior cohort turns (2 reported token samples [1200, 2400], median 1800)
+    ledger
+        .record_turn_cost(cloud_turn(
+            3000,
+            600,
+            true,
+            4000,
+            0,
+            0,
+            TurnEndOutcome::Completed,
+        ))
+        .await;
+    let four = ledger.turn_cost_summary().await;
+    let r4 = four.latest_baseline_ratios.expect("3 prior cohort turns");
+    assert_eq!(r4.cohort_prior_turns, 3);
+    assert!((r4.tokens_ratio.unwrap() - (3600.0 / 1800.0)).abs() < 1e-9);
+    assert!((r4.duration_ratio.unwrap() - 2.0).abs() < 1e-9);
+    assert_eq!(r4.rework_above_zero_baseline, None);
+    assert_eq!(r4.action_dimensions, 2);
+    assert!((r4.equal_weight_action.unwrap() - 2.0).abs() < 1e-9);
+
+    // Turn 5: local model switch must not compare against cloud cohort baseline
+    ledger
+        .record_turn_cost(TurnCostRecord {
+            agent_id: "curator".into(),
+            model_id: Some("ollama/local".into()),
+            is_local_model: true,
+            input_tokens: 500,
+            output_tokens: 100,
+            cache_read_tokens: 0,
+            cache_creation_tokens: 0,
+            usage_reported: true,
+            duration_ms: 400,
+            tool_calls_total: 1,
+            tool_calls_failed: 0,
+            retry_warnings: 0,
+            retry_refusals: 0,
+            end_state: TurnEndOutcome::Cancelled,
+        })
+        .await;
+    let five = ledger.turn_cost_summary().await;
+    assert_eq!(
+        five.latest_baseline_ratios, None,
+        "local model cohort with 0 prior turns must not compare against cloud baseline"
+    );
+}
+
+#[tokio::test]
+async fn turn_cost_window_is_bounded() {
+    let ledger = RegulationLedger::default();
+    for i in 0..250u64 {
+        ledger
+            .record_turn_cost(TurnCostRecord {
+                agent_id: "zed".into(),
+                model_id: None,
+                is_local_model: false,
+                input_tokens: i,
+                output_tokens: 1,
+                cache_read_tokens: 0,
+                cache_creation_tokens: 0,
+                usage_reported: true,
+                duration_ms: 100,
+                tool_calls_total: 1,
+                tool_calls_failed: 0,
+                retry_warnings: 0,
+                retry_refusals: 0,
+                end_state: TurnEndOutcome::Completed,
+            })
+            .await;
+    }
+    let summary = ledger.turn_cost_summary().await;
+    assert_eq!(summary.turns_recorded, TURN_COST_WINDOW_CAP);
+}

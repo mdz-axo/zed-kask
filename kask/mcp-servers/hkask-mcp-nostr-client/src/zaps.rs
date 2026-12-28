@@ -175,8 +175,14 @@ pub async fn verify_resolved_dns(
         .trim_start_matches('[')
         .trim_end_matches(']');
     let port = url.port_or_known_default().unwrap_or(443);
-    let addrs = tokio::net::lookup_host((host, port))
+    let addrs = tokio::time::timeout(LNURL_TIMEOUT, tokio::net::lookup_host((host, port)))
         .await
+        .map_err(|_| {
+            ZapClientError::Http(format!(
+                "DNS resolution timed out after {}s",
+                LNURL_TIMEOUT.as_secs()
+            ))
+        })?
         .map_err(|e| ZapClientError::Http(format!("DNS resolution failed: {e}")))?;
     let mut resolved_any = false;
     for addr in addrs {

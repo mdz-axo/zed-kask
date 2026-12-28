@@ -177,16 +177,31 @@ impl TurnHook for CondenserHook {
     }
 }
 
+/// Per-turn rework/friction counters shared between `RetryGuardHook` (which
+/// sees retry warnings and hard-cap refusals) and `TurnCostHook` (which sees
+/// tool completions and emits the final `TurnCostObservation`).
+#[derive(Default)]
+pub(crate) struct TurnReworkCounters {
+    pub(crate) tool_calls_total: u64,
+    pub(crate) tool_calls_failed: u64,
+    pub(crate) retry_warnings: u64,
+    pub(crate) retry_refusals: u64,
+}
+
 /// Enforces the retry/repetition guards before a tool runs and records the
 /// outcome afterwards. Replaces the inline retry/repetition blocks in
 /// `handle_tool_use_event` and `run_tool`.
 pub(crate) struct RetryGuardHook {
     tracker: Rc<RefCell<ToolRetryTracker>>,
+    rework: Rc<RefCell<TurnReworkCounters>>,
 }
 
 impl RetryGuardHook {
-    pub(crate) fn new(tracker: Rc<RefCell<ToolRetryTracker>>) -> Self {
-        Self { tracker }
+    pub(crate) fn new(
+        tracker: Rc<RefCell<ToolRetryTracker>>,
+        rework: Rc<RefCell<TurnReworkCounters>>,
+    ) -> Self {
+        Self { tracker, rework }
     }
 }
 
@@ -205,6 +220,7 @@ impl TurnHook for RetryGuardHook {
                 let tracker = self.tracker.borrow();
                 match tracker.check(ctx.tool_name, ctx.input) {
                     RetryVerdict::Refuse { attempt } => {
+                        self.rework.borrow_mut().retry_refusals += 1;
                         let content = tool_retry_tracker::format_refusal(ctx.tool_name, attempt);
                         log::warn!(
                             "Tool retry cap reached for '{}' (attempt {attempt}) — refusing",
@@ -223,6 +239,7 @@ impl TurnHook for RetryGuardHook {
                         consecutive,
                         probability,
                     } => {
+                        self.rework.borrow_mut().retry_warnings += 1;
                         let warning = tool_retry_tracker::format_warning(
                             ctx.tool_name,
                             attempt,
@@ -241,6 +258,7 @@ impl TurnHook for RetryGuardHook {
                 }
                 match tracker.check_repetition(ctx.tool_name, ctx.input) {
                     RepeatVerdict::Refuse { streak } => {
+                        self.rework.borrow_mut().retry_refusals += 1;
                         let content =
                             tool_retry_tracker::format_repeat_refusal(ctx.tool_name, streak);
                         log::warn!(
@@ -256,6 +274,7 @@ impl TurnHook for RetryGuardHook {
                         }));
                     }
                     RepeatVerdict::Hint { streak } => {
+                        self.rework.borrow_mut().retry_warnings += 1;
                         let hint = tool_retry_tracker::format_repeat_hint(ctx.tool_name, streak);
                         log::warn!(
                             "Tool '{}' repetition hint ({streak} consecutive identical successes)",
@@ -423,6 +442,91 @@ impl TurnHook for ClaimGateHook {
             }
         }
         Ok(HookOutcome::Continue)
+    }
+}
+
+/// Emits one raw orthogonal `TurnCostObservation` at the end of every turn
+/// (Completed, Cancelled, or Failed): delta tokens, wall-clock duration, and
+/// rework counters from `AfterTool` + `RetryGuardHook`.
+pub(crate) struct TurnCostHook {
+    baseline: crate::turn_hooks::TurnCostBaseline,
+    rework: Rc<RefCell<TurnReworkCounters>>,
+}
+
+impl TurnCostHook {
+    pub(crate) fn new(
+        baseline: crate::turn_hooks::TurnCostBaseline,
+        rework: Rc<RefCell<TurnReworkCounters>>,
+    ) -> Self {
+        Self { baseline, rework }
+    }
+}
+
+impl TurnHook for TurnCostHook {
+    fn id(&self) -> &'static str {
+        "turn_cost"
+    }
+
+    fn points(&self) -> &'static [HookPoint] {
+        &[HookPoint::AfterTool, HookPoint::TurnEnd]
+    }
+
+    fn invoke_sync(&self, call: HookCall<'_, '_>) -> Result<HookOutcome, HookError> {
+        match call {
+            HookCall::AfterTool(ctx) => {
+                if ctx.abandoned || ctx.interrupted {
+                    return Ok(HookOutcome::Continue);
+                }
+                let mut rework = self.rework.borrow_mut();
+                rework.tool_calls_total += 1;
+                if ctx.is_error {
+                    rework.tool_calls_failed += 1;
+                }
+                Ok(HookOutcome::Continue)
+            }
+            HookCall::TurnEnd(ctx) => {
+                let delta_input = ctx
+                    .cumulative_usage
+                    .input_tokens
+                    .saturating_sub(self.baseline.start_usage.input_tokens);
+                let delta_output = ctx
+                    .cumulative_usage
+                    .output_tokens
+                    .saturating_sub(self.baseline.start_usage.output_tokens);
+                let delta_cache_read = ctx
+                    .cumulative_usage
+                    .cache_read_input_tokens
+                    .saturating_sub(self.baseline.start_usage.cache_read_input_tokens);
+                let delta_cache_creation = ctx
+                    .cumulative_usage
+                    .cache_creation_input_tokens
+                    .saturating_sub(self.baseline.start_usage.cache_creation_input_tokens);
+                let usage_reported = delta_input > 0
+                    || delta_output > 0
+                    || delta_cache_read > 0
+                    || delta_cache_creation > 0;
+                let rework = self.rework.borrow();
+                crate::record_turn_cost(crate::TurnCostObservation {
+                    agent_id: self.baseline.agent_id.clone(),
+                    model_id: ctx.model_id.clone(),
+                    is_local_model: ctx.is_local_model,
+                    input_tokens: delta_input,
+                    output_tokens: delta_output,
+                    cache_read_tokens: delta_cache_read,
+                    cache_creation_tokens: delta_cache_creation,
+                    usage_reported,
+                    duration_ms: u64::try_from(self.baseline.started_at.elapsed().as_millis())
+                        .unwrap_or(u64::MAX),
+                    tool_calls_total: rework.tool_calls_total,
+                    tool_calls_failed: rework.tool_calls_failed,
+                    retry_warnings: rework.retry_warnings,
+                    retry_refusals: rework.retry_refusals,
+                    end_state: ctx.end_state,
+                });
+                Ok(HookOutcome::Continue)
+            }
+            _ => Ok(HookOutcome::Continue),
+        }
     }
 }
 

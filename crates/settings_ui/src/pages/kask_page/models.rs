@@ -41,7 +41,7 @@ pub(crate) fn render_models_page(
     // actual defaults (operator ruling 2026-09-04: defaults in code,
     // settings override).
     let code_defaults = kask_bridge::KaskModelsSettings::default();
-    let embedding_code_default = kask_bridge::KaskSettings::default().corpus.embedding_model;
+    let embedding_code_default = code_defaults.embedding_model.clone();
     let placeholder = "Provider/model-id (leave empty to use the code default)";
 
     let default_model_input = kask_string_input(

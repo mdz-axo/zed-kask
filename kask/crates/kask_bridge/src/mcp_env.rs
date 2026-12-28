@@ -962,7 +962,7 @@ mod tests {
     #[test]
     fn mcp_env_emits_embedding_model_when_overridden() {
         let mut settings = KaskSettings::default();
-        settings.corpus.embedding_model = "OpenAI/text-embedding-3-large".to_string();
+        settings.models.embedding_model = "OpenAI/text-embedding-3-large".to_string();
         let env = settings.mcp_env();
         assert_eq!(
             env.get("HKASK_EMBEDDING_MODEL").map(String::as_str),

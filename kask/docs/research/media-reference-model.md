@@ -47,6 +47,13 @@ flowchart TD
     D1 <--> D2
 ```
 
+<!-- DIAGRAM_ALIGNMENT
+id: DIAG-REF-MEDIA-001
+verified_date: 2026-12-27
+verified_against: kask/mcp-servers/hkask-mcp-media/src/hkask_mcp_media.rs; kask/crates/hkask-media/src/hkask_media.rs
+status: VERIFIED
+-->
+
 ---
 
 ## 2. Segment Authority Table

@@ -1,7 +1,7 @@
 ---
 title: "hkask-regulation — Explanation"
 audience: [developers, architects, agents]
-last_updated: 2026-12-26
+last_updated: 2026-12-28
 version: "2.3.1"
 status: "Active"
 domain: "Regulation"
@@ -47,8 +47,8 @@ stateDiagram-v2
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-REG-005
-verified_date: 2026-12-26
-verified_against: kask/crates/hkask-regulation/src/cybernetics_loop/cycle.rs:384-514 (sense),517-548 (compute),552-720 (act),726-960 (route_action_as_alert); kask/crates/hkask-regulation/src/loops/actions.rs:122-186
+verified_date: 2026-12-28
+verified_against: kask/crates/hkask-regulation/src/cybernetics_loop/cycle.rs:401-531 (sense),534-565 (compute),569-737 (act),743-977 (route_action_as_alert); kask/crates/hkask-regulation/src/loops/actions.rs:122-186
 status: VERIFIED
 -->
 
@@ -95,8 +95,8 @@ flowchart TD
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-REG-007
-verified_date: 2026-12-26
-verified_against: kask/crates/hkask-regulation/src/inference_circuit.rs; kask/crates/kask_bridge/src/inference_chat.rs; kask/crates/hkask-regulation/src/inference_resilience.rs:8-93; kask/crates/hkask-regulation/src/cybernetics_loop/cycle.rs:168-380 (sense_inference_resilience)
+verified_date: 2026-12-28
+verified_against: kask/crates/hkask-regulation/src/inference_circuit.rs; kask/crates/kask_bridge/src/inference_chat.rs; kask/crates/hkask-regulation/src/inference_resilience.rs:8-93; kask/crates/hkask-regulation/src/cybernetics_loop/cycle.rs:185-397 (sense_inference_resilience)
 status: VERIFIED
 -->
 
@@ -177,8 +177,8 @@ sequenceDiagram
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-REG-006
-verified_date: 2026-12-26
-verified_against: kask/crates/hkask-regulation/src/cybernetics_loop/cycle.rs:726-959 (route_action_as_alert / route_action_as_alert_inner); kask/crates/hkask-regulation/src/cybernetics_loop/alert_ledger.rs:23-33,102-124 (bounded retry/repeat cadence and board_due); kask/crates/hkask-regulation/src/algedonic.rs:69-186 (AlertDeliveryOutcome, AlertEscalationSink)
+verified_date: 2026-12-28
+verified_against: kask/crates/hkask-regulation/src/cybernetics_loop/cycle.rs:743-976 (route_action_as_alert / route_action_as_alert_inner); kask/crates/hkask-regulation/src/cybernetics_loop/alert_ledger.rs:23-33,102-124 (bounded retry/repeat cadence and board_due); kask/crates/hkask-regulation/src/algedonic.rs:69-186 (AlertDeliveryOutcome, AlertEscalationSink)
 status: VERIFIED
 -->
 

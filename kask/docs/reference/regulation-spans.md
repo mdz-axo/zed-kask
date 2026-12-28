@@ -1,7 +1,7 @@
 ---
 title: "Regulation Span Registry — Reference"
 audience: [developers, operators, agents]
-last_updated: 2026-12-26
+last_updated: 2026-12-28
 version: "0.42.5"
 status: "Active"
 domain: "Core"
@@ -13,7 +13,7 @@ mds_categories: [domain, curation]
 | Need | Section |
 | --- | --- |
 | Tracing events vs persisted `RegulationRecord` delivery | [§1 Purpose](#1-purpose) |
-| Canonical `reg.*` namespaces, `SpanKind` (8 variants), `SpanCategory` | [§2 Canonical namespace and typed-span surface](#2-canonical-namespace-and-typed-span-surface) |
+| Canonical `reg.*` namespaces, `SpanKind` (9 variants), `SpanCategory` | [§2 Canonical namespace and typed-span surface](#2-canonical-namespace-and-typed-span-surface) |
 | `LoopMetricsTelemetry`, `OutcomeLedger`, restart adoption | [§2.1 `LoopMetricsTelemetry` and `OutcomeLedger`](#21-loopmetricstelemetry-and-outcomeledger) |
 | Governed runtime (`reg.mcp`) vs agent (`reg.tool.agent`) paths | [§3 Actual MCP tool outcome paths](#3-actual-mcp-tool-outcome-paths) |
 | Live span families & programmatic query surface | [§4 Other live span families](#4-other-live-span-families) · [§5 Query and feedback loop](#5-query-and-feedback-loop) |
@@ -36,7 +36,7 @@ This fallback carries two consequences. First, dropping that upstream feature fl
 
 `CANONICAL_NAMESPACES` is the source of truth for accepted `reg.*` roots and sub-namespaces (`kask/crates/hkask-types/src/event.rs:75-154`). `SpanNamespace::new` validates a full namespace; `SpanNamespace::parse` accepts short or full forms, and hierarchical validation allows descendants of a registered root (`kask/crates/hkask-types/src/event.rs:156-271`).
 
-`SpanKind` currently has **8 variants**. `Span::from_kind` converts each variant to its canonical namespace/path pair in `namespace_and_path` (`kask/crates/hkask-types/src/event.rs:405-449`):
+`SpanKind` currently has **9 variants**. `Span::from_kind` converts each variant to its canonical namespace/path pair in `namespace_and_path` (`kask/crates/hkask-types/src/event.rs:405-451`):
 
 | Group | Typed variants |
 | --- | --- |
@@ -44,6 +44,7 @@ This fallback carries two consequences. First, dropping that upstream feature fl
 | Curation and variety | `CurationDirectiveAcknowledged`, `VarietyAlgedonicAlert` |
 | Outcome assessment | `LoopMetricsTelemetry`, `ToolOutcomeBreakdown`, `InterventionOutcome` |
 | Inference resilience | `InferenceCircuitTransition`, `InferenceObservedRecovery` |
+| Agent turn execution | `TurnExecutionCost` (`reg.agent.turn_cost`) |
 
 The former `ImpactVerified`, `ActionBlocked`, and `RegulatoryPlateauDetected` variants were removed 2026-12-09 with the retired impact/plateau pathways; they were not serde-decoded, so no historical row depends on them.
 
@@ -95,7 +96,7 @@ The wrapper emits no child-side outcome event, avoiding unconsumed `reg.tool` st
 
 ### 3.2 Governed runtime dispatch: `reg.mcp` path with `ToolCompleted`
 
-For tools invoked through `McpRuntime`, governance performs the per-window call-meter check, dispatches the tool, then constructs a `RegulationRecord` using `SpanKind::ToolCompleted` and persists it through the configured event sink (`kask/crates/hkask-mcp/src/runtime.rs`). The observation records `server`, `tool`, `calls`, and success/failure status. Persistence failure is surfaced with a warning at target `reg.mcp`.
+For tools invoked through `McpRuntime`, governance performs the per-window call-meter check, dispatches the tool, then constructs a `RegulationRecord` using `SpanKind::ToolCompleted` and persists it through the configured event sink (`kask/crates/hkask-mcp/src/runtime.rs`). The observation records `server`, `tool`, `calls`, `status`, wall-clock `duration_ms`, optional forwarded in-band `usage`, and `error_kind` on failure. Persistence failure is surfaced with a warning at target `reg.mcp`.
 
 The same dispatch then records the result in `CyberneticsLoop::record_outcome` and the tool name in the variety feed (`kask/crates/hkask-mcp/src/runtime.rs`). Reliability is aggregated by MCP server name; tool names provide the observed variety states.
 

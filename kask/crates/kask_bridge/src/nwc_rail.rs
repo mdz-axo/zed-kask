@@ -66,12 +66,27 @@ fn map_nwc_error(err: nwc::error::Error) -> LightningError {
     }
 }
 
+const NWC_SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(5);
+
+async fn shutdown_nwc_client(client: NostrWalletConnect) {
+    if tokio::time::timeout(NWC_SHUTDOWN_TIMEOUT, client.shutdown())
+        .await
+        .is_err()
+    {
+        tracing::warn!(
+            target: "hkask.wallet",
+            timeout_secs = NWC_SHUTDOWN_TIMEOUT.as_secs(),
+            "NWC client shutdown timed out; dropping handle"
+        );
+    }
+}
+
 #[async_trait]
 impl LightningRail for NwcRail {
     async fn get_balance_msat(&self) -> Result<Millisatoshis, LightningError> {
         let client = self.connect_client()?;
         let res = tokio::time::timeout(self.timeout, client.get_balance()).await;
-        client.shutdown().await;
+        shutdown_nwc_client(client).await;
         match res {
             Ok(Ok(resp)) => Ok(Millisatoshis::new(resp.balance)),
             Ok(Err(err)) => Err(map_nwc_error(err)),
@@ -93,7 +108,7 @@ impl LightningRail for NwcRail {
             expiry: expiry_secs.map(u64::from),
         };
         let res = tokio::time::timeout(self.timeout, client.make_invoice(req)).await;
-        client.shutdown().await;
+        shutdown_nwc_client(client).await;
         match res {
             Ok(Ok(resp)) => {
                 let decoded = hkask_wallet_core::decode_bolt11(&resp.invoice).map_err(|_| {
@@ -126,7 +141,7 @@ impl LightningRail for NwcRail {
         let client = self.connect_client()?;
         let req = PayInvoiceRequest::new(bolt11.trim());
         let res = tokio::time::timeout(self.timeout, client.pay_invoice(req)).await;
-        client.shutdown().await;
+        shutdown_nwc_client(client).await;
         match res {
             Ok(Ok(resp)) => {
                 verify_preimage_matches_payment_hash(&resp.preimage, expected_payment_hash)?;
@@ -165,7 +180,7 @@ impl LightningRail for NwcRail {
             invoice: None,
         };
         let res = tokio::time::timeout(self.timeout, client.lookup_invoice(req)).await;
-        client.shutdown().await;
+        shutdown_nwc_client(client).await;
         match res {
             Ok(Ok(resp)) => {
                 let state = match resp.state {

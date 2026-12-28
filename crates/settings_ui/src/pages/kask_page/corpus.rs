@@ -1,6 +1,7 @@
-//! Corpus sub-page — embedding model, dimension, and template root.
+//! Corpus sub-page — embedding dimension and template root.
 //!
-//! OCR model selection lives on the Models page (`kask.models.ocr_model`).
+//! Embedding and OCR model selection live on the Models page
+//! (`kask.models.embedding_model`, `kask.models.ocr_model`).
 //! The corpus server gates OCR output quality deterministically; this page
 //! has no OCR backend-routing or threshold controls.
 
@@ -18,18 +19,9 @@ pub(crate) fn render_corpus_page(
         .and_then(|c| c.corpus)
         .map(Into::into)
         .unwrap_or_default();
-    let embedding_model = corpus.embedding_model;
     let template_root = corpus.template_root;
     let embedding_dim = corpus.embedding_dim.to_string();
 
-    let embedding_model_input = kask_string_input(
-        "kask-corpus-embedding-model",
-        "Embedding Model",
-        "Provider/model-id (required — no hidden default)",
-        embedding_model,
-        "corpus",
-        "embedding_model",
-    );
     let template_root_input = kask_string_input(
         "kask-corpus-template-root",
         "Template Root",
@@ -63,28 +55,14 @@ pub(crate) fn render_corpus_page(
                 .child(
                     Label::new(
                         "The corpus server provides document corpus management, \
-                         OCR, and QA generation. Configure the embedding settings; \
-                         the OCR model is configured on the Models page and OCR \
-                         output quality is gated automatically (no thresholds).",
+                         OCR, and QA generation. Embedding and OCR models are \
+                         configured on the Models page (`kask.models.embedding_model`, \
+                         `kask.models.ocr_model`), and OCR output quality is gated \
+                         automatically (no thresholds).",
                     )
                     .size(LabelSize::Small)
                     .color(Color::Muted),
                 ),
-        )
-        .child(Divider::horizontal())
-        .child(
-            v_flex()
-                .gap_1()
-                .child(Label::new("Embedding Model"))
-                .child(
-                    Label::new(
-                        "The embedding model. Required — empty means not configured; \
-                         calls that need it fail with a visible error (no hidden default).",
-                    )
-                    .size(LabelSize::Small)
-                    .color(Color::Muted),
-                )
-                .child(embedding_model_input),
         )
         .child(Divider::horizontal())
         .child(

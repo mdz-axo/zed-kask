@@ -158,7 +158,14 @@ impl MintConnector for TimeoutMintConnector {
         url: &str,
         headers: &[(&str, &str)],
     ) -> Result<(WsSender, WsReceiver), WsError> {
-        self.inner.connect_websocket(url, headers).await
+        tokio::time::timeout(self.timeout, self.inner.connect_websocket(url, headers))
+            .await
+            .map_err(|_| {
+                WsError::Transient(format!(
+                    "mint WebSocket connect timed out after {}s",
+                    self.timeout.as_secs()
+                ))
+            })?
     }
 
     async fn fetch_lnurl_pay_request(&self, url: &str) -> Result<LnurlPayResponse, CdkError> {
@@ -641,6 +648,8 @@ pub struct ReconcileMintReport {
     pub recovered_sagas: usize,
     pub pending_proofs_checked_sats: u64,
     pub minted_paid_quotes: usize,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub quote_errors: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -649,6 +658,62 @@ pub struct ReconcileReport {
     pub nwc_reconciled_settled: usize,
     pub nwc_reconciled_failed: usize,
     pub pending_ledger_rows_remaining: u64,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub nwc_errors: Vec<String>,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum NwcReconcileOutcome {
+    Settled { fee_paid_sats: Option<u64> },
+    Failed,
+    Pending,
+    Error(String),
+}
+
+fn classify_nwc_lookup_outcome(
+    row_id: &str,
+    payment_hash: &str,
+    result: Result<WalletNwcResultWire, ApprovalError>,
+) -> NwcReconcileOutcome {
+    match result {
+        Ok(WalletNwcResultWire::Lookup {
+            state,
+            preimage,
+            fee_paid_sats,
+            ..
+        }) => {
+            if state == "settled" {
+                match preimage.as_deref() {
+                    Some(pre) => match verify_preimage_matches_payment_hash(pre, payment_hash) {
+                        Ok(()) => NwcReconcileOutcome::Settled { fee_paid_sats },
+                        Err(error) => NwcReconcileOutcome::Error(format!(
+                            "ledger {row_id} ({payment_hash}): preimage verification failed: {error}"
+                        )),
+                    },
+                    None => NwcReconcileOutcome::Error(format!(
+                        "ledger {row_id} ({payment_hash}): NWC reported settled without preimage"
+                    )),
+                }
+            } else if state == "failed" || state == "expired" {
+                NwcReconcileOutcome::Failed
+            } else {
+                NwcReconcileOutcome::Pending
+            }
+        }
+        Ok(other) => {
+            let variant = match other {
+                WalletNwcResultWire::Balance { .. } => "balance",
+                WalletNwcResultWire::Invoice { .. } => "invoice",
+                WalletNwcResultWire::Lookup { .. } => "lookup",
+            };
+            NwcReconcileOutcome::Error(format!(
+                "ledger {row_id} ({payment_hash}): unexpected NWC lookup response variant: {variant}"
+            ))
+        }
+        Err(error) => NwcReconcileOutcome::Error(format!(
+            "ledger {row_id} ({payment_hash}): lookup_invoice failed: {error}"
+        )),
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1059,16 +1124,37 @@ impl WalletEngine {
                     WalletError::Cashu(format!("unissued quotes query failed: {e}"))
                 })?;
                 let mut minted_count = 0usize;
+                let mut quote_errors = Vec::new();
                 for q in unissued {
-                    if let Ok(updated) = wallet.check_mint_quote_status(&q.id).await {
-                        if updated.state == cdk::nuts::MintQuoteState::Paid {
-                            if wallet
-                                .mint(&q.id, SplitTarget::default(), None)
-                                .await
-                                .is_ok()
-                            {
-                                minted_count += 1;
+                    match wallet.check_mint_quote_status(&q.id).await {
+                        Ok(updated) => {
+                            if updated.state == cdk::nuts::MintQuoteState::Paid {
+                                match wallet.mint(&q.id, SplitTarget::default(), None).await {
+                                    Ok(_) => minted_count += 1,
+                                    Err(error) => {
+                                        tracing::warn!(
+                                            target: "hkask.wallet",
+                                            mint = %allowed,
+                                            quote_id = %q.id,
+                                            %error,
+                                            "NUT-04 paid quote mint failed during reconciliation"
+                                        );
+                                        quote_errors
+                                            .push(format!("quote {} mint failed: {error}", q.id));
+                                    }
+                                }
                             }
+                        }
+                        Err(error) => {
+                            tracing::warn!(
+                                target: "hkask.wallet",
+                                mint = %allowed,
+                                quote_id = %q.id,
+                                %error,
+                                "NUT-04 mint quote status check failed during reconciliation"
+                            );
+                            quote_errors
+                                .push(format!("quote {} status check failed: {error}", q.id));
                         }
                     }
                 }
@@ -1078,6 +1164,7 @@ impl WalletEngine {
                     recovered_sagas,
                     pending_proofs_checked_sats: u64::from(checked),
                     minted_paid_quotes: minted_count,
+                    quote_errors,
                 })
             }
             .await;
@@ -1100,6 +1187,7 @@ impl WalletEngine {
         // Reconcile any pending/reconciling NWC payments via editor-side lookup_invoice
         let mut nwc_reconciled_settled = 0usize;
         let mut nwc_reconciled_failed = 0usize;
+        let mut nwc_errors = Vec::new();
         for status_filter in ["pending", "reconciling", "awaiting_approval"] {
             let rows = self
                 .ledger
@@ -1108,36 +1196,28 @@ impl WalletEngine {
                 let Some(payment_hash) = row.payment_hash.as_deref() else {
                     continue;
                 };
-                if let Ok(WalletNwcResultWire::Lookup {
-                    state,
-                    preimage,
-                    fee_paid_sats,
-                    ..
-                }) = self
+                let lookup = self
                     .approval
                     .nwc_query(WalletNwcOperationWire::LookupInvoice {
                         payment_hash: payment_hash.to_string(),
                     })
-                    .await
-                {
-                    if state == "settled" {
-                        if let Some(pre) = preimage.as_deref() {
-                            if verify_preimage_matches_payment_hash(pre, payment_hash).is_ok() {
-                                warn_ledger_err(
-                                    "reconcile_nwc_settled",
-                                    &row.id,
-                                    self.ledger.update_status(
-                                        &row.id,
-                                        "settled",
-                                        fee_paid_sats,
-                                        None,
-                                        now_unix_secs(),
-                                    ),
-                                );
-                                nwc_reconciled_settled += 1;
-                            }
-                        }
-                    } else if state == "failed" || state == "expired" {
+                    .await;
+                match classify_nwc_lookup_outcome(&row.id, payment_hash, lookup) {
+                    NwcReconcileOutcome::Settled { fee_paid_sats } => {
+                        warn_ledger_err(
+                            "reconcile_nwc_settled",
+                            &row.id,
+                            self.ledger.update_status(
+                                &row.id,
+                                "settled",
+                                fee_paid_sats,
+                                None,
+                                now_unix_secs(),
+                            ),
+                        );
+                        nwc_reconciled_settled += 1;
+                    }
+                    NwcReconcileOutcome::Failed => {
                         warn_ledger_err(
                             "reconcile_nwc_failed",
                             &row.id,
@@ -1150,6 +1230,17 @@ impl WalletEngine {
                             ),
                         );
                         nwc_reconciled_failed += 1;
+                    }
+                    NwcReconcileOutcome::Pending => {}
+                    NwcReconcileOutcome::Error(detail) => {
+                        tracing::warn!(
+                            target: "hkask.wallet",
+                            ledger_id = %row.id,
+                            payment_hash,
+                            %detail,
+                            "NWC reconciliation check failed"
+                        );
+                        nwc_errors.push(detail);
                     }
                 }
             }
@@ -1165,6 +1256,7 @@ impl WalletEngine {
             nwc_reconciled_settled,
             nwc_reconciled_failed,
             pending_ledger_rows_remaining: pending_remaining,
+            nwc_errors,
         })
     }
 
@@ -1411,5 +1503,119 @@ mod custody_tests {
             error,
             WalletError::Approval(ApprovalError::InvalidResponse(_))
         ));
+    }
+
+    #[test]
+    fn reconcile_nwc_surfaces_lookup_error_missing_preimage_and_preimage_mismatch() {
+        let payment_hash = "00".repeat(32);
+
+        let lookup_err = classify_nwc_lookup_outcome(
+            "row-1",
+            &payment_hash,
+            Err(ApprovalError::Transport("relay timeout".into())),
+        );
+        assert!(
+            matches!(lookup_err, NwcReconcileOutcome::Error(ref msg) if msg.contains("lookup_invoice failed") && msg.contains("relay timeout")),
+            "expected lookup error, got {lookup_err:?}"
+        );
+
+        let missing_preimage = classify_nwc_lookup_outcome(
+            "row-2",
+            &payment_hash,
+            Ok(WalletNwcResultWire::Lookup {
+                payment_hash: payment_hash.clone(),
+                state: "settled".into(),
+                preimage: None,
+                fee_paid_sats: Some(1),
+            }),
+        );
+        assert!(
+            matches!(missing_preimage, NwcReconcileOutcome::Error(ref msg) if msg.contains("without preimage")),
+            "expected missing-preimage error, got {missing_preimage:?}"
+        );
+
+        let bad_preimage = classify_nwc_lookup_outcome(
+            "row-3",
+            &payment_hash,
+            Ok(WalletNwcResultWire::Lookup {
+                payment_hash: payment_hash.clone(),
+                state: "settled".into(),
+                preimage: Some("11".repeat(32)),
+                fee_paid_sats: Some(1),
+            }),
+        );
+        assert!(
+            matches!(bad_preimage, NwcReconcileOutcome::Error(ref msg) if msg.contains("preimage verification failed")),
+            "expected preimage-mismatch error, got {bad_preimage:?}"
+        );
+
+        let expired = classify_nwc_lookup_outcome(
+            "row-4",
+            &payment_hash,
+            Ok(WalletNwcResultWire::Lookup {
+                payment_hash: payment_hash.clone(),
+                state: "expired".into(),
+                preimage: None,
+                fee_paid_sats: None,
+            }),
+        );
+        assert_eq!(expired, NwcReconcileOutcome::Failed);
+
+        let unexpected = classify_nwc_lookup_outcome(
+            "row-5",
+            &payment_hash,
+            Ok(WalletNwcResultWire::Balance { balance_sats: 999 }),
+        );
+        assert!(
+            matches!(unexpected, NwcReconcileOutcome::Error(ref msg) if msg.contains("variant: balance") && !msg.contains("999")),
+            "expected variant-only error without leaking balance, got {unexpected:?}"
+        );
+
+        let valid_preimage = "22".repeat(32);
+        let valid_hash = {
+            use sha2::{Digest, Sha256};
+            let raw = hex::decode(&valid_preimage).expect("hex preimage");
+            hex::encode(Sha256::digest(&raw))
+        };
+        let settled = classify_nwc_lookup_outcome(
+            "row-6",
+            &valid_hash,
+            Ok(WalletNwcResultWire::Lookup {
+                payment_hash: valid_hash.clone(),
+                state: "settled".into(),
+                preimage: Some(valid_preimage),
+                fee_paid_sats: Some(3),
+            }),
+        );
+        assert_eq!(
+            settled,
+            NwcReconcileOutcome::Settled {
+                fee_paid_sats: Some(3)
+            }
+        );
+    }
+
+    #[test]
+    fn reconcile_report_omits_empty_error_lists_and_round_trips_legacy_json() {
+        let clean = ReconcileReport {
+            mints: vec![ReconcileMintReport {
+                mint_url: "https://mint.example".into(),
+                recovered_sagas: 0,
+                pending_proofs_checked_sats: 0,
+                minted_paid_quotes: 0,
+                quote_errors: Vec::new(),
+            }],
+            nwc_reconciled_settled: 0,
+            nwc_reconciled_failed: 0,
+            pending_ledger_rows_remaining: 0,
+            nwc_errors: Vec::new(),
+        };
+        let encoded = serde_json::to_value(&clean).expect("serialize clean report");
+        assert!(encoded.get("nwc_errors").is_none());
+        assert!(encoded["mints"][0].get("quote_errors").is_none());
+
+        let legacy: ReconcileReport = serde_json::from_value(encoded).expect("legacy deserialize");
+        assert!(legacy.nwc_errors.is_empty());
+        assert!(legacy.mints[0].quote_errors.is_empty());
     }
 }

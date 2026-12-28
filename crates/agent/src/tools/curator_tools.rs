@@ -65,6 +65,39 @@ pub struct MetacognitionSnapshot {
     pub baseline_window: Option<BaselineWindowStatus>,
     pub sensor_coverage: Option<SensorCoverageStatus>,
     pub neurosymbolic_summary: Option<NeurosymbolicStatusSummary>,
+    pub execution_cost_summary: Option<ExecutionCostStatusSummary>,
+}
+
+/// Summary of rolling turn execution costs (raw orthogonal vector plus
+/// derived dimensionless baseline ratios for the latest turn).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct ExecutionCostStatusSummary {
+    pub turns_recorded: usize,
+    pub usage_reported_turns: usize,
+    pub total_input_tokens: u64,
+    pub total_output_tokens: u64,
+    pub total_cache_read_tokens: u64,
+    pub total_cache_creation_tokens: u64,
+    pub total_duration_ms: u64,
+    pub total_tool_calls: u64,
+    pub total_tool_failures: u64,
+    pub total_retry_warnings: u64,
+    pub total_retry_refusals: u64,
+    pub median_tokens: Option<u64>,
+    pub median_duration_ms: Option<u64>,
+    pub median_rework_events: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub latest_tokens_ratio: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub latest_duration_ratio: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub latest_rework_ratio: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub latest_rework_above_zero_baseline: Option<u64>,
+    #[serde(default)]
+    pub latest_action_dimensions: u8,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub latest_equal_weight_action: Option<f64>,
 }
 
 /// Rolling neuro-symbolic oracle receipt summary surfaced in `curator_status`.
@@ -486,6 +519,11 @@ pub struct CuratorStatusOutput {
     /// `lisp_eval`, `lean_check`). `None` when no receipts have been recorded.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub neurosymbolic_summary: Option<NeurosymbolicStatusSummary>,
+    /// Rolling turn execution-cost summary (tokens, wall-clock duration, rework
+    /// counters, and dimensionless baseline action ratio). `None` when no turns
+    /// have been recorded.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub execution_cost_summary: Option<ExecutionCostStatusSummary>,
 }
 
 /// A declared human door for a `Manual`/`Prompted` regulation stage.
@@ -570,6 +608,7 @@ fn status_output_from_snapshot(
         baseline_analysis_error,
         sensor_coverage: snapshot.sensor_coverage,
         neurosymbolic_summary: snapshot.neurosymbolic_summary,
+        execution_cost_summary: snapshot.execution_cost_summary,
     }
 }
 
@@ -935,6 +974,7 @@ mod status_snapshot_tests {
             baseline_analysis_error: None,
             sensor_coverage: None,
             neurosymbolic_summary: None,
+            execution_cost_summary: None,
             declared_doors: Vec::new(),
         };
         match language_model::LanguageModelToolResultContent::from(output) {
@@ -1039,6 +1079,7 @@ mod status_snapshot_tests {
             native_first_samples: None,
             sensor_coverage: None,
             neurosymbolic_summary: None,
+            execution_cost_summary: None,
             inference_forecast: Some(InferenceForecastStatus {
                 horizon_secs: 60,
                 timeout_probability: 0.2,
@@ -1237,6 +1278,49 @@ mod status_snapshot_tests {
             "2 snapshots, 2026-12-08T18:00:00+00:00 → 2026-12-10T18:00:00+00:00"
         );
     }
+
+    #[test]
+    fn status_output_renders_execution_cost_window_orthogonally() {
+        let output = status_output_from_snapshot(
+            MetacognitionSnapshot {
+                regulation_enabled: Some(true),
+                editor_store_degraded: Some(false),
+                execution_cost_summary: Some(ExecutionCostStatusSummary {
+                    turns_recorded: 3,
+                    usage_reported_turns: 3,
+                    total_input_tokens: 3000,
+                    total_output_tokens: 600,
+                    total_cache_read_tokens: 0,
+                    total_cache_creation_tokens: 0,
+                    total_duration_ms: 4500,
+                    total_tool_calls: 6,
+                    total_tool_failures: 2,
+                    total_retry_warnings: 1,
+                    total_retry_refusals: 0,
+                    median_tokens: Some(1200),
+                    median_duration_ms: Some(1500),
+                    median_rework_events: Some(0),
+                    latest_tokens_ratio: Some(1.5),
+                    latest_duration_ratio: Some(1.2),
+                    latest_rework_ratio: None,
+                    latest_rework_above_zero_baseline: Some(3),
+                    latest_action_dimensions: 2,
+                    latest_equal_weight_action: Some(1.35),
+                }),
+                ..Default::default()
+            },
+            None,
+            false,
+        );
+        let rendered = match language_model::LanguageModelToolResultContent::from(output) {
+            language_model::LanguageModelToolResultContent::Text(t) => t.to_string(),
+            other => panic!("expected text, got {other:?}"),
+        };
+        assert!(rendered.contains("Execution Cost Window: 3 turns (3 token-reported), 3600 tokens, 4500 ms, 3 rework events"));
+        assert!(rendered.contains(
+            "latest action 1.35x (2d: tok 1.50x, time 1.20x, rework +3 over 0 baseline)"
+        ));
+    }
 }
 
 impl AgentTool for CuratorStatusTool {
@@ -1326,7 +1410,8 @@ impl From<CuratorStatusOutput> for language_model::LanguageModelToolResultConten
              E4 Baseline Coverage: {}\n\
              E4 Baseline Climatology: {}\n\
              Inference Forecast: {}\n\
-             Neuro-Symbolic Receipts: {}",
+             Neuro-Symbolic Receipts: {}\n\
+             Execution Cost Window: {}",
             output.status,
             match output.regulation_enabled {
                 Some(true) => "yes".to_string(),
@@ -1462,6 +1547,53 @@ impl From<CuratorStatusOutput> for language_model::LanguageModelToolResultConten
                     "{} total ({} passed, {} failed, {} translation_gaps, {} shortcut_risks)",
                     ns.total, ns.passed, ns.failed, ns.translation_gaps, ns.shortcut_risks
                 ),
+                None => "none recorded".to_string(),
+            },
+            match &output.execution_cost_summary {
+                Some(cost) => {
+                    let total_tokens = cost
+                        .total_input_tokens
+                        .saturating_add(cost.total_output_tokens)
+                        .saturating_add(cost.total_cache_read_tokens)
+                        .saturating_add(cost.total_cache_creation_tokens);
+                    let rework = cost
+                        .total_tool_failures
+                        .saturating_add(cost.total_retry_warnings)
+                        .saturating_add(cost.total_retry_refusals);
+                    let mut ratio_parts = Vec::new();
+                    if let Some(r) = cost.latest_tokens_ratio.filter(|v| v.is_finite()) {
+                        ratio_parts.push(format!("tok {r:.2}x"));
+                    }
+                    if let Some(r) = cost.latest_duration_ratio.filter(|v| v.is_finite()) {
+                        ratio_parts.push(format!("time {r:.2}x"));
+                    }
+                    if let Some(r) = cost.latest_rework_ratio.filter(|v| v.is_finite()) {
+                        ratio_parts.push(format!("rework {r:.2}x"));
+                    } else if let Some(n) = cost.latest_rework_above_zero_baseline {
+                        ratio_parts.push(format!("rework +{n} over 0 baseline"));
+                    }
+                    let action_str = match (
+                        cost.latest_equal_weight_action.filter(|v| v.is_finite()),
+                        ratio_parts.is_empty(),
+                    ) {
+                        (Some(a), false) => format!(
+                            ", latest action {a:.2}x ({}d: {})",
+                            cost.latest_action_dimensions,
+                            ratio_parts.join(", ")
+                        ),
+                        (None, false) => format!(", latest ({})", ratio_parts.join(", ")),
+                        _ => String::new(),
+                    };
+                    format!(
+                        "{} turns ({} token-reported), {} tokens, {} ms, {} rework events{}",
+                        cost.turns_recorded,
+                        cost.usage_reported_turns,
+                        total_tokens,
+                        cost.total_duration_ms,
+                        rework,
+                        action_str
+                    )
+                }
                 None => "none recorded".to_string(),
             },
         );

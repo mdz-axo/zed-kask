@@ -1,7 +1,7 @@
 ---
 title: "MCP Server Registry — Reference"
 audience: [developers, architects, agents]
-last_updated: 2026-12-26
+last_updated: 2026-12-28
 version: "0.50.3"
 status: "Active"
 domain: "Composition"
@@ -170,7 +170,7 @@ flowchart TD
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-RF-003
-verified_date: 2026-12-09
+verified_date: 2026-12-28
 verified_against: kask/crates/hkask-forecast/src/hkask_forecast.rs; kask/mcp-servers/hkask-mcp-scenarios/src/hkask_mcp_scenarios.rs
 status: VERIFIED
 -->
@@ -307,7 +307,7 @@ classDiagram
     class KanbanServer {
         +webid: WebID
         +service: KanbanService
-        +combined_router() ToolRouter
+        +tool_router() ToolRouter
     }
     class KanbanService {
         +store: HMemStore
@@ -325,12 +325,12 @@ classDiagram
         +verdicts: Vec~GoalVerdict~
     }
     class Board {
-        +board_id: BoardId
+        +id: BoardId
         +name: String
         +columns: Vec~ColumnDef~
     }
     class Task {
-        +task_id: TaskId
+        +id: TaskId
         +title: String
         +status: TaskStatus
     }
@@ -354,7 +354,7 @@ classDiagram
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-IC-017
-verified_date: 2026-12-09
+verified_date: 2026-12-28
 verified_against: kask/mcp-servers/hkask-mcp-kata-kanban/src/hkask_mcp_kata_kanban.rs; kask/crates/hkask-kata-kanban/src/kanban/types/goal.rs; kask/crates/hkask-kata-kanban/src/kanban/types/board.rs; kask/crates/hkask-kata-kanban/src/kanban/types/task.rs; kask/crates/hkask-types/src/kanban_status.rs; kask/crates/kask_bridge/src/goals.rs
 status: VERIFIED
 -->

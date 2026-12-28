@@ -754,19 +754,21 @@ fn federated_sources_require_valid_manifest_in_configured_data_dir() -> anyhow::
 // `mcp_env.rs`) because it pins `effective_embedding_model`, a method on
 // `KaskSettings` defined here.
 #[test]
-fn effective_embedding_model_falls_back_to_corpus_when_models_empty() {
+fn effective_embedding_model_uses_models_default_and_deprecated_corpus_fallback() {
     let mut settings = KaskSettings::default();
-    // Nothing configured → the corpus-layer code default.
+    // Nothing configured → the models-layer code default.
     assert_eq!(
         settings.effective_embedding_model(),
         "OpenRouter/qwen/qwen3-embedding-8b"
     );
+    // Deprecated corpus fallback only applies when models.embedding_model is explicitly empty.
+    settings.models.embedding_model.clear();
     settings.corpus.embedding_model = "OpenAI/text-embedding-3-large".to_string();
     assert_eq!(
         settings.effective_embedding_model(),
         "OpenAI/text-embedding-3-large"
     );
-    // The kask-wide override takes precedence over the corpus setting.
+    // The canonical models setting takes precedence over the deprecated corpus field.
     settings.models.embedding_model = "voyage/voyage-3".to_string();
     assert_eq!(settings.effective_embedding_model(), "voyage/voyage-3");
 }

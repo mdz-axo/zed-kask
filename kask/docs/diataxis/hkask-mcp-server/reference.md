@@ -1,7 +1,7 @@
 ---
 title: "hkask-mcp-server — Reference: API Surface"
 audience: [developers building or extending hKask MCP servers]
-last_updated: 2026-12-27
+last_updated: 2026-12-28
 version: "3.1.0"
 status: "Active"
 domain: "MCP"
@@ -63,8 +63,8 @@ classDiagram
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-MCPSRV-020
-verified_date: 2026-12-26
-verified_against: kask/crates/hkask-mcp-server/src/hkask_mcp_server.rs:10-72,444-533; kask/crates/hkask-mcp-server/src/server.rs:22-64; kask/crates/hkask-mcp-server/src/server/tool_execution.rs:1-89; kask/crates/hkask-mcp-server/src/server/error.rs (McpToolError, IntoCallToolResult impl)
+verified_date: 2026-12-28
+verified_against: kask/crates/hkask-mcp-server/src/hkask_mcp_server.rs:10-72,460-549; kask/crates/hkask-mcp-server/src/server.rs:22-64; kask/crates/hkask-mcp-server/src/server/tool_execution.rs:1-89; kask/crates/hkask-mcp-server/src/server/error.rs (McpToolError, IntoCallToolResult impl)
 status: VERIFIED
 -->
 
@@ -83,7 +83,7 @@ Defined at `kask/crates/hkask-mcp-server/src/hkask_mcp_server.rs:33-53`.
 | `run_stdio_server` | `kask/crates/hkask-mcp-server/src/server/transport.rs:35-160` |
 | `validate_identifier`, `validate_path` | `kask/crates/hkask-mcp-server/src/server/validation.rs:98-134` |
 | `validate_tool_url_with_dns` | `kask/crates/hkask-mcp-server/src/security.rs:266-270` |
-| `MAX_READ_BYTES`, `contain_for_read`, `contain_for_write`, `ensure_existing_dir`, `ensure_existing_file`, `read_capped`, `write_contained` | `kask/crates/hkask-mcp-server/src/server/validation.rs:326-348,624-698,1128-1170` |
+| `MAX_READ_BYTES`, `contain_for_read`, `contain_for_write`, `ensure_existing_dir`, `ensure_existing_file`, `read_capped`, `write_contained` | `kask/crates/hkask-mcp-server/src/server/validation.rs:326-348,619-742` |
 | `map_database_error` (`storage`), `map_infra_error`, `map_io_error`, `map_join_error`, `map_memory_store_error` (`memory`) | `kask/crates/hkask-mcp-server/src/server/validation.rs:147-296` |
 | `AnyJsonValue`, `find_boolean_schema_positions`, `string_enum`, `optional_string_enum`, `optional_string_enum_list` | `kask/crates/hkask-types/src/tool_schema.rs` (the arbitrary-JSON codec, the boolean-schema scan, and the closed-vocabulary enum helpers) |
 
@@ -238,10 +238,10 @@ Definition and constructors: `kask/crates/hkask-mcp-server/src/server/error.rs` 
 | `validate_identifier` | non-empty, bounded, alphanumeric plus `_ . - :` | `kask/crates/hkask-mcp-server/src/server/validation.rs:98-109` |
 | `validate_path` | non-empty, bounded, no control chars or parent traversal | `kask/crates/hkask-mcp-server/src/server/validation.rs:118-134` |
 | `ensure_existing_file` / `ensure_existing_dir` | verify existing path kind with typed error | `kask/crates/hkask-mcp-server/src/server/validation.rs:326-340` |
-| `contain_for_write` | canonicalize leniently under an allowed root | `kask/crates/hkask-mcp-server/src/server/validation.rs:624-626` |
-| `open_contained_for_write` / `write_contained` | refuse symlink destinations and atomically commit via `ContainedWriter` | `kask/crates/hkask-mcp-server/src/server/validation.rs:16-24,640-690` |
-| `contain_for_read` | canonicalize existing target under an allowed root | `kask/crates/hkask-mcp-server/src/server/validation.rs:696-698` |
-| `read_capped` | contain, stat, enforce cap, read | `kask/crates/hkask-mcp-server/src/server/validation.rs:1128-1170` |
+| `contain_for_write` | canonicalize leniently under an allowed root | `kask/crates/hkask-mcp-server/src/server/validation.rs:619-621` |
+| `open_contained_for_write` / `write_contained` | refuse symlink destinations and atomically commit via `ContainedWriter` | `kask/crates/hkask-mcp-server/src/server/validation.rs:16-24,635-685` |
+| `contain_for_read` | canonicalize existing target under an allowed root | `kask/crates/hkask-mcp-server/src/server/validation.rs:691-693` |
+| `read_capped` | contain, stat, enforce cap, read | `kask/crates/hkask-mcp-server/src/server/validation.rs:700-742` |
 | `set_artifact_owner` | record the running server's artifact owner once at bootstrap | `kask/crates/hkask-mcp-server/src/server/validation.rs:455-468` |
 | `MAX_READ_BYTES` | 32 MiB | `kask/crates/hkask-mcp-server/src/server/validation.rs:346` |
 | `resolve_max_read_bytes` | `HKASK_MCP_MAX_READ_BYTES`, warn/default on invalid | `kask/crates/hkask-mcp-server/src/server/validation.rs:354-379` |
@@ -292,8 +292,8 @@ flowchart TD
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-MCPSRV-010
-verified_date: 2026-12-26
-verified_against: kask/crates/hkask-mcp-server/src/server/context.rs (CredentialRequirement, ServerContext); kask/crates/hkask-mcp-server/src/server/tool_execution.rs:1-89; kask/crates/hkask-mcp-server/src/server/validation.rs:98-296,455-698,1128-1170; kask/crates/hkask-mcp-server/src/security.rs:266-301
+verified_date: 2026-12-28
+verified_against: kask/crates/hkask-mcp-server/src/server/context.rs (CredentialRequirement, ServerContext); kask/crates/hkask-mcp-server/src/server/tool_execution.rs:1-89; kask/crates/hkask-mcp-server/src/server/validation.rs:97-296,454-742; kask/crates/hkask-mcp-server/src/security.rs:266-301
 status: VERIFIED
 -->
 
@@ -371,7 +371,7 @@ let destination = contain_for_write(&output_path)?;
 let input = read_capped(&input_path, MAX_READ_BYTES)?;
 ```
 
-`contain_for_read` and `contain_for_write` accept paths only under the process working directory, hKask data directory, or artifact directory after canonicalization (`kask/crates/hkask-mcp-server/src/server/validation.rs:624-626,696-698`). Reads may use the whole artifacts tree; writes are confined to the running server's own `{server}-mcp/` folder through the artifact owner recorded at bootstrap. Writes may target a not-yet-created path (use `write_contained` / `open_contained_for_write` for symlink-safe atomic writes); reads require an existing path. `read_capped` checks metadata length before reading (`kask/crates/hkask-mcp-server/src/server/validation.rs:1128-1170`). The default cap is 32 MiB (`kask/crates/hkask-mcp-server/src/server/validation.rs:346`).[^cwe22]
+`contain_for_read` and `contain_for_write` accept paths only under the process working directory, hKask data directory, or artifact directory after canonicalization (`kask/crates/hkask-mcp-server/src/server/validation.rs:619-621,691-693`). Reads may use the whole artifacts tree; writes are confined to the running server's own `{server}-mcp/` folder through the artifact owner recorded at bootstrap. Writes may target a not-yet-created path (use `write_contained` / `open_contained_for_write` for symlink-safe atomic writes); reads require an existing path. `read_capped` checks metadata length before reading (`kask/crates/hkask-mcp-server/src/server/validation.rs:700-742`). The default cap is 32 MiB (`kask/crates/hkask-mcp-server/src/server/validation.rs:346`).[^cwe22]
 
 If the tool needs the environment-configurable cap, use `hkask_mcp_server::server::resolve_max_read_bytes()` (`kask/crates/hkask-mcp-server/src/server/validation.rs:354-379`). It warns on zero or malformed values and falls back to `MAX_READ_BYTES`.
 
@@ -426,7 +426,7 @@ Inference usage recorded inside the handler via `record_tool_usage` is isolated 
 
 ### Why construction flows through `ServerContext`
 
-`run_stdio_server` resolves declared credentials and WebID before calling the server factory with `ServerContext { credentials, webid }` (`kask/crates/hkask-mcp-server/src/server/transport.rs:35-160`; `kask/crates/hkask-mcp-server/src/server/context.rs`, `ServerContext`). Bootstrap and credential helpers read launch configuration (`transport.rs:55-76,123-135`; `credentials.rs:28-62`), so domain constructors never invent independent resolution chains.
+`run_stdio_server` resolves declared credentials and WebID before calling the server factory with `ServerContext { credentials, webid }`, then serves the `ProvenanceScopedService`-wrapped server over a bounded `AsyncRwTransport` (default 16 MiB line cap, overridable via `HKASK_MCP_MAX_MESSAGE_BYTES`; `kask/crates/hkask-mcp-server/src/server/transport.rs:15-218`; `kask/crates/hkask-mcp-server/src/server/context.rs`, `ServerContext`). Bootstrap and credential helpers read launch configuration (`transport.rs:88-175`; `credentials.rs:28-62`), so domain constructors never invent independent resolution chains.
 
 ```mermaid
 sequenceDiagram
@@ -448,21 +448,21 @@ sequenceDiagram
     Bootstrap->>Bootstrap: derive WebID
     Bootstrap->>Factory: ServerContext
     Factory-->>Bootstrap: Server
-    Bootstrap->>Server: wrap with ProvenanceScopedService and serve(stdio)
+    Bootstrap->>Server: wrap with ProvenanceScopedService and serve(bounded stdio, 16 MiB default)
 ```
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-MCPSRV-030
-verified_date: 2026-12-26
-verified_against: kask/crates/hkask-mcp-server/src/hkask_mcp_server.rs:60-72; kask/crates/hkask-mcp-server/src/server/transport.rs:35-160; kask/crates/hkask-mcp-server/src/server/context.rs (ServerContext)
+verified_date: 2026-12-28
+verified_against: kask/crates/hkask-mcp-server/src/hkask_mcp_server.rs:60-72; kask/crates/hkask-mcp-server/src/server/transport.rs:15-218; kask/crates/hkask-mcp-server/src/server/context.rs (ServerContext)
 status: VERIFIED
 -->
 
 ### Why `mcp_server!`, typed errors, safety helpers, and `AnyJsonValue` stay narrow
 
-- **`mcp_server!`** (`hkask_mcp_server.rs:444-533`) emits uniform WebID, constructor, and `ToolContext` impls via `macro_rules!` without a proc-macro crate; tool discovery stays in rmcp and built-in registration stays in `kask_bridge` (`:21-25`).
+- **`mcp_server!`** (`hkask_mcp_server.rs:460-549`) emits uniform WebID, constructor, and `ToolContext` impls via `macro_rules!` without a proc-macro crate; tool discovery stays in rmcp and built-in registration stays in `kask_bridge` (`:21-25`).
 - **`execute_tool` and two error layers** (`tool_execution.rs:60-89`; `error.rs`; `validation.rs:147-296`): `McpError` covers startup/infrastructure while `McpToolError` preserves typed `McpErrorKind` protocol errors (`is_error: true` + `{"error", "kind"}`) instead of in-band prose sniffing.[^mcp] Outcome telemetry lives on the host side (`SpanKind::ToolCompleted` / `record_mcp_tool_outcome`), not in a duplicate child stderr guard.
-- **Path and URL safety** (`validation.rs:118-134,455-475,624-698,1128-1170`; `security.rs:51-270,283-301`): shared traversal checks, canonical containment, capped reads, and strict DNS/connect-time URL validation enforce CWE-22 and CWE-918 once.[^cwe22][^cwe918]
+- **Path and URL safety** (`validation.rs:118-134,454-475,619-742`; `security.rs:51-270,283-301`): shared traversal checks, canonical containment, capped reads, and strict DNS/connect-time URL validation enforce CWE-22 and CWE-918 once.[^cwe22][^cwe918]
 - **`AnyJsonValue`** (`hkask_mcp_server.rs:33-36`): arbitrary JSON crosses the model boundary as JSON text in a declared string and decodes before handler validation, avoiding provider-specific open-object decoding variance.
 
 ## See also

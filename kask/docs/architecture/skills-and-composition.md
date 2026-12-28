@@ -1,7 +1,7 @@
 ---
 title: "Agent System and Skills — Prompt Surfaces, Skill Anatomy, and Composition"
 audience: [architects, developers, agents]
-last_updated: 2026-12-26
+last_updated: 2026-12-28
 version: "2.8.0"
 status: "Active"
 domain: "architecture"
@@ -137,7 +137,7 @@ flowchart TD
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-PROMPT-001
-verified_date: 2026-12-18
+verified_date: 2026-12-28
 verified_against: crates/agent/src/templates.rs:42-100; crates/agent/src/curator_agent_server.rs:1-36,181-244,333-465,472-661; crates/agent/src/kask_thread_state.rs; crates/hkask-steer/src/hkask_steer.rs:247-257; crates/kanban_panel/src/kanban_panel.rs:345,1747; crates/media_panel/src/media_panel.rs:148-226; crates/nostr_panel/src/nostr_panel.rs:149-241; crates/scenarios_panel/src/scenarios_panel.rs:117,317-340
 status: VERIFIED
 -->
@@ -306,11 +306,11 @@ The live execution path is project-aware rather than filesystem-only:
 - `NativeAgent::register_session` constructs `SkillTool::with_body_resolver`
   with `skill_body_resolver_for_project` (`crates/agent/src/agent.rs:1211@NativeAgent::register_session`).
 - Project-local skill bodies are opened through the project buffer, so remote
-  workspaces and unsaved buffer edits are visible (`crates/agent/src/agent.rs:5996@skill_body_resolver_for_project`).
+  workspaces and unsaved buffer edits are visible (`crates/agent/src/agent.rs:5997@skill_body_resolver_for_project`).
 - Global skills still resolve through `agent_skills::read_skill_body` on the
-  filesystem (`crates/agent/src/agent.rs:5996@skill_body_resolver_for_project`).
+  filesystem (`crates/agent/src/agent.rs:5997@skill_body_resolver_for_project`).
 - Slash activation uses the same resolver, preventing tool and slash invocation
-  from reading different bodies (`crates/agent/src/agent.rs:2726@NativeAgent::send_skill_invocation`).
+  from reading different bodies (`crates/agent/src/agent.rs:2727@NativeAgent::send_skill_invocation`).
 
 `test_project_skill_body_resolves_through_buffer` proves the distinction by
 changing a buffer without saving it and asserting that the resolver returns the
@@ -506,7 +506,7 @@ cargo test -p markdown --lib mermaid
 
 # Skills and Composition
 
-Design, invoke, audit, and compose hKask skills. Skills execute via **upstream Zed body injection**: `SkillTool::run` resolves the current catalog and reads the selected `SKILL.md` through an injected body resolver (`crates/agent/src/tools/skill_tool.rs:194-240`). Session registration supplies the project-aware resolver, so project-local bodies come through project buffers—including remote workspaces and unsaved edits—while global bodies come through the filesystem (`crates/agent/src/agent.rs:5996@skill_body_resolver_for_project`; registration at `crates/agent/src/agent.rs:1211@NativeAgent::register_session`). The model reads the resulting `render_skill_envelope`; the agent is the executor.[^anthropic-skills]
+Design, invoke, audit, and compose hKask skills. Skills execute via **upstream Zed body injection**: `SkillTool::run` resolves the current catalog and reads the selected `SKILL.md` through an injected body resolver (`crates/agent/src/tools/skill_tool.rs:194-240`). Session registration supplies the project-aware resolver, so project-local bodies come through project buffers—including remote workspaces and unsaved edits—while global bodies come through the filesystem (`crates/agent/src/agent.rs:5997@skill_body_resolver_for_project`; registration at `crates/agent/src/agent.rs:1211@NativeAgent::register_session`). The model reads the resulting `render_skill_envelope`; the agent is the executor.[^anthropic-skills]
 
 This guide also covers building MCP servers that provide tool surfaces for skills and agents — in zed-kask, MCP servers are launched as child processes over stdio by the in-process governed `McpRuntime` (D3 — single spawn authority since 2026-08-29; kask servers are no longer registered with zed's per-project `ContextServerStore`); the standalone `kask mcp start <id>` CLI is deleted.
 
@@ -536,7 +536,7 @@ A skill is a directory under `.agents/skills/<name>/` (repo root, not under `kas
 When the agent invokes the `skill` tool with a skill name:
 
 1. `SkillTool::run` (`crates/agent/src/tools/skill_tool.rs:194-240`) receives the skill name from `SkillToolInput` and snapshots the current project catalog.
-2. It selects the skill and invokes the injected body resolver (`crates/agent/src/tools/skill_tool.rs:214-235`). In production that is `skill_body_resolver_for_project` (`crates/agent/src/agent.rs:5996@skill_body_resolver_for_project`), shared by tool and slash activation (`crates/agent/src/agent.rs:1211@NativeAgent::register_session`, `crates/agent/src/agent.rs:2726@NativeAgent::send_skill_invocation`).
+2. It selects the skill and invokes the injected body resolver (`crates/agent/src/tools/skill_tool.rs:214-235`). In production that is `skill_body_resolver_for_project` (`crates/agent/src/agent.rs:5997@skill_body_resolver_for_project`), shared by tool and slash activation (`crates/agent/src/agent.rs:1211@NativeAgent::register_session`, `crates/agent/src/agent.rs:2727@NativeAgent::send_skill_invocation`).
 3. It calls `render_skill_envelope(&skill, &body)` (`crates/agent/src/tools/skill_tool.rs:48-74`), which wraps the resolved body in a structured envelope.
 4. The envelope is returned to the agent as `SkillToolOutput::Found { rendered }` (`crates/agent/src/tools/skill_tool.rs:235`).
 5. The agent reads the envelope content (the skill body) and follows the instructions — calling `lisp_eval` for deterministic computation, `render_template` for structured prompt scaffolding, and MCP tools for external capabilities.
@@ -547,7 +547,7 @@ The model is the executor. Convergence is the model's judgment, optionally check
 
 | Tool | Location | Purpose |
 |------|----------|---------|
-| `lisp_eval` | `crates/agent/src/tools/lisp_eval_tool.rs` | Sandboxed Lisp for skill-directed convergence, invariants and scoring; no I/O/`eval`/network. Defaults 100000 steps / depth 1024 (`lisp_eval_tool.rs:319@default_max_steps`, `:330@default_max_depth`). Native typed decode/evaluation run in the background with one cooperative cancellation flag, mandatory teardown, cleanup join and publication/weak pending-owner guards (`lisp_eval_tool.rs:483@LispEvalTool::run`; `crates/agent/src/thread.rs:5494@Thread::process_tool_result`). Raw/pure APIs are unchanged; raw-output copying/display remain foreground. H8 direct/routed corpus queries share one body; only Lisp-option work is offloaded and observes request-context cancellation, not later inference/retrieval/generation (`kask/mcp-servers/hkask-mcp-corpus/src/tools/storage.rs:22-141`). Explicit rmcp cancel reaches the worker; plain EOF does not immediately signal it (tested context cancellation follows service-owner teardown after drain). No immediate disconnect or service-shutdown-worker-join promise. [Bounds, transport evidence and nonpreemptible phases](../reference/lisp-eval-dialect.md#numeric-admission-and-limits); H4C measurements remain deferred, H6 native Stop validation not performed, installed live build `1c247be309` predates H7/H8. No hard time/heap/concurrency quota or new runtime/service/dependency/cache/configuration. |
+| `lisp_eval` | `crates/agent/src/tools/lisp_eval_tool.rs` | Sandboxed Lisp for skill-directed convergence, invariants and scoring; no I/O/`eval`/network. Defaults 100000 steps / depth 1024 (`lisp_eval_tool.rs:319@default_max_steps`, `:330@default_max_depth`). Native typed decode/evaluation run in the background with one cooperative cancellation flag, mandatory teardown, cleanup join and publication/weak pending-owner guards (`lisp_eval_tool.rs:483@LispEvalTool::run`; `crates/agent/src/thread.rs:5512@Thread::process_tool_result`). Raw/pure APIs are unchanged; raw-output copying/display remain foreground. H8 direct/routed corpus queries share one body; only Lisp-option work is offloaded and observes request-context cancellation, not later inference/retrieval/generation (`kask/mcp-servers/hkask-mcp-corpus/src/tools/storage.rs:22-141`). Explicit rmcp cancel reaches the worker; plain EOF does not immediately signal it (tested context cancellation follows service-owner teardown after drain). No immediate disconnect or service-shutdown-worker-join promise. [Bounds, transport evidence and nonpreemptible phases](../reference/lisp-eval-dialect.md#numeric-admission-and-limits); H4C measurements remain deferred, H6 native Stop validation not performed, installed live build `1c247be309` predates H7/H8. No hard time/heap/concurrency quota or new runtime/service/dependency/cache/configuration. |
 | `render_template` | `crates/agent/src/tools/render_template_tool.rs` | Renders Jinja2 templates from `kask/registry/templates/` using `minijinja`. Strips the `[inference]`-keyed header. Path traversal protection via `canonicalize` + `starts_with` check. Template base path wired via `agent::set_template_base_path()` in `crates/zed/src/main.rs:711-729`. Accepts `context_path` (a JSON file holding the context object) so large contexts cross the model boundary as a file reference rather than one tool-call argument; inline `context` merges over the file's object. |
 | `unfold_plan` | `crates/agent/src/tools/unfold_plan_tool.rs` | Decomposes an unfolded plan into fan-out waves (independent tasks that may run in parallel) and budgeted reconsolidate batches (MapReduce map/reduce, reusing the compaction pipeline's reduce-round batching). Validates the DAG — acyclic, unique IDs, known dependencies, ≤ 7 items — and reports the critical path. Deterministic; no model call. |
 
@@ -690,17 +690,17 @@ Open the zed-kask agent panel and invoke a skill:
 /skill diagnose "My application crashes on startup"
 ```
 
-Model tool invocation uses `SkillTool::run`; `/skill` slash activation uses `send_skill_invocation`. Both execute in-process and share `skill_body_resolver_for_project`, so they resolve the same project-local body (`crates/agent/src/agent.rs:1211@NativeAgent::register_session`, `crates/agent/src/agent.rs:2726@NativeAgent::send_skill_invocation`, `crates/agent/src/agent.rs:5996@skill_body_resolver_for_project`).
+Model tool invocation uses `SkillTool::run`; `/skill` slash activation uses `send_skill_invocation`. Both execute in-process and share `skill_body_resolver_for_project`, so they resolve the same project-local body (`crates/agent/src/agent.rs:1211@NativeAgent::register_session`, `crates/agent/src/agent.rs:2727@NativeAgent::send_skill_invocation`, `crates/agent/src/agent.rs:5997@skill_body_resolver_for_project`).
 
 ### What Happens During Execution
 
 When a skill is invoked in-process:
 
 1. **Lookup** — The skill name is resolved against the current loaded catalog (`crates/agent/src/tools/skill_tool.rs:205-235`).
-2. **Body resolution** — The injected resolver obtains the body; production tool and slash activation share `skill_body_resolver_for_project`, so project-local unsaved/remote content is authoritative (`crates/agent/src/agent.rs:5996@skill_body_resolver_for_project`).
+2. **Body resolution** — The injected resolver obtains the body; production tool and slash activation share `skill_body_resolver_for_project`, so project-local unsaved/remote content is authoritative (`crates/agent/src/agent.rs:5997@skill_body_resolver_for_project`).
 3. **Envelope rendering** — `render_skill_envelope(&skill, &body)` (`crates/agent/src/tools/skill_tool.rs:48-74`) wraps the body in a structured envelope and returns `SkillToolOutput::Found { rendered }` (`crates/agent/src/tools/skill_tool.rs:235`).
 4. **Agent follows instructions** — The agent reads the envelope content and calls `lisp_eval`, `render_template`, and MCP tools as the skill directs.
-5. **Regulation feedback** — activation success or resolver/dependency failure is persisted as `reg.skill.<skill-id>.outcome`; direct ratings persist `reg.skill.<skill-id>.operator_feedback` (`kask/crates/hkask-regulation/src/runtime.rs:45-93`; wiring at `crates/zed/src/main.rs:978-1015@run`, `crates/zed/src/main.rs:3478-3687@upgrade_regulation_archive`).
+5. **Regulation feedback** — activation success or resolver/dependency failure is persisted as `reg.skill.<skill-id>.outcome`; direct ratings persist `reg.skill.<skill-id>.operator_feedback` (`kask/crates/hkask-regulation/src/runtime.rs:45-93`; wiring at `crates/zed/src/main.rs:978-1015@run`, `crates/zed/src/main.rs:3550-3759@upgrade_regulation_archive`).
 
 ### Convergence (Model-Coordinated)
 
@@ -715,7 +715,7 @@ The convergence signal is typically produced by a `lisp_eval` call that determin
 
 ### Skill Inventory and Composition Topology (72 Skills)
 
-Orchestrator and meta-skills compose peer skills by invoking them through the `skill` tool or delegating isolated sub-tasks via `spawn_agent` (27 composing skills declare explicit `dependencies:` lists enforced by `crates/agent_skills/build.rs`), while sharing `render_template` (258 `.j2` resources across 65 namespaces) and `lisp_eval` (67/72 skills with 231 executable `lisp-receipts` fences in `SKILL.md`, plus 5 in the `listening` offline profile) as deterministic scaffolding:
+Orchestrator and meta-skills compose peer skills by invoking them through the `skill` tool or delegating isolated sub-tasks via `spawn_agent` (27 composing skills declare explicit `dependencies:` lists enforced by `crates/agent_skills/build.rs`), while sharing `render_template` (258 `.j2` resources across 65 namespaces) and `lisp_eval` (67/72 skills with 232 executable `lisp-receipts` fences in `SKILL.md`, plus 5 in the `listening` offline profile) as deterministic scaffolding:
 
 ```mermaid
 flowchart TD
@@ -790,7 +790,7 @@ flowchart TD
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-SKILL-COMPOSITION-001
-verified_date: 2026-12-24
+verified_date: 2026-12-28
 verified_against: crates/agent_skills/build.rs; .agents/skills/create-skill/SKILL.md; .agents/skills/eureka-cycle/SKILL.md; .agents/skills/hypothesis-testing/SKILL.md; .agents/skills/hypothesis-framer/SKILL.md; .agents/skills/refactor-architecture/SKILL.md; .agents/skills/essentialist/SKILL.md; .agents/skills/kask-seam-audit/SKILL.md; .agents/skills/verification-compression/SKILL.md; .agents/skills/diagnose/SKILL.md; .agents/skills/product-manager/SKILL.md; .agents/skills/co-composition/SKILL.md; .agents/skills/story-craft/SKILL.md; .agents/skills/writing-style/SKILL.md; .agents/skills/composition-partner/SKILL.md; .agents/skills/metacognition/SKILL.md; .agents/skills/superforecasting/SKILL.md; .agents/skills/task-breakdown/SKILL.md; .agents/skills/skill-maintenance/SKILL.md; .agents/skills/therapy/SKILL.md; .agents/skills/self-improvement/SKILL.md; .agents/skills/gemba-walk/SKILL.md; .agents/skills/code-simplifier/SKILL.md; .agents/skills/production-readiness/SKILL.md; .agents/skills/idiomatic-rust/SKILL.md; .agents/skills/logic/SKILL.md; .agents/skills/tech-debt-audit/SKILL.md; kask/scripts/check-skill-lisp-forms.sh
 status: VERIFIED
 -->
@@ -916,7 +916,7 @@ Routing and discovery are model-coordinated skill behavior; they do not emit ded
 | Record key | Producer |
 |---|---|
 | `reg.skill.<skill-id>.outcome` | `SkillTool::run` records successful envelope delivery and dependency/body-resolution failures, stamped with `invoker` (`Curator`, `Zed Agent`); not-found and authorization denial remain request errors (`crates/agent/src/tools/skill_tool.rs:194-310`; `crates/zed/src/main.rs:1029-1060`). |
-| `reg.skill.<skill-id>.tool_failure` | `Thread::run_tool` records a non-`skill` tool failure while that skill is the thread's active skill (authorization failures excluded) — unclassified evidence (`crates/agent/src/thread.rs:6283@Thread::run_tool`, `:6283-6645@Thread::run_tool`, `crates/agent/src/agent.rs:6293@record_skill_tool_failure`; `crates/zed/src/main.rs:3304-3326`). |
+| `reg.skill.<skill-id>.tool_failure` | `Thread::run_tool` records a non-`skill` tool failure while that skill is the thread's active skill (authorization failures excluded) — unclassified evidence (`crates/agent/src/thread.rs:6283@Thread::run_tool`, `:6283-6645@Thread::run_tool`, `crates/agent/src/agent.rs:6335@record_skill_tool_failure`; `crates/zed/src/main.rs:3304-3326`). |
 | `reg.skill.<skill-id>.operator_feedback` | `record_skill_feedback` (Curator sessions only — the operator's evaluation during `gemba-walk` on the `Gemba walk` board, separated from execution) is the only producer; it feeds the process-global recorder (applying curator advice records no verdict) (`crates/zed/src/main.rs:3401-3428`). The payload is labeled `provenance: "model_reported"` with an optional `verdict_ref`: the Curator reports the verdict, but the tool does not natively authenticate a human. |
 
 ---
@@ -1094,7 +1094,7 @@ builds and copies the child binary.
 > - `lisp_eval` — sandboxed Lisp for skill-directed deterministic checks; no I/O/`eval`/network.
 >   Native background decode/evaluation uses `eval_sandboxed_with_cancellation`, one monotonic
 >   flag, mandatory teardown, cleanup join and publication/weak pending-owner guards; raw/pure
->   APIs are unchanged (`kask/crates/hkask-lisp/src/hkask_lisp.rs:2678@eval_sandboxed_with_cancellation`;
+>   APIs are unchanged (`kask/crates/hkask-lisp/src/hkask_lisp.rs:2682@eval_sandboxed_with_cancellation`;
 >   `crates/agent/src/tools/lisp_eval_tool.rs:483@LispEvalTool::run`). Defaults remain 100000 steps /
 >   depth 1024 (`crates/agent/src/tools/lisp_eval_tool.rs:319@default_max_steps`, `crates/agent/src/tools/lisp_eval_tool.rs:330@default_max_depth`). Titles read
 >   form only; copying/display stay foreground. [Bounds and nonpreemptible phases](../reference/lisp-eval-dialect.md#numeric-admission-and-limits)

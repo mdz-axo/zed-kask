@@ -1,7 +1,7 @@
 ---
 title: "hkask-inference — Reference"
 audience: [developers, architects, agents]
-last_updated: 2026-12-26
+last_updated: 2026-12-28
 version: "3.9.0"
 status: "Active"
 domain: "Inference"
@@ -69,6 +69,7 @@ classDiagram
         +ollama_api_key: String
         +default_model: String
         +from_env() Self
+        +chat_completions_destination(model) String
     }
     class InferenceIpcClient {
         -socket_path: Arc~PathBuf~
@@ -112,8 +113,8 @@ classDiagram
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-INF-REF
-verified_date: 2026-12-26
-verified_against: kask/crates/hkask-inference/src/config.rs:38-158; kask/crates/hkask-inference/src/inference_ipc_client.rs:386-736,1113-1269; kask/crates/hkask-inference/src/hkask_inference.rs:220-534,556-686; kask/crates/hkask-inference/src/media_router.rs:10-73
+verified_date: 2026-12-28
+verified_against: kask/crates/hkask-inference/src/config.rs:38-166; kask/crates/hkask-inference/src/inference_ipc_client.rs:386-736,1113-1269; kask/crates/hkask-inference/src/hkask_inference.rs:220-534,556-686; kask/crates/hkask-inference/src/media_router.rs:10-73
 status: VERIFIED
 -->
 
@@ -141,7 +142,7 @@ Defined at `kask/crates/hkask-inference/src/config.rs:73-92`.
 | Ollama URL/key | `http://localhost:11434`; `OLLAMA_BASE_URL`, `OLLAMA_API_KEY` | `kask/crates/hkask-inference/src/config.rs:87-88`, `kask/crates/hkask-inference/src/config.rs:94-110`, `kask/crates/hkask-inference/src/config.rs:122-137` |
 | `default_model` | Empty in `Default`; `HKASK_DEFAULT_MODEL` in `from_env` | `kask/crates/hkask-inference/src/config.rs:103-107`, `kask/crates/hkask-inference/src/config.rs:126-135` |
 
-Provider keys are read from the process environment only (`kask/crates/hkask-inference/src/config.rs:162-171,235-246`).
+Provider keys are read from the process environment only (`kask/crates/hkask-inference/src/config.rs:185-194,258-269`). `InferenceConfig::chat_completions_destination(&self, model)` resolves the provider chat-completions destination URI (ASCII case-insensitive `OpenRouter/`, `ollama/`, `RunPod/` prefixes, falling back to `default_provider`; `kask/crates/hkask-inference/src/config.rs:148-165`).
 
 ## Inference port resolution
 
@@ -258,7 +259,7 @@ flowchart TD
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-INF-WIRE
-verified_date: 2026-12-26
+verified_date: 2026-12-28
 verified_against: kask/crates/hkask-inference/src/hkask_inference.rs:220-534,556-686
 status: VERIFIED
 -->
@@ -334,8 +335,8 @@ flowchart TD
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-INF-PROVIDER
-verified_date: 2026-12-26
-verified_against: kask/crates/hkask-inference/src/config.rs:38-145; kask/crates/hkask-inference/src/openai_compat.rs:137-248; kask/crates/hkask-inference/src/hkask_inference.rs:588-686; kask/crates/kask_bridge/src/inference_chat.rs:709-743,964-967
+verified_date: 2026-12-28
+verified_against: kask/crates/hkask-inference/src/config.rs:38-166; kask/crates/hkask-inference/src/openai_compat.rs:137-248; kask/crates/hkask-inference/src/hkask_inference.rs:588-686; kask/crates/kask_bridge/src/inference_chat.rs:709-743,964-967
 status: VERIFIED
 -->
 
@@ -406,7 +407,7 @@ sequenceDiagram
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-INF-004
-verified_date: 2026-12-26
+verified_date: 2026-12-28
 verified_against: kask/crates/hkask-inference/src/hkask_inference.rs:324-401; kask/crates/hkask-inference/src/inference_ipc_client.rs:423-530; kask/crates/kask_bridge/src/inference_chat.rs:709-743,964-967
 status: VERIFIED
 -->
@@ -430,7 +431,7 @@ flowchart TD
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-INF-005
-verified_date: 2026-12-26
+verified_date: 2026-12-28
 verified_against: kask/crates/hkask-inference/src/hkask_inference.rs:220-534,643-686; kask/crates/hkask-inference/src/media_router.rs:10-73; kask/crates/hkask-inference/src/provider.rs:556-615
 status: VERIFIED
 -->

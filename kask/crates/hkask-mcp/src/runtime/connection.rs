@@ -80,8 +80,12 @@ impl ChildFailure {
 /// The supervisor's view of a server's connection state.
 #[derive(Debug)]
 pub(super) enum ConnectionState {
-    /// Connection exists and transport is open.
+    /// Connection exists, transport is open, and MCP `ping` answered within the bound.
     Healthy,
+    /// Connection exists with an open transport, but MCP `ping` timed out or failed
+    /// (live-but-hung child). Carries the probed generation so removal cannot clobber
+    /// a concurrent replacement.
+    Unresponsive(u64),
     /// Connection exists but transport has closed (keeper hasn't reaped yet).
     TransportClosed,
     /// No connection in the map (keeper reaped, or supervisor removed it).

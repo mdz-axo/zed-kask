@@ -201,6 +201,7 @@ fast	No source-shipped DB passphrase	bash kask/scripts/check-no-default-passphra
 fast	Security boundaries — unique P2.9 source seams	bash kask/scripts/check-security-boundaries.sh
 fast	Security ratchet — Nostr relay guarded transport (R-01)	bash kask/scripts/check-nostr-relay-connect-guard.sh
 fast	Security ratchet — Nostr supported dependency pair (R-02)	bash kask/scripts/check-nostr-dependency-support.sh
+fast	Production-readiness ratchet — HTTP client connect/total timeouts and bounded body reads	bash kask/scripts/check-http-client-bounds.sh
 fast	Transcript timing bounds — total u128 interpolation (BH-001/R-06)	bash kask/scripts/check-transcript-timing-bounds.sh
 fast	Curator prune scope — no full-store MCP prune	bash kask/scripts/check-curator-prune-scope.sh
 fast	Memory invariants — single write gate, schema, canonical keys, decay clock	bash kask/scripts/check-memory-invariants.sh

@@ -74,9 +74,13 @@ use thiserror::Error;
 pub const MAX_SOURCE_BYTES: usize = 65_536;
 /// Provisional H4A raw JSON env ceiling; enforced by the tool before decoding.
 pub const MAX_ENV_JSON_BYTES: usize = 1_048_576;
-/// Provisional H4A requested-work ceiling; the default remains 100,000.
+/// Default evaluation step budget for `parse`, `eval`, and `eval_sandboxed`.
+pub const DEFAULT_MAX_STEPS: u64 = 100_000;
+/// Default evaluation recursion depth budget for `parse`, `eval`, and `eval_sandboxed`.
+pub const DEFAULT_MAX_DEPTH: u64 = 1_024;
+/// Provisional H4A requested-work ceiling; the default remains `DEFAULT_MAX_STEPS`.
 pub const MAX_STEPS: u64 = 2_000_000;
-/// Provisional H4A requested-depth ceiling; the default remains 1,024.
+/// Provisional H4A requested-depth ceiling; the default remains `DEFAULT_MAX_DEPTH`.
 pub const MAX_DEPTH: u64 = 8192;
 /// Repository skill-gate source ceiling: twice the public tool ceiling.
 pub const MAX_SKILL_GATE_SOURCE_BYTES: usize = 2 * MAX_SOURCE_BYTES;
@@ -304,7 +308,7 @@ impl Env {
 pub fn parse(source: &str) -> Result<Vec<LispValue>, LispError> {
     parse_with_budget(
         source,
-        &mut EvalBudget::new(100_000, 1024),
+        &mut EvalBudget::new(DEFAULT_MAX_STEPS, DEFAULT_MAX_DEPTH),
         DEFAULT_EVAL_CEILING.source_bytes,
     )
 }
@@ -783,7 +787,7 @@ pub fn eval(env: Rc<RefCell<Env>>, form: &LispValue) -> Result<LispValue, LispEr
     // Depth 1024: recursive helpers consume 2–4 frames per list element, so
     // the former 64 overflowed at ~16 elements — real-scale validation lists
     // failed their first attempt. Infinite recursion still trips immediately.
-    let mut budget = EvalBudget::new(100000, 1024);
+    let mut budget = EvalBudget::new(DEFAULT_MAX_STEPS, DEFAULT_MAX_DEPTH);
     eval_with_budget(env, form, &mut budget)
 }
 
@@ -2663,7 +2667,7 @@ pub fn format_json_output(value: &Value) -> Result<String, LispError> {
 /// source; `env_json` keys become top-level bindings, with values converted
 /// via `from_json` (objects become association lists).
 pub fn eval_sandboxed(form: &str, env_json: &Value) -> Result<Value, LispError> {
-    eval_sandboxed_with_budget(form, env_json, 100000, 1024)
+    eval_sandboxed_with_budget(form, env_json, DEFAULT_MAX_STEPS, DEFAULT_MAX_DEPTH)
 }
 
 /// Evaluate with a per-invocation, monotonic cancellation flag.

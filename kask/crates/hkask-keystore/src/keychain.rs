@@ -186,6 +186,17 @@ impl KeychainLane {
         self.in_flight_max.load(std::sync::atomic::Ordering::SeqCst)
     }
 
+    fn lock_state(&self) -> std::sync::MutexGuard<'_, LaneState> {
+        match self.state.lock() {
+            Ok(guard) => guard,
+            Err(poisoned) => {
+                warn!("Keychain lane state lock poisoned; recovering inner state");
+                self.state.clear_poison();
+                poisoned.into_inner()
+            }
+        }
+    }
+
     /// Admit one operation before any worker thread is spawned. A free lane
     /// is taken directly; a held lane accepts up to `queue_capacity` waiters
     /// and refuses the next one with `LaneBusy`, so queued payloads and
@@ -193,7 +204,7 @@ impl KeychainLane {
     /// [`Self::acquire_hold`] on its own dedicated thread.
     fn admit(self: &std::sync::Arc<Self>) -> Result<std::sync::Arc<LaneWaiter>, LaneBusy> {
         let (permit, handoff) = std::sync::mpsc::sync_channel(1);
-        let mut state = self.state.lock().expect("keychain lane state");
+        let mut state = self.lock_state();
         let queued = state.held;
         if queued && state.waiters.len() >= self.queue_capacity {
             return Err(LaneBusy);
@@ -236,12 +247,18 @@ impl KeychainLane {
             // Wait for the direct hand-off. The permit channel has one slot
             // and `hand_off` fills it at most once, so `Ok(())` means this
             // waiter owns the lane now.
-            let handoff = waiter
+            let Some(handoff) = waiter
                 .handoff
                 .lock()
-                .expect("lane waiter handoff")
+                .unwrap_or_else(|poisoned| {
+                    warn!("Keychain lane waiter handoff lock poisoned; recovering");
+                    poisoned.into_inner()
+                })
                 .take()
-                .expect("acquire_hold called once per waiter");
+            else {
+                warn!("Keychain lane acquire_hold called more than once for a waiter");
+                return None;
+            };
             if handoff.recv().is_err() {
                 // Still queued when the caller cancelled: the sender was
                 // dropped by `cancel`, and the lane never reached us.
@@ -272,7 +289,7 @@ impl KeychainLane {
         waiter
             .cancelled
             .store(true, std::sync::atomic::Ordering::SeqCst);
-        let mut state = self.state.lock().expect("keychain lane state");
+        let mut state = self.lock_state();
         if let Some(index) = state
             .waiters
             .iter()
@@ -282,12 +299,39 @@ impl KeychainLane {
         }
     }
 
-    /// Hand the lane to the earliest live waiter, or free it. Cancelled
-    /// waiters are skipped without a send; a waiter whose thread died before
-    /// receiving surfaces as `Disconnected` and is skipped — a vanished
-    /// waiter cannot strand the lane.
-    fn hand_off(&self) {
-        let mut state = self.state.lock().expect("keychain lane state");
+    /// Release an admitted waiter whose worker thread never started (e.g., OS
+    /// thread-spawn failure). Runs under one `LaneState` lock so a concurrent
+    /// `hand_off` cannot strand the lane: if `hand_off` already popped a queued
+    /// waiter and delivered the permit into `waiter.handoff`, forward it.
+    fn abort_unstarted(&self, waiter: &std::sync::Arc<LaneWaiter>) {
+        let mut state = self.lock_state();
+        waiter
+            .cancelled
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+        if waiter.queued {
+            if let Some(index) = state
+                .waiters
+                .iter()
+                .position(|queued| queued.id == waiter.id)
+            {
+                state.waiters.remove(index);
+                return;
+            }
+            let received_permit = waiter
+                .handoff
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .take()
+                .is_some_and(|rx| rx.try_recv().is_ok());
+            if received_permit {
+                Self::hand_off_locked(&mut state);
+            }
+        } else {
+            Self::hand_off_locked(&mut state);
+        }
+    }
+
+    fn hand_off_locked(state: &mut LaneState) {
         while let Some(waiter) = state.waiters.pop_front() {
             if waiter.cancelled.load(std::sync::atomic::Ordering::SeqCst) {
                 continue;
@@ -298,6 +342,15 @@ impl KeychainLane {
             }
         }
         state.held = false;
+    }
+
+    /// Hand the lane to the earliest live waiter, or free it. Cancelled
+    /// waiters are skipped without a send; a waiter whose thread died before
+    /// receiving surfaces as `Disconnected` and is skipped — a vanished
+    /// waiter cannot strand the lane.
+    fn hand_off(&self) {
+        let mut state = self.lock_state();
+        Self::hand_off_locked(&mut state);
     }
 
     /// A cancelled waiter that already received the hand-off transfers the
@@ -410,6 +463,16 @@ async fn sleep_executor_agnostic(duration: std::time::Duration) {
     let _ = rx.await;
 }
 
+/// Spawn a dedicated keychain worker thread with the standard stack size.
+fn spawn_keychain_worker(
+    f: impl FnOnce() + Send + 'static,
+) -> std::io::Result<std::thread::JoinHandle<()>> {
+    std::thread::Builder::new()
+        .name("hkask-keystore-keychain".to_string())
+        .stack_size(KEYCHAIN_WORKER_STACK_BYTES)
+        .spawn(f)
+}
+
 /// Lane-parameterized form of [`block_on_laned_with_timeout`], so tests can
 /// exercise admission and deadline behavior on an isolated lane instead of
 /// contending for the process-wide one.
@@ -431,25 +494,24 @@ where
         Ok(waiter) => waiter,
         Err(LaneBusy) => return BoundedOutcome::Busy,
     };
-    let _cancellation = LaneCancellation {
-        lane: lane.clone(),
-        waiter: waiter.clone(),
-    };
     let (tx, rx) = std::sync::mpsc::channel();
-    std::thread::Builder::new()
-        .name("hkask-keystore-keychain".to_string())
-        .stack_size(KEYCHAIN_WORKER_STACK_BYTES)
-        .spawn(move || {
-            let Some(_hold) = lane.acquire_hold(&waiter) else {
-                return;
-            };
-            let remaining = timeout.saturating_sub(queued_at.elapsed());
-            let result =
-                run_on_worker_runtime(async move { tokio::time::timeout(remaining, future).await })
-                    .map_err(|_| ());
-            let _ = tx.send(result);
-        })
-        .expect("Failed to spawn keychain thread");
+    let worker_lane = lane.clone();
+    let worker_waiter = waiter.clone();
+    if let Err(error) = spawn_keychain_worker(move || {
+        let Some(_hold) = worker_lane.acquire_hold(&worker_waiter) else {
+            return;
+        };
+        let remaining = timeout.saturating_sub(queued_at.elapsed());
+        let result =
+            run_on_worker_runtime(async move { tokio::time::timeout(remaining, future).await })
+                .map_err(|_| ());
+        let _ = tx.send(result);
+    }) {
+        warn!(%error, "Failed to spawn keychain worker thread");
+        lane.abort_unstarted(&waiter);
+        return BoundedOutcome::SpawnFailed(error.to_string());
+    }
+    let _cancellation = LaneCancellation { lane, waiter };
     match rx.recv_timeout(timeout) {
         // The thread enforces the same budget the caller waits on, so an
         // operation-level `TimedOut` and a receive-level `TimedOut` are
@@ -503,21 +565,20 @@ where
     let queued_at = std::time::Instant::now();
     let admission = lane.admit();
     let (reply, receive) = tokio::sync::oneshot::channel();
+    let mut spawn_error: Option<String> = None;
     if let Ok(waiter) = &admission {
         let worker_lane = lane.clone();
         let worker_waiter = waiter.clone();
         let worker_key = key.clone();
-        std::thread::Builder::new()
-            .name("hkask-keystore-keychain".to_string())
-            .stack_size(KEYCHAIN_WORKER_STACK_BYTES)
-            .spawn(move || {
-                let Some(_hold) = worker_lane.acquire_hold(&worker_waiter) else {
-                    return;
-                };
-                let remaining = timeout.saturating_sub(queued_at.elapsed());
-                let output = match run_on_worker_runtime(async move {
-                    tokio::time::timeout(remaining, future).await
-                }) {
+        if let Err(error) = spawn_keychain_worker(move || {
+            let Some(_hold) = worker_lane.acquire_hold(&worker_waiter) else {
+                return;
+            };
+            let remaining = timeout.saturating_sub(queued_at.elapsed());
+            let output =
+                match run_on_worker_runtime(
+                    async move { tokio::time::timeout(remaining, future).await },
+                ) {
                     Ok(result) => result,
                     Err(_elapsed) => {
                         // Poison the keyring session epoch before releasing `_hold`
@@ -530,12 +591,20 @@ where
                         })
                     }
                 };
-                let _ = reply.send(output);
-                // `_hold` drops here: the lane hands off to the next waiter.
-            })
-            .expect("Failed to spawn keychain thread");
+            let _ = reply.send(output);
+            // `_hold` drops here: the lane hands off to the next waiter.
+        }) {
+            warn!(%error, "Failed to spawn async keychain worker thread");
+            lane.abort_unstarted(waiter);
+            spawn_error = Some(error.to_string());
+        }
     }
     async move {
+        if let Some(error) = spawn_error {
+            return Err(KeychainError::Platform(format!(
+                "failed to spawn keychain worker thread: {error}"
+            )));
+        }
         let waiter = match admission {
             Ok(waiter) => waiter,
             Err(LaneBusy) => return Err(KeychainError::Busy { key }),
@@ -569,16 +638,30 @@ static KEYRING_EPOCH: std::sync::RwLock<Option<std::sync::Arc<oo7::Keyring>>> =
     std::sync::RwLock::new(None);
 
 #[cfg(not(test))]
+fn write_keyring_epoch(value: Option<std::sync::Arc<oo7::Keyring>>) {
+    let mut guard = KEYRING_EPOCH.write().unwrap_or_else(|poisoned| {
+        warn!("Keyring epoch write lock poisoned; recovering");
+        poisoned.into_inner()
+    });
+    *guard = value;
+    KEYRING_EPOCH.clear_poison();
+}
+
+#[cfg(not(test))]
 async fn open_keyring() -> Result<std::sync::Arc<oo7::Keyring>, KeychainError> {
-    if let Some(keyring) = KEYRING_EPOCH
-        .read()
-        .expect("the keyring epoch lock")
-        .clone()
-    {
+    let cached = match KEYRING_EPOCH.read() {
+        Ok(guard) => guard.clone(),
+        Err(poisoned) => {
+            warn!("Keyring epoch read lock poisoned; forcing fresh session negotiation");
+            drop(poisoned);
+            None
+        }
+    };
+    if let Some(keyring) = cached {
         return Ok(keyring);
     }
     let keyring = std::sync::Arc::new(oo7::Keyring::new().await?);
-    *KEYRING_EPOCH.write().expect("the keyring epoch lock") = Some(keyring.clone());
+    write_keyring_epoch(Some(keyring.clone()));
     Ok(keyring)
 }
 
@@ -589,7 +672,7 @@ async fn open_keyring() -> Result<std::sync::Arc<oo7::Keyring>, KeychainError> {
 /// is a no-op: the per-thread disposable keyring has no epoch to poison.
 #[cfg(not(test))]
 fn poison_keyring_epoch() {
-    *KEYRING_EPOCH.write().expect("the keyring epoch lock") = None;
+    write_keyring_epoch(None);
 }
 
 #[cfg(test)]
@@ -680,6 +763,7 @@ enum BoundedOutcome<T> {
     TimedOut,
     Busy,
     WorkerDied,
+    SpawnFailed(String),
 }
 
 /// Run a future to completion on the dedicated keychain thread with a
@@ -760,6 +844,9 @@ where
                 "the keychain worker thread exited before completing the {operation}"
             )))
         }
+        BoundedOutcome::SpawnFailed(error) => Err(KeychainError::Platform(format!(
+            "failed to spawn keychain worker thread for {operation}: {error}"
+        ))),
     }
 }
 
@@ -770,14 +857,11 @@ where
     F::Output: Send + 'static,
 {
     let (tx, rx) = std::sync::mpsc::channel();
-    std::thread::Builder::new()
-        .name("hkask-keystore-keychain".to_string())
-        .stack_size(KEYCHAIN_WORKER_STACK_BYTES)
-        .spawn(move || {
-            let result = run_on_worker_runtime(future);
-            let _ = tx.send(result);
-        })
-        .expect("Failed to spawn keychain thread");
+    spawn_keychain_worker(move || {
+        let result = run_on_worker_runtime(future);
+        let _ = tx.send(result);
+    })
+    .expect("Failed to spawn keychain thread");
     rx
 }
 
@@ -977,6 +1061,9 @@ impl Keychain {
                         .to_string(),
                 ))
             }
+            BoundedOutcome::SpawnFailed(error) => Err(KeychainError::Platform(format!(
+                "failed to spawn keychain worker thread for read: {error}"
+            ))),
         }
     }
 
@@ -2102,6 +2189,59 @@ mod integration_tests {
             "retrieve_by_key after delete must return NotFound, got: {:?}",
             result
         );
+    }
+
+    #[test]
+    fn a_poisoned_lane_lock_recovers_without_panicking() {
+        let lane = std::sync::Arc::new(KeychainLane::new(4));
+        let poison_target = lane.clone();
+        let _ = std::thread::spawn(move || {
+            let _guard = poison_target.state.lock().expect("lock before panic");
+            panic!("intentional poison");
+        })
+        .join();
+        assert!(lane.state.is_poisoned());
+
+        let verdict = block_on_laned_with_timeout_on(
+            lane,
+            async { 42_u32 },
+            std::time::Duration::from_secs(5),
+        );
+        assert_eq!(verdict, BoundedOutcome::Answered(42));
+    }
+
+    #[test]
+    fn abort_unstarted_releases_direct_and_queued_waiters_without_stranding_the_lane() {
+        let lane = std::sync::Arc::new(KeychainLane::new(4));
+        let probe = |v: u32| {
+            block_on_laned_with_timeout_on(
+                lane.clone(),
+                async move { v },
+                std::time::Duration::from_secs(5),
+            )
+        };
+        // Direct (unqueued) waiter fails to spawn before acquire_hold runs.
+        let direct = lane.admit().expect("admit direct");
+        assert!(!direct.queued);
+        lane.abort_unstarted(&direct);
+        assert_eq!(probe(99), BoundedOutcome::Answered(99));
+
+        // Queued waiter fails to spawn while another holds the lane.
+        let holder = hold_lane_for_test(&lane);
+        let queued = lane.admit().expect("admit queued");
+        assert!(queued.queued);
+        lane.abort_unstarted(&queued);
+        drop(holder);
+        assert_eq!(probe(100), BoundedOutcome::Answered(100));
+
+        // Holder releases BEFORE abort_unstarted runs (hand_off already
+        // delivered the permit into queued_after.handoff).
+        let holder2 = hold_lane_for_test(&lane);
+        let queued_after = lane.admit().expect("admit queued_after");
+        assert!(queued_after.queued);
+        drop(holder2);
+        lane.abort_unstarted(&queued_after);
+        assert_eq!(probe(101), BoundedOutcome::Answered(101));
     }
 
     #[test]

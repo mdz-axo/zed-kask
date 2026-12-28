@@ -1,7 +1,7 @@
 ---
 title: "hkask-types — Reference"
 audience: [developers, architects, agents]
-last_updated: 2026-12-26
+last_updated: 2026-12-28
 version: "2.8.0"
 status: "Active"
 domain: "Foundation"
@@ -124,7 +124,7 @@ items are re-exported; `sql_impls` is feature-gated
 | `hashing` | `sha256_bytes`, `sha256_file` hex digest helpers | `kask/crates/hkask-types/src/hashing.rs:1-35` |
 | `hmem_ontology` | `HMemOntology` | `kask/crates/hkask-types/src/hmem_ontology.rs:35-75` |
 | `id` | sealed `Id<T>` aliases and `WebID` | `kask/crates/hkask-types/src/id/core.rs:8-178`; `kask/crates/hkask-types/src/id/webid.rs:9-107` |
-| `ifc` | information-flow labels, marks, and provenance-carrying values | `kask/crates/hkask-types/src/ifc.rs` |
+| `ifc` | information-flow labels, marks, 2D sensitivity, per-sink rollout modes, cross-sink `DenialLedger`, and provenance-carrying values | `kask/crates/hkask-types/src/ifc.rs` |
 | `json_extract` | balanced JSON extraction from model output; property tests and Kani proofs (2026-09-16) cover the extraction core | `kask/crates/hkask-types/src/json_extract.rs:47,187-269` |
 | `kanban_status` / `kanban_wire` / `media_wire` / `nostr_wire` | task lifecycle and server/tool wire constants for panels | `kask/crates/hkask-types/src/kanban_status.rs:11-71`; `kask/crates/hkask-ipc-wire/src/kanban_wire.rs:17-36`; `kask/crates/hkask-ipc-wire/src/media_wire.rs:1-15`; `kask/crates/hkask-ipc-wire/src/nostr_wire.rs:1-45` |
 | `maybe_string` | numeric-string-tolerant serde deserializers for `Option<u64>`, `Option<u32>`, `Option<f64>` | `kask/crates/hkask-types/src/maybe_string.rs:20,47,74` |
@@ -240,8 +240,8 @@ sequenceDiagram
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-TYPES-010
-verified_date: 2026-12-26
-verified_against: kask/crates/hkask-ipc-wire/src/inference_ipc.rs:1-47,114-510
+verified_date: 2026-12-28
+verified_against: kask/crates/hkask-ipc-wire/src/inference_ipc.rs:1-47,114-517
 status: VERIFIED
 -->
 
@@ -458,7 +458,7 @@ sequenceDiagram
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-TYPES-008
-verified_date: 2026-12-26
+verified_date: 2026-12-28
 verified_against: kask/crates/hkask-types/src/ocr_health.rs:1-71; kask/crates/hkask-regulation/src/sensor_provider.rs:416-418@OcrHealthSensor
 status: VERIFIED
 -->

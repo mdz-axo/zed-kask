@@ -305,6 +305,9 @@ impl MediaServer {
                     "items is empty: a layer with no items annotates nothing",
                 ));
             }
+            // Remote media download + ffprobe share the four-slot heavy
+            // operation bulkhead with the other direct media RPCs (PR-H7).
+            let _admission = self.admit_heavy_operation()?;
             admit_media_source(&request.media_path).await?;
             // ffprobe runs under a file,pipe protocol whitelist, so a
             // remote recording must be captured to a private local

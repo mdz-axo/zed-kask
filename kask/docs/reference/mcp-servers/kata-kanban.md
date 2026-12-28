@@ -1,7 +1,7 @@
 ---
 title: "Kata Kanban MCP Server Reference"
 audience: [developers, architects]
-last_updated: 2026-12-14
+last_updated: 2026-12-28
 version: "0.40.2"
 status: "Active"
 domain: "Composition"
@@ -204,7 +204,7 @@ Editor Process Only]
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-PLAN-NIP100-001
-verified_date: 2026-12-16
+verified_date: 2026-12-28
 verified_against: kask/crates/hkask-kanban-nostr/Cargo.toml; kask/mcp-servers/hkask-mcp-kata-kanban/src/hkask_mcp_kata_kanban.rs; kask/mcp-servers/hkask-mcp-nostr-client/src/hkask_mcp_nostr_client.rs
 status: VERIFIED
 -->

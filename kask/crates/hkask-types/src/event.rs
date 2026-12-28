@@ -429,6 +429,8 @@ pub enum SpanKind {
     InferenceCircuitTransition,
     /// A later observation found the circuit recovered: `reg.inference.observed_recovery`.
     InferenceObservedRecovery,
+    /// Completed agent turn execution cost (tokens, duration, rework): `reg.agent.turn_cost`.
+    TurnExecutionCost,
 }
 
 impl SpanKind {
@@ -444,6 +446,7 @@ impl SpanKind {
             SpanKind::InterventionOutcome => ("reg.outcome", "intervention"),
             SpanKind::InferenceCircuitTransition => ("reg.inference", "circuit_transition"),
             SpanKind::InferenceObservedRecovery => ("reg.inference", "observed_recovery"),
+            SpanKind::TurnExecutionCost => ("reg.agent", "turn_cost"),
         }
     }
 }
@@ -556,6 +559,7 @@ mod tests {
             SpanKind::InterventionOutcome,
             SpanKind::InferenceCircuitTransition,
             SpanKind::InferenceObservedRecovery,
+            SpanKind::TurnExecutionCost,
         ] {
             let span = Span::from_kind(kind);
             assert!(

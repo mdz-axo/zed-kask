@@ -131,6 +131,11 @@ mod env_isolation_tests {
                  allowlist in kask_bridge::mcp_servers instead"
             );
         }
+        assert!(
+            !PASSTHROUGH_ENV_VARS.contains(&"DBUS_SESSION_BUS_ADDRESS")
+                && !PASSTHROUGH_ENV_VARS.contains(&"DISPLAY"),
+            "desktop session bus / display handles must not pass through globally to MCP children"
+        );
     }
 }
 
@@ -540,6 +545,41 @@ mod reconnect_path_tests {
         assert!(
             runtime.entries.read().await.is_empty(),
             "the supervisor failure path must not re-create the entry"
+        );
+    }
+
+    #[tokio::test]
+    async fn rpc_circuit_opens_after_repeated_timeouts_and_resets_on_success() {
+        let runtime = McpRuntime::new();
+        runtime
+            .entries
+            .write()
+            .await
+            .insert("hung-server".to_string(), ServerEntry::default());
+
+        for _ in 0..DEFAULT_MAX_CONSECUTIVE_RPC_TIMEOUTS.saturating_sub(1) {
+            runtime.record_rpc_timeout("hung-server").await;
+            assert!(
+                runtime.check_rpc_circuit("hung-server").await.is_ok(),
+                "circuit must stay closed below threshold"
+            );
+        }
+
+        runtime.record_rpc_timeout("hung-server").await;
+        match runtime.check_rpc_circuit("hung-server").await {
+            Err(DispatchError::CircuitOpen(msg)) => {
+                assert!(
+                    msg.contains("RPC circuit breaker open"),
+                    "unexpected error message: {msg}"
+                );
+            }
+            _ => panic!("expected CircuitOpen error at threshold"),
+        }
+
+        runtime.reset_rpc_circuit("hung-server").await;
+        assert!(
+            runtime.check_rpc_circuit("hung-server").await.is_ok(),
+            "reset must close the RPC circuit"
         );
     }
 
@@ -1321,6 +1361,89 @@ mod metering_tests {
             records[1].1.get("agent_id").is_none(),
             "non-thread-routed calls must omit the agent dimension"
         );
+        assert!(
+            records[0]
+                .1
+                .get("duration_ms")
+                .and_then(Value::as_u64)
+                .is_some(),
+            "ToolCompleted observation must record wall-clock duration_ms"
+        );
+        assert!(
+            records[0]
+                .1
+                .get("error_kind")
+                .and_then(Value::as_str)
+                .is_some(),
+            "failed ToolCompleted observation must record structured error_kind"
+        );
+    }
+
+    #[test]
+    fn tool_completed_observation_forwards_in_band_usage_and_omits_null_usage() {
+        let with_usage = serde_json::json!({
+            "content": {"ok": true},
+            "duration_ms": 42,
+            "usage": {"calls": 1, "prompt_tokens": 120, "completion_tokens": 30, "total_tokens": 150, "reported": true}
+        });
+        let obs = build_tool_completed_observation(
+            "research",
+            "web_search",
+            Some("Curator"),
+            45,
+            Some(&with_usage),
+            None,
+        );
+        assert_eq!(obs["status"], "success");
+        assert_eq!(obs["duration_ms"], 45);
+        assert_eq!(obs["usage"]["total_tokens"], 150);
+        assert!(obs.get("error_kind").is_none());
+
+        let null_usage = serde_json::json!({"content": {}, "usage": null});
+        let obs_no_usage = build_tool_completed_observation(
+            "kata-kanban",
+            "kanban_board_list",
+            None,
+            7,
+            Some(&null_usage),
+            None,
+        );
+        assert!(obs_no_usage.get("usage").is_none());
+
+        // Non-envelope domain payload with a top-level "usage" field (no "content")
+        // must not be misclassified as nested inference usage.
+        let domain_usage = serde_json::json!({"usage": {"cpu_pct": 80}});
+        let obs_domain = build_tool_completed_observation(
+            "external",
+            "stats",
+            None,
+            9,
+            Some(&domain_usage),
+            None,
+        );
+        assert!(obs_domain.get("usage").is_none());
+    }
+
+    #[tokio::test]
+    async fn event_sink_getter_reflects_post_construction_upgrade() {
+        let ledger = Arc::new(RwLock::new(RegulationLedger::with_threshold(100)));
+        let cyber = Arc::new(RwLock::new(CyberneticsLoop::new(ledger)));
+        let initial_sink = Arc::new(ObservationSink::default());
+        let upgraded_sink = Arc::new(ObservationSink::default());
+        let runtime = McpRuntime::new().with_governance(cyber, initial_sink.clone());
+
+        runtime.set_event_sink(upgraded_sink.clone());
+        let active = runtime.event_sink().expect("governance sink present");
+        let rec = hkask_types::event::RegulationRecord::new(
+            WebID::for_agent_name("Curator"),
+            hkask_types::event::Span::from_kind(hkask_types::event::SpanKind::TurnExecutionCost),
+            hkask_types::event::CyclePhase::Act,
+            serde_json::json!({"duration_ms": 10}),
+            0,
+        );
+        active.persist(&rec).expect("persist succeeds");
+        assert_eq!(initial_sink.0.lock().unwrap().len(), 0);
+        assert_eq!(upgraded_sink.0.lock().unwrap().len(), 1);
     }
 
     /// An agent that has exhausted its per-window ceiling is refused with

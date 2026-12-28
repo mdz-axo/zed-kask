@@ -955,6 +955,69 @@ pub(crate) fn ifc_wallet_verdict(
     )
 }
 
+fn read_wallet_policy_and_ifc(
+    cx: &mut AsyncApp,
+) -> (
+    hkask_wallet_core::SpendCapPolicy,
+    bool,
+    hkask_types::ifc::SinkRolloutConfig,
+) {
+    cx.update(|cx| {
+        let settings = KaskSettings::get_global(cx);
+        (
+            settings.wallet.to_spend_cap_policy(),
+            settings.security.ifc_enabled,
+            settings.security.ifc_sink_rollout.clone(),
+        )
+    })
+}
+
+fn enforce_wallet_ifc_precheck(
+    ifc_enabled: bool,
+    ifc_sink_rollout: &hkask_types::ifc::SinkRolloutConfig,
+    calling_actor: Option<&str>,
+    target_key: &str,
+    operation_label: &str,
+) -> Result<(), InferenceErrorPayload> {
+    let ifc_verdict = ifc_wallet_verdict(
+        ifc_enabled,
+        ifc_sink_rollout,
+        hkask_types::ifc::call_context_bounds_for_actor(calling_actor),
+        calling_actor,
+        target_key,
+    );
+    if ifc_verdict == hkask_types::ifc::IfcEnforcedVerdict::Deny {
+        return Err(refusal(
+            "PolicyDenied",
+            format!(
+                "IFC policy blocked {operation_label}: session locked out after repeated hard denials"
+            ),
+        ));
+    }
+    Ok(())
+}
+
+fn record_wallet_ifc_prompt_outcome(
+    ifc_enabled: bool,
+    ifc_sink_rollout: &hkask_types::ifc::SinkRolloutConfig,
+    calling_actor: Option<&str>,
+    target_key: &str,
+    prompt_res: &Result<(), InferenceErrorPayload>,
+) {
+    if ifc_enabled
+        && ifc_sink_rollout.mode_for(hkask_types::ifc::SensitiveSink::WalletSpendOrRestore)
+            == hkask_types::ifc::SinkRolloutMode::Enforce
+    {
+        match prompt_res {
+            Ok(()) => hkask_types::ifc::record_approved_for_actor(calling_actor),
+            Err(err) if err.code == "Cancelled" => {
+                hkask_types::ifc::record_denial_for_actor(calling_actor, target_key, true);
+            }
+            Err(_) => {}
+        }
+    }
+}
+
 async fn handle_with_state(
     request: WalletApprovalRequest,
     ledger: &Mutex<RollingSpendLedger>,
@@ -972,7 +1035,7 @@ async fn handle_with_state(
         reply,
     } = request;
     tracing::debug!(
-        target: "reg.wallet",
+        target: "hkask.wallet",
         calling_actor = ?calling_actor,
         "handling wallet approval request"
     );
@@ -1037,29 +1100,16 @@ async fn dispatch_operation(
             )?;
             refuse_nwc_spend_with_hard_fee_cap(&intent)?;
 
-            let (policy, ifc_enabled, ifc_sink_rollout) = cx.update(|cx| {
-                let settings = KaskSettings::get_global(cx);
-                (
-                    settings.wallet.to_spend_cap_policy(),
-                    settings.security.ifc_enabled,
-                    settings.security.ifc_sink_rollout.clone(),
-                )
-            });
+            let (policy, ifc_enabled, ifc_sink_rollout) = read_wallet_policy_and_ifc(cx);
 
             let wallet_target_key = format!("wallet:{:?}:{}", intent.rail, intent.destination_hash);
-            let ifc_verdict = ifc_wallet_verdict(
+            enforce_wallet_ifc_precheck(
                 ifc_enabled,
                 &ifc_sink_rollout,
-                hkask_types::ifc::call_context_bounds_for_actor(calling_actor),
                 calling_actor,
                 &wallet_target_key,
-            );
-            if ifc_verdict == hkask_types::ifc::IfcEnforcedVerdict::Deny {
-                return Err(refusal(
-                    "PolicyDenied",
-                    "IFC policy blocked wallet spend: session locked out after repeated hard denials",
-                ));
-            }
+                "wallet spend",
+            )?;
 
             // 1. Pre-modal policy + rolling 24h cap check (pure — no keychain read).
             let remaining_after = {
@@ -1088,22 +1138,13 @@ async fn dispatch_operation(
                 cx,
             )
             .await;
-            if ifc_enabled
-                && ifc_sink_rollout.mode_for(hkask_types::ifc::SensitiveSink::WalletSpendOrRestore)
-                    == hkask_types::ifc::SinkRolloutMode::Enforce
-            {
-                match &prompt_res {
-                    Ok(()) => hkask_types::ifc::record_approved_for_actor(calling_actor),
-                    Err(err) if err.code == "Cancelled" => {
-                        hkask_types::ifc::record_denial_for_actor(
-                            calling_actor,
-                            &wallet_target_key,
-                            true,
-                        );
-                    }
-                    Err(_) => {}
-                }
-            }
+            record_wallet_ifc_prompt_outcome(
+                ifc_enabled,
+                &ifc_sink_rollout,
+                calling_actor,
+                &wallet_target_key,
+                &prompt_res,
+            );
             prompt_res?;
 
             // 4. Only AFTER explicit operator approval: re-establish every
@@ -1128,7 +1169,18 @@ async fn dispatch_operation(
                 crate::delegation_grants::WALLET_SPEND_APPROVE,
                 "the wallet_spend_approve grant was revoked before WoN settlement approval",
             )?;
-            let policy = cx.update(|cx| KaskSettings::get_global(cx).wallet.to_spend_cap_policy());
+            let (policy, ifc_enabled, ifc_sink_rollout) = read_wallet_policy_and_ifc(cx);
+            let wallet_target_key = format!(
+                "wallet:{:?}:{}",
+                won.intent.rail, won.intent.destination_hash
+            );
+            enforce_wallet_ifc_precheck(
+                ifc_enabled,
+                &ifc_sink_rollout,
+                calling_actor,
+                &wallet_target_key,
+                "WoN settlement approval",
+            )?;
             if won.intent.network != policy.network {
                 return Err(refusal(
                     "PolicyDenied",
@@ -1141,9 +1193,12 @@ async fn dispatch_operation(
             // Enforce mainnet_enabled, per-transaction, fee, and rolling
             // daily caps before showing the operator the settlement.
             {
-                let ledger = ledger
-                    .lock()
-                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+                let ledger = ledger.lock().map_err(|_| {
+                    refusal(
+                        "Unavailable",
+                        "wallet spend ledger mutex poisoned; failing closed",
+                    )
+                })?;
                 ledger
                     .check_policy(&policy, &won.intent, current_unix_secs())
                     .map_err(policy_refusal_to_ipc)?;
@@ -1151,7 +1206,7 @@ async fn dispatch_operation(
             let message = won_settlement_approval_message(&won);
             let detail = won_settlement_approval_detail(&won);
             let approve_label = approve_button_label(won.intent.amount.as_u64());
-            prompt_active_window(
+            let prompt_res = prompt_active_window(
                 &message,
                 &detail,
                 &approve_label,
@@ -1159,7 +1214,15 @@ async fn dispatch_operation(
                 "the operator declined the WoN settlement; no transaction was approved",
                 cx,
             )
-            .await?;
+            .await;
+            record_wallet_ifc_prompt_outcome(
+                ifc_enabled,
+                &ifc_sink_rollout,
+                calling_actor,
+                &wallet_target_key,
+                &prompt_res,
+            );
+            prompt_res?;
 
             require_grant(
                 grant,
@@ -1188,7 +1251,15 @@ async fn dispatch_operation(
                 crate::delegation_grants::WALLET_SPEND_APPROVE,
                 "the wallet_spend_approve grant was revoked before seed restore confirmation",
             )?;
-            let policy = cx.update(|cx| KaskSettings::get_global(cx).wallet.to_spend_cap_policy());
+            let (policy, ifc_enabled, ifc_sink_rollout) = read_wallet_policy_and_ifc(cx);
+            let wallet_target_key = format!("wallet:restore:{}", restore.destination_hash);
+            enforce_wallet_ifc_precheck(
+                ifc_enabled,
+                &ifc_sink_rollout,
+                calling_actor,
+                &wallet_target_key,
+                "wallet seed restore",
+            )?;
             validate_restore_policy(&restore, &policy)?;
 
             let message = format!(
@@ -1201,7 +1272,7 @@ async fn dispatch_operation(
                 restore.network.display_upper(),
                 restore.mint_url,
             );
-            prompt_active_window(
+            let prompt_res = prompt_active_window(
                 &message,
                 &detail,
                 "Approve Restore",
@@ -1209,7 +1280,15 @@ async fn dispatch_operation(
                 "the operator declined the seed restore; nothing changed",
                 cx,
             )
-            .await?;
+            .await;
+            record_wallet_ifc_prompt_outcome(
+                ifc_enabled,
+                &ifc_sink_rollout,
+                calling_actor,
+                &wallet_target_key,
+                &prompt_res,
+            );
+            prompt_res?;
 
             // Re-check authority and policy after the dialog: either may have
             // changed while the operator was deciding.
@@ -1220,18 +1299,26 @@ async fn dispatch_operation(
             )?;
             let policy = cx.update(|cx| KaskSettings::get_global(cx).wallet.to_spend_cap_policy());
             validate_restore_policy(&restore, &policy)?;
+            let now_secs = current_unix_secs();
 
-            let remaining_daily = ledger
-                .lock()
-                .ok()
-                .and_then(|g| g.spent_in_window(now_secs).ok())
-                .map(|spent| {
-                    policy
-                        .daily_cap_sats
-                        .as_u64()
-                        .saturating_sub(spent.as_u64())
-                })
-                .unwrap_or(policy.daily_cap_sats.as_u64());
+            let remaining_daily = {
+                let guard = ledger.lock().map_err(|_| {
+                    refusal(
+                        "Unavailable",
+                        "wallet spend ledger mutex poisoned; failing closed",
+                    )
+                })?;
+                guard
+                    .spent_in_window(now_secs)
+                    .ok()
+                    .map(|spent| {
+                        policy
+                            .daily_cap_sats
+                            .as_u64()
+                            .saturating_sub(spent.as_u64())
+                    })
+                    .unwrap_or(policy.daily_cap_sats.as_u64())
+            };
             let wire = WalletSpendApprovalWire {
                 approval_id: format!("restore-{}", uuid::Uuid::new_v4()),
                 intent_id: restore.intent_id,
@@ -1240,7 +1327,8 @@ async fn dispatch_operation(
                 destination_hash: restore.destination_hash,
                 network: restore.network.as_str().to_string(),
                 rail: "cashu".to_string(),
-                expires_at: now_secs + hkask_wallet_core::policy::APPROVAL_RECEIPT_TTL_SECS,
+                expires_at: now_secs
+                    .saturating_add(hkask_wallet_core::policy::APPROVAL_RECEIPT_TTL_SECS),
                 mac_hex: "00".repeat(32),
                 remaining_daily_cap_sats: remaining_daily,
                 nwc_preimage: None,

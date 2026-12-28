@@ -261,9 +261,104 @@ pub fn is_hardcoded_destructive_rm(command: &str) -> bool {
 /// (e.g. a quoted filename `"my / file"` stays one token rather than splitting
 /// into `["my", "/", "file"]`, GI-159).
 pub fn is_hardcoded_destructive_rm_tokens(tokens: &[String]) -> bool {
-    let Some(rm_ix) = find_rm_command_index(&tokens) else {
+    is_hardcoded_destructive_rm_tokens_depth(tokens, 0)
+}
+
+const MAX_WRAPPER_DEPTH: usize = 4;
+
+fn is_hardcoded_destructive_rm_script_depth(script: &str, depth: usize) -> bool {
+    if depth > MAX_WRAPPER_DEPTH {
+        return true;
+    }
+    // Check each compound segment (`;`, `&&`, `||`, newline) so scripts like
+    // `sh -c "echo ok && rm -rf /"` are inspected thoroughly.
+    for segment in split_script_segments(script) {
+        let segment = segment.trim();
+        if segment.is_empty() {
+            continue;
+        }
+        let Some(inner_tokens) = tokenize_posix_command(segment) else {
+            return true;
+        };
+        if is_hardcoded_destructive_rm_tokens_depth(&inner_tokens, depth + 1) {
+            return true;
+        }
+    }
+    false
+}
+
+fn split_script_segments(script: &str) -> Vec<String> {
+    let mut segments = Vec::new();
+    let mut current = String::new();
+    let mut chars = script.chars().peekable();
+    let mut in_single = false;
+    let mut in_double = false;
+    while let Some(c) = chars.next() {
+        if in_single {
+            if c == '\'' {
+                in_single = false;
+            }
+            current.push(c);
+            continue;
+        }
+        if in_double {
+            if c == '\\' {
+                current.push(c);
+                if let Some(next) = chars.next() {
+                    current.push(next);
+                }
+                continue;
+            }
+            if c == '"' {
+                in_double = false;
+            }
+            current.push(c);
+            continue;
+        }
+        match c {
+            '\'' => {
+                in_single = true;
+                current.push(c);
+            }
+            '"' => {
+                in_double = true;
+                current.push(c);
+            }
+            '\\' => {
+                current.push(c);
+                if let Some(next) = chars.next() {
+                    current.push(next);
+                }
+            }
+            ';' | '\n' => {
+                segments.push(std::mem::take(&mut current));
+            }
+            '&' | '|' => {
+                if chars.peek() == Some(&c) {
+                    chars.next();
+                }
+                segments.push(std::mem::take(&mut current));
+            }
+            _ => current.push(c),
+        }
+    }
+    if !current.is_empty() {
+        segments.push(current);
+    }
+    segments
+}
+
+fn is_hardcoded_destructive_rm_tokens_depth(tokens: &[String], depth: usize) -> bool {
+    if depth > MAX_WRAPPER_DEPTH {
+        return false;
+    }
+    let Some(rm_ix) = find_rm_command_index(tokens, depth) else {
         return false;
     };
+    if rm_ix == usize::MAX {
+        // Recursive inner-payload check (`env -S` or `sh -c`) already matched.
+        return true;
+    }
 
     let mut past_double_dash = false;
     for arg in &tokens[rm_ix + 1..] {
@@ -281,7 +376,7 @@ pub fn is_hardcoded_destructive_rm_tokens(tokens: &[String]) -> bool {
     false
 }
 
-fn find_rm_command_index(tokens: &[String]) -> Option<usize> {
+fn find_rm_command_index(tokens: &[String], depth: usize) -> Option<usize> {
     let mut ix = 0;
     while ix < tokens.len() {
         let tok = &tokens[ix];
@@ -297,11 +392,50 @@ fn find_rm_command_index(tokens: &[String]) -> Option<usize> {
         if base.eq_ignore_ascii_case("rm") {
             return Some(ix);
         }
-        // Step past transparent command wrappers (`sudo`, `env`, `command`),
-        // their flags, and any separate flag arguments (e.g. `sudo -u root`,
-        // `env -C /tmp`).
         let lower = base.to_ascii_lowercase();
-        if matches!(lower.as_str(), "sudo" | "env" | "command") {
+
+        // Inspect POSIX shell `-c` payloads (`sh -c "rm -rf /"`, `bash -lc ...`).
+        if matches!(lower.as_str(), "sh" | "bash" | "zsh" | "dash" | "ksh") {
+            ix += 1;
+            while ix < tokens.len() {
+                let flag = &tokens[ix];
+                if flag == "--" {
+                    break;
+                }
+                if !flag.starts_with('-') || flag == "-" {
+                    break;
+                }
+                if flag == "-c"
+                    || (flag.starts_with('-') && !flag.starts_with("--") && flag[1..].contains('c'))
+                {
+                    if let Some(script) = tokens.get(ix + 1) {
+                        if is_hardcoded_destructive_rm_script_depth(script, depth) {
+                            return Some(usize::MAX);
+                        }
+                    }
+                    return None;
+                }
+                ix += 1;
+            }
+            return None;
+        }
+
+        // Step past transparent command wrappers (`sudo`, `env`, `command`,
+        // `exec`, `nohup`, `nice`, `doas`, `time`, `timeout`, `busybox`),
+        // their flags, and any separate flag arguments.
+        if matches!(
+            lower.as_str(),
+            "sudo"
+                | "env"
+                | "command"
+                | "exec"
+                | "nohup"
+                | "nice"
+                | "doas"
+                | "time"
+                | "timeout"
+                | "busybox"
+        ) {
             ix += 1;
             while ix < tokens.len() {
                 let flag = &tokens[ix];
@@ -312,17 +446,66 @@ fn find_rm_command_index(tokens: &[String]) -> Option<usize> {
                 if !flag.starts_with('-') || flag == "-" {
                     break;
                 }
+                if lower == "env" {
+                    if let Some(payload) = flag.strip_prefix("--split-string=") {
+                        if is_hardcoded_destructive_rm_script_depth(payload, depth) {
+                            return Some(usize::MAX);
+                        }
+                        ix += 1;
+                        continue;
+                    }
+                    if flag == "--split-string" || short_cluster_ends_with(flag, 'S') {
+                        if let Some(payload) = tokens.get(ix + 1) {
+                            if is_hardcoded_destructive_rm_script_depth(payload, depth) {
+                                return Some(usize::MAX);
+                            }
+                        }
+                        ix += 2;
+                        continue;
+                    }
+                    if let Some(attached) = short_cluster_attached_arg(flag, 'S') {
+                        if is_hardcoded_destructive_rm_script_depth(attached, depth) {
+                            return Some(usize::MAX);
+                        }
+                        ix += 1;
+                        continue;
+                    }
+                }
                 let takes_arg = wrapper_flag_takes_separate_arg(lower.as_str(), flag);
                 ix += 1;
                 if takes_arg && ix < tokens.len() {
                     ix += 1;
                 }
             }
+            // `timeout [OPTION] DURATION COMMAND [ARG]...` takes a positional duration.
+            if lower == "timeout" && ix < tokens.len() {
+                ix += 1;
+            }
             continue;
         }
         return None;
     }
     None
+}
+
+fn short_cluster_ends_with(flag: &str, target: char) -> bool {
+    let Some(short) = flag.strip_prefix('-') else {
+        return false;
+    };
+    if short.starts_with('-') {
+        return false;
+    }
+    short_cluster_takes_separate_arg(flag, |c| c == target)
+}
+
+fn short_cluster_attached_arg(flag: &str, target: char) -> Option<&str> {
+    let short = flag.strip_prefix('-')?;
+    if short.starts_with('-') {
+        return None;
+    }
+    let idx = short.find(target)?;
+    let rest = &short[idx + target.len_utf8()..];
+    if rest.is_empty() { None } else { Some(rest) }
 }
 
 fn wrapper_flag_takes_separate_arg(wrapper: &str, flag: &str) -> bool {
@@ -363,6 +546,22 @@ fn wrapper_flag_takes_separate_arg(wrapper: &str, flag: &str) -> bool {
                 short_cluster_takes_separate_arg(flag, |c| matches!(c, 'u' | 'C' | 'S' | 'P'))
             }
         }
+        "nice" => {
+            if let Some(long) = flag.strip_prefix("--") {
+                long == "adjustment"
+            } else {
+                short_cluster_takes_separate_arg(flag, |c| c == 'n')
+            }
+        }
+        "doas" => short_cluster_takes_separate_arg(flag, |c| matches!(c, 'u' | 'C')),
+        "timeout" => {
+            if let Some(long) = flag.strip_prefix("--") {
+                matches!(long, "kill-after" | "signal")
+            } else {
+                short_cluster_takes_separate_arg(flag, |c| matches!(c, 'k' | 's'))
+            }
+        }
+        "exec" => short_cluster_takes_separate_arg(flag, |c| c == 'a'),
         _ => false,
     }
 }
@@ -531,6 +730,17 @@ mod tests {
             "env -u HOME rm -rf /",
             "env -iC /tmp rm -rf /",
             "env --chdir /tmp FOO=1 rm -rf /",
+            "env -S \"rm -rf /\"",
+            "env --split-string=\"rm -rf /\"",
+            "env --split-string \"rm -rf /\"",
+            "sh -c 'rm -rf /'",
+            "bash -lc 'echo ok && rm -rf /'",
+            "exec rm -rf /",
+            "nohup rm -rf /",
+            "nice -n 10 rm -rf /",
+            "doas -u root rm -rf /",
+            "timeout 5 rm -rf /",
+            "busybox rm -rf /",
             "command -p -- rm -rf /",
             "rm -rf ${HOME}/foo/..",
             "rm -rf .",
@@ -551,6 +761,9 @@ mod tests {
             "rm -rf $HOME/cache",
             "echo rm -rf /",
             "git rm foo.txt",
+            "sh -c 'rm -rf /tmp/foo'",
+            "env -S \"echo hello\"",
+            "timeout 5 ls",
         ] {
             assert!(
                 !is_hardcoded_destructive_rm(safe),

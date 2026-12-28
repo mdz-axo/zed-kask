@@ -212,11 +212,15 @@ runs, with `remaining_runs` measured against the same ceiling
 (`kask/crates/hkask-experimentation/src/read_model.rs:21-64`). A variant read returns its parent experiment's review, matching
 reliability semantics. The snapshot does not rank a winner, recommend
 adoption, authenticate report references, or turn declared assumptions into
-verified facts. Population summaries add only `continues_experiment_id`.
-`population_query` lists compact summaries
+verified facts. Population summaries carry `continues_experiment_id` plus
+optional operational health metadata (`expected_progress_interval_days`,
+`block_reason`). `population_query` lists compact summaries
 (`id`, `hypothesis`, `layer`, `status`, `created_at`, `max_runs`,
-`prediction`, optional `linked_goal_id`, optional `continues_experiment_id`),
-newest first (50 by default, at most 200) — the registry's population view
+`prediction`, optional `linked_goal_id`, optional `continues_experiment_id`,
+optional `expected_progress_interval_days`, optional `block_reason`) alongside
+a top-level `blocked_queue_depth` map counting blocked running experiments by
+reason, newest first (50 by default, at most 200) — the registry's population
+view
 for the algedonic agenda and the curator's ORIENT.
 
 Every tool refuses an unknown parameter, and the closed vocabularies (layer,
@@ -275,8 +279,8 @@ erDiagram
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-PLAN-EXPERIMENTATION-READMODEL-001
-verified_date: 2026-12-16
-verified_against: kask/crates/hkask-experimentation/src/read_model.rs:79; kask/crates/hkask-experimentation/src/review.rs:90; kask/crates/hkask-experimentation/src/reliability.rs:122; kask/crates/hkask-experimentation/src/store.rs:1361; kask/mcp-servers/hkask-mcp-experimentation/src/server.rs:577,647
+verified_date: 2026-12-27
+verified_against: kask/crates/hkask-experimentation/src/read_model.rs; kask/crates/hkask-experimentation/src/review.rs; kask/crates/hkask-experimentation/src/reliability.rs; kask/crates/hkask-experimentation/src/store.rs; kask/mcp-servers/hkask-mcp-experimentation/src/server.rs
 status: VERIFIED
 -->
 
@@ -314,11 +318,16 @@ status: VERIFIED
   refused by the rmcp layer before the handler runs and carries no kind on
   the wire.
 - **Health snapshot**: `ExperimentationStore::health_snapshot` returns, per
-  experiment, its status, creation time, run ceiling and recorded runs
-  (fitness records plus final evaluations — the sum the budget refusal
-  uses). Its one reader is the editor's cybernetics loop
-  (`kask_bridge` `experimentation_health_bridge.rs`, seam D87), through
-  `stuck_running`.
+  experiment, its status, creation time, `last_activity_at` (latest of
+  creation, variant registration, seal, fitness record, final evaluation, or
+  dispatch receipt), run ceiling, `recorded_runs` (fitness records plus final
+  evaluations plus dispatch receipts — the sum the budget refusal uses),
+  optional `expected_progress_interval_days` (default 7 days when undeclared),
+  and optional `block_reason` (`operator_decision` | `resource_budget` |
+  `external_dependency`). Its one reader is the editor's cybernetics loop
+  (`kask_bridge` `experimentation_health_bridge.rs`, seam D87): `stuck_running`
+  excludes blocked running experiments, while `blocked_running` and
+  `blocked_queue_depth` surface decision/resource queue depth separately.
 - **Shared rubric authority**: `Authority` is re-exported from `hkask-rubric`
   (`kask/crates/hkask-experimentation/src/types.rs:119-133`);
   `Rubric::authority_class` parses the pinned class

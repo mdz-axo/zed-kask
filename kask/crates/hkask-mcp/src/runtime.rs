@@ -249,6 +249,13 @@ fn resolve_u32_env(var: &str, default: u32) -> u32 {
 
 /// Resolved MCP runtime tuning parameters. Read once at first server launch
 /// and cached for the process lifetime.
+/// Default deadline for one supervisor MCP `ping` readiness probe.
+const DEFAULT_HEALTH_PING_TIMEOUT: Duration = Duration::from_secs(5);
+/// Default consecutive RPC timeouts before opening a server's fast-fail RPC circuit.
+const DEFAULT_MAX_CONSECUTIVE_RPC_TIMEOUTS: u32 = 3;
+/// Default cooldown while a server's RPC timeout circuit is open.
+const DEFAULT_RPC_CIRCUIT_OPEN_DURATION: Duration = Duration::from_secs(30);
+
 #[derive(Clone, Debug)]
 struct McpRuntimeConfig {
     reconnect_cooldown: Duration,
@@ -258,8 +265,11 @@ struct McpRuntimeConfig {
     startup_initial_backoff: Duration,
     startup_max_backoff: Duration,
     health_check_interval: Duration,
+    health_ping_timeout: Duration,
     max_consecutive_health_failures: u32,
     call_timeout: Duration,
+    max_consecutive_rpc_timeouts: u32,
+    rpc_circuit_open_duration: Duration,
 }
 
 impl Default for McpRuntimeConfig {
@@ -293,6 +303,7 @@ impl Default for McpRuntimeConfig {
                 "HKASK_MCP_HEALTH_CHECK_INTERVAL_SECS",
                 DEFAULT_HEALTH_CHECK_INTERVAL,
             ),
+            health_ping_timeout: DEFAULT_HEALTH_PING_TIMEOUT,
             max_consecutive_health_failures: resolve_u32_env(
                 "HKASK_MCP_MAX_HEALTH_FAILURES",
                 DEFAULT_MAX_CONSECUTIVE_HEALTH_FAILURES,
@@ -301,6 +312,8 @@ impl Default for McpRuntimeConfig {
                 "HKASK_MCP_CALL_TIMEOUT_SECS",
                 DEFAULT_CALL_TIMEOUT,
             ),
+            max_consecutive_rpc_timeouts: DEFAULT_MAX_CONSECUTIVE_RPC_TIMEOUTS,
+            rpc_circuit_open_duration: DEFAULT_RPC_CIRCUIT_OPEN_DURATION,
         }
     }
 }
@@ -348,9 +361,11 @@ struct McpServer {
 ///   distributions that rely on them.
 ///
 /// Deliberately absent: every `*_API_KEY`, `HKASK_DB_PASSPHRASE`,
-/// and every other secret. A server that needs one of
-/// those must declare it in its credential allowlist
-/// (`kask_bridge::mcp_servers`), which is the point of the boundary.
+/// `DBUS_SESSION_BUS_ADDRESS`, `DISPLAY`, and every other secret or desktop
+/// session bus handle. A server that needs a credential must declare it in its
+/// credential allowlist (`kask_bridge::mcp_servers`); passing D-Bus/X11 into
+/// every child would let any low-privilege server query Secret Service /
+/// KWallet directly.
 pub(crate) const PASSTHROUGH_ENV_VARS: &[&str] = &[
     "PATH",
     "HOME",
@@ -364,15 +379,6 @@ pub(crate) const PASSTHROUGH_ENV_VARS: &[&str] = &[
     "TZ",
     "SSL_CERT_FILE",
     "SSL_CERT_DIR",
-    // D-Bus session bus address — required by the `keyring` crate's Secret
-    // Service backend on Linux. Without it, `Keychain::retrieve_by_key`
-    // blocks indefinitely in child processes after `env_clear()`. The governed
-    // MCP runtime injects credentials as env vars (checked first by
-    // `resolve_credential`). The DB passphrase keychain fallback path needs
-    // D-Bus to avoid a hang when the env var is absent.
-    "DBUS_SESSION_BUS_ADDRESS",
-    // X11 display — required by some keychain backends (e.g. kwallet) on Linux.
-    "DISPLAY",
 ];
 
 /// Grace window between SIGTERM and SIGKILL on Unix process-group teardown,
@@ -429,6 +435,11 @@ struct ServerEntry {
     reconnect_pacing: ReconnectPacing,
     /// Consecutive health-check failures (circuit-breaker input).
     health_failures: u32,
+    /// Consecutive RPC call timeouts on this server (PR-H1 RPC circuit breaker).
+    consecutive_rpc_timeouts: u32,
+    /// While `Some(until)` with `Instant::now() < until`, `dispatch` fails fast
+    /// instead of waiting another full `call_timeout` on a wedged child.
+    rpc_circuit_open_until: Option<Instant>,
     /// Serializes restart attempts for this server across the on-demand
     /// reconnect path and the health supervisor. Without it, a start that
     /// outlives the pacing delay lets another caller spawn a duplicate child.
@@ -514,6 +525,14 @@ impl McpRuntime {
         {
             *guard = sink;
         }
+    }
+
+    /// Read the currently active Regulation event sink (upgraded from
+    /// `NoopEventSink` to `RegulationArchive` by `upgrade_regulation_archive`).
+    pub fn event_sink(&self) -> Option<Arc<dyn hkask_types::RegulationSink>> {
+        self.governance
+            .as_ref()
+            .and_then(|g| g.event_sink.read().ok().map(|guard| Arc::clone(&*guard)))
     }
 
     /// Remove a released session's per-thread call-cap entry. No-op when
@@ -733,6 +752,8 @@ impl McpRuntime {
             // resets the restart pacing (the same doctrine as the health
             // circuit breaker: an explicit start re-enables healing).
             entry.reconnect_pacing = ReconnectPacing::default();
+            entry.consecutive_rpc_timeouts = 0;
+            entry.rpc_circuit_open_until = None;
             if let Some(previous) = entry.spec.replace(spec.clone()) {
                 previous.cancel.cancel();
             }
@@ -1164,6 +1185,8 @@ impl McpRuntime {
                 return Ok(());
             }
             entry.connection = Some(Connection { peer, generation });
+            entry.consecutive_rpc_timeouts = 0;
+            entry.rpc_circuit_open_until = None;
 
             // Cancel the previous supervisor + keeper before recording the
             // new token: a replacement start would otherwise orphan the old
@@ -1225,10 +1248,11 @@ impl McpRuntime {
     ///    calling), the server stays dead forever — a transient crash
     ///    becomes a permanent outage.
     ///
-    /// The supervisor detects transport-closed and missing connections. It
-    /// does NOT detect hung processes (child alive but unresponsive with an
-    /// open transport) — that would require a ping-based health check, which
-    /// is a future enhancement.
+    /// The supervisor detects transport-closed, missing, AND hung connections
+    /// (PR-H1): when a connection's transport is open, it sends a bounded MCP
+    /// `ping` readiness probe (`health_ping_timeout`) outside the entries lock.
+    /// A timed-out or failing ping evicts the wedged connection and routes into
+    /// the existing restart / circuit-breaker path.
     ///
     /// Restarts retain the recorded desired generation and run on the runtime's
     /// blocking pool. Stop cancels that generation even during startup.
@@ -1236,9 +1260,8 @@ impl McpRuntime {
     /// After `config.max_consecutive_health_failures` consecutive failures
     /// the circuit breaker stops auto-healing the server with an
     /// operator-actionable error. The failure counter increments on every
-    /// check where the connection is dead or missing, and only resets
-    /// when a genuinely healthy connection is seen — so a server that keeps
-    /// dying accumulates failures across check intervals.
+    /// check where the connection is dead, unresponsive, or missing, and only
+    /// resets when a genuinely healthy ping-verified connection is seen.
     fn spawn_health_supervisor(&self, server_id: &str, cancel: CancellationToken) {
         let supervisor_cancel = cancel;
         let supervisor_entries = self.entries.clone();
@@ -1246,6 +1269,7 @@ impl McpRuntime {
         let supervisor_runtime = self.clone();
         let supervisor_id = server_id.to_string();
         let normal_interval = self.config.health_check_interval;
+        let ping_timeout = self.config.health_ping_timeout;
         let max_health_failures = self.config.max_consecutive_health_failures;
         tokio::spawn(async move {
             let mut interval = tokio::time::interval(normal_interval);
@@ -1256,31 +1280,94 @@ impl McpRuntime {
                     _ = interval.tick() => {}
                 }
 
-                // Classify the connection state. The failure counter only
-                // resets on Healthy — Missing and TransportClosed both count
-                // as failures, so a server that dies and stays dead
-                // accumulates failures across intervals.
-                let connection_state = {
+                // Snapshot the live peer (if any) before releasing the read lock
+                // so the active MCP `ping` probe never holds `entries`.
+                let live_conn = {
                     let entries = supervisor_entries.read().await;
                     match entries
                         .get(&supervisor_id)
                         .and_then(|entry| entry.connection.as_ref())
                     {
-                        Some(conn) if !conn.peer.is_transport_closed() => ConnectionState::Healthy,
-                        Some(_) => ConnectionState::TransportClosed,
-                        None => ConnectionState::Missing,
+                        Some(conn) if !conn.peer.is_transport_closed() => {
+                            Ok((conn.peer.clone(), conn.generation))
+                        }
+                        Some(_) => Err(ConnectionState::TransportClosed),
+                        None => Err(ConnectionState::Missing),
                     }
+                };
+                let connection_state = match live_conn {
+                    Ok((peer, generation)) => {
+                        let ping = rmcp::model::ClientRequest::PingRequest(
+                            rmcp::model::PingRequest::default(),
+                        );
+                        match tokio::time::timeout(ping_timeout, peer.send_request(ping)).await {
+                            Ok(Ok(_)) => ConnectionState::Healthy,
+                            Ok(Err(error)) => {
+                                warn!(
+                                    target: "hkask.mcp",
+                                    server_id = %supervisor_id,
+                                    %error,
+                                    "MCP server health ping failed — classifying as unresponsive"
+                                );
+                                ConnectionState::Unresponsive(generation)
+                            }
+                            Err(_) => {
+                                warn!(
+                                    target: "hkask.mcp",
+                                    server_id = %supervisor_id,
+                                    timeout_ms = ping_timeout.as_millis() as u64,
+                                    "MCP server health ping timed out — live-but-hung child detected"
+                                );
+                                ConnectionState::Unresponsive(generation)
+                            }
+                        }
+                    }
+                    Err(state) => state,
                 };
 
                 match connection_state {
                     ConnectionState::Healthy => {
                         let mut entries = supervisor_entries.write().await;
-                        if let Some(entry) = entries.get_mut(&supervisor_id)
-                            && entry.health_failures > 0
-                        {
-                            entry.health_failures = 0;
+                        if let Some(entry) = entries.get_mut(&supervisor_id) {
+                            if entry.health_failures > 0 {
+                                entry.health_failures = 0;
+                            }
+                            entry.consecutive_rpc_timeouts = 0;
+                            entry.rpc_circuit_open_until = None;
                         }
                         continue;
+                    }
+                    ConnectionState::Unresponsive(probed_generation) => {
+                        let _lifecycle = supervisor_runtime.lifecycle.lock().await;
+                        let evicted = {
+                            let mut entries = supervisor_entries.write().await;
+                            if let Some(entry) = entries.get_mut(&supervisor_id)
+                                && entry.connection.as_ref().is_some_and(|connection| {
+                                    connection.generation == probed_generation
+                                })
+                            {
+                                entry.connection = None;
+                                supervisor_surface_tx.send_replace(());
+                                true
+                            } else {
+                                false
+                            }
+                        };
+                        if evicted {
+                            let deadline =
+                                tokio::time::Instant::now() + DEFAULT_SHUTDOWN_WAIT_TIMEOUT;
+                            if let Err(error) = supervisor_runtime
+                                .stop_children(Some(&supervisor_id), deadline)
+                                .await
+                            {
+                                warn!(
+                                    target: "hkask.mcp",
+                                    server_id = %supervisor_id,
+                                    %error,
+                                    "Failed to reap unresponsive MCP child before restart"
+                                );
+                            }
+                        }
                     }
                     ConnectionState::TransportClosed => {
                         // Transport is closed but the keeper hasn't reaped yet.
@@ -2072,11 +2159,14 @@ impl McpRuntime {
             }
             drop(cyber_lock);
 
-            // Call the tool.
+            // Call the tool, timing wall-clock latency across both success and failure.
             let calling_actor = call_provenance.map(|_| &agent);
+            let call_start = std::time::Instant::now();
             let result = self
                 .call_tool_inner(server, tool, args, call_provenance, calling_actor)
                 .await;
+            let duration_ms = u64::try_from(call_start.elapsed().as_millis()).unwrap_or(u64::MAX);
+            let error_kind = result.as_ref().err().map(ledger_error_kind);
 
             // Regulation: emit the call-settled span (best-effort,
             // non-blocking) — EXCEPT the regulation loop's own board-sensing
@@ -2086,20 +2176,15 @@ impl McpRuntime {
             // interventions (card creates/comments/moves — the escalation
             // audit trail) and every real-agent call still journal.
             if !hkask_types::event::is_regulation_board_sensing_call(&agent, tool) {
-                let status = if result.is_ok() { "success" } else { "failure" };
                 use hkask_types::event::{CyclePhase, RegulationRecord, Span, SpanKind};
-                // S10: thread-routed calls carry the canonical agent id
-                // (`Zed Agent` / `Curator`) so `reg.mcp` can distinguish the
-                // two agents. Non-thread-routed calls (panel/IPC) omit it.
-                let mut observation = serde_json::json!({
-                    "server": server,
-                    "tool": tool,
-                    "calls": 1,
-                    "status": status,
-                });
-                if let Some(agent_id) = agent_id.as_deref() {
-                    observation["agent_id"] = Value::String(agent_id.to_string());
-                }
+                let observation = build_tool_completed_observation(
+                    server,
+                    tool,
+                    agent_id.as_deref(),
+                    duration_ms,
+                    result.as_ref().ok(),
+                    error_kind.as_deref(),
+                );
                 let record = RegulationRecord::new(
                     agent,
                     Span::from_kind(SpanKind::ToolCompleted),
@@ -2121,7 +2206,6 @@ impl McpRuntime {
             // if the ledger is unavailable the outcome is simply not
             // recorded, and the sensor stays silent (not 1.0 — the
             // `.rules` `unwrap_or(0)` trap on sense inputs).
-            let error_kind = result.as_ref().err().map(ledger_error_kind);
             let cyber_lock = cyber.read().await;
             cyber_lock
                 .record_outcome(server, result.is_ok(), error_kind.as_deref())
@@ -2224,6 +2308,52 @@ impl McpRuntime {
     ///   response channel as `ServiceError::TransportClosed`, so this cannot be
     ///   narrowed to non-delivery; the effect may have been applied.
     /// - [`DispatchError::Failed`] — the tool ran and failed.
+    async fn check_rpc_circuit(&self, server: &str) -> Result<(), DispatchError> {
+        let entries = self.entries.read().await;
+        if let Some(until) = entries
+            .get(server)
+            .and_then(|entry| entry.rpc_circuit_open_until)
+        {
+            let now = Instant::now();
+            if now < until {
+                let remaining = until.saturating_duration_since(now);
+                return Err(DispatchError::CircuitOpen(format!(
+                    "server '{server}' RPC circuit breaker open after repeated timeouts; retry after {remaining:?}"
+                )));
+            }
+        }
+        Ok(())
+    }
+
+    async fn record_rpc_timeout(&self, server: &str) {
+        let threshold = self.config.max_consecutive_rpc_timeouts.max(1);
+        let open_duration = self.config.rpc_circuit_open_duration;
+        let mut entries = self.entries.write().await;
+        if let Some(entry) = entries.get_mut(server) {
+            entry.consecutive_rpc_timeouts = entry.consecutive_rpc_timeouts.saturating_add(1);
+            if entry.consecutive_rpc_timeouts >= threshold {
+                entry.rpc_circuit_open_until = Some(Instant::now() + open_duration);
+                tracing::error!(
+                    target: "hkask.mcp",
+                    server_id = %server,
+                    consecutive_timeouts = entry.consecutive_rpc_timeouts,
+                    open_secs = open_duration.as_secs(),
+                    "MCP server RPC circuit breaker opened after repeated call timeouts"
+                );
+            }
+        }
+    }
+
+    async fn reset_rpc_circuit(&self, server: &str) {
+        let mut entries = self.entries.write().await;
+        if let Some(entry) = entries.get_mut(server)
+            && (entry.consecutive_rpc_timeouts > 0 || entry.rpc_circuit_open_until.is_some())
+        {
+            entry.consecutive_rpc_timeouts = 0;
+            entry.rpc_circuit_open_until = None;
+        }
+    }
+
     async fn dispatch(
         &self,
         server: &str,
@@ -2232,6 +2362,7 @@ impl McpRuntime {
         call_provenance: Option<hkask_types::InferenceProvenance>,
         calling_actor: Option<&hkask_types::WebID>,
     ) -> Result<Value, DispatchError> {
+        self.check_rpc_circuit(server).await?;
         let Some(peer) = self.get_peer(server).await else {
             return Err(DispatchError::NotDelivered(format!(
                 "server '{server}' has no live connection"
@@ -2261,13 +2392,17 @@ impl McpRuntime {
         );
         let result = match call.await {
             Err(_) => {
+                self.record_rpc_timeout(server).await;
                 return Err(DispatchError::Interrupted(format!(
                     "server '{server}' did not reply to '{tool}' within {:?}{}",
                     self.config.call_timeout,
                     interrupted_effect_note(server, tool),
                 )));
             }
-            Ok(Ok(result)) => result,
+            Ok(Ok(result)) => {
+                self.reset_rpc_circuit(server).await;
+                result
+            }
             // The peer was live when we handed off, so we cannot distinguish
             // "the send was rejected" from "the server died after receiving it."
             // Report the outcome as unknown rather than assuming either.
@@ -2337,6 +2472,9 @@ enum DispatchError {
     /// No live peer accepted the request, so the tool provably did not run.
     /// Reconnecting and retrying is safe.
     NotDelivered(String),
+    /// Server's RPC timeout circuit breaker is open; fail fast without
+    /// triggering an on-demand reconnect or retry.
+    CircuitOpen(String),
     /// A live peer accepted the request and the connection then failed. The
     /// effect may or may not have been applied, so this must not be retried
     /// automatically.
@@ -2383,11 +2521,53 @@ fn ledger_error_kind(error: &crate::tool_port::ToolPortError) -> String {
     }
 }
 
+/// Build the `SpanKind::ToolCompleted` observation JSON carrying wall-clock
+/// `duration_ms`, optional in-band nested inference `usage` from child MCP
+/// responses, and `error_kind` on failure.
+fn build_tool_completed_observation(
+    server: &str,
+    tool: &str,
+    agent_id: Option<&str>,
+    duration_ms: u64,
+    ok_value: Option<&Value>,
+    error_kind: Option<&str>,
+) -> Value {
+    let status = if ok_value.is_some() {
+        "success"
+    } else {
+        "failure"
+    };
+    let mut observation = serde_json::json!({
+        "server": server,
+        "tool": tool,
+        "calls": 1,
+        "status": status,
+        "duration_ms": duration_ms,
+    });
+    if let Some(agent_id) = agent_id {
+        observation["agent_id"] = Value::String(agent_id.to_string());
+    }
+    if ok_value.and_then(|v| v.get("content")).is_some()
+        && let Some(usage) = ok_value
+            .and_then(|v| v.get("usage"))
+            .filter(|u| u.is_object())
+    {
+        observation["usage"] = usage.clone();
+    }
+    if let Some(kind) = error_kind {
+        observation["error_kind"] = Value::String(kind.to_string());
+    }
+    observation
+}
+
 impl DispatchError {
     fn into_port_error(self) -> crate::tool_port::ToolPortError {
         match self {
             DispatchError::NotDelivered(detail) => {
                 crate::tool_port::ToolPortError::Unavailable(format!("not delivered: {detail}"))
+            }
+            DispatchError::CircuitOpen(detail) => {
+                crate::tool_port::ToolPortError::Unavailable(detail)
             }
             DispatchError::Interrupted(detail) => {
                 crate::tool_port::ToolPortError::Interrupted(detail)

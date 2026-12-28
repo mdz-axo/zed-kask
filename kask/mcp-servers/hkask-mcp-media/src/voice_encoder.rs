@@ -61,6 +61,7 @@ pub(crate) fn default_model_path() -> PathBuf {
 /// caller verifies the hash before installing it.
 async fn download_model_bytes(url: &str, max_bytes: usize) -> Result<Vec<u8>, VoiceEncoderError> {
     let client = reqwest::Client::builder()
+        .connect_timeout(std::time::Duration::from_secs(10))
         .timeout(MODEL_DOWNLOAD_TIMEOUT)
         .build()
         .map_err(|error| VoiceEncoderError::Download(error.to_string()))?;

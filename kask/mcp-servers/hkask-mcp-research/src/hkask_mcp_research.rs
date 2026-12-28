@@ -1767,13 +1767,20 @@ mod tool_surface_tests {
     use super::{ResearchServer, validate_extraction};
 
     /// expect: "A markdown request cannot succeed with a different format or
-    /// raw PDF bytes."
+    /// raw PDF bytes, and external provider extraction faults classify as
+    /// unavailable rather than internal server errors."
     #[test]
     fn extraction_contract_rejects_wrong_format_and_binary() {
-        assert!(validate_extraction("markdown", Some("json"), Some("some text")).is_err());
-        assert!(
-            validate_extraction("markdown", Some("markdown"), Some("%PDF-1.6 raw bytes")).is_err()
-        );
+        let expected_kind = super::McpToolError::unavailable("").kind;
+        let wrong_fmt = validate_extraction("markdown", Some("json"), Some("some text"))
+            .expect_err("wrong format must be rejected");
+        assert_eq!(wrong_fmt.kind, expected_kind);
+        let raw_pdf = validate_extraction("markdown", Some("markdown"), Some("%PDF-1.6 raw bytes"))
+            .expect_err("raw PDF bytes must be rejected");
+        assert_eq!(raw_pdf.kind, expected_kind);
+        let empty = validate_extraction("markdown", Some("markdown"), None)
+            .expect_err("missing content must be rejected");
+        assert_eq!(empty.kind, expected_kind);
         assert!(validate_extraction("markdown", Some("markdown"), Some("ordinary text")).is_ok());
     }
 

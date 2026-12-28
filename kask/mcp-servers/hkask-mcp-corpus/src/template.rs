@@ -49,7 +49,11 @@ pub(crate) fn render_one_shot(
     ctx: &impl serde::Serialize,
 ) -> Result<String, crate::McpToolError> {
     hkask_templates::render_one_shot(name, source, UndefinedPolicy::Strict, ctx).map_err(|err| {
-        crate::McpToolError::unavailable(format!("Template failed for '{name}': {err}"))
+        let stage = match &err {
+            TemplateError::Syntax { .. } => "parse",
+            _ => "render",
+        };
+        crate::McpToolError::unavailable(format!("Template {stage} failed for '{name}': {err}"))
     })
 }
 

@@ -1029,8 +1029,10 @@ mod tests {
             (CORRECTION_PASS_TEMPLATE, "edits"),
             (HIGHLIGHT_PASS_TEMPLATE, "highlights"),
         ] {
-            let prompt = render_pass_prompt(&env, template, "{\"type\": \"object\"}", None, &words)
-                .expect("prompt renders");
+            let request = (template == HIGHLIGHT_PASS_TEMPLATE).then_some("test selection request");
+            let prompt =
+                render_pass_prompt(&env, template, "{\"type\": \"object\"}", request, &words)
+                    .expect("prompt renders");
             assert!(
                 prompt.contains("0:alpha 1:beta"),
                 "{template}: indexed words present"

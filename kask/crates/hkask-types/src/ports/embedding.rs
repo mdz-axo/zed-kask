@@ -113,3 +113,56 @@ pub enum EmbeddingGenerationError {
     #[error("Dimension mismatch: expected {expected}, got {actual}")]
     DimensionMismatch { expected: usize, actual: usize },
 }
+
+impl EmbeddingGenerationError {
+    /// Whether this failure class is transient and safe to retry with backoff.
+    ///
+    /// Configuration, authentication, billing (`401`/`402`/`403`), malformed
+    /// requests (`400`), and schema/dimension mismatches are permanent and
+    /// must never be retried.
+    #[must_use]
+    pub const fn is_transient(&self) -> bool {
+        match self {
+            Self::Connection(_) | Self::Api(408 | 429 | 500..=599, _) => true,
+            Self::InvalidRequest(_)
+            | Self::NotConfigured(_)
+            | Self::Api(_, _)
+            | Self::Json(_)
+            | Self::EmptyResponse
+            | Self::DimensionMismatch { .. } => false,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn transient_error_classification_excludes_permanent_failures() {
+        assert!(EmbeddingGenerationError::Connection("timeout".into()).is_transient());
+        for status in [408, 429, 500, 502, 503, 504] {
+            assert!(
+                EmbeddingGenerationError::Api(status, "transient".into()).is_transient(),
+                "status {status} should be transient"
+            );
+        }
+        for status in [400, 401, 402, 403, 404, 422] {
+            assert!(
+                !EmbeddingGenerationError::Api(status, "permanent".into()).is_transient(),
+                "status {status} must not be transient"
+            );
+        }
+        assert!(!EmbeddingGenerationError::InvalidRequest("bad".into()).is_transient());
+        assert!(!EmbeddingGenerationError::NotConfigured("missing key".into()).is_transient());
+        assert!(!EmbeddingGenerationError::Json("parse".into()).is_transient());
+        assert!(!EmbeddingGenerationError::EmptyResponse.is_transient());
+        assert!(
+            !EmbeddingGenerationError::DimensionMismatch {
+                expected: 1024,
+                actual: 4096,
+            }
+            .is_transient()
+        );
+    }
+}

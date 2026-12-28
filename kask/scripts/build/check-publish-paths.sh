@@ -216,6 +216,29 @@ fi
 kill "$runner_pid" 2>/dev/null || true
 wait "$runner_pid" 2>/dev/null || true
 
+# --- Test 7: mid-publish rename failure rolls back already-moved binaries ---
+seed_installed
+mv_fail_target="$BIN_DIR/${MCP_SERVERS[0]}"
+# shellcheck disable=SC2329
+mv() {
+    if [ "${1:-}" = "$mv_fail_target.new" ] && [ "${2:-}" = "$mv_fail_target" ]; then
+        echo "injected mv failure" >&2
+        return 1
+    fi
+    command mv "$@"
+}
+if publish_binaries "$src" "$src" false >"$sandbox/t7.log" 2>&1; then
+    fail "publish_binaries succeeded despite a mid-loop mv failure"
+fi
+unset -f mv
+grep -q "rolled back cleanly" "$sandbox/t7.log" \
+    || fail "mid-publish rollback was not reported loudly"
+assert_old_intact
+assert_no_staged_files
+if [ -n "$(compgen -G "$BIN_DIR/*.prev")" ]; then
+    fail "rollback left .prev backup file(s) behind in $BIN_DIR"
+fi
+
 if [ "$errors" -gt 0 ]; then
     echo "REGRESSION: $errors staged-publication failure(s) detected." >&2
     exit 1

@@ -243,6 +243,15 @@ impl WalletEngine {
                 match prepared.confirm().await {
                     Ok(finalized) => {
                         let fee_paid = u64::from(finalized.fee_paid());
+                        if fee_paid > approval.max_fee_sats {
+                            tracing::error!(
+                                target: "hkask.wallet",
+                                intent_id = %intent_id,
+                                fee_paid,
+                                max_fee_sats = approval.max_fee_sats,
+                                "post-settlement fee_paid exceeded approved max_fee_sats; recording settled state for ledger accuracy"
+                            );
+                        }
                         let preimage = finalized.payment_proof().map(str::to_string);
                         self.ledger.update_status(
                             &intent_id,

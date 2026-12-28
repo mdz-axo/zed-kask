@@ -1,7 +1,7 @@
 ---
 title: "Wallet Reference Model — a quilted protocol & custody graph across Cashu NUTs, BOLT11, NWC, NIP-61, and WoN"
 audience: [developers, architects, operators, agents]
-last_updated: 2026-12-27
+last_updated: 2026-12-28
 version: "1.0.0"
 status: "Active"
 domain: "Wallet / Payments / Custody"
@@ -53,6 +53,13 @@ flowchart TD
     B2 --> D2
     A3 --> E1
 ```
+
+<!-- DIAGRAM_ALIGNMENT
+id: DIAG-REF-WALLET-001
+verified_date: 2026-12-28
+verified_against: kask/mcp-servers/hkask-mcp-wallet/src/hkask_mcp_wallet.rs; kask/crates/kask_bridge/src/wallet_runtime.rs; kask/crates/kask_bridge/src/wallet_approval.rs; kask/crates/hkask-wallet-core/src/hkask_wallet_core.rs; kask/crates/hkask-won/src/hkask_won.rs
+status: VERIFIED
+-->
 
 ---
 

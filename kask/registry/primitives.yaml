@@ -258,7 +258,7 @@ primitives:
     owner: hkask-memory maintainer
     enforced_at: kask/crates/hkask-memory/src/memory_store.rs
     check:
-      path: kask/crates/hkask-memory/src/memory_store.rs
+      path: kask/crates/hkask-memory/src/memory_store/tests.rs
       symbol: entity_ref_joins_embedding_to_its_own_h_mem
       command: cargo test -p hkask-memory entity_ref_joins
     note: >-
@@ -352,7 +352,7 @@ primitives:
     owner: hkask-forecast maintainer
     enforced_at: kask/crates/hkask-forecast/src/posterior.rs
     check:
-      path: kask/crates/hkask-forecast/src/posterior.rs
+      path: kask/crates/hkask-forecast/src/posterior/tests.rs
       symbol: high_fan_in_falls_back_to_base_marginal
       command: cargo test -p hkask-forecast high_fan_in && cargo test -p hkask-graph-widget validate_conditionals_skips_high_fan_in
     note: Added 2026-12-04 from the magic-number audit (X-03) Wave 1.

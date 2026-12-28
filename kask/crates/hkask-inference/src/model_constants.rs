@@ -421,9 +421,8 @@ pub const DEFAULT_RERANK_MODEL: &str = "OpenRouter/qwen/qwen3-reranker-8b";
 pub const DEFAULT_DECISION_MODEL: &str = "OpenRouter/typesafe/jev-1.14";
 
 /// Default embedding model (env `HKASK_EMBEDDING_MODEL` via
-/// `KaskModelsSettings::embedding_model` / `KaskCorpusSettings::embedding_model`
-/// — the two fields must agree; `effective_embedding_model` warns on
-/// disagreement). Qwen3-Embedding-8B via OpenRouter (operator direction
+/// `KaskModelsSettings::embedding_model`; `kask.corpus.embedding_model` is
+/// deprecated). Qwen3-Embedding-8B via OpenRouter (operator direction
 /// 2026-09-28): an MRL model — native 4096, every embed request carries
 /// `dimensions = embedding_dim` (default 1024) so width-bound vec0 stores
 /// keep receiving fitting vectors. $0.01/M tokens (OpenRouter catalog,
@@ -551,7 +550,7 @@ pub const DEFAULT_PRIVATE_EMBEDDING_MODEL: &str = "ollama/qwen3-embedding:0.6b";
 /// provider — the wiring-time validation refuses a cloud-prefixed string
 /// and keeps the structural-only degrade. An explicitly empty setting is
 /// the opt-out (structural tags only, surfaced).
-pub const DEFAULT_PRIVATE_CLASSIFIER_MODEL: &str = "ollama/qwen3.5:4b";
+pub const DEFAULT_PRIVATE_CLASSIFIER_MODEL: &str = "ollama/gemma4:12b";
 
 /// zed-kask: D100 §8.1 routed shape (operator ruling 2026-11-06) — the
 /// private leg's LOCAL rerank model, served by the local ollama instance

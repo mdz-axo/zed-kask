@@ -1,7 +1,7 @@
 ---
 title: "hkask-storage — Reference"
 audience: [architects, developers]
-last_updated: 2026-12-26
+last_updated: 2026-12-28
 version: "2.7.0"
 status: "Active"
 domain: "Persistence"
@@ -46,7 +46,7 @@ The crate root declares and exports the current modules at
 | `embeddings` | `CorpusPassageBatchEntry`, `EmbeddingStore`, `PassageRow`, `SearchOutcome`, `SimilarityResult`, `StoredEmbedding`, `EmbeddingError` | `kask/crates/hkask-storage/src/hkask_storage.rs:62-65` |
 | `vec0` | `Vec0MigrationOutcome`, `Vec0MigrationError`, `migrate_vec0_to_int8`, `decode_int8_blob` (INT8-quantized `sqlite-vec` table management) | `kask/crates/hkask-storage/src/hkask_storage.rs:67-68`; `kask/crates/hkask-storage/src/vec0.rs:14,24,79,238` |
 | `entity_ref` | `EntityRef`, `is_canonical_entity_key` | `kask/crates/hkask-storage/src/hkask_storage.rs:70-71` |
-| `hmem` | `HMem`, `HMemStore`, `HMemError`, `Provenance`, `TxnReads` | `kask/crates/hkask-storage/src/hkask_storage.rs:74` |
+| `hmem` | `HMem`, `HMemStore`, `HMemError`, `Provenance`, `TxnReads` (with `hmem/ontology_queries.rs` and `hmem/retention.rs` submodules) | `kask/crates/hkask-storage/src/hkask_storage.rs:74`; `kask/crates/hkask-storage/src/hmem.rs` |
 | `regulation_store` | `RegulationArchive` | `kask/crates/hkask-storage/src/hkask_storage.rs:75` |
 
 ## Connection and driver surfaces
@@ -126,7 +126,7 @@ classDiagram
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-STOR-003
-verified_date: 2026-12-26
+verified_date: 2026-12-28
 verified_against: kask/crates/hkask-storage/src/core/connection.rs:283-330,478-539,567-663,701-874,876-990,1214-1255; kask/crates/hkask-storage/src/database/driver.rs:19-92; kask/crates/hkask-storage/src/database/sqlite.rs:41-167; kask/crates/hkask-storage/src/maintenance_inventory.rs:169-205,294-370; kask/crates/hkask-storage/src/hkask_storage.rs:43-75
 status: VERIFIED
 -->
@@ -261,8 +261,8 @@ flowchart TD
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-STOR-002
-verified_date: 2026-12-26
-verified_against: kask/crates/hkask-storage/src/core/store_macros.rs:51-122; kask/crates/hkask-storage/src/core/connection.rs:567-627; kask/crates/hkask-storage/src/database/driver.rs:19-143; kask/crates/hkask-storage/src/hmem.rs:757,1390,2746
+verified_date: 2026-12-28
+verified_against: kask/crates/hkask-storage/src/core/store_macros.rs:51-122; kask/crates/hkask-storage/src/core/connection.rs:567-627; kask/crates/hkask-storage/src/database/driver.rs:19-143; kask/crates/hkask-storage/src/hmem.rs:778,1431; kask/crates/hkask-storage/src/hmem/tests.rs:663
 status: VERIFIED
 -->
 
@@ -306,7 +306,7 @@ rolls back — `kask/crates/hkask-storage/src/database/driver.rs:19-31,78-81`).
 In-crate call sites with direct pool access may alternatively hold one pooled
 connection and one RAII `rusqlite::Transaction`, as `HMemStore::insert_batch_atomic`
 and `HMemStore::update` do
-(`kask/crates/hkask-storage/src/hmem.rs:757,1390`). Separate driver calls may
+(`kask/crates/hkask-storage/src/hmem.rs:778,1431`). Separate driver calls may
 use separate pooled connections and therefore do not form one transaction; never
 issue standalone `BEGIN`/`COMMIT` statements across separate driver calls.
 Connection ownership and rollback-on-drop are supplied by rusqlite's concrete
@@ -356,7 +356,7 @@ flowchart TD
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-STOR-007
-verified_date: 2026-12-26
+verified_date: 2026-12-28
 verified_against: kask/crates/hkask-storage/src/maintenance_inventory.rs:57-101,169-212,214-289,294-370
 status: VERIFIED
 -->
@@ -442,7 +442,7 @@ sequenceDiagram
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-STOR-005
-verified_date: 2026-12-26
+verified_date: 2026-12-28
 verified_against: kask/crates/hkask-storage/src/core/connection.rs:283-330,478-485,638-663,817-874,876-990; kask/crates/hkask-storage/src/maintenance_inventory.rs:41-48,103-152
 status: VERIFIED
 -->
