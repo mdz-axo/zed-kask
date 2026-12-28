@@ -4055,20 +4055,171 @@ fn packet_exhaustion_finishes_unknown_duration_playback_once() {
     );
 }
 
-/// End-to-end streaming against the live source the requirement names:
-/// resolve the platform URL to its DASH pair, open both inputs, decode
-/// video, and queue audio. `#[ignore]`d because it needs network and
-/// live YouTube URLs (which expire); run explicitly with
-/// `cargo test -p hkask-media-widget -- --ignored`.
+/// Serve static byte payloads over loopback HTTP/1.1 with `Range` support so
+/// FFmpeg can open split video + audio streams deterministically without
+/// touching the network.
+#[cfg(feature = "video")]
+fn spawn_split_stream_fixture(
+    video_bytes: Vec<u8>,
+    audio_bytes: Vec<u8>,
+) -> (
+    String,
+    String,
+    std::sync::Arc<std::sync::atomic::AtomicBool>,
+    std::thread::JoinHandle<()>,
+) {
+    use std::io::{Read as _, Write as _};
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind split-stream fixture");
+    listener
+        .set_nonblocking(true)
+        .expect("nonblocking split-stream fixture");
+    let addr = listener.local_addr().expect("split-stream fixture addr");
+    let stop = Arc::new(AtomicBool::new(false));
+    let stop_thread = Arc::clone(&stop);
+    let handle = std::thread::spawn(move || {
+        while !stop_thread.load(Ordering::Relaxed) {
+            match listener.accept() {
+                Ok((mut stream, _)) => {
+                    let _ = stream.set_nonblocking(false);
+                    let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
+                    let mut req_buf = [0u8; 4096];
+                    let Ok(n) = stream.read(&mut req_buf) else {
+                        continue;
+                    };
+                    let req = String::from_utf8_lossy(&req_buf[..n]);
+                    let path = req
+                        .lines()
+                        .next()
+                        .and_then(|line| line.split_whitespace().nth(1))
+                        .unwrap_or("");
+                    let body: &[u8] = match path {
+                        "/video.mp4" => &video_bytes,
+                        "/audio.mp4" => &audio_bytes,
+                        _ => {
+                            let _ = stream.write_all(
+                                b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                            );
+                            continue;
+                        }
+                    };
+                    let total = body.len();
+                    let range = req.lines().find_map(|line| {
+                        let (k, v) = line.split_once(':')?;
+                        if !k.trim().eq_ignore_ascii_case("range") {
+                            return None;
+                        }
+                        let spec = v.trim().strip_prefix("bytes=")?;
+                        let (start_s, end_s) = spec.split_once('-')?;
+                        let start: usize = start_s.parse().ok()?;
+                        let end: usize = if end_s.is_empty() {
+                            total.saturating_sub(1)
+                        } else {
+                            end_s.parse::<usize>().ok()?.min(total.saturating_sub(1))
+                        };
+                        (start <= end && start < total).then_some((start, end))
+                    });
+                    if let Some((start, end)) = range {
+                        let slice = &body[start..=end];
+                        let header = format!(
+                            "HTTP/1.1 206 Partial Content\r\nContent-Type: video/mp4\r\nAccept-Ranges: bytes\r\nContent-Range: bytes {start}-{end}/{total}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                            slice.len()
+                        );
+                        let _ = stream.write_all(header.as_bytes());
+                        let _ = stream.write_all(slice);
+                    } else {
+                        let header = format!(
+                            "HTTP/1.1 200 OK\r\nContent-Type: video/mp4\r\nAccept-Ranges: bytes\r\nContent-Length: {total}\r\nConnection: close\r\n\r\n"
+                        );
+                        let _ = stream.write_all(header.as_bytes());
+                        let _ = stream.write_all(body);
+                    }
+                }
+                Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => {
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                Err(_) => break,
+            }
+        }
+    });
+    (
+        format!("http://{addr}/video.mp4"),
+        format!("http://{addr}/audio.mp4"),
+        stop,
+        handle,
+    )
+}
+
+#[cfg(feature = "video")]
+fn assert_split_stream_plays_with_audio(video_url: &str, audio_url: Option<&str>) {
+    let mut player = test_video_player();
+    let poster = player
+        .open_stream(video_url, audio_url)
+        .expect("open split stream inputs");
+    assert!(poster.width > 0 && poster.height > 0);
+    assert!(player.has_audio(), "audio pipeline must be live");
+    player.play();
+    let _ = player.advance_and_decode().expect("pump initial audio");
+    std::thread::sleep(Duration::from_millis(300));
+    let mut decoded_after_play = false;
+    for _ in 0..5 {
+        if let Some(frame) = player.advance_and_decode().expect("advance").into_frame() {
+            assert!(frame.width > 0 && frame.height > 0);
+            decoded_after_play = true;
+        }
+    }
+    assert!(
+        decoded_after_play,
+        "at least one subsequent frame must decode after play()"
+    );
+    assert!(
+        player.position() > Duration::from_millis(50),
+        "the shared timeline must advance with consumed streamed audio"
+    );
+}
+
+/// Deterministic split video + audio streaming capability test over loopback
+/// HTTP: exercises `open_stream(&video, Some(&audio))`, frame decoding, and
+/// live audio output without hardcoding or contacting any third-party host.
+#[cfg(feature = "video")]
+#[test]
+fn streams_split_video_and_audio_over_local_http() {
+    use std::sync::atomic::Ordering;
+
+    let video_bytes = std::fs::read(playback_fixture()).expect("read video fixture");
+    let audio_bytes = std::fs::read(opus_fixture()).expect("read audio fixture");
+    let (video_url, audio_url, stop, handle) = spawn_split_stream_fixture(video_bytes, audio_bytes);
+
+    assert_split_stream_plays_with_audio(&video_url, Some(&audio_url));
+
+    stop.store(true, Ordering::Relaxed);
+    let _ = handle.join();
+}
+
+/// Live-platform end-to-end streaming smoke test: resolves an operator-supplied
+/// or dynamically discovered URL (`HKASK_LIVE_STREAM_URL`) to its DASH pair,
+/// opens both inputs, decodes video, and verifies audio-driven timeline
+/// advancement. No static third-party video URL is hardcoded in the repository.
+///
+/// Run explicitly with:
+/// `HKASK_LIVE_STREAM_URL=<url> cargo test -p hkask-media-widget -- --ignored streams_live_platform_video_with_audio_end_to_end`
 #[cfg(feature = "video")]
 #[gpui::test]
-#[ignore = "requires network + live YouTube stream URLs"]
-async fn streams_youtube_video_with_audio_end_to_end(cx: &mut gpui::TestAppContext) {
+#[ignore = "requires network + operator-supplied HKASK_LIVE_STREAM_URL"]
+async fn streams_live_platform_video_with_audio_end_to_end(cx: &mut gpui::TestAppContext) {
     cx.executor().allow_parking();
     let executor = cx.background_executor.clone();
-    let url = "https://www.youtube.com/watch?v=4ec0lSd7qH4";
+    let url = std::env::var("HKASK_LIVE_STREAM_URL")
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .expect(
+            "set HKASK_LIVE_STREAM_URL to a discovered or operator-chosen video URL before running this live smoke test",
+        );
     let stream_urls = crate::streaming::resolve_stream_urls_with_height(
-        url,
+        &url,
         crate::streaming::DEFAULT_STREAM_MAX_HEIGHT,
         &executor,
     )
@@ -4079,33 +4230,7 @@ async fn streams_youtube_video_with_audio_end_to_end(cx: &mut gpui::TestAppConte
         "DASH source must resolve a separate audio URL — a video-only URL would play silent"
     );
 
-    let mut player = test_video_player();
-    player
-        .open_stream(&stream_urls.video, stream_urls.audio.as_deref())
-        .expect("open both inputs");
-    assert!(player.has_audio(), "audio pipeline must be live");
-    player.play();
-    let frame = player
-        .advance_and_decode()
-        .expect("advance")
-        .into_frame()
-        .expect("first frame decodes from the stream");
-    assert!(frame.width > 0 && frame.height > 0);
-    // The shared timeline advances with REAL consumed audio — instant
-    // ticks do not manufacture media time.
-    // Give rodio real time to consume, then pump and assert.
-    std::thread::sleep(Duration::from_millis(300));
-    for _ in 0..3 {
-        player.advance_and_decode().expect("advance");
-    }
-    // position follows the consumed-output cursor while audio is live —
-    // advancing position IS the proof that streamed audio flowed
-    // to the output. (Queue length is the wrong oracle: a healthy player
-    // consumes the queue, so it is routinely empty during playback.)
-    assert!(
-        player.position() > Duration::from_millis(50),
-        "the shared timeline must advance with consumed streamed audio"
-    );
+    assert_split_stream_plays_with_audio(&stream_urls.video, stream_urls.audio.as_deref());
 }
 
 #[cfg(feature = "video")]

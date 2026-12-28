@@ -664,7 +664,7 @@ mod tests {
     #[test]
     fn rejects_platform_page_urls() {
         assert!(!is_direct_video_url(
-            "https://www.youtube.com/watch?v=4ec0lSd7qH4"
+            "https://www.youtube.com/watch?v=example1234"
         ));
         assert!(!is_direct_video_url("https://vimeo.com/123456"));
         assert!(!is_direct_video_url("https://example.com/page.html"));
