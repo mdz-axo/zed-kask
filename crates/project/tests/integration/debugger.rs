@@ -864,6 +864,59 @@ mod hover {
         assert_eq!(vars[0].name, "count");
         assert_eq!(vars[0].value, "99");
         assert_eq!(vars[0].type_name.as_deref(), Some("usize"));
+
+        // Verify live count cap is enforced even if an adapter returns more variables than requested.
+        let capped_vars = session
+            .update(cx, |session, cx| {
+                session.inspect_variables(500, Some(0), None, cx)
+            })
+            .await
+            .expect("inspect_variables with count=0 should succeed");
+        assert!(capped_vars.is_empty());
+
+        // Verify output inspection and token progression.
+        client
+            .fake_event(dap::messages::Events::Output(dap::OutputEvent {
+                category: Some(dap::OutputEventCategory::Stdout),
+                output: "[probe] step=1\n".into(),
+                group: None,
+                variables_reference: None,
+                source: None,
+                line: None,
+                column: None,
+                data: None,
+                location_reference: None,
+            }))
+            .await;
+        cx.run_until_parked();
+
+        let (events, next_token) = session.read_with(cx, |session, _| {
+            session.inspect_output(project::debugger::session::OutputToken(0))
+        });
+        assert!(
+            events
+                .iter()
+                .any(|e| e.category == "stdout" && e.output.contains("[probe] step=1"))
+        );
+        let (no_new_events, _) =
+            session.read_with(cx, |session, _| session.inspect_output(next_token));
+        assert!(no_new_events.is_empty());
+
+        // Out-of-range historic snapshot index must return an error.
+        let bad_snapshot = session
+            .update(cx, |session, cx| session.inspect_threads(Some(99), cx))
+            .await;
+        assert!(bad_snapshot.is_err());
+
+        // Terminated session must refuse live inspection.
+        client
+            .fake_event(dap::messages::Events::Terminated(None))
+            .await;
+        cx.run_until_parked();
+        let terminated_threads = session
+            .update(cx, |session, cx| session.inspect_threads(None, cx))
+            .await;
+        assert!(terminated_threads.is_err());
     }
 
     #[gpui::test]

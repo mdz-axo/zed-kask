@@ -642,7 +642,7 @@ mod tests {
         // 4th attempt after 3 failures triggers RetryGuardHook AllowWithWarning
         let mut retry_warning = None;
         registry.invoke_sync(HookCall::BeforeTool(&mut ToolBeforeContext {
-            tool_use_id: tool_use_id.clone(),
+            tool_use_id,
             tool_name: "read_file",
             input: &input,
             owning_message_ix: 4,

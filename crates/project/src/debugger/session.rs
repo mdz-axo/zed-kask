@@ -3221,6 +3221,7 @@ impl Session {
             return Task::ready(Err(anyhow!("debug session is terminated")));
         }
 
+        let limit = count.map(|c| c as usize).unwrap_or(usize::MAX);
         let request = self.state.request_dap(VariablesCommand {
             variables_reference,
             filter: None,
@@ -3230,7 +3231,11 @@ impl Session {
         });
         cx.background_spawn(async move {
             let vars = request.await?;
-            Ok(vars.iter().map(InspectedVariable::from_dap).collect())
+            Ok(vars
+                .iter()
+                .take(limit)
+                .map(InspectedVariable::from_dap)
+                .collect())
         })
     }
 
