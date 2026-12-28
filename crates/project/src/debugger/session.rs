@@ -3032,4 +3032,291 @@ impl Session {
     pub fn quirks(&self) -> SessionQuirks {
         self.quirks
     }
+
+    /// Read-only, awaitable thread listing for live or historic snapshots.
+    pub fn inspect_threads(
+        &self,
+        snapshot_index: Option<usize>,
+        cx: &Context<Self>,
+    ) -> Task<Result<Vec<InspectedThread>>> {
+        if let Some(ix) = snapshot_index {
+            let Some(snapshot) = self.snapshots.get(ix) else {
+                return Task::ready(Err(anyhow!(
+                    "historic snapshot index {ix} out of range (available: {})",
+                    self.snapshots.len()
+                )));
+            };
+            let threads = snapshot
+                .threads
+                .iter()
+                .map(|(id, thread)| InspectedThread {
+                    id: id.0,
+                    name: thread.dap.name.clone(),
+                    status: snapshot.thread_states.thread_status(*id),
+                })
+                .collect();
+            return Task::ready(Ok(threads));
+        }
+
+        if self.is_session_terminated {
+            return Task::ready(Err(anyhow!("debug session is terminated")));
+        }
+
+        let request = self.state.request_dap(ThreadsCommand);
+        cx.spawn(async move |this, cx| {
+            let threads = request.await?;
+            this.read_with(cx, |session, _| {
+                threads
+                    .into_iter()
+                    .map(|thread| InspectedThread {
+                        id: thread.id,
+                        name: thread.name,
+                        status: session
+                            .active_snapshot
+                            .thread_states
+                            .thread_status(ThreadId(thread.id)),
+                    })
+                    .collect()
+            })
+        })
+    }
+
+    /// Read-only, awaitable bounded stack trace for a stopped thread or historic snapshot.
+    pub fn inspect_stack_frames(
+        &self,
+        thread_id: ThreadId,
+        max_frames: usize,
+        snapshot_index: Option<usize>,
+        cx: &Context<Self>,
+    ) -> Task<Result<Vec<InspectedStackFrame>>> {
+        let max_frames = max_frames.max(1);
+        if let Some(ix) = snapshot_index {
+            let Some(snapshot) = self.snapshots.get(ix) else {
+                return Task::ready(Err(anyhow!(
+                    "historic snapshot index {ix} out of range (available: {})",
+                    self.snapshots.len()
+                )));
+            };
+            let frames = snapshot
+                .threads
+                .get(&thread_id)
+                .map(|thread| {
+                    thread
+                        .stack_frames
+                        .iter()
+                        .take(max_frames)
+                        .map(|frame| InspectedStackFrame::from_dap(&frame.dap))
+                        .collect()
+                })
+                .unwrap_or_default();
+            return Task::ready(Ok(frames));
+        }
+
+        if self.is_session_terminated {
+            return Task::ready(Err(anyhow!("debug session is terminated")));
+        }
+        if self.thread_status(thread_id) != ThreadStatus::Stopped {
+            return Task::ready(Err(anyhow!(
+                "thread {} is not stopped (status: {})",
+                thread_id.0,
+                self.thread_status(thread_id).label()
+            )));
+        }
+
+        let request = self.state.request_dap(StackTraceCommand {
+            thread_id: thread_id.0,
+            start_frame: Some(0),
+            levels: Some(max_frames as u64),
+        });
+        cx.background_spawn(async move {
+            let frames = request.await?;
+            Ok(frames
+                .iter()
+                .take(max_frames)
+                .map(InspectedStackFrame::from_dap)
+                .collect())
+        })
+    }
+
+    /// Read-only, awaitable scopes for a stack frame or historic snapshot.
+    pub fn inspect_scopes(
+        &self,
+        stack_frame_id: u64,
+        snapshot_index: Option<usize>,
+        cx: &Context<Self>,
+    ) -> Task<Result<Vec<InspectedScope>>> {
+        if let Some(ix) = snapshot_index {
+            let Some(snapshot) = self.snapshots.get(ix) else {
+                return Task::ready(Err(anyhow!(
+                    "historic snapshot index {ix} out of range (available: {})",
+                    self.snapshots.len()
+                )));
+            };
+            let scopes = snapshot
+                .stack_frames
+                .get(&stack_frame_id)
+                .map(|frame| {
+                    frame
+                        .scopes
+                        .iter()
+                        .map(|scope| InspectedScope {
+                            name: scope.name.clone(),
+                            variables_reference: scope.variables_reference,
+                            expensive: scope.expensive,
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+            return Task::ready(Ok(scopes));
+        }
+
+        if self.is_session_terminated {
+            return Task::ready(Err(anyhow!("debug session is terminated")));
+        }
+
+        let request = self.state.request_dap(ScopesCommand { stack_frame_id });
+        cx.background_spawn(async move {
+            let scopes = request.await?;
+            Ok(scopes
+                .into_iter()
+                .map(|scope| InspectedScope {
+                    name: scope.name,
+                    variables_reference: scope.variables_reference,
+                    expensive: scope.expensive,
+                })
+                .collect())
+        })
+    }
+
+    /// Read-only, awaitable variables for a variable reference or historic snapshot.
+    pub fn inspect_variables(
+        &self,
+        variables_reference: u64,
+        count: Option<u64>,
+        snapshot_index: Option<usize>,
+        cx: &Context<Self>,
+    ) -> Task<Result<Vec<InspectedVariable>>> {
+        if let Some(ix) = snapshot_index {
+            let Some(snapshot) = self.snapshots.get(ix) else {
+                return Task::ready(Err(anyhow!(
+                    "historic snapshot index {ix} out of range (available: {})",
+                    self.snapshots.len()
+                )));
+            };
+            let limit = count.map(|c| c as usize).unwrap_or(usize::MAX);
+            let vars = snapshot
+                .variables
+                .get(&variables_reference)
+                .map(|vars| {
+                    vars.iter()
+                        .take(limit)
+                        .map(InspectedVariable::from_dap)
+                        .collect()
+                })
+                .unwrap_or_default();
+            return Task::ready(Ok(vars));
+        }
+
+        if self.is_session_terminated {
+            return Task::ready(Err(anyhow!("debug session is terminated")));
+        }
+
+        let request = self.state.request_dap(VariablesCommand {
+            variables_reference,
+            filter: None,
+            start: None,
+            count,
+            format: None,
+        });
+        cx.background_spawn(async move {
+            let vars = request.await?;
+            Ok(vars.iter().map(InspectedVariable::from_dap).collect())
+        })
+    }
+
+    /// Read-only snapshot of buffered DAP output events since `since`.
+    pub fn inspect_output(&self, since: OutputToken) -> (Vec<InspectedOutputEvent>, OutputToken) {
+        let (iter, next_token) = self.output(since);
+        let events = iter
+            .map(|event| {
+                let category = match &event.category {
+                    Some(OutputEventCategory::Console) => "console".to_string(),
+                    Some(OutputEventCategory::Important) => "important".to_string(),
+                    Some(OutputEventCategory::Stdout) => "stdout".to_string(),
+                    Some(OutputEventCategory::Stderr) => "stderr".to_string(),
+                    Some(OutputEventCategory::Telemetry) => "telemetry".to_string(),
+                    Some(OutputEventCategory::Unknown) | Some(_) => "unknown".to_string(),
+                    None => "console".to_string(),
+                };
+                InspectedOutputEvent {
+                    category,
+                    output: event.output.clone(),
+                }
+            })
+            .collect();
+        (events, next_token)
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct InspectedThread {
+    pub id: i64,
+    pub name: String,
+    pub status: ThreadStatus,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct InspectedStackFrame {
+    pub id: u64,
+    pub name: String,
+    pub source_path: Option<String>,
+    pub line: u64,
+    pub column: u64,
+}
+
+impl InspectedStackFrame {
+    fn from_dap(frame: &dap::StackFrame) -> Self {
+        Self {
+            id: frame.id,
+            name: frame.name.clone(),
+            source_path: frame
+                .source
+                .as_ref()
+                .and_then(|source| source.path.clone().or_else(|| source.name.clone())),
+            line: frame.line,
+            column: frame.column,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct InspectedScope {
+    pub name: String,
+    pub variables_reference: u64,
+    pub expensive: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct InspectedVariable {
+    pub name: String,
+    pub value: String,
+    pub type_name: Option<String>,
+    pub variables_reference: u64,
+}
+
+impl InspectedVariable {
+    fn from_dap(variable: &dap::Variable) -> Self {
+        Self {
+            name: variable.name.clone(),
+            value: variable.value.clone(),
+            type_name: variable.type_.clone(),
+            variables_reference: variable.variables_reference,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct InspectedOutputEvent {
+    pub category: String,
+    pub output: String,
 }

@@ -99,6 +99,12 @@ const TOOLS: &[ToolInfo] = &[
         description: "Curator hard resets of the algedonic alert log",
         regex_explanation: "Patterns are matched against clear_all. Ordinary reviewed-clear operations do not require authorization.",
     },
+    ToolInfo {
+        id: "debug_inspect",
+        name: "Debug Inspect",
+        description: "Read-only inspection of active Zed debug sessions (sessions, stack frames, variable names/values, and filtered output)",
+        regex_explanation: "Patterns are matched against the inspection target, such as sessions, summary:session:1, values:session:1, or output:session:1.",
+    },
 ];
 
 pub(crate) struct ToolInfo {

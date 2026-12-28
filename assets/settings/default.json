@@ -1296,6 +1296,7 @@
           "copy_path": true,
           "create_directory": true,
           "create_thread": true,
+          "debug_inspect": true,
           "delete_path": true,
           "diagnostics": true,
           "edit_file": true,
@@ -1339,6 +1340,7 @@
         "tools": {
           "ask_user": false,
           "create_thread": true,
+          "debug_inspect": true,
           "diagnostics": true,
           "fetch": true,
           "list_agents_and_models": true,

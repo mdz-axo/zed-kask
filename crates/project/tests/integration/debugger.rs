@@ -723,6 +723,150 @@ mod hover {
     }
 
     #[gpui::test]
+    async fn test_session_inspect_awaitable_helpers_over_fake_adapter(
+        executor: BackgroundExecutor,
+        cx: &mut TestAppContext,
+    ) {
+        let project = init_project(executor, cx).await;
+        let session = boot_session(
+            &project,
+            |client| {
+                client.on_request::<dap::requests::Threads, _>(|_, _| {
+                    Ok(dap::ThreadsResponse {
+                        threads: vec![dap::Thread {
+                            id: 7,
+                            name: "worker-1".into(),
+                        }],
+                    })
+                });
+                client.on_request::<dap::requests::StackTrace, _>(|_, args| {
+                    assert_eq!(args.thread_id, 7);
+                    Ok(dap::StackTraceResponse {
+                        stack_frames: vec![dap::StackFrame {
+                            id: 101,
+                            name: "compute_step".into(),
+                            source: Some(dap::Source {
+                                name: Some("main.rs".into()),
+                                path: Some("/project/main.rs".into()),
+                                source_reference: None,
+                                presentation_hint: None,
+                                origin: None,
+                                sources: None,
+                                adapter_data: None,
+                                checksums: None,
+                            }),
+                            line: 42,
+                            column: 5,
+                            end_line: None,
+                            end_column: None,
+                            can_restart: None,
+                            instruction_pointer_reference: None,
+                            module_id: None,
+                            presentation_hint: None,
+                        }],
+                        total_frames: Some(1),
+                    })
+                });
+                client.on_request::<dap::requests::Scopes, _>(|_, args| {
+                    assert_eq!(args.frame_id, 101);
+                    Ok(dap::ScopesResponse {
+                        scopes: vec![dap::Scope {
+                            name: "Locals".into(),
+                            presentation_hint: None,
+                            variables_reference: 500,
+                            named_variables: Some(1),
+                            indexed_variables: None,
+                            expensive: false,
+                            source: None,
+                            line: None,
+                            column: None,
+                            end_line: None,
+                            end_column: None,
+                        }],
+                    })
+                });
+                client.on_request::<Variables, _>(|_, args| {
+                    assert_eq!(args.variables_reference, 500);
+                    Ok(dap::VariablesResponse {
+                        variables: vec![Variable {
+                            name: "count".into(),
+                            value: "99".into(),
+                            type_: Some("usize".into()),
+                            presentation_hint: None,
+                            evaluate_name: Some("count".into()),
+                            variables_reference: 0,
+                            named_variables: None,
+                            indexed_variables: None,
+                            memory_reference: None,
+                            declaration_location_reference: None,
+                            value_location_reference: None,
+                        }],
+                    })
+                });
+            },
+            cx,
+        )
+        .await;
+
+        let client = session.read_with(cx, |session, _| session.adapter_client().unwrap());
+        client
+            .fake_event(dap::messages::Events::Stopped(dap::StoppedEvent {
+                reason: dap::StoppedEventReason::Breakpoint,
+                description: None,
+                thread_id: Some(7),
+                preserve_focus_hint: None,
+                text: None,
+                all_threads_stopped: Some(true),
+                hit_breakpoint_ids: None,
+            }))
+            .await;
+        cx.run_until_parked();
+
+        let threads = session
+            .update(cx, |session, cx| session.inspect_threads(None, cx))
+            .await
+            .expect("inspect_threads should succeed on cold call");
+        assert_eq!(threads.len(), 1);
+        assert_eq!(threads[0].id, 7);
+        assert_eq!(threads[0].name, "worker-1");
+        assert_eq!(
+            threads[0].status,
+            project::debugger::session::ThreadStatus::Stopped
+        );
+
+        let frames = session
+            .update(cx, |session, cx| {
+                session.inspect_stack_frames(project::debugger::session::ThreadId(7), 10, None, cx)
+            })
+            .await
+            .expect("inspect_stack_frames should succeed on cold call");
+        assert_eq!(frames.len(), 1);
+        assert_eq!(frames[0].id, 101);
+        assert_eq!(frames[0].name, "compute_step");
+        assert_eq!(frames[0].source_path.as_deref(), Some("/project/main.rs"));
+        assert_eq!(frames[0].line, 42);
+
+        let scopes = session
+            .update(cx, |session, cx| session.inspect_scopes(101, None, cx))
+            .await
+            .expect("inspect_scopes should succeed on cold call");
+        assert_eq!(scopes.len(), 1);
+        assert_eq!(scopes[0].name, "Locals");
+        assert_eq!(scopes[0].variables_reference, 500);
+
+        let vars = session
+            .update(cx, |session, cx| {
+                session.inspect_variables(500, Some(10), None, cx)
+            })
+            .await
+            .expect("inspect_variables should succeed on cold call");
+        assert_eq!(vars.len(), 1);
+        assert_eq!(vars[0].name, "count");
+        assert_eq!(vars[0].value, "99");
+        assert_eq!(vars[0].type_name.as_deref(), Some("usize"));
+    }
+
+    #[gpui::test]
     async fn test_hover_uses_resolved_stack_frame_buffer(
         executor: BackgroundExecutor,
         cx: &mut TestAppContext,

@@ -27,7 +27,7 @@ true.
 
 ## Reference models
 
-Anchored to `pko:Procedure`, `pko:ProcedureExecution`, and `pplan:Step` (PKO 2.0.0) plus `listening-posts.schema.json` and `session-archive.schema.json` (project-local operator schemas).
+Anchored to `pko:Procedure`, `pko:ProcedureExecution`, and `pplan:Step` (PKO 2.0.0) plus `listening-posts.schema.json` and `session-archive.schema.json` (project-local operator schemas), and `kask/docs/research/network-economics-reference-models.md` (Easley & Kleinberg 2010 — link analysis, triadic closure, and information-cascade separation for `nostr_wot`).
 
 ## Step types (D/P labelling)
 
@@ -94,7 +94,7 @@ Run the profile for the post's `kind`:
 |---|---|
 | `nostr_follow_set` | `profiles/nostr-follow-set.md` |
 | `nostr_author` | `profiles/nostr-author.md` |
-| `nostr_wot` | Gated — no profile yet; do not dispatch (t14) |
+| `nostr_wot` | `profiles/nostr-wot.md` (requires explicit operator-selected `observer`; disabled otherwise) |
 | `substack_rss` | `profiles/substack-rss.md` |
 | `newsletter_email` | Gated — no profile; requires the mailbox provider/scope decision (t12) |
 | `rss` | Gated — no profile yet; do not dispatch |

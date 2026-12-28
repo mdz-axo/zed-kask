@@ -1,12 +1,12 @@
 use crate::{
     ApplyCodeActionTool, AskUserTool, CodeActionStore, CompactSystemPromptTemplate,
     ContextServerRegistry, CopyPathTool, CreateDirectoryTool, CreateThreadTool, DbLanguageModel,
-    DbThread, DeletePathTool, DiagnosticsTool, EditFileTool, FetchTool, FindPathTool,
-    FindReferencesTool, GetCodeActionsTool, GoToDefinitionTool, GoalCloseTool, GoalCorrectTool,
-    GrepTool, InjectedContextMessage, LeanCheckTool, LispEvalTool, ListAgentsAndModelsTool,
-    ListDirectoryTool, ListMcpToolsTool, MovePathTool, OntoAnchorTool, ProjectSnapshot,
-    QuarantinedExtractTool, ReadFileTool, RenameTool, RenderTemplateTool, SandboxedTerminalTool,
-    SpawnAgentTool, SystemPromptTemplate, Template, Templates, TerminalTool,
+    DbThread, DebugInspectTool, DeletePathTool, DiagnosticsTool, EditFileTool, FetchTool,
+    FindPathTool, FindReferencesTool, GetCodeActionsTool, GoToDefinitionTool, GoalCloseTool,
+    GoalCorrectTool, GrepTool, InjectedContextMessage, LeanCheckTool, LispEvalTool,
+    ListAgentsAndModelsTool, ListDirectoryTool, ListMcpToolsTool, MovePathTool, OntoAnchorTool,
+    ProjectSnapshot, QuarantinedExtractTool, ReadFileTool, RenameTool, RenderTemplateTool,
+    SandboxedTerminalTool, SpawnAgentTool, SystemPromptTemplate, Template, Templates, TerminalTool,
     ToolPermissionDecision, UnfoldPlanTool, WebSearchTool, WriteFileTool,
     decide_permission_from_settings,
 };
@@ -3463,6 +3463,7 @@ impl Thread {
         self.add_tool(GoalCorrectTool);
 
         self.add_tool(DiagnosticsTool::new(self.project.clone()));
+        self.add_tool(DebugInspectTool::new(self.project.clone()));
 
         let code_action_store: CodeActionStore = cx.new(|_cx| None);
         self.add_tool(FindReferencesTool::new(self.project.clone()));
