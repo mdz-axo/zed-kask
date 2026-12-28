@@ -69,8 +69,6 @@ actions!(
         GetMerch,
         /// Opens the telemetry log.
         OpenTelemetryLog,
-        /// Opens the performance profiler.
-        OpenPerformanceProfiler,
         /// Opens the onboarding view.
         OpenOnboarding,
         /// Shows the auto-update notification for testing.
@@ -239,8 +237,6 @@ pub mod dev {
     actions!(
         dev,
         [
-            /// Toggles the developer inspector for debugging UI elements.
-            ToggleInspector,
             /// Cycles the debug frame-time overlay between hidden, current
             /// frame-time, and detailed frame-time statistics.
             ToggleFpsOverlay,

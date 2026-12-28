@@ -75,10 +75,8 @@ parent's `App` flags; there is no per-child override
 `cx: &mut App`, `crates/agent/src/tools/spawn_agent_tool.rs:554-559,803-809`;
 flags are App-global, `crates/agent/src/tools.rs:427-434`).
 
-- In an eval harness, enable the flag deliberately: `eval_cli` accepts
-  `ZED_EVAL_ENABLE_FLAGS=lsp-tool` (`crates/eval_cli/src/main.rs:206-219`),
-  and records the resolved state as `lsp_tools_enabled` in `result.json`.
-  A GUI session can use a staff-only `feature_flags` settings override.
+- A GUI session can enable the flag via a staff-only `feature_flags`
+  settings override.
 - If any required LSP tool is unavailable, stop before the design loop and
   report `lsp_tools_unavailable` with the result `unverified`. Pass
   `code_actions: []` and `reference_results: []`. Do not substitute `grep`,

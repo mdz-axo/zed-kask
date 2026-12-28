@@ -51,7 +51,7 @@ dependencies = [
  "futures-lite",
  "futures-util",
  "serde",
- "zbus 5.19.0",
+ "zbus",
 ]
 
 [[package]]
@@ -214,25 +214,13 @@ dependencies = [
 ]
 
 [[package]]
-name = "aes"
-version = "0.9.4"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "fc0fc36d7440d015b45468ba08a21e80e056ebbd014c611c6298bb7503e04bd1"
-dependencies = [
- "cipher 0.5.2",
- "cpubits",
- "cpufeatures 0.3.0",
- "zeroize",
-]
-
-[[package]]
 name = "aes-gcm"
 version = "0.10.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "831010a0f742e1209b3bcea8fab6a8e149051ba6099432c8cb2cc117dec3ead1"
 dependencies = [
  "aead 0.5.2",
- "aes 0.8.4",
+ "aes",
  "cipher 0.4.4",
  "ctr",
  "ghash",
@@ -815,7 +803,7 @@ dependencies = [
  "ardia-ui",
  "ardia-update-core",
  "ardia-webkit",
- "ashpd 0.13.5",
+ "ashpd",
  "async-io",
  "base64 0.22.1",
  "env_logger",
@@ -830,7 +818,7 @@ dependencies = [
  "libc",
  "log",
  "notify 8.2.2",
- "oo7 0.6.0",
+ "oo7",
  "parking_lot",
  "qrcodegen",
  "raw-window-handle",
@@ -877,11 +865,11 @@ dependencies = [
 name = "ardia-crypto"
 version = "0.1.0"
 dependencies = [
- "aes 0.8.4",
+ "aes",
  "aes-gcm",
  "ed25519-dalek",
  "getrandom 0.2.16",
- "hkdf 0.12.4",
+ "hkdf",
  "hmac 0.12.1",
  "sha2 0.10.9",
  "zeroize",
@@ -926,20 +914,20 @@ dependencies = [
 name = "ardia-import-readers"
 version = "0.3.0"
 dependencies = [
- "aes 0.8.4",
+ "aes",
  "aes-gcm",
  "ardia-fs",
  "ardia-import-core",
  "ardia-state",
  "ardia-theme",
  "base64 0.22.1",
- "cbc 0.1.2",
+ "cbc",
  "des",
  "flate2",
  "libc",
  "libsqlite3-sys",
  "log",
- "md-5 0.10.6",
+ "md-5",
  "pbkdf2 0.12.2",
  "serde_json",
  "sha1",
@@ -1041,7 +1029,7 @@ dependencies = [
  "jiff 1.1.1",
  "libc",
  "log",
- "md-5 0.10.6",
+ "md-5",
  "parking_lot",
  "serde",
  "serde_json",
@@ -1272,21 +1260,7 @@ dependencies = [
  "wayland-backend",
  "wayland-client",
  "wayland-protocols",
- "zbus 5.19.0",
-]
-
-[[package]]
-name = "ashpd"
-version = "0.14.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b60a01f4fbcba6a522ec4d285893bd0ce36f5987a8b3bf636e6aeb2d2acdf8ac"
-dependencies = [
- "bitflags 2.13.2",
- "futures-util",
- "getrandom 0.4.1",
- "serde",
- "tokio",
- "zbus 6.6.0",
+ "zbus",
 ]
 
 [[package]]
@@ -1671,7 +1645,7 @@ dependencies = [
  "enumflags2",
  "serde",
  "static_assertions",
- "zbus 5.19.0",
+ "zbus",
  "zbus-lockstep",
  "zbus-lockstep-macros",
  "zbus_names",
@@ -1686,7 +1660,7 @@ checksum = "2230e48787ed3eb4088996eab66a32ca20c0b67bbd4fd6cdfe79f04f1f04c9fc"
 dependencies = [
  "atspi-common",
  "serde",
- "zbus 5.19.0",
+ "zbus",
 ]
 
 [[package]]
@@ -2164,15 +2138,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "block-padding"
-version = "0.4.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "710f1dd022ef4e93f8a438b4ba958de7f64308434fa6a87104481645cc30068b"
-dependencies = [
- "hybrid-array",
-]
-
-[[package]]
 name = "block2"
 version = "0.6.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2623,15 +2588,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "cbc"
-version = "0.2.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ce2dc9ee5f88d11e0beb842c88b33c8a5cf0d1329c4b19494af42b07dbfe8896"
-dependencies = [
- "cipher 0.5.2",
-]
-
-[[package]]
 name = "cbor-diag"
 version = "0.1.12"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2983,7 +2939,6 @@ dependencies = [
  "block-buffer 0.12.1",
  "crypto-common 0.2.2",
  "inout 0.2.6",
- "zeroize",
 ]
 
 [[package]]
@@ -3340,37 +3295,6 @@ dependencies = [
  "parking_lot",
  "strum",
  "theme",
-]
-
-[[package]]
-name = "component_preview"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "assets",
- "client",
- "collections",
- "component",
- "db",
- "editor",
- "env_logger",
- "fs",
- "gpui",
- "gpui_platform",
- "language",
- "log",
- "notifications",
- "project",
- "release_channel",
- "reqwest_client",
- "session",
- "settings",
- "theme",
- "theme_settings",
- "ui",
- "ui_input",
- "uuid",
- "workspace",
 ]
 
 [[package]]
@@ -5429,48 +5353,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "eval_cli"
-version = "0.1.0"
-dependencies = [
- "acp_thread",
- "agent",
- "agent-client-protocol",
- "agent_ui",
- "anyhow",
- "clap",
- "client",
- "ctrlc",
- "db",
- "debug_adapter_extension",
- "env_logger",
- "extension",
- "feature_flags",
- "fs",
- "futures 0.3.34",
- "gpui",
- "gpui_platform",
- "gpui_tokio",
- "language",
- "language_extension",
- "language_model",
- "language_models",
- "languages",
- "managed_resources",
- "paths",
- "project",
- "prompt_store",
- "release_channel",
- "reqwest_client",
- "serde",
- "serde_json",
- "settings",
- "terminal_view",
- "theme",
- "theme_settings",
- "util",
-]
-
-[[package]]
 name = "eval_utils"
 version = "0.1.0"
 dependencies = [
@@ -6865,7 +6747,7 @@ dependencies = [
  "accesskit_unix",
  "anyhow",
  "as-raw-xcb-connection",
- "ashpd 0.13.5",
+ "ashpd",
  "bytemuck",
  "calloop",
  "calloop-wayland-source",
@@ -6880,7 +6762,7 @@ dependencies = [
  "libc",
  "log",
  "notify-rust",
- "oo7 0.6.0",
+ "oo7",
  "open",
  "parking_lot",
  "raw-window-handle",
@@ -7531,9 +7413,10 @@ dependencies = [
 name = "hkask-keystore"
 version = "0.42.3"
 dependencies = [
+ "async-lock",
  "hex",
  "hkask-types",
- "oo7 0.7.3",
+ "oo7",
  "rand 0.9.4",
  "thiserror 2.0.21",
  "tokio",
@@ -8028,7 +7911,6 @@ name = "hkask-media-widget"
 version = "0.42.3"
 dependencies = [
  "anyhow",
- "async-io",
  "base64 0.22.1",
  "ffmpeg-next",
  "futures 0.3.34",
@@ -8321,15 +8203,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7b5f8eb2ad728638ea2c7d47a21db23b7b58a72ed6a38256b8a1849f15fbbdf7"
 dependencies = [
  "hmac 0.12.1",
-]
-
-[[package]]
-name = "hkdf"
-version = "0.13.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4aaa26c720c68b866f2c96ef5c1264b3e6f473fe5d4ce61cd44bbe913e553018"
-dependencies = [
- "hmac 0.13.0",
 ]
 
 [[package]]
@@ -8989,7 +8862,7 @@ version = "0.1.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "879f10e63c20629ecabbb64a8010319738c66a5cd0c29b02d63d272b03751d01"
 dependencies = [
- "block-padding 0.3.3",
+ "block-padding",
  "generic-array",
 ]
 
@@ -8999,43 +8872,7 @@ version = "0.2.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3a580c13f0ffc335ef42dd3f6b1a41b726051c5e1656d9a3aa6fddb3c5dfbbf9"
 dependencies = [
- "block-padding 0.4.2",
  "hybrid-array",
-]
-
-[[package]]
-name = "input_latency_ui"
-version = "0.1.0"
-dependencies = [
- "chrono",
- "gpui",
- "hdrhistogram",
-]
-
-[[package]]
-name = "inspector_ui"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "command_palette_hooks",
- "editor",
- "fs",
- "futures 0.3.34",
- "fuzzy",
- "gpui",
- "language",
- "paths",
- "project",
- "serde_json",
- "serde_json_lenient",
- "settings",
- "snippet_provider",
- "theme",
- "theme_settings",
- "ui",
- "util",
- "workspace",
- "zed_actions",
 ]
 
 [[package]]
@@ -10795,16 +10632,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "md-5"
-version = "0.11.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "69b6441f590336821bb897fb28fc622898ccceb1d6cea3fde5ea86b090c4de98"
-dependencies = [
- "cfg-if",
- "digest 0.11.3",
-]
-
-[[package]]
 name = "media_panel"
 version = "0.42.3"
 dependencies = [
@@ -11408,22 +11235,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "68354c5c6bd36d73ff3feceb05efa59b6acb7626617f4962be322a825e61f79a"
 
 [[package]]
-name = "miniprofiler_ui"
-version = "0.1.0"
-dependencies = [
- "command_palette_hooks",
- "gpui",
- "rpc",
- "serde_json",
- "settings",
- "smol",
- "theme_settings",
- "util",
- "workspace",
- "zed_actions",
-]
-
-[[package]]
 name = "miniz_oxide"
 version = "0.8.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -11776,12 +11587,12 @@ version = "0.45.8"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a13aa55e808f976a14a1777952438e40f1d12b42c0f080ba03733be9e6d0f795"
 dependencies = [
- "aes 0.8.4",
+ "aes",
  "base64 0.22.1",
  "bech32 0.12.0",
  "bip39",
  "bitcoin_hashes 1.2.0",
- "cbc 0.1.2",
+ "cbc",
  "chacha20 0.9.1",
  "chacha20poly1305 0.10.1",
  "faster-hex",
@@ -11964,7 +11775,7 @@ dependencies = [
  "mac-notification-sys",
  "serde",
  "tauri-winrt-notification",
- "zbus 5.19.0",
+ "zbus",
 ]
 
 [[package]]
@@ -12429,22 +12240,22 @@ name = "oo7"
 version = "0.6.0"
 source = "git+https://github.com/zed-industries/oo7?rev=731c1215edb6905876c6137ab300428c7b8d7c13#731c1215edb6905876c6137ab300428c7b8d7c13"
 dependencies = [
- "aes 0.8.4",
- "ashpd 0.13.5",
+ "aes",
+ "ashpd",
  "async-fs",
  "async-io",
  "async-lock",
  "blocking",
- "cbc 0.1.2",
+ "cbc",
  "cipher 0.4.4",
  "digest 0.10.7",
  "endi",
  "futures-lite",
  "futures-util",
  "getrandom 0.4.1",
- "hkdf 0.12.4",
+ "hkdf",
  "hmac 0.12.1",
- "md-5 0.10.6",
+ "md-5",
  "num",
  "num-bigint-dig",
  "pbkdf2 0.12.2",
@@ -12452,38 +12263,10 @@ dependencies = [
  "serde_bytes",
  "sha2 0.10.9",
  "subtle",
- "zbus 5.19.0",
- "zbus_macros 5.19.0",
+ "zbus",
+ "zbus_macros",
  "zeroize",
  "zvariant",
-]
-
-[[package]]
-name = "oo7"
-version = "0.7.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3ec8290d90d67eebc9b4cbd26536f222c52a4ef99c449ee4d462057e70af2fc8"
-dependencies = [
- "aes 0.9.4",
- "ashpd 0.14.3",
- "cbc 0.2.1",
- "endi",
- "futures-util",
- "getrandom 0.4.1",
- "hex",
- "hkdf 0.13.0",
- "md-5 0.11.0",
- "num",
- "num-bigint-dig",
- "pbkdf2 0.13.0",
- "serde",
- "serde_bytes",
- "sha2 0.11.1",
- "subtle",
- "tokio",
- "zbus 6.6.0",
- "zeroize",
- "zgvariant",
 ]
 
 [[package]]
@@ -18098,7 +17881,6 @@ dependencies = [
  "signal-hook-registry",
  "socket2",
  "tokio-macros",
- "tracing",
  "windows-sys 0.61.2",
 ]
 
@@ -21575,38 +21357,9 @@ dependencies = [
  "uuid",
  "windows-sys 0.61.2",
  "winnow 1.0.2",
- "zbus_macros 5.19.0",
+ "zbus_macros",
  "zbus_names",
  "zvariant",
-]
-
-[[package]]
-name = "zbus"
-version = "6.6.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1e0ea2f1a9da0558d47969ca08a4bb5397aa0a2d1e700e599c72f2064b2c0abe"
-dependencies = [
- "async-trait",
- "bitflags 2.13.2",
- "endi",
- "futures-core",
- "hex",
- "libc",
- "ordered-stream",
- "rustix",
- "serde",
- "serde_repr",
- "socket2",
- "tokio",
- "tracing",
- "uds_windows",
- "uuid",
- "windows-sys 0.61.2",
- "winnow 1.0.2",
- "zbus_macros 6.6.0",
- "zbus_utils",
- "zcheapstr",
- "zruntime",
 ]
 
 [[package]]
@@ -21649,18 +21402,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "zbus_macros"
-version = "6.6.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f6101224e3a5ff01f23f19510837e30aae926060869781b79f7b230203420c26"
-dependencies = [
- "proc-macro2",
- "quote",
- "syn 3.0.3",
- "zbus_utils",
-]
-
-[[package]]
 name = "zbus_names"
 version = "4.3.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -21669,19 +21410,6 @@ dependencies = [
  "serde",
  "winnow 1.0.2",
  "zvariant",
-]
-
-[[package]]
-name = "zbus_utils"
-version = "6.2.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7b180774785a9d3ae6695dbf0d0baac91eb4facef62f7be0007d3e3965d86fc6"
-dependencies = [
- "proc-macro2",
- "quote",
- "serde",
- "syn 3.0.3",
- "winnow 1.0.2",
 ]
 
 [[package]]
@@ -21723,7 +21451,7 @@ dependencies = [
  "ardia-engine",
  "ardia-state",
  "ardia_browser",
- "ashpd 0.13.5",
+ "ashpd",
  "askpass",
  "assets",
  "bench_metrics",
@@ -21736,7 +21464,6 @@ dependencies = [
  "clock",
  "collections",
  "command_palette",
- "component_preview",
  "composition_panel",
  "credentials_provider",
  "dap_adapters",
@@ -21777,8 +21504,6 @@ dependencies = [
  "http_client",
  "image",
  "image_viewer",
- "input_latency_ui",
- "inspector_ui",
  "install_cli",
  "itertools 0.14.0",
  "json_schema_store",
@@ -21803,7 +21528,6 @@ dependencies = [
  "menu",
  "migrator",
  "mimalloc",
- "miniprofiler_ui",
  "nostr_panel",
  "outline",
  "outline_panel",
@@ -22143,33 +21867,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "zgvariant"
-version = "2.0.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5576e785f58266b3c26ef3b35d5914991981226733376d8ce34d185c0fccb240"
-dependencies = [
- "endi",
- "serde",
- "serde_bytes",
- "winnow 1.0.2",
- "zbus_utils",
- "zcheapstr",
- "zgvariant_derive",
-]
-
-[[package]]
-name = "zgvariant_derive"
-version = "2.0.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "bd6ca94bb7097734710aa30f08cc9979045b220e743ca3a5d6cda1bed58396e9"
-dependencies = [
- "proc-macro2",
- "quote",
- "syn 3.0.3",
- "zbus_utils",
-]
-
-[[package]]
 name = "zip"
 version = "9.9.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -22239,17 +21936,6 @@ dependencies = [
  "crc32fast",
  "log",
  "simd-adler32",
-]
-
-[[package]]
-name = "zruntime"
-version = "0.2.4"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ac67096b97c00742108c4674db6bb6178adb78c4b66a506b0e4a7a9593aa5d9e"
-dependencies = [
- "futures-core",
- "futures-io",
- "tracing",
 ]
 
 [[package]]

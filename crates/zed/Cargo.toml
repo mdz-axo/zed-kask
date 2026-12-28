@@ -111,7 +111,6 @@ client.workspace = true
 clock = { workspace = true, optional = true }
 collections.workspace = true
 command_palette.workspace = true
-component_preview.workspace = true
 dap_adapters.workspace = true
 db.workspace = true
 debug_adapter_extension.workspace = true
@@ -156,8 +155,6 @@ edit_prediction.workspace = true
 edit_prediction_ui.workspace = true
 http_client.workspace = true
 image_viewer.workspace = true
-input_latency_ui.workspace = true
-inspector_ui.workspace = true
 install_cli.workspace = true
 json_schema_store.workspace = true
 keymap_editor.workspace = true
@@ -178,7 +175,6 @@ markdown_preview.workspace = true
 menu.workspace = true
 migrator.workspace = true
 mimalloc = { version = "0.1", optional = true }
-miniprofiler_ui.workspace = true
 outline.workspace = true
 outline_panel.workspace = true
 parking_lot.workspace = true

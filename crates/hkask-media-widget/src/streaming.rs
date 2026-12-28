@@ -506,7 +506,7 @@ async fn run_bounded_command(
         Outcome::Done(output)
     };
     let expire = async {
-        async_io::Timer::after(timeout).await;
+        smol::Timer::after(timeout).await;
         Outcome::TimedOut
     };
 

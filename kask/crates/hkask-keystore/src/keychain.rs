@@ -681,8 +681,8 @@ fn poison_keyring_epoch() {}
 #[cfg(test)]
 std::thread_local! {
     static TEST_KEYRING: std::cell::RefCell<
-        std::sync::Arc<tokio::sync::RwLock<Option<oo7::file::Keyring>>>,
-    > = std::cell::RefCell::new(std::sync::Arc::new(tokio::sync::RwLock::new(None)));
+        std::sync::Arc<async_lock::RwLock<Option<oo7::file::Keyring>>>,
+    > = std::cell::RefCell::new(std::sync::Arc::new(async_lock::RwLock::new(None)));
     static TEST_ENVIRONMENT: std::cell::RefCell<std::collections::HashMap<String, String>> =
         std::cell::RefCell::new(std::collections::HashMap::new());
     /// Test-only: set on the calling thread to make the keychain worker's
@@ -705,15 +705,15 @@ fn open_keyring()
     async move {
         TEST_WORKER_LABEL_READ_FAILURE.with(|flag| flag.set(fail_label_reads));
         let mut keyring = backend.write().await;
-        let secret = oo7::Secret::text("hkask-test-only-keyring-secret-32-bytes");
         if keyring.is_none() {
-            let temporary = oo7::file::UnlockedKeyring::temporary(secret.clone())
+            let secret = oo7::Secret::text("hkask-test-only-keyring-secret-32-bytes");
+            let temporary = oo7::file::UnlockedKeyring::temporary(secret)
                 .await
                 .map_err(|error| KeychainError::Platform(error.to_string()))?;
             *keyring = Some(oo7::file::Keyring::Unlocked(temporary));
         }
         drop(keyring);
-        Ok(std::sync::Arc::new(oo7::Keyring::File(backend, secret)))
+        Ok(std::sync::Arc::new(oo7::Keyring::File(backend)))
     }
 }
 
@@ -1207,6 +1207,7 @@ impl Keychain {
     }
 
     /// Read an item's label, with the test-only failure injection applied.
+    #[allow(clippy::result_large_err)] // pass-through for `oo7::Item::label`
     async fn read_item_label(item: &oo7::Item) -> Result<String, oo7::Error> {
         #[cfg(test)]
         if TEST_WORKER_LABEL_READ_FAILURE.with(std::cell::Cell::get) {
@@ -2132,7 +2133,7 @@ mod integration_tests {
     #[test]
     fn unit_test_keyring_is_disposable() -> Result<(), KeychainError> {
         let keyring = block_on(open_keyring())?;
-        let oo7::Keyring::File(backend, _) = &*keyring else {
+        let oo7::Keyring::File(backend) = &*keyring else {
             panic!("unit tests must never use Secret Service");
         };
         // The disposable backend moves into the 'static async block —
@@ -2492,7 +2493,7 @@ mod integration_tests {
                 if *item == 1 {
                     Ok("some-other-label".to_string())
                 } else {
-                    Err(oo7::Error::File(Box::new(oo7::file::Error::Locked)))
+                    Err(oo7::Error::File(oo7::file::Error::Locked))
                 }
             })
         }));

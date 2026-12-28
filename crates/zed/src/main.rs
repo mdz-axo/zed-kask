@@ -3075,9 +3075,7 @@ pub fn run(hosted: bool) {
         keymap_editor::init(cx);
         extensions_ui::init(cx);
         edit_prediction::init(cx);
-        inspector_ui::init(app_state.clone(), cx);
         json_schema_store::init(cx);
-        miniprofiler_ui::init(*STARTUP_TIME.get().unwrap(), cx);
         which_key::init(cx);
 
         cx.observe_global::<SettingsStore>({
@@ -3252,8 +3250,6 @@ pub fn run(hosted: bool) {
         .detach_and_log_err(cx);
 
         let app_state = app_state.clone();
-
-        component_preview::init(app_state.clone(), cx);
 
         cx.spawn(async move |cx| {
             let _first_window_subscription = _first_window_subscription;

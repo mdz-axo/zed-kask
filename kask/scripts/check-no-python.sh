@@ -9,10 +9,10 @@
 # what bash cannot do (parsing) belongs in a Rust test or bin on
 # workspace deps (toml, serde_yaml_ng), never an embedded interpreter.
 #
-# Upstream-owned Python surfaces (crates/eval_cli) are outside these roots:
-# the 2026-12-12 operator ruling is revert-not-maintain for upstream-owned
-# Python, not a gate expansion. The four GPUI roots are fork-owned and
-# scanned; a recorded exception rides ALLOWLIST like any other entry.
+# Upstream-owned crates outside these roots are out of scope (the former
+# crates/eval_cli Python harness was deleted under D147 follow-up). The four
+# GPUI roots are fork-owned and scanned; a recorded exception rides ALLOWLIST
+# like any other entry.
 #
 # Detectors are INVOCATION SHAPES, never the bare word "python": the word
 # false-positives on 62 template guardrail notes ("Do not execute

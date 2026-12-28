@@ -77,6 +77,12 @@ BANNED_CRATES=(
     windows_resources
     audio
     google_ai
+    # D147 follow-up: eval_cli + upstream dev-only UI crates
+    eval_cli
+    component_preview
+    miniprofiler_ui
+    input_latency_ui
+    inspector_ui
 )
 
 failed=0
