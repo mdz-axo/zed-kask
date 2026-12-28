@@ -28,6 +28,10 @@ pub struct HostingSettings {
     pub custom_push_base_url: String,
     pub custom_ssh_target: String,
     pub custom_repo_root: String,
+    /// Test-only loopback opt-in for local fake GitHub/GitLab API fixtures.
+    /// Always `false` in `Default::default()` and `HostingSettings::from_env()`.
+    #[doc(hidden)]
+    pub allow_loopback_for_tests: bool,
 }
 
 impl Default for HostingSettings {
@@ -41,6 +45,7 @@ impl Default for HostingSettings {
             custom_push_base_url: String::new(),
             custom_ssh_target: String::new(),
             custom_repo_root: String::new(),
+            allow_loopback_for_tests: false,
         }
     }
 }
@@ -67,6 +72,7 @@ impl HostingSettings {
             custom_push_base_url: value("HKASK_GIT_NOSTR_CUSTOM_PUSH_BASE_URL"),
             custom_ssh_target: value("HKASK_GIT_NOSTR_CUSTOM_SSH_TARGET"),
             custom_repo_root: value("HKASK_GIT_NOSTR_CUSTOM_REPO_ROOT"),
+            allow_loopback_for_tests: false,
         }
     }
 
@@ -147,15 +153,23 @@ impl HostingProvider {
         let username = match self {
             Self::GitHub => {
                 let base = settings.github_api_url.trim_end_matches('/');
-                github_get::<GitHubUser>(token, &format!("{base}/user"))
-                    .await?
-                    .login
+                github_get::<GitHubUser>(
+                    token,
+                    &format!("{base}/user"),
+                    settings.allow_loopback_for_tests,
+                )
+                .await?
+                .login
             }
             Self::GitLab => {
                 let base = settings.gitlab_url.trim_end_matches('/');
-                gitlab_get::<GitLabUser>(token, &format!("{base}/api/v4/user"))
-                    .await?
-                    .username
+                gitlab_get::<GitLabUser>(
+                    token,
+                    &format!("{base}/api/v4/user"),
+                    settings.allow_loopback_for_tests,
+                )
+                .await?
+                .username
             }
             Self::Custom => username_hint
                 .map(str::trim)
@@ -190,9 +204,13 @@ impl HostingProvider {
                     .ok_or_else(|| "no GitHub login; run Git Nostr login first".to_string())?;
                 let owner = if settings.namespace.is_empty() {
                     let base = settings.github_api_url.trim_end_matches('/');
-                    github_get::<GitHubUser>(&token, &format!("{base}/user"))
-                        .await?
-                        .login
+                    github_get::<GitHubUser>(
+                        &token,
+                        &format!("{base}/user"),
+                        settings.allow_loopback_for_tests,
+                    )
+                    .await?
+                    .login
                 } else {
                     settings.namespace.clone()
                 };
@@ -209,9 +227,13 @@ impl HostingProvider {
                     .ok_or_else(|| "no GitLab login; run Git Nostr login first".to_string())?;
                 let base = settings.gitlab_url.trim_end_matches('/').to_string();
                 let owner = if settings.namespace.is_empty() {
-                    gitlab_get::<GitLabUser>(&token, &format!("{base}/api/v4/user"))
-                        .await?
-                        .username
+                    gitlab_get::<GitLabUser>(
+                        &token,
+                        &format!("{base}/api/v4/user"),
+                        settings.allow_loopback_for_tests,
+                    )
+                    .await?
+                    .username
                 } else {
                     settings.namespace.clone()
                 };
@@ -271,7 +293,8 @@ impl HostingProvider {
                 } else {
                     format!("{base}/orgs/{}/repos", settings.namespace)
                 };
-                let response = http_client()?
+                validate_hosting_api_url(&create_url, settings.allow_loopback_for_tests)?;
+                let response = http_client(settings.allow_loopback_for_tests)?
                     .post(create_url)
                     .bearer_auth(&token)
                     .header("Accept", "application/vnd.github+json")
@@ -290,7 +313,8 @@ impl HostingProvider {
                     .await?
                     .ok_or_else(|| "no GitLab login; run Git Nostr login first".to_string())?;
                 let base = settings.gitlab_url.trim_end_matches('/');
-                let client = http_client()?;
+                validate_hosting_api_url(base, settings.allow_loopback_for_tests)?;
+                let client = http_client(settings.allow_loopback_for_tests)?;
                 let mut form = vec![
                     ("name", repo_id.to_string()),
                     ("path", repo_id.to_string()),
@@ -393,18 +417,60 @@ impl HostingProvider {
 
 const MAX_HOSTING_RESPONSE_BYTES: usize = 4 * 1024 * 1024;
 static HOSTING_HTTP_CLIENT: std::sync::OnceLock<reqwest::Client> = std::sync::OnceLock::new();
+static HOSTING_LOOPBACK_HTTP_CLIENT: std::sync::OnceLock<reqwest::Client> =
+    std::sync::OnceLock::new();
 
-fn http_client() -> StringResult<&'static reqwest::Client> {
-    if let Some(client) = HOSTING_HTTP_CLIENT.get() {
+/// SA-03: validate hosting API URLs before dispatch (https + public host in
+/// production; loopback permitted only for explicit test fixtures).
+fn validate_hosting_api_url(url: &str, allow_loopback: bool) -> StringResult<()> {
+    let parsed =
+        url::Url::parse(url).map_err(|error| format!("invalid hosting API URL: {error}"))?;
+    if !parsed.username().is_empty() || parsed.password().is_some() {
+        return Err("hosting API URL must not contain embedded credentials".to_string());
+    }
+    let host = parsed
+        .host()
+        .ok_or_else(|| "hosting API URL is missing a host".to_string())?;
+    let is_loopback_host = match host {
+        url::Host::Ipv4(ip) => hkask_types::net_guard::is_loopback_ip(std::net::IpAddr::V4(ip)),
+        url::Host::Ipv6(ip) => hkask_types::net_guard::is_loopback_ip(std::net::IpAddr::V6(ip)),
+        url::Host::Domain(domain) => hkask_types::net_guard::is_loopback_hostname(domain),
+    };
+    match parsed.scheme() {
+        "https" => {}
+        "http" if allow_loopback && is_loopback_host => {}
+        scheme => {
+            return Err(format!(
+                "hosting API URL must use https:// (got {scheme}://)"
+            ));
+        }
+    }
+    let allowed =
+        (allow_loopback && is_loopback_host) || hkask_types::net_guard::is_public_host(host);
+    if !allowed {
+        return Err("hosting API URL host is not a public routable address".to_string());
+    }
+    Ok(())
+}
+
+/// SA-03: build the hosting HTTP client through the shared SSRF-safe builder
+/// (`.no_proxy()`, `Policy::none()`, connect-time `ValidatingDnsResolver`,
+/// explicit connect & total timeouts).
+fn http_client(allow_loopback: bool) -> StringResult<&'static reqwest::Client> {
+    let slot = if allow_loopback {
+        &HOSTING_LOOPBACK_HTTP_CLIENT
+    } else {
+        &HOSTING_HTTP_CLIENT
+    };
+    if let Some(client) = slot.get() {
         return Ok(client);
     }
-    let client = reqwest::Client::builder()
-        .connect_timeout(Duration::from_secs(10))
-        .timeout(Duration::from_secs(30))
-        .redirect_policy(reqwest::redirect::Policy::none())
-        .build()
-        .map_err(|error| format!("HTTP client: {error}"))?;
-    Ok(HOSTING_HTTP_CLIENT.get_or_init(|| client))
+    let client = hkask_mcp_server::http_guard::build_ssrf_safe_client(
+        Duration::from_secs(30),
+        allow_loopback,
+    )
+    .map_err(|error| format!("HTTP client: {error}"))?;
+    Ok(slot.get_or_init(|| client))
 }
 
 async fn read_hosting_json_bounded<T: serde::de::DeserializeOwned>(
@@ -431,8 +497,13 @@ struct GitLabUser {
     username: String,
 }
 
-async fn github_get<T: serde::de::DeserializeOwned>(token: &str, url: &str) -> StringResult<T> {
-    let response = http_client()?
+async fn github_get<T: serde::de::DeserializeOwned>(
+    token: &str,
+    url: &str,
+    allow_loopback: bool,
+) -> StringResult<T> {
+    validate_hosting_api_url(url, allow_loopback)?;
+    let response = http_client(allow_loopback)?
         .get(url)
         .bearer_auth(token)
         .header("Accept", "application/vnd.github+json")
@@ -462,8 +533,13 @@ async fn github_error(action: &str, response: reqwest::Response) -> String {
     }
 }
 
-async fn gitlab_get<T: serde::de::DeserializeOwned>(token: &str, url: &str) -> StringResult<T> {
-    let response = http_client()?
+async fn gitlab_get<T: serde::de::DeserializeOwned>(
+    token: &str,
+    url: &str,
+    allow_loopback: bool,
+) -> StringResult<T> {
+    validate_hosting_api_url(url, allow_loopback)?;
+    let response = http_client(allow_loopback)?
         .get(url)
         .header("PRIVATE-TOKEN", token)
         .send()
@@ -667,6 +743,18 @@ mod tests {
             join_url("ssh://git@example.com/srv/git/", "repo"),
             "ssh://git@example.com/srv/git/repo.git"
         );
+    }
+
+    #[test]
+    fn hosting_http_guard_refuses_private_and_loopback_urls_in_production() {
+        assert!(validate_hosting_api_url("https://api.github.com/user", false).is_ok());
+        assert!(validate_hosting_api_url("https://gitlab.com/api/v4/user", false).is_ok());
+        assert!(validate_hosting_api_url("http://api.github.com/user", false).is_err());
+        assert!(validate_hosting_api_url("https://127.0.0.1:8080/user", false).is_err());
+        assert!(validate_hosting_api_url("https://169.254.169.254/latest", false).is_err());
+        assert!(validate_hosting_api_url("https://user:pass@api.github.com/user", false).is_err());
+        assert!(validate_hosting_api_url("http://api.github.com/user", true).is_err());
+        assert!(validate_hosting_api_url("http://127.0.0.1:8080/user", true).is_ok());
     }
 
     #[tokio::test]

@@ -157,6 +157,7 @@ async fn git_with_token(dir: &Path, token: &str) -> Git {
 fn settings_with_github_api(base: &str) -> HostingSettings {
     HostingSettings {
         github_api_url: base.to_string(),
+        allow_loopback_for_tests: true,
         ..HostingSettings::default()
     }
 }
@@ -164,6 +165,7 @@ fn settings_with_github_api(base: &str) -> HostingSettings {
 fn settings_with_gitlab(base: &str) -> HostingSettings {
     HostingSettings {
         gitlab_url: base.to_string(),
+        allow_loopback_for_tests: true,
         ..HostingSettings::default()
     }
 }

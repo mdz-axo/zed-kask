@@ -109,6 +109,77 @@ pub(crate) fn mint_request_timeout() -> Duration {
 struct TimeoutMintConnector {
     inner: Arc<dyn MintConnector + Send + Sync>,
     timeout: Duration,
+    allow_loopback: bool,
+}
+
+/// SA-02: validate Cashu mint WebSocket URLs (scheme, literal host, and
+/// resolved DNS IPs) before delegating to CDK's `connect_websocket` (which
+/// does not expose a custom connect-time DNS resolver hook).
+async fn validate_mint_ws_url(
+    url: &str,
+    allow_loopback: bool,
+    timeout: Duration,
+) -> Result<(), WsError> {
+    let parsed = url::Url::parse(url)
+        .map_err(|e| WsError::Terminal(format!("invalid mint WebSocket URL: {e}")))?;
+    if !parsed.username().is_empty() || parsed.password().is_some() {
+        return Err(WsError::Terminal(
+            "mint WebSocket URL must not contain embedded credentials".to_string(),
+        ));
+    }
+    let host = parsed
+        .host()
+        .ok_or_else(|| WsError::Terminal("mint WebSocket URL is missing a host".to_string()))?;
+    let is_loopback_host = match host {
+        url::Host::Ipv4(ip) => hkask_types::net_guard::is_loopback_ip(std::net::IpAddr::V4(ip)),
+        url::Host::Ipv6(ip) => hkask_types::net_guard::is_loopback_ip(std::net::IpAddr::V6(ip)),
+        url::Host::Domain(domain) => hkask_types::net_guard::is_loopback_hostname(domain),
+    };
+    let is_plaintext_ws = match parsed.scheme() {
+        "wss" => false,
+        "ws" if allow_loopback && is_loopback_host => true,
+        scheme => {
+            return Err(WsError::Terminal(format!(
+                "mint WebSocket URL must use wss:// (got {scheme}://)"
+            )));
+        }
+    };
+    let host_allowed =
+        (allow_loopback && is_loopback_host) || hkask_types::net_guard::is_public_host(host);
+    if !host_allowed {
+        return Err(WsError::Terminal(
+            "mint WebSocket host is not a public routable address".to_string(),
+        ));
+    }
+    let host_str = parsed
+        .host_str()
+        .unwrap_or_default()
+        .trim_start_matches('[')
+        .trim_end_matches(']');
+    let default_port = if is_plaintext_ws { 80 } else { 443 };
+    let port = parsed.port_or_known_default().unwrap_or(default_port);
+    let addrs = tokio::time::timeout(timeout, tokio::net::lookup_host((host_str, port)))
+        .await
+        .map_err(|_| WsError::Transient("mint WebSocket DNS resolution timed out".to_string()))?
+        .map_err(|e| WsError::Transient(format!("mint WebSocket DNS resolution failed: {e}")))?;
+    let mut resolved = 0usize;
+    for addr in addrs {
+        resolved += 1;
+        if is_plaintext_ws && !hkask_types::net_guard::is_loopback_ip(addr.ip()) {
+            return Err(WsError::Terminal(
+                "plaintext ws:// mint WebSocket must resolve only to loopback".to_string(),
+            ));
+        }
+        hkask_wallet_core::validate_resolved_ip(addr.ip(), allow_loopback).map_err(|e| {
+            WsError::Terminal(format!("mint WebSocket DNS resolved to blocked IP: {e}"))
+        })?;
+    }
+    if resolved == 0 {
+        return Err(WsError::Transient(
+            "mint WebSocket DNS resolution returned no addresses".to_string(),
+        ));
+    }
+    Ok(())
 }
 
 async fn bounded_mint_call<F, T>(timeout: Duration, future: F) -> Result<T, CdkError>
@@ -158,6 +229,7 @@ impl MintConnector for TimeoutMintConnector {
         url: &str,
         headers: &[(&str, &str)],
     ) -> Result<(WsSender, WsReceiver), WsError> {
+        validate_mint_ws_url(url, self.allow_loopback, self.timeout).await?;
         tokio::time::timeout(self.timeout, self.inner.connect_websocket(url, headers))
             .await
             .map_err(|_| {
@@ -364,6 +436,7 @@ impl ConnectorFactory for HttpConnectorFactory {
         Ok(Arc::new(TimeoutMintConnector {
             inner,
             timeout: mint_request_timeout(),
+            allow_loopback: self.allow_loopback,
         }))
     }
 }
@@ -1616,5 +1689,40 @@ mod custody_tests {
         assert!(legacy.mint_errors.is_empty());
         assert!(legacy.nwc_errors.is_empty());
         assert!(legacy.mints[0].quote_errors.is_empty());
+    }
+
+    #[tokio::test]
+    async fn mint_ws_validation_refuses_private_ip_and_plaintext_ws() {
+        let timeout = Duration::from_secs(2);
+        assert!(
+            validate_mint_ws_url("ws://mint.example/v1/ws", false, timeout)
+                .await
+                .is_err(),
+            "plaintext ws:// must be refused in production"
+        );
+        assert!(
+            validate_mint_ws_url("wss://127.0.0.1:8443/v1/ws", false, timeout)
+                .await
+                .is_err(),
+            "loopback must be refused when allow_loopback=false"
+        );
+        assert!(
+            validate_mint_ws_url("wss://169.254.169.254/v1/ws", false, timeout)
+                .await
+                .is_err(),
+            "link-local metadata IP must be refused"
+        );
+        assert!(
+            validate_mint_ws_url("ws://mint.example/v1/ws", true, timeout)
+                .await
+                .is_err(),
+            "plaintext ws:// to a non-loopback public host must be refused even when allow_loopback=true"
+        );
+        assert!(
+            validate_mint_ws_url("ws://127.0.0.1:8443/v1/ws", true, timeout)
+                .await
+                .is_ok(),
+            "loopback ws:// is permitted in explicit allow_loopback test mode"
+        );
     }
 }

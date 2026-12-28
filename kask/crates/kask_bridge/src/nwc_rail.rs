@@ -38,15 +38,81 @@ impl NwcRail {
         }
     }
 
-    fn connect_client(&self) -> Result<NostrWalletConnect, LightningError> {
+    async fn connect_client(&self) -> Result<NostrWalletConnect, LightningError> {
         let parsed = NostrWalletConnectUri::from_str(self.uri.trim()).map_err(|_| {
             LightningError::MalformedResponse(
                 "stored NWC URI could not be parsed (re-enter in Settings > Kask > Wallet)"
                     .to_string(),
             )
         })?;
-        Ok(NostrWalletConnect::new(parsed))
+        // SA-01: nwc-0.45.2's NostrWalletConnectBuilder does not expose a custom
+        // websocket_transport hook, so enforce strict wss:// + public-host +
+        // bounded DNS IP validation before dialing.
+        validate_nwc_relay_urls(&parsed.relays, self.timeout).await?;
+        Ok(NostrWalletConnect::builder(parsed)
+            .timeout(self.timeout)
+            .build())
     }
+}
+
+async fn validate_nwc_relay_urls(
+    relays: &[nwc::prelude::RelayUrl],
+    timeout: Duration,
+) -> Result<(), LightningError> {
+    if relays.is_empty() {
+        return Err(LightningError::MalformedResponse(
+            "NWC URI declares no relay URL".to_string(),
+        ));
+    }
+    for relay in relays {
+        let parsed = url::Url::parse(relay.as_str()).map_err(|_| {
+            LightningError::MalformedResponse("NWC relay URL could not be parsed".to_string())
+        })?;
+        if parsed.scheme() != "wss" {
+            return Err(LightningError::Transport(format!(
+                "NWC relay URL must use wss:// (got {}://)",
+                parsed.scheme()
+            )));
+        }
+        if !parsed.username().is_empty() || parsed.password().is_some() {
+            return Err(LightningError::Transport(
+                "NWC relay URL must not contain embedded credentials".to_string(),
+            ));
+        }
+        let host = parsed.host().ok_or_else(|| {
+            LightningError::MalformedResponse("NWC relay URL is missing a host".to_string())
+        })?;
+        if !hkask_types::net_guard::is_public_host(host) {
+            return Err(LightningError::Transport(
+                "NWC relay host is not a public routable address".to_string(),
+            ));
+        }
+        let host_str = parsed
+            .host_str()
+            .unwrap_or_default()
+            .trim_start_matches('[')
+            .trim_end_matches(']');
+        let port = parsed.port_or_known_default().unwrap_or(443);
+        let addrs = tokio::time::timeout(timeout, tokio::net::lookup_host((host_str, port)))
+            .await
+            .map_err(|_| LightningError::Timeout)?
+            .map_err(|e| LightningError::Transport(format!("NWC relay DNS lookup failed: {e}")))?;
+        let mut resolved = 0usize;
+        for addr in addrs {
+            resolved += 1;
+            if !hkask_types::net_guard::is_public_ip(addr.ip()) {
+                return Err(LightningError::Transport(
+                    "NWC relay DNS resolved to a non-public IP address".to_string(),
+                ));
+            }
+        }
+        if resolved == 0 {
+            return Err(LightningError::Transport(
+                "NWC relay DNS resolution returned no addresses".to_string(),
+            ));
+        }
+    }
+    Ok(())
 }
 
 fn map_nwc_error(err: nwc::error::Error) -> LightningError {
@@ -84,7 +150,7 @@ async fn shutdown_nwc_client(client: NostrWalletConnect) {
 #[async_trait]
 impl LightningRail for NwcRail {
     async fn get_balance_msat(&self) -> Result<Millisatoshis, LightningError> {
-        let client = self.connect_client()?;
+        let client = self.connect_client().await?;
         let res = tokio::time::timeout(self.timeout, client.get_balance()).await;
         shutdown_nwc_client(client).await;
         match res {
@@ -100,7 +166,7 @@ impl LightningRail for NwcRail {
         description: Option<String>,
         expiry_secs: Option<u32>,
     ) -> Result<CreatedLightningInvoice, LightningError> {
-        let client = self.connect_client()?;
+        let client = self.connect_client().await?;
         let req = MakeInvoiceRequest {
             amount: amount_msat.as_u64(),
             description,
@@ -138,7 +204,7 @@ impl LightningRail for NwcRail {
         expected_payment_hash: &str,
         max_fee: Millisatoshis,
     ) -> Result<LightningPaymentResult, LightningError> {
-        let client = self.connect_client()?;
+        let client = self.connect_client().await?;
         let req = PayInvoiceRequest::new(bolt11.trim());
         let res = tokio::time::timeout(self.timeout, client.pay_invoice(req)).await;
         shutdown_nwc_client(client).await;
@@ -174,7 +240,7 @@ impl LightningRail for NwcRail {
         &self,
         payment_hash: &str,
     ) -> Result<LightningInvoiceLookup, LightningError> {
-        let client = self.connect_client()?;
+        let client = self.connect_client().await?;
         let req = LookupInvoiceRequest {
             payment_hash: Some(payment_hash.trim().to_ascii_lowercase()),
             invoice: None,
@@ -270,5 +336,32 @@ pub(crate) async fn execute_nwc_query(
                 fee_paid_sats,
             })
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn nwc_relay_validation_refuses_private_ip_and_plaintext_ws() {
+        let timeout = Duration::from_secs(2);
+        let plaintext = nwc::prelude::RelayUrl::parse("ws://relay.example.com").expect("url");
+        assert!(
+            validate_nwc_relay_urls(&[plaintext], timeout)
+                .await
+                .is_err(),
+            "plaintext ws:// NWC relay must be refused"
+        );
+        let loopback = nwc::prelude::RelayUrl::parse("wss://127.0.0.1:8443").expect("url");
+        assert!(
+            validate_nwc_relay_urls(&[loopback], timeout).await.is_err(),
+            "loopback NWC relay must be refused"
+        );
+        let metadata = nwc::prelude::RelayUrl::parse("wss://169.254.169.254").expect("url");
+        assert!(
+            validate_nwc_relay_urls(&[metadata], timeout).await.is_err(),
+            "link-local metadata NWC relay must be refused"
+        );
     }
 }
