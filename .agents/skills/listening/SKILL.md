@@ -27,7 +27,7 @@ true.
 
 ## Reference models
 
-Anchored to `pko:Procedure`, `pko:ProcedureExecution`, and `pplan:Step` (PKO 2.0.0) plus `listening-posts.schema.json` and `session-archive.schema.json` (project-local operator schemas), and `kask/docs/research/network-economics-reference-models.md` (Easley & Kleinberg 2010 — link analysis, triadic closure, and information-cascade separation for `nostr_wot`).
+Anchored to `pko:Procedure`, `pko:ProcedureExecution`, and `pplan:Step` (PKO 2.0.0) plus `listening-posts.schema.json` and `session-archive.schema.json` (project-local operator schemas), and `kask/docs/research/distributed-causal-network-reference-models.md` (Easley & Kleinberg 2010 — link analysis, triadic closure, and information-cascade separation for `nostr_wot`).
 
 ## Step types (D/P labelling)
 

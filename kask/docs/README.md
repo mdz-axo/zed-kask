@@ -1,7 +1,7 @@
 ---
 title: "zed-kask Documentation"
 audience: [developers, architects, agents, operators]
-last_updated: 2026-12-27
+last_updated: 2026-12-28
 version: "3.1.4"
 status: "Active"
 domain: "Cross-cutting"
@@ -42,7 +42,7 @@ mds_categories: [domain, composition, trust, lifecycle, curation]
 | Derived ontology registry | **335 derived concepts on `HEAD`** | `kask/crates/hkask-bridge-ontology/src/derived.rs` (335 top-level `DerivedConcept` entries) |
 | D-seam register | **D1–D147: 98 active + 15 removal; 34 retired** | [`DIVERGENCE.md`](../../DIVERGENCE.md); `check-d-seam-audit-ledger.sh` |
 
-**Corpus size (measured 2026-12-27):** 77 files total under `find kask/docs -type f | wc -l` — 76 Markdown documents plus the live [`architecture/principle-constraints.yaml`](architecture/principle-constraints.yaml) inventory, under the fewer-than-80 cap (working target 70).
+**Corpus size (measured 2026-12-28):** 79 files total under `find kask/docs -type f | wc -l` — 78 Markdown documents plus the live [`architecture/principle-constraints.yaml`](architecture/principle-constraints.yaml) inventory, under the fewer-than-80 cap (working target 70).
 `principle-constraints.yaml` is a live governance inventory consumed by
 `kask/scripts/check-principle-constraints.sh`, not a deletion candidate.
 Counts are current-state claims: re-run the named source or gate before
@@ -192,8 +192,8 @@ seam register.
 
 **Current pass:** full-tree realignment (Slice 1 `aaf7cc3dd9` + Slice 2 diagram & `diataxis/` grounding) and Phase 3.5 decoupled examination (`exemplar_passed: true`) completed on 2026-12-28; all 12 Phase 6 scripts re-run via `/tmp/doc-update-phase6-env.json` (`env_path`). Required checks:
 
-- [x] `bash kask/scripts/check-docs-count-gate.sh` — Document count is 77 (76 Markdown + 1 live `principle-constraints.yaml`), under the fewer-than-80 cap (working target 70); measured 2026-12-28
-- [x] `bash kask/scripts/check-docs-frontmatter.sh` — 76 Markdown files carry the seven-field header, 0 violations (measured 2026-12-28)
+- [x] `bash kask/scripts/check-docs-count-gate.sh` — Document count is 79 (78 Markdown + 1 live `principle-constraints.yaml`), under the fewer-than-80 cap (working target 70); measured 2026-12-28
+- [x] `bash kask/scripts/check-docs-frontmatter.sh` — 78 Markdown files carry the seven-field header, 0 violations (measured 2026-12-28)
 - [x] `bash kask/scripts/check-docs-citations.sh` — 0 rotted failures, 0 line-drift warnings across 76 docs (measured 2026-12-28)
 - [x] `bash kask/scripts/check-docs-citation-drift.sh` — 0 `@sym` mismatches across 76 docs (measured 2026-12-28)
 - [x] `bash kask/scripts/check-code-docs-citations.sh` — 0 rotted code→docs failures (measured 2026-12-28)
