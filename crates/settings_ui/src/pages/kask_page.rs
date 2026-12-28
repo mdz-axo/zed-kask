@@ -587,6 +587,7 @@ pub(crate) fn kask_page() -> SettingsPage {
                 "runpod",
                 "serpapi",
                 "tavily",
+                "zotero",
             ],
             in_json: false,
             files: USER,
@@ -878,6 +879,7 @@ mod tests {
                 "runpod",
                 "serpapi",
                 "tavily",
+                "zotero",
             ]
         );
     }

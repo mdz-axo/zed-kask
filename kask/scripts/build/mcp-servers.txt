@@ -19,3 +19,4 @@ hkask-mcp-nostr-client
 hkask-mcp-git-nostr
 hkask-mcp-nostr-blossom
 hkask-mcp-wallet
+hkask-mcp-zotero

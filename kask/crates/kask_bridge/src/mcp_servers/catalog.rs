@@ -516,6 +516,21 @@ pub const BUILT_IN_MCP_SERVERS: &[BuiltinMcpServer] = &[
         credentials: &[],
         config_env: &["ARDIA_DATA_DIR"],
     },
+    BuiltinMcpServer {
+        id: "zotero",
+        binary: "hkask-mcp-zotero",
+        args: &[],
+        description: "Zotero — bibliographic search, annotations, citation export, ?since= delta sync, and D10-safe manifest publishing",
+        credentials: &["HKASK_ZOTERO_API_KEY"],
+        config_env: &[
+            "HKASK_DATA_DIR",
+            "HKASK_ARTIFACTS_DIR",
+            "HKASK_ZOTERO_USER_ID",
+            "HKASK_ZOTERO_DEFAULT_GROUP_ID",
+            "HKASK_ZOTERO_ENDPOINT_MODE",
+            "HKASK_ZOTERO_LOCAL_API_URL",
+        ],
+    },
 ];
 
 /// Just the server IDs, derived from [`BUILT_IN_MCP_SERVERS`].

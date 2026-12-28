@@ -250,6 +250,7 @@ members = [
     "kask/crates/hkask-media",
     "kask/crates/wa-read",
     "kask/crates/hkask-td-probe",
+    "kask/crates/hkask-zotero",
 
     "crates/hkask-tool-invoker",
     "crates/hkask-viz-core",
@@ -282,6 +283,7 @@ members = [
     "kask/mcp-servers/hkask-mcp-git-nostr",
     "kask/mcp-servers/hkask-mcp-nostr-blossom",
     "kask/mcp-servers/hkask-mcp-wallet",
+    "kask/mcp-servers/hkask-mcp-zotero",
 ]
 exclude = ["vendor/ardia"]
 default-members = ["crates/zed"]
@@ -744,6 +746,7 @@ hkask-mcp = { path = "kask/crates/hkask-mcp" }
 hkask-experimentation = { path = "kask/crates/hkask-experimentation" }
 hkask-kata-kanban = { path = "kask/crates/hkask-kata-kanban" }
 hkask-media = { path = "kask/crates/hkask-media" }
+hkask-zotero = { path = "kask/crates/hkask-zotero" }
 # Nostr signing set, used only by hkask-nostr-core and hkask-nostr-signer.
 # Pinned exactly: these crates verify and produce signatures for an identity
 # key that cannot be rotated, so a version change is a reviewed change and

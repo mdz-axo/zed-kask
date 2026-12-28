@@ -1,0 +1,26 @@
+[package]
+name = "hkask-zotero"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Deep domain crate for Zotero Local API v3 and Web API v3 — search, annotations, partitioned ?since= delta sync, citation export, and D10-safe manifest publishing"
+
+[lib]
+name = "hkask_zotero"
+path = "src/hkask_zotero.rs"
+
+[lints]
+workspace = true
+
+[dependencies]
+reqwest.workspace = true
+schemars.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio = { workspace = true, features = ["time", "sync"] }
+uuid.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+tokio = { workspace = true, features = ["rt-multi-thread", "macros"] }

@@ -332,6 +332,25 @@ fn wallet_registration_entry_is_pinned() {
 }
 
 #[test]
+fn zotero_registration_entry_is_pinned() {
+    let server = BUILT_IN_MCP_SERVERS
+        .iter()
+        .find(|s| s.id == "zotero")
+        .expect("zotero server registered");
+    assert_eq!(server.binary, "hkask-mcp-zotero");
+    assert_eq!(server.credentials, &["HKASK_ZOTERO_API_KEY"]);
+    let expected_config: &[&str] = &[
+        "HKASK_DATA_DIR",
+        "HKASK_ARTIFACTS_DIR",
+        "HKASK_ZOTERO_USER_ID",
+        "HKASK_ZOTERO_DEFAULT_GROUP_ID",
+        "HKASK_ZOTERO_ENDPOINT_MODE",
+        "HKASK_ZOTERO_LOCAL_API_URL",
+    ];
+    assert_eq!(server.config_env, expected_config);
+}
+
+#[test]
 fn wallet_is_disabled_on_private_threads_by_default() {
     assert!(
         settings_content::DEFAULT_PRIVATE_THREAD_DISABLED_SERVERS.contains(&"wallet"),

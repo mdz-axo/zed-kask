@@ -61,6 +61,7 @@ pub const RESERVED_KASK_MCP_SERVER_IDS: &[&str] = &[
     "git-nostr",
     "nostr-blossom",
     "wallet",
+    "zotero",
 ];
 
 // GPUI resolves these aliases, but they are not part of the platform font inventory.

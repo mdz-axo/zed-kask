@@ -307,6 +307,13 @@ File document:
    DB copies, retaining the active calibration DB, the current release
    export, and the run-record audit files (operator retention ruling
    2026-12-15).
+5. **Optional Step 5.5 — Downstream Zotero mirror:** when the Zotero Data
+   Service (`HKASK_ZOTERO_API_KEY`) is configured and the operator opts in,
+   call `zotero_publish_manifest` (`bundle_json_path: "kask/registry/zk-ref-open/bundle.json"`,
+   `collection_name: "zk-ref-open"`, `dry_run: true`) to preview the 1:1
+   bibliographic diff against the target personal collection (`user_id`) or
+   Public Open group (`group_id`), then run with `dry_run: false` after
+   operator confirmation. See `.agents/skills/zotero/SKILL.md`.
 4. If `release_in_scope` is false, materialize the new bundle into the
    curator's data directory before any recall probe. **The registry update
    alone is not enough:** the running curator serves the materialized copy

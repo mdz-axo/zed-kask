@@ -159,6 +159,13 @@ pub static DATA_SERVICES: &[DataServiceDescriptor] = &[
         dashboard_url: "https://runpod.io/",
         shows_in_ui: true,
     },
+    DataServiceDescriptor {
+        env_var: "HKASK_ZOTERO_API_KEY",
+        credential_key: "zotero",
+        label: "Zotero (bibliographic library & shared group corpora)",
+        dashboard_url: "https://www.zotero.org/settings/keys/new",
+        shows_in_ui: true,
+    },
     // The Nebius (GPU training host) row was removed with the training
     // server and stays removed: it existed only to configure training
     // jobs and has no read site. The HuggingFace row was retired with it
@@ -644,6 +651,7 @@ mod tests {
                 "semantic_scholar",
                 "hkask_db_passphrase",
                 "runpod",
+                "zotero",
             ]
         );
     }

@@ -1,0 +1,33 @@
+[package]
+name = "hkask-mcp-zotero"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Zotero Data Service MCP server — bibliographic search, annotations, citation export, partitioned ?since= delta sync, and D10-safe manifest publishing"
+
+[lib]
+name = "hkask_mcp_zotero"
+path = "src/hkask_mcp_zotero.rs"
+
+[[bin]]
+name = "hkask-mcp-zotero"
+path = "src/main.rs"
+
+[lints]
+workspace = true
+
+[dependencies]
+hkask-bridge-ontology.workspace = true
+hkask-mcp-server.workspace = true
+hkask-types.workspace = true
+hkask-zotero.workspace = true
+rmcp = { workspace = true, features = ["server", "macros", "transport-io"] }
+tokio = { workspace = true, features = ["rt-multi-thread"] }
+serde.workspace = true
+serde_json.workspace = true
+schemars.workspace = true
+chrono.workspace = true
+
+[dev-dependencies]
+hkask-mcp-test-support.workspace = true
+tokio = { workspace = true, features = ["rt-multi-thread", "macros"] }

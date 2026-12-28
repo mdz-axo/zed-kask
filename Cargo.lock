@@ -7876,6 +7876,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "hkask-mcp-zotero"
+version = "0.42.3"
+dependencies = [
+ "chrono",
+ "hkask-bridge-ontology",
+ "hkask-mcp-server",
+ "hkask-mcp-test-support",
+ "hkask-types",
+ "hkask-zotero",
+ "rmcp",
+ "schemars 1.0.4",
+ "serde",
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
 name = "hkask-media"
 version = "0.42.3"
 dependencies = [
@@ -8194,6 +8211,20 @@ dependencies = [
  "serde_json",
  "sha2 0.10.9",
  "thiserror 2.0.21",
+]
+
+[[package]]
+name = "hkask-zotero"
+version = "0.42.3"
+dependencies = [
+ "schemars 1.0.4",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "uuid",
+ "zed-reqwest",
 ]
 
 [[package]]
