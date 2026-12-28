@@ -305,6 +305,15 @@ impl TranscriptLayer {
                         .map(|edit| (edit.start_word, edit.end_word))
                         .collect::<Vec<_>>(),
                 )?;
+                if layer.edits.len() > 2 {
+                    let first = &layer.edits[0].replacement;
+                    if layer.edits.iter().all(|edit| &edit.replacement == first) {
+                        return Err(LayerValidationError::DegenerateCorrections {
+                            edits: layer.edits.len(),
+                            replacement: first.clone(),
+                        });
+                    }
+                }
             }
             Self::Highlight(layer) => {
                 // Overlap allowed: highlights are independent annotations,

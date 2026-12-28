@@ -10,6 +10,18 @@
 //! goals, and experiments adapt their protocol-specific records to
 //! [`RubricAssessment`] and call [`validate_assessment`]; they do not
 //! reimplement the decision or rationale semantics.
+//!
+//! ## Reference models
+//!
+//! - **Analytic rubric criteria & non-compensatory standards:** Brookhart
+//!   (2018), *Appropriate Criteria: Key to Effective Rubrics*, *Frontiers in
+//!   Education* (`doi:10.3389/feduc.2018.00022`), and Dawson (2015),
+//!   *Assessment Rubrics: Towards Clearer and More Replicable Design, Research
+//!   and Practice*, *Assessment & Evaluation in Higher Education*
+//!   (`doi:10.1080/02602938.2015.1111294`).
+//! - **Graduated execution & evidence-linked rationale (`Worksheet`):**
+//!   project-local contract shared across `elicit-rubric`, WoN, goals, and
+//!   experimentation (`kask/docs/architecture/functional-interaction-spec.md`).
 
 mod error;
 mod types;

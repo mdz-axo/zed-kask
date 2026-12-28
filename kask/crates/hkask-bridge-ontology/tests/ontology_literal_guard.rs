@@ -69,7 +69,10 @@ const ALLOWED_LITERALS: &[(&str, &str)] = &[
         "crates/hkask-media-widget/src/media_widget.rs",
         "omc:Sequence",
     ),
-    ("crates/hkask-scenarios-widget/src/view.rs", "pko:Procedure"),
+    (
+        "crates/hkask-viz-core/src/scenarios/view.rs",
+        "pko:Procedure",
+    ),
     (
         "crates/hkask-viz-core/src/hkask_viz_core.rs",
         "dcterms:Dataset",

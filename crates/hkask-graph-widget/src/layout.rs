@@ -190,9 +190,9 @@ fn layout_node(node: &NodeBody, position: Point<Pixels>) -> LayoutNode {
         // `hkask_forecast::certainty_tier`) rather than trusting a body field,
         // which may be absent — without this, nodes without an emitted tier
         // would render neutral grey even though their probability is known.
-        certainty_tier: Some(
-            hkask_forecast::certainty_tier(node.marginal_probability.unwrap_or(0.0)).to_string(),
-        ),
+        certainty_tier: node
+            .marginal_probability
+            .map(|p| hkask_forecast::certainty_tier(p).to_string()),
         parents: node.parent_ids(),
         position,
     }

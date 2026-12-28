@@ -1,8 +1,8 @@
 ---
 title: "hkask-types — Reference"
 audience: [developers, architects, agents]
-last_updated: 2026-12-16
-version: "2.7.0"
+last_updated: 2026-12-26
+version: "2.8.0"
 status: "Active"
 domain: "Foundation"
 mds_categories: [domain, trust]
@@ -16,10 +16,21 @@ code at `kask/crates/hkask-types/src/hkask_types.rs:1` and follows the ports and
 adapters pattern.[^hexagonal] Its generic identifiers use Rust's newtype discipline
 to prevent cross-domain identifier confusion.[^newtype]
 
+| Topic | Section |
+| --- | --- |
+| Crate module inventory | [Module inventory](#module-inventory) |
+| Foundation value/utility modules | [Foundation modules](#foundation-modules) |
+| Shared cross-process invariants | [Shared invariant modules](#shared-invariant-modules) |
+| Hexagonal port traits (`InferencePort`, `MemoryPort`, `WorktreeSpawnPort`) | [Port surface](#port-surface) |
+| Regulation records, spans, and sink | [Event and Regulation surface](#event-and-regulation-surface) |
+| Newline-delimited JSON IPC protocol | [Inference IPC surface](#inference-ipc-surface) |
+| Data/artifact roots and `Id<T>`/`WebID` | [Filesystem path model](#filesystem-path-model) · [Identifier model](#identifier-model) |
+| Adding paths, ports, IPC/events, or invariants | [Procedures](#procedures) |
+
 ## Module inventory
 
 The crate root is authoritative at
-`kask/crates/hkask-types/src/hkask_types.rs:6-52`.
+`kask/crates/hkask-types/src/hkask_types.rs:6-49`.
 
 ```mermaid
 classDiagram
@@ -90,14 +101,14 @@ classDiagram
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-TYPES-004
-verified_date: 2026-12-09
-verified_against: kask/crates/hkask-types/src/hkask_types.rs:7-53
+verified_date: 2026-12-26
+verified_against: kask/crates/hkask-types/src/hkask_types.rs:6-49
 status: VERIFIED
 -->
 
 `error`, `hmem_ontology`, and `kanban_status` are crate-private modules whose common
 items are re-exported; `sql_impls` is feature-gated
-(`kask/crates/hkask-types/src/hkask_types.rs:13,17,22,47-50,53-80`).
+(`kask/crates/hkask-types/src/hkask_types.rs:13,17,22,47-48,53-84`).
 
 ## Foundation modules
 
@@ -139,8 +150,8 @@ items are re-exported; `sql_impls` is feature-gated
 ## Port surface
 
 The `ports` module re-exports the current port and companion types at
-`kask/crates/hkask-types/src/ports.rs:7-23`; the crate root re-exports the module at
-`kask/crates/hkask-types/src/hkask_types.rs:77`.
+`kask/crates/hkask-types/src/ports.rs:7-26`; the crate root re-exports the module at
+`kask/crates/hkask-types/src/hkask_types.rs:84`.
 
 ```mermaid
 classDiagram
@@ -158,10 +169,10 @@ classDiagram
         +embed_with_identity()
         +embed_with_dimensions()
         +rerank()
+        +decide()
         +list_models()
         +list_vision_models()
         +media_generate()
-        +decide()
     }
     class WorktreeSpawnPort {
         <<interface>>
@@ -170,6 +181,7 @@ classDiagram
     class MemoryPort {
         <<interface>>
         +ingest_turn()
+        +store_private_memory()
         +recall_context()
         +recall_thread()
     }
@@ -182,18 +194,18 @@ classDiagram
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-TYPES-006
-verified_date: 2026-12-09
-verified_against: kask/crates/hkask-types/src/ports/inference_port.rs:115-183,184-431; kask/crates/hkask-types/src/ports/memory_port.rs:88-131; kask/crates/hkask-types/src/event.rs:497-546
+verified_date: 2026-12-26
+verified_against: kask/crates/hkask-types/src/ports/inference_port.rs:101-404; kask/crates/hkask-types/src/ports/memory_port.rs:100-160; kask/crates/hkask-types/src/event.rs:532-541
 status: VERIFIED
 -->
 
 | Cluster | Types | Evidence |
 |---|---|---|
 | Inference values | `ChatMessage`, `InferenceError`, `InferenceUsage` (with the `reported` flag), `ChatToolDefinition`, `ChatToolFunction`, `StructuredToolCall`, `InferenceResult`, `InferenceStreamChunk` | `kask/crates/hkask-types/src/ports/inference_types.rs:15-156` |
-| Inference port | `EmbedFuture`, `EmbedWithIdentityFuture`, `MediaFuture`, `RerankFuture`, `MediaGenerateParams`, `ModelEntry`, `InferencePort` | `kask/crates/hkask-types/src/ports/inference_port.rs:11-113,184-431` |
-| Worktree port | `WorktreeSpawnPort` | `kask/crates/hkask-types/src/ports/inference_port.rs:101-113` |
-| Memory | `TurnRecord`, `MemorySnippet`, `MemoryError`, `MemoryPort`; the obsolete goal-event wire type/re-export is removed | `kask/crates/hkask-types/src/ports/memory_port.rs` (current goal custody is the separate canonical pact and host drainer, not this turn port) |
-| Embedding | `EmbeddingBatch`, `EmbeddingGenerationError` | `kask/crates/hkask-types/src/ports/embedding.rs:3-26` |
+| Inference port | `DecisionFuture`, `EmbedFuture`, `EmbedWithIdentityFuture`, `InferenceFuture`, `MediaFuture`, `PortFuture`, `RerankFuture`, `MediaGenerateParams`, `ModelEntry`, `InferencePort` | `kask/crates/hkask-types/src/ports/inference_port.rs:16-95,114-404` |
+| Worktree port | `WorktreeSpawnPort` | `kask/crates/hkask-types/src/ports/inference_port.rs:101-112` |
+| Memory | `TurnRecord`, `MemorySnippet`, `MemoryError`, `MemoryFuture`, `MemoryPort` (including `store_private_memory`); the obsolete goal-event wire type/re-export is removed | `kask/crates/hkask-types/src/ports/memory_port.rs:27-160` (current goal custody is the separate canonical pact and host drainer, not this turn port) |
+| Embedding & decisions | `DecisionAnswer`, `DecisionBatch`, `DecisionLevelProbability`, `DecisionQuestion`, `EmbeddingBatch`, `EmbeddingGenerationError`, `RerankBatch`, `RerankScoreEntry` | `kask/crates/hkask-types/src/ports/embedding.rs` |
 | Consolidation | `ConsolidationOutcome` (`deleted_count`, `failed_count`) | `kask/crates/hkask-types/src/ports/regulation.rs::ConsolidationOutcome` |
 
 ## Event and Regulation surface
@@ -201,12 +213,12 @@ status: VERIFIED
 | Type | Contract | Evidence |
 |---|---|---|
 | `RegulationRecord` | observer, span, phase, observation, optional regulation/outcome, parent, visibility | `kask/crates/hkask-types/src/event.rs:16-28` |
-| `SpanNamespace` | validated namespace wrapper | `kask/crates/hkask-types/src/event.rs:60-65` |
-| `SpanCategory` | Cybernetics, Curation, Inference, Memory, Skill, Unknown | `kask/crates/hkask-types/src/event.rs:260-281` |
-| `Span` | validated namespace plus full path | `kask/crates/hkask-types/src/event.rs:358-403` |
-| `SpanKind` | canonical reusable event pairs, including inference transition/recovery | `kask/crates/hkask-types/src/event.rs:405-442` |
-| `CyclePhase` | Sense, Compute, Compare, Act | `kask/crates/hkask-types/src/event.rs:488-494` |
-| `RegulationSink` | persistence and source-ID dedup port | `kask/crates/hkask-types/src/event.rs:528-537` |
+| `SpanNamespace` | validated namespace wrapper | `kask/crates/hkask-types/src/event.rs:65` |
+| `SpanCategory` | Cybernetics, Curation, Inference, Memory, Skill, Unknown | `kask/crates/hkask-types/src/event.rs:260-280` |
+| `Span` | validated namespace plus full path | `kask/crates/hkask-types/src/event.rs:358-398` |
+| `SpanKind` | canonical reusable event pairs, including inference transition/recovery | `kask/crates/hkask-types/src/event.rs:405-449` |
+| `CyclePhase` | Sense, Compute, Compare, Act | `kask/crates/hkask-types/src/event.rs:492-497` |
+| `RegulationSink` | persistence and source-ID dedup port | `kask/crates/hkask-types/src/event.rs:532-541` |
 | `LedgerHealth`, `RegulationHealth`, `RegulationSpan` | Regulation measurements and typed namespace source | `kask/crates/hkask-types/src/regulation.rs:25-155` |
 
 ## Inference IPC surface
@@ -228,25 +240,25 @@ sequenceDiagram
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-TYPES-010
-verified_date: 2026-12-09
-verified_against: kask/crates/hkask-ipc-wire/src/inference_ipc.rs:1-47,87-345
+verified_date: 2026-12-26
+verified_against: kask/crates/hkask-ipc-wire/src/inference_ipc.rs:1-47,114-510
 status: VERIFIED
 -->
 
 | Surface | Current members | Evidence |
 |---|---|---|
-| Environment | `INFERENCE_SOCKET_ENV`, `TOOL_GRANT_ENV`, `INFERENCE_TIMEOUT_ENV` | `kask/crates/hkask-ipc-wire/src/inference_ipc.rs:53-73` |
-| Request envelope | `InferenceRequest { id, method, params }` | `kask/crates/hkask-ipc-wire/src/inference_ipc.rs:87-94` |
+| Environment & grants | `INFERENCE_SOCKET_ENV`, `MAX_IPC_LINE_BYTES`, `LINE_TOO_LONG`, `TOOL_GRANT_ENV`, `NOSTR_SIGN_GRANT`, `WALLET_DB_UNLOCK_GRANT`, `WALLET_SPEND_APPROVE_GRANT`, `NOSTR_ZAP_SIGN_GRANT`, `INFERENCE_TIMEOUT_ENV` | `kask/crates/hkask-ipc-wire/src/inference_ipc.rs:61-110` |
+| Request envelope | `InferenceRequest { id, method, params }` | `kask/crates/hkask-ipc-wire/src/inference_ipc.rs:114-121` |
 | Methods (28) | Generate, GenerateWithModel, GenerateWithMessages, GenerateVision, Embed, ListModels, CreateWorktreeThread, Rerank, Decision, SignNostrNote, SignBlossomUpload, SignNostrZapRequest, SignNostrNutzap, SignNostrReaction, SignNostrDeletion, SignNostrReply, SignNostrRepost, SignNostrFollows, SignNostrArticle, SignNostrProfile, SignNostrHighlight, SignNostrGitNip34, SignNostrKanban, SignNostrWon, SignNostrList, WalletSpendApprove, WalletNwcQuery, WalletToolCall | `kask/crates/hkask-ipc-wire/src/inference_ipc.rs:126-262` |
-| Parameters | prompts/messages/images/model/tools, embedding (model, texts, and the MRL `embed_dimensions` width), worktree, rerank, decision, Nostr/Blossom signing, and wallet fields | `kask/crates/hkask-ipc-wire/src/inference_ipc.rs:266-423` |
+| Parameters | prompts/messages/images/model/tools, embedding (model, texts, and the MRL `embed_dimensions` width), worktree, rerank, decision, Nostr/Blossom signing, and wallet fields | `kask/crates/hkask-ipc-wire/src/inference_ipc.rs:266-420` |
 | Response envelope | `InferenceResponse { id, outcome }` | `kask/crates/hkask-ipc-wire/src/inference_ipc.rs:424-430` |
-| Outcomes (11) | Result, Embeddings, ModelList, WorktreeThread, RerankScores, DecisionAnswers, NostrSignedEvent, WalletSpendApproved, WalletNwcResult, WalletToolResult, Error | `kask/crates/hkask-ipc-wire/src/inference_ipc.rs:435-504` |
-| Auxiliary payloads | `RerankScoreEntry` (`kask/crates/hkask-types/src/ports/embedding.rs:6-12`), `ModelListEntry`, `WorktreeThreadInfo`, `InferenceErrorPayload` (`inference_ipc.rs:520-549`) | `kask/crates/hkask-types/src/ports/embedding.rs`; `kask/crates/hkask-ipc-wire/src/inference_ipc.rs:520-549` |
+| Outcomes (11) | Result, Embeddings, ModelList, WorktreeThread, RerankScores, DecisionAnswers, NostrSignedEvent, WalletSpendApproved, WalletNwcResult, WalletToolResult, Error | `kask/crates/hkask-ipc-wire/src/inference_ipc.rs:435-510` |
+| Auxiliary payloads | `RerankScoreEntry` (`kask/crates/hkask-types/src/ports/embedding.rs:6-12`), `ModelListEntry`, `WorktreeThreadInfo`, `InferenceErrorPayload` (`inference_ipc.rs:520-552`) | `kask/crates/hkask-types/src/ports/embedding.rs`; `kask/crates/hkask-ipc-wire/src/inference_ipc.rs:520-552` |
 
 There are no batch companion envelopes in the current IPC surface. Multi-text
 embedding and multi-document reranking are fields on `InferenceParams`, preserving
 one correlation identity per request
-(`kask/crates/hkask-ipc-wire/src/inference_ipc.rs:134-137,170-180`).
+(`kask/crates/hkask-ipc-wire/src/inference_ipc.rs:276,320`).
 
 ## Filesystem path model
 
@@ -350,23 +362,24 @@ flowchart TD
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-TYPES-003
-verified_date: 2026-12-09
-verified_against: kask/crates/hkask-types/src/ports.rs:7-23; kask/crates/hkask-types/src/ports/inference_port.rs:17-40,101-431; kask/crates/hkask-types/src/ports/memory_port.rs:75,88-131; kask/crates/hkask-types/src/hkask_types.rs:77
+verified_date: 2026-12-26
+verified_against: kask/crates/hkask-types/src/ports.rs:7-26; kask/crates/hkask-types/src/ports/inference_port.rs:16-55,101-404; kask/crates/hkask-types/src/ports/memory_port.rs:87,100-160; kask/crates/hkask-types/src/hkask_types.rs:84
 status: VERIFIED
 -->
 
 1. Put the trait in the appropriate `ports/` module. Current public traits are
    `WorktreeSpawnPort`, `InferencePort`, and `MemoryPort`
-   `kask/crates/hkask-types/src/ports/inference_port.rs:101-431`;
-   `kask/crates/hkask-types/src/ports/memory_port.rs:88-131`).
+   (`kask/crates/hkask-types/src/ports/inference_port.rs:101-404`;
+   `kask/crates/hkask-types/src/ports/memory_port.rs:100-160`).
 2. Use explicit `Pin<Box<dyn Future + Send>>` or a named alias when the trait must
-   remain object-safe. Current aliases are `EmbedFuture`, `EmbedWithIdentityFuture`,
-   `MediaFuture`, `RerankFuture`, and the crate-private `MemoryFuture`
-   (`kask/crates/hkask-types/src/ports/inference_port.rs:17-40`;
-   `kask/crates/hkask-types/src/ports/memory_port.rs:75`).
-3. Re-export through `kask/crates/hkask-types/src/ports.rs:7-23`; the crate root
+   remain object-safe. Current public aliases are `EmbedFuture`,
+   `EmbedWithIdentityFuture`, `MediaFuture`, `RerankFuture`, `DecisionFuture`,
+   `InferenceFuture`, `PortFuture`, and `MemoryFuture`
+   (`kask/crates/hkask-types/src/ports/inference_port.rs:16-55`;
+   `kask/crates/hkask-types/src/ports/memory_port.rs:87`).
+3. Re-export through `kask/crates/hkask-types/src/ports.rs:7-26`; the crate root
    already re-exports `ports::*` at
-   `kask/crates/hkask-types/src/hkask_types.rs:77`.
+   `kask/crates/hkask-types/src/hkask_types.rs:84`.
 4. Implement the port in the crate that owns the concrete backend and wire that
    adapter in the composition root.
 5. Test object safety, delegation, and the unavailable path. Degradation must be
@@ -376,16 +389,16 @@ status: VERIFIED
 
 1. Update both sides of the boundary in the same change. For inference IPC, the
    request side is `InferenceRequest` / `InferenceMethod` / `InferenceParams` at
-   `kask/crates/hkask-ipc-wire/src/inference_ipc.rs:87-253`; the response side is
+   `kask/crates/hkask-ipc-wire/src/inference_ipc.rs:114-420`; the response side is
    `InferenceResponse` / `InferenceOutcome` and auxiliary payloads at
-   `kask/crates/hkask-ipc-wire/src/inference_ipc.rs:255-430`.
+   `kask/crates/hkask-ipc-wire/src/inference_ipc.rs:424-552`.
 2. Preserve one request correlation ID and one response correlation ID. Do not add
    removed batch companion envelopes; multi-item operation inputs belong in the
    method parameters, as `embed_texts` and `rerank_documents` do at
-   `kask/crates/hkask-ipc-wire/src/inference_ipc.rs:134-137,170-180`.
+   `kask/crates/hkask-ipc-wire/src/inference_ipc.rs:276,320`.
 3. For Regulation events, construct a validated namespace and add a `SpanKind`
    only when a canonical pair is reused across emitters
-   (`kask/crates/hkask-types/src/event.rs:60-65,359-459`).
+   (`kask/crates/hkask-types/src/event.rs:65,358-449`).
 4. Add a serialization round-trip and an integration test that exercises the
    writer/reader or parent/child seam.
 
@@ -416,9 +429,64 @@ Also run the tests for every downstream writer, reader, or adapter changed with 
 contract. A foundation type that serializes locally but is not consumed by the
 other side has not validated the seam.
 
+## Design rationale
+
+`hkask-types` owns the contracts that cross kask crate and process boundaries (forbidding unsafe code; `kask/crates/hkask-types/src/hkask_types.rs:1-49,53-84`). Consumers depend on stable contracts while the composition root supplies implementations.[^hexagonal]
+
+### Why boundaries are split by failure domain
+
+- `ports` (`ports.rs:7-26`) owns object-safe inference, worktree-spawn, memory, embedding-error, and consolidation contracts (tool dispatch lives in `hkask-mcp`).
+- `closed_vocab` (`closed_vocab.rs:1-40`) normalizes whitespace, wrapping quotes, and ASCII case before rejecting unknown values rather than coercing them.
+- `ServerEnv` (`server_env.rs:1-52`) makes canonical child-environment construction (`build_mcp_server_env`) reviewable in signatures; `ProcessGlobal<T>` (`process_global.rs:35-77`) clones out of its `Mutex<Option<T>>` lock so callers never hold a lock across an await.
+- Panel wire constants (`kanban_wire`, `media_wire`, `nostr_wire`) live in `hkask-ipc-wire`, and media admission caps live in `hkask-media` (`kask/crates/hkask-media/src/hkask_media.rs:13,21`).
+
+### Why OCR health is a file contract
+
+The corpus MCP server runs as a child process, so `OcrHealthSnapshot` and `ocr_health_path()` (`kask/crates/hkask-types/src/ocr_health.rs:11-71`) form an atomic shared-file seam that Zed's Regulation tick reads without cross-process runtime coupling.
+
+```mermaid
+sequenceDiagram
+    participant Corpus as Corpus child process
+    participant File as ocr-health.json
+    participant Bridge as Zed health source
+    participant Regulation as CyberneticsLoop
+    Corpus->>File: write OcrHealthSnapshot atomically
+    Bridge->>File: read canonical snapshot path
+    Bridge->>Regulation: report recent failures and breaker state
+    Regulation->>Regulation: compare with set-point
+```
+
+<!-- DIAGRAM_ALIGNMENT
+id: DIAG-TYPES-008
+verified_date: 2026-12-26
+verified_against: kask/crates/hkask-types/src/ocr_health.rs:1-71; kask/crates/hkask-regulation/src/sensor_provider.rs:416-418@OcrHealthSensor
+status: VERIFIED
+-->
+
+### Why the event substrate and IPC envelope are shared
+
+`RegulationRecord` pairs a validated `Span` (`SpanNamespace` + path, or `SpanKind`) with `SpanCategory` and `CyclePhase` (`kask/crates/hkask-types/src/event.rs:15-28,75-163,258-502`), persisted via `RegulationSink` (`:532-541`).
+
+```mermaid
+flowchart TD
+    K[SpanKind] --> S[Span::from_kind]
+    N[Validated SpanNamespace] --> S
+    S --> R[RegulationRecord]
+    R --> P[RegulationSink]
+    S --> C[SpanCategory dispatch]
+```
+
+<!-- DIAGRAM_ALIGNMENT
+id: DIAG-TYPES-009
+verified_date: 2026-12-26
+verified_against: kask/crates/hkask-types/src/event.rs:16-28,65,260-312,358-541
+status: VERIFIED
+-->
+
+`InferenceRequest` / `InferenceResponse` (`kask/crates/hkask-ipc-wire/src/inference_ipc.rs:114-121,424-510`) carry one correlation ID per call across generation, messages, vision, embedding (`embed_texts` at `:276`), model listing, worktree-thread creation, reranking, System One decisions, editor-side Nostr/Blossom signing, and wallet approval/NWC/tool calls.
+
 ## See also
 
-- [Why hkask-types splits boundary contracts by failure domain](./explanation.md)
 - [Architecture principles](../../architecture/core/PRINCIPLES.md)
 
 ---

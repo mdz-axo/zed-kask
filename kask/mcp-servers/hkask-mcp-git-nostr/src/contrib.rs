@@ -359,12 +359,14 @@ impl Engine {
                     .and_then(Value::as_str)
                     .unwrap_or_default()
                     .to_string();
-                let nevent = encode_nevent(
-                    &event_id,
-                    &target.relays,
-                    &target.owner_pubkey,
-                    KIND_PULL_REQUEST,
-                )?;
+                let author_pubkey = existing
+                    .get("pubkey")
+                    .and_then(Value::as_str)
+                    .map(str::to_string)
+                    .or_else(|| self.nostr.configured_pubkey())
+                    .unwrap_or_else(|| target.owner_pubkey.clone());
+                let nevent =
+                    encode_nevent(&event_id, &target.relays, &author_pubkey, KIND_PULL_REQUEST)?;
                 git.config_add(&format!("branch.{branch}.nostr-pr"), &nevent)
                     .await?;
                 ctx.stage("pr_revision", StageState::Succeeded, None);
@@ -401,10 +403,14 @@ impl Engine {
             );
             return Err("no relay accepted the pull request".to_string());
         }
+        let author_pubkey = self
+            .nostr
+            .configured_pubkey()
+            .unwrap_or_else(|| target.owner_pubkey.clone());
         let nevent = encode_nevent(
             &outcome.event_id,
             &target.relays,
-            &target.owner_pubkey,
+            &author_pubkey,
             KIND_PULL_REQUEST,
         )?;
         git.config_add(&format!("branch.{branch}.nostr-pr"), &nevent)
@@ -564,12 +570,34 @@ impl Engine {
         let mut failures = Vec::new();
         let mut predecessor: Option<(String, Option<String>)> = None;
         for (index, patch) in patches.iter().enumerate() {
+            let expected_pred = predecessor.as_ref().map(|(id, _)| id.as_str());
             let already_published = existing_patches.iter().find(|event| {
-                event.get("content").and_then(Value::as_str) == Some(patch.as_str())
-                    && event
-                        .get("tags_truncated")
-                        .and_then(Value::as_bool)
-                        .is_none_or(|truncated| !truncated)
+                if event.get("content").and_then(Value::as_str) != Some(patch.as_str()) {
+                    return false;
+                }
+                if !event
+                    .get("tags_truncated")
+                    .and_then(Value::as_bool)
+                    .is_none_or(|truncated| !truncated)
+                {
+                    return false;
+                }
+                let reply_parent = event
+                    .get("tags")
+                    .and_then(Value::as_array)
+                    .and_then(|tags| {
+                        tags.iter().find_map(|tag| {
+                            let arr = tag.as_array()?;
+                            if arr.first()?.as_str()? == "e"
+                                && arr.get(3).and_then(Value::as_str) == Some("reply")
+                            {
+                                arr.get(1)?.as_str()
+                            } else {
+                                None
+                            }
+                        })
+                    });
+                reply_parent == expected_pred
             });
             if let Some(existing) = already_published {
                 let event_id = existing
@@ -618,8 +646,14 @@ impl Engine {
                 Ok(outcome) => {
                     ctx.record_publish(&outcome);
                     failures.push(format!("patch {index}: no relay accepted it"));
+                    // Halt the series so later patches do not link to the wrong
+                    // predecessor (GI-213).
+                    break;
                 }
-                Err(error) => failures.push(format!("patch {index}: {error}")),
+                Err(error) => {
+                    failures.push(format!("patch {index}: {error}"));
+                    break;
+                }
             }
         }
         if failures.is_empty() {

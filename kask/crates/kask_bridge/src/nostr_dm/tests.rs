@@ -894,8 +894,8 @@ fn sync_m1_fetches_decrypts_and_stores_with_scoped_resources(cx: &mut gpui::Test
     let requests = trace.requests.lock().unwrap();
     let request = requests
         .iter()
-        .find(|request| request[0] == "REQ")
-        .expect("SDK REQ");
+        .find(|request| request[0] == "REQ" && request[2]["kinds"] == json!([1059]))
+        .expect("SDK kind:1059 REQ");
     assert_eq!(request[2]["kinds"], json!([1059]));
     assert_eq!(request[2]["#p"], json!([bob_pubkey]));
     assert_eq!(request[2]["limit"], 100);
@@ -910,6 +910,62 @@ fn sync_m1_fetches_decrypts_and_stores_with_scoped_resources(cx: &mut gpui::Test
     let error = futures::executor::block_on(sync_dms(&mut cx.to_async()))
         .expect_err("consumed invocation binding must not fall back to native resources");
     assert_eq!(error, "DM fixture resources are not bound.");
+}
+
+#[gpui::test]
+fn sync_discovers_and_queries_own_kind_10050_inbox_relays(cx: &mut gpui::TestAppContext) {
+    let alice = Keys::generate();
+    let bob = Keys::generate();
+    let inbox_event = EventBuilder::new(Kind::Custom(DM_INBOX_RELAYS_KIND), "")
+        .tag(Tag::parse(["relay", "wss://inbox.example.com"]).expect("relay tag"))
+        .finalize(&bob)
+        .expect("kind:10050 event");
+    let (wrap, rumor_id, _) =
+        wrap_nip17_dm(&alice, &bob.public_key(), "delivered to inbox").expect("gift wrap");
+    let (_directory, path, trace) = bind_sync_fixture(
+        cx,
+        bob,
+        vec!["wss://seed.example.com".into()],
+        vec![inbox_event, wrap],
+    );
+    fixture_runtime().block_on(async {
+        let report = sync_dms(&mut cx.to_async())
+            .await
+            .expect("sync with kind:10050 discovery");
+        assert_eq!(report.fetched_wraps, 1);
+        assert_eq!(report.newly_stored, 1);
+        assert_fixture_disconnected(&trace).await;
+    });
+    let targets = trace.targets.lock().unwrap().clone();
+    assert!(
+        targets.iter().any(|t| t == "wss://seed.example.com/"),
+        "expected seed relay in {targets:?}"
+    );
+    assert!(
+        targets.iter().any(|t| t == "wss://inbox.example.com/"),
+        "expected discovered kind:10050 inbox relay in {targets:?}"
+    );
+    let store = DmStore::open(&path, FIXTURE_PASSWORD).expect("reopen store");
+    let messages = store
+        .messages_for_peer(&alice.public_key().to_hex())
+        .expect("messages");
+    assert_eq!(messages.len(), 1);
+    assert_eq!(messages[0].rumor_id, rumor_id);
+}
+
+#[test]
+fn dm_db_path_scopes_by_active_identity_pubkey() {
+    let alice = Keys::generate().public_key();
+    let bob = Keys::generate().public_key();
+    let alice_path = dm_db_path_for_pubkey(&alice);
+    let bob_path = dm_db_path_for_pubkey(&bob);
+    assert_ne!(alice_path, bob_path);
+    assert!(
+        alice_path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .is_some_and(|n| n == format!("messages-{}.db", alice.to_hex()))
+    );
 }
 
 #[gpui::test]

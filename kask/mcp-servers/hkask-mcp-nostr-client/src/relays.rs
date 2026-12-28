@@ -12,7 +12,6 @@
 //! reported and never contacted.
 
 use std::error::Error as StdError;
-use std::net::{Ipv4Addr, Ipv6Addr};
 use std::path::Path;
 use std::time::Duration;
 
@@ -92,19 +91,10 @@ impl std::fmt::Display for RelayAddressError {
 
 impl StdError for RelayAddressError {}
 
-pub(crate) fn ipv4_is_public(ip: Ipv4Addr) -> bool {
-    hkask_types::net_guard::is_public_ipv4(ip)
-}
-
-pub(crate) fn ipv6_is_public(ip: Ipv6Addr) -> bool {
-    hkask_types::net_guard::is_public_ipv6(ip) && !hkask_types::net_guard::is_nat64_ipv6(ip)
-}
-
-pub(crate) fn domain_is_public(name: &str) -> bool {
-    // D106-2: single-label names resolve through local search domains, so
-    // they are not public relay/mint endpoints.
-    hkask_types::net_guard::is_public_fqdn(name)
-}
+pub(crate) use hkask_mcp_server::nostr_transport::{
+    is_public_domain as domain_is_public, is_public_ipv4 as ipv4_is_public,
+    is_public_ipv6 as ipv6_is_public,
+};
 
 pub(crate) fn host_is_loopback(host: &Host<&str>) -> bool {
     hkask_types::net_guard::is_loopback_host(host.clone())

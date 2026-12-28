@@ -3,6 +3,7 @@
 //! Detects ffmpeg at startup with graceful degradation.
 //! All operations use temp directories for output files.
 
+use std::num::NonZeroU64;
 use std::path::PathBuf;
 use std::process::Stdio;
 use std::time::Duration;
@@ -11,53 +12,32 @@ use tokio::process::Command;
 /// Wall-clock ceiling for one ffmpeg invocation. A wedged encoder must not
 /// hold a heavy-operation slot forever; `kill_on_drop` only helps when the
 /// caller future is dropped, not when the child itself stops making progress.
-const DEFAULT_FFMPEG_TIMEOUT_SECS: u64 = 1800;
+const DEFAULT_FFMPEG_TIMEOUT_SECS: NonZeroU64 = NonZeroU64::MIN.saturating_add(1800 - 1);
 /// Wall-clock ceiling for one ffprobe invocation (metadata/keyframe scans).
-const DEFAULT_FFPROBE_TIMEOUT_SECS: u64 = 60;
+const DEFAULT_FFPROBE_TIMEOUT_SECS: NonZeroU64 = NonZeroU64::MIN.saturating_add(60 - 1);
 /// Upper bound on ranges in one EDL filter graph. Each range contributes a
 /// trim/atrim/pad chain, so an unbounded plan would eventually exceed the
 /// OS's per-argument limit before ffmpeg could run.
 const MAX_TIME_PLAN_RANGES: usize = 256;
 
-fn env_timeout_secs(name: &str, default_secs: u64) -> u64 {
-    match std::env::var(name) {
-        Ok(raw) if !raw.is_empty() => match raw.parse::<u64>() {
-            Ok(0) => {
-                tracing::warn!(
-                    target: "hkask.mcp.media.ffmpeg",
-                    env_var = name,
-                    raw = %raw,
-                    "timeout env var is 0 — using default {default_secs}s"
-                );
-                default_secs
-            }
-            Ok(secs) => secs,
-            Err(_) => {
-                tracing::warn!(
-                    target: "hkask.mcp.media.ffmpeg",
-                    env_var = name,
-                    raw = %raw,
-                    "timeout env var is not a valid u64 — using default {default_secs}s"
-                );
-                default_secs
-            }
-        },
-        _ => default_secs,
-    }
-}
-
 fn ffmpeg_timeout() -> Duration {
-    Duration::from_secs(env_timeout_secs(
-        "HKASK_MEDIA_FFMPEG_TIMEOUT_SECS",
-        DEFAULT_FFMPEG_TIMEOUT_SECS,
-    ))
+    Duration::from_secs(
+        hkask_mcp_server::parse_env_warn_trimmed(
+            "HKASK_MEDIA_FFMPEG_TIMEOUT_SECS",
+            DEFAULT_FFMPEG_TIMEOUT_SECS,
+        )
+        .get(),
+    )
 }
 
 fn ffprobe_timeout() -> Duration {
-    Duration::from_secs(env_timeout_secs(
-        "HKASK_MEDIA_FFPROBE_TIMEOUT_SECS",
-        DEFAULT_FFPROBE_TIMEOUT_SECS,
-    ))
+    Duration::from_secs(
+        hkask_mcp_server::parse_env_warn_trimmed(
+            "HKASK_MEDIA_FFPROBE_TIMEOUT_SECS",
+            DEFAULT_FFPROBE_TIMEOUT_SECS,
+        )
+        .get(),
+    )
 }
 
 struct RollbackOwnedOutput {
@@ -1841,7 +1821,10 @@ impl FfmpegRunner {
             .arg("-ar")
             .arg("16000") // 16kHz sample rate (good for Whisper)
             .arg(output.path());
-        Self::run_to_completion(command, "audio capture").await?;
+        let capture_timeout = ffmpeg_timeout().max(Duration::from_secs(
+            duration_secs.ceil().max(1.0) as u64 + 60,
+        ));
+        Self::run_to_completion_with_timeout(command, "audio capture", capture_timeout).await?;
 
         let output = output.commit();
         tracing::info!(target: "hkask.mcp.media.ffmpeg", duration = %duration_secs, output = %output.display(), "Audio captured");
@@ -1939,11 +1922,24 @@ impl FfmpegRunner {
 
         let output = RollbackOwnedOutput::new(self.output_path("mp4"));
 
-        // Write concat list
+        // Write concat list — absolutize relative paths because FFmpeg resolves
+        // relative entries in a concat list against the list file's directory (`temp_dir`).
+        let cwd = std::env::current_dir().map_err(|e| {
+            crate::MediaError::FfmpegFailed(format!("Failed to resolve current directory: {e}"))
+        })?;
         let list_path = RollbackOwnedOutput::new(self.output_path("txt"));
         let list_content: String = video_paths
             .iter()
-            .map(|p| format!("file '{}'", p.replace('\'', "'\\''")))
+            .map(|p| {
+                let path = std::path::Path::new(p);
+                let resolved = if path.is_absolute() {
+                    path.to_path_buf()
+                } else {
+                    cwd.join(path)
+                };
+                let s = resolved.to_string_lossy();
+                format!("file '{}'", s.replace('\'', "'\\''"))
+            })
             .collect::<Vec<_>>()
             .join("\n");
         self.concat_via_list(&list_path, &list_content, &output, "concat")

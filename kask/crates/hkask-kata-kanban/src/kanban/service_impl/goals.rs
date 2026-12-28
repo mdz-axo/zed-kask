@@ -579,7 +579,7 @@ impl KanbanService {
             }
             goal.closure = Some(GoalClosure {
                 input,
-                recorded_at: chrono::Utc::now(),
+                recorded_at: self.goal_now(),
             });
             Ok(true)
         })

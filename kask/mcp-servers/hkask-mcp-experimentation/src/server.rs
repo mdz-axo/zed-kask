@@ -32,8 +32,7 @@ use hkask_experimentation::store::{
 use hkask_experimentation::types::{
     DispatchTokenUsage, DisqualifierOutcome, ExperimentStatus, ExperimentationError, FitnessKind,
     LAYERS, Prediction, ResolutionToken, Rubric, ScientificHeadroom, ScientificOutcome,
-    VARIANT_ROLE_BASELINE, VARIANT_ROLE_CHALLENGER, VARIANT_ROLES, validate_design_spec,
-    validate_rubrics,
+    VARIANT_ROLE_CHALLENGER, VARIANT_ROLES, validate_design_spec, validate_rubrics,
 };
 
 hkask_mcp_server::mcp_server!(
@@ -60,6 +59,7 @@ pub fn map_experimentation_error(error: ExperimentationError) -> McpToolError {
         | ExperimentationError::BlankOptional(_)
         | ExperimentationError::ConfidenceOutOfRange(_)
         | ExperimentationError::BudgetMissingMaxRuns(_)
+        | ExperimentationError::InvalidExpectedProgressInterval(_)
         | ExperimentationError::RunCountInvalid(_)
         | ExperimentationError::UnknownVerdict(_)
         | ExperimentationError::SelectedWithoutVariant
@@ -170,26 +170,7 @@ fn dispatch_destination_with(
     if let Some(path) = socket.filter(|path| !path.trim().is_empty()) {
         return format!("ipc://{path}");
     }
-    provider_destination(model, config)
-}
-
-fn provider_destination(model: &str, config: &hkask_inference::InferenceConfig) -> String {
-    use hkask_inference::openai_compat::strip_prefix_ascii_ci;
-
-    let base = if strip_prefix_ascii_ci(model, "OpenRouter/").is_some() {
-        &config.openrouter_base_url
-    } else if strip_prefix_ascii_ci(model, "ollama/").is_some() {
-        &config.ollama_base_url
-    } else if strip_prefix_ascii_ci(model, "RunPod/").is_some() {
-        return format!("runpod://{model}");
-    } else {
-        match config.default_provider {
-            hkask_inference::ProviderId::OpenRouter => &config.openrouter_base_url,
-            hkask_inference::ProviderId::Ollama => &config.ollama_base_url,
-            hkask_inference::ProviderId::Runpod => return format!("runpod://{model}"),
-        }
-    };
-    format!("{base}/chat/completions")
+    config.chat_completions_destination(model)
 }
 
 /// The server's dispatch envelope. The digest binds exactly these bytes:
@@ -230,11 +211,12 @@ fn dispatch_body(
 }
 
 /// Hash the exact serialized envelope bytes; no key sorting or normalization.
-fn request_digest(body: &serde_json::Value) -> String {
-    let bytes = serde_json::to_vec(body).unwrap_or_default();
+fn request_digest(body: &serde_json::Value) -> Result<String, McpToolError> {
+    let bytes = serde_json::to_vec(body)
+        .map_err(|error| McpToolError::internal(format!("serialize dispatch envelope: {error}")))?;
     let mut hasher = Sha256::new();
     hasher.update(&bytes);
-    format!("{:x}", hasher.finalize())
+    Ok(format!("{:x}", hasher.finalize()))
 }
 
 fn validate_dispatch_messages(messages: &[DispatchMessage]) -> Result<(), McpToolError> {
@@ -324,6 +306,15 @@ pub struct ExperimentProposeRequest {
     /// `experiment_key` replay: the parent must exist, keeps its own state,
     /// and this metadata does not enter the seal fingerprint.
     pub continues_experiment_id: Option<String>,
+    /// Expected maximum days between recorded progress events (variant, seal,
+    /// fitness, final evaluation, dispatch) before the regulation health
+    /// sensor flags this experiment as stuck. Omit to keep the default (7d).
+    pub expected_progress_interval_days: Option<u64>,
+    /// Declared operational block reason (`operator_decision`,
+    /// `resource_budget`, or `external_dependency`). Blocked running
+    /// experiments are excluded from the stuck count and surfaced separately
+    /// as decision/resource queue depth.
+    pub block_reason: Option<hkask_experimentation::types::ExperimentBlockReason>,
     /// A scientific design: a JSON object with a non-empty `spec_version`
     /// string. Sealed. Omit when the experiment has no separate design.
     pub design_spec: Option<AnyJsonValue>,
@@ -543,6 +534,8 @@ impl ExperimentationServer {
             budget,
             linked_goal_id,
             continues_experiment_id,
+            expected_progress_interval_days,
+            block_reason,
             design_spec,
             experiment_key,
         }): Parameters<ExperimentProposeRequest>,
@@ -600,6 +593,8 @@ impl ExperimentationServer {
                     max_runs,
                     linked_goal_id: linked_goal_id.as_deref(),
                     continues_experiment_id: continues_experiment_id.as_deref(),
+                    expected_progress_interval_days,
+                    block_reason,
                     experiment_key: experiment_key.as_deref(),
                     design_spec: design_spec_value.as_ref(),
                 })
@@ -904,8 +899,20 @@ impl ExperimentationServer {
                     limit,
                 )
                 .map_err(map_experimentation_error)?;
+            let mut blocked_queue_depth: std::collections::BTreeMap<String, usize> =
+                std::collections::BTreeMap::new();
+            for summary in &experiments {
+                if summary.status == ExperimentStatus::Running
+                    && let Some(reason) = summary.block_reason
+                {
+                    *blocked_queue_depth
+                        .entry(reason.as_str().to_string())
+                        .or_insert(0) += 1;
+                }
+            }
             Ok(serde_json::json!({
                 "count": experiments.len(),
+                "blocked_queue_depth": blocked_queue_depth,
                 "experiments": experiments,
             }))
         })
@@ -961,7 +968,7 @@ impl ExperimentationServer {
                 top_p,
                 run_count,
             );
-            let digest = request_digest(&body);
+            let digest = request_digest(&body)?;
             let existing = self
                 .store
                 .dispatch_receipt_by_step(
@@ -972,17 +979,16 @@ impl ExperimentationServer {
                 .map_err(map_experimentation_error)?;
 
             if request.dry_run {
-                let used = self
+                let preview = self
                     .store
-                    .used_run_count(&request.experiment_id)
+                    .preview_dispatch_admission(
+                        &experiment,
+                        &variant,
+                        existing.as_ref(),
+                        &digest,
+                        run_count,
+                    )
                     .map_err(map_experimentation_error)?;
-                let sealed = self
-                    .store
-                    .seal_for_experiment(&request.experiment_id)
-                    .map_err(map_experimentation_error)?
-                    .is_some();
-                let dispatch_allowed = experiment.status != ExperimentStatus::Resolved
-                    && (sealed || variant.role == VARIANT_ROLE_BASELINE);
                 return Ok(serde_json::json!({
                     "dry_run": true,
                     "request_digest": digest,
@@ -990,11 +996,11 @@ impl ExperimentationServer {
                     "requested_model": request.model,
                     "body": body,
                     "run_count": run_count,
-                    "dispatch_allowed": dispatch_allowed,
+                    "dispatch_allowed": preview.dispatch_allowed,
                     "budget": {
                         "max_runs": experiment.max_runs,
-                        "used_runs": used,
-                        "remaining_runs": experiment.max_runs.saturating_sub(used),
+                        "used_runs": preview.used_runs,
+                        "remaining_runs": preview.remaining_runs,
                     },
                     "existing_receipt": existing,
                 }));
@@ -1218,10 +1224,7 @@ pub async fn run() -> Result<(), hkask_mcp_server::McpError> {
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        DispatchMessage, dispatch_body, dispatch_destination_with, provider_destination,
-        request_digest,
-    };
+    use super::{DispatchMessage, dispatch_body, dispatch_destination_with, request_digest};
     use hkask_inference::InferenceConfig;
 
     #[test]
@@ -1275,7 +1278,10 @@ mod tests {
             "model": "OpenRouter/test-model",
             "destination": "https://openrouter.example/api/v1/chat/completions",
         });
-        assert_ne!(request_digest(&body), request_digest(&reordered));
+        assert_ne!(
+            request_digest(&body).expect("body digest"),
+            request_digest(&reordered).expect("reordered digest")
+        );
     }
 
     #[test]
@@ -1288,17 +1294,17 @@ mod tests {
             "OPENROUTER/test",
             "OpEnRoUtEr/test",
         ] {
-            assert_eq!(provider_destination(model, &config), openrouter);
+            assert_eq!(config.chat_completions_destination(model), openrouter);
         }
 
         let ollama = format!("{}/chat/completions", config.ollama_base_url);
         for model in ["ollama/test", "OLLAMA/test", "Ollama/test"] {
-            assert_eq!(provider_destination(model, &config), ollama);
+            assert_eq!(config.chat_completions_destination(model), ollama);
         }
 
         for model in ["RunPod/test", "runpod/test", "RUNPOD/test"] {
             assert_eq!(
-                provider_destination(model, &config),
+                config.chat_completions_destination(model),
                 format!("runpod://{model}")
             );
         }
@@ -1308,13 +1314,13 @@ mod tests {
     fn unknown_prefixes_and_socket_precedence_are_unchanged() {
         let mut config = InferenceConfig::default();
         assert_eq!(
-            provider_destination("unknown/test", &config),
+            config.chat_completions_destination("unknown/test"),
             format!("{}/chat/completions", config.openrouter_base_url)
         );
 
         config.default_provider = hkask_inference::ProviderId::Runpod;
         assert_eq!(
-            provider_destination("unknown/test", &config),
+            config.chat_completions_destination("unknown/test"),
             "runpod://unknown/test"
         );
 

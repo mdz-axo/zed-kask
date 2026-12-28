@@ -15,7 +15,9 @@
 //!   equality against the operator-approved unsigned event so a compromised
 //!   bunker cannot substitute an unapproved payload.
 
+use std::collections::HashMap;
 use std::net::IpAddr;
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 use futures::StreamExt as _;
@@ -25,6 +27,7 @@ use nostr_sdk::prelude::{
     Client, ClientNotification, EventBuilder, Filter, Keys, Kind, PublicKey, Tag, Timestamp,
 };
 use serde_json::{Value, json};
+use sha2::{Digest as _, Sha256};
 use zeroize::Zeroizing;
 
 /// NIP-46 Nostr Connect RPC event kind.
@@ -228,6 +231,104 @@ pub(crate) fn parse_and_verify_sign_event_response(
     Ok(signed)
 }
 
+#[derive(Clone)]
+struct BunkerSession {
+    client_keys: Keys,
+    paired: bool,
+    pair_lock: Arc<tokio::sync::Mutex<()>>,
+}
+
+fn bunker_sessions() -> &'static Mutex<HashMap<String, BunkerSession>> {
+    static SESSIONS: OnceLock<Mutex<HashMap<String, BunkerSession>>> = OnceLock::new();
+    SESSIONS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn bunker_session_key(config: &BunkerConfig) -> String {
+    let mut hasher = Sha256::new();
+    hasher.update(config.remote_signer_pubkey.to_hex().as_bytes());
+    hasher.update(b"\0");
+    for relay in &config.relays {
+        hasher.update(relay.as_bytes());
+        hasher.update(b"\0");
+    }
+    if let Some(secret) = &config.secret {
+        hasher.update(b"secret:");
+        hasher.update(secret.as_bytes());
+    }
+    hasher
+        .finalize()
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+
+fn get_or_create_bunker_session(session_key: &str) -> (Keys, bool, Arc<tokio::sync::Mutex<()>>) {
+    let mut sessions = bunker_sessions()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let entry = sessions
+        .entry(session_key.to_string())
+        .or_insert_with(|| BunkerSession {
+            client_keys: Keys::generate(),
+            paired: false,
+            pair_lock: Arc::new(tokio::sync::Mutex::new(())),
+        });
+    (
+        entry.client_keys.clone(),
+        entry.paired,
+        entry.pair_lock.clone(),
+    )
+}
+
+fn is_bunker_session_paired(session_key: &str) -> bool {
+    let sessions = bunker_sessions()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    sessions.get(session_key).is_some_and(|entry| entry.paired)
+}
+
+fn mark_bunker_session_paired(session_key: &str) {
+    let mut sessions = bunker_sessions()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if let Some(entry) = sessions.get_mut(session_key) {
+        entry.paired = true;
+    }
+}
+
+/// Parse and verify a NIP-46 `connect` JSON-RPC response.
+/// Per NIP-46, the remote signer MUST reply with `result: "ack"` or the
+/// echoed `secret` token (and no non-empty `error`).
+pub(crate) fn parse_and_verify_connect_response(
+    expected_req_id: &str,
+    plaintext_json: &str,
+    expected_secret: Option<&str>,
+) -> Result<(), String> {
+    let resp: Value = serde_json::from_str(plaintext_json)
+        .map_err(|err| format!("bunker returned invalid JSON-RPC connect payload: {err}"))?;
+    let id = resp.get("id").and_then(Value::as_str).unwrap_or("");
+    if id != expected_req_id {
+        return Err("bunker connect response id did not match request id".to_string());
+    }
+    if let Some(err) = resp.get("error").and_then(Value::as_str)
+        && !err.trim().is_empty()
+    {
+        return Err(format!("remote bunker refused connect: {}", err.trim()));
+    }
+    let result_str = resp
+        .get("result")
+        .and_then(Value::as_str)
+        .ok_or_else(|| "bunker connect response missing result".to_string())?;
+    let matches_secret = expected_secret.is_some_and(|secret| result_str == secret);
+    if result_str == "ack" || matches_secret {
+        Ok(())
+    } else {
+        Err(format!(
+            "bunker connect returned unexpected result: {result_str}"
+        ))
+    }
+}
+
 /// Sign an operator-approved unsigned event through a NIP-46 remote bunker
 /// (`kind: 24133` NIP-44 encrypted RPC over the bunker's public `wss://` relays).
 pub(crate) async fn sign_event_via_bunker(
@@ -235,7 +336,8 @@ pub(crate) async fn sign_event_via_bunker(
     approved: &UnsignedApprovedEvent,
 ) -> Result<hkask_nostr_core::Event, String> {
     let config = parse_bunker_uri(bunker_uri)?;
-    let client_keys = Keys::generate();
+    let session_key = bunker_session_key(&config);
+    let (client_keys, _, pair_lock) = get_or_create_bunker_session(&session_key);
     let client = Client::new();
     for relay in &config.relays {
         client
@@ -245,92 +347,148 @@ pub(crate) async fn sign_event_via_bunker(
     }
     client.connect().await;
 
-    let filter = Filter::new()
-        .kind(Kind::Custom(NIP46_KIND))
-        .author(config.remote_signer_pubkey)
-        .pubkey(client_keys.public_key())
-        .since(Timestamp::now() - Duration::from_secs(10));
-    client
-        .subscribe(filter)
-        .await
-        .map_err(|err| format!("failed to subscribe to bunker relay: {err}"))?;
-
-    let mut notifications = client.notifications();
-
-    // Send `connect` first when the bunker URI carries a secret token.
-    if let Some(secret) = &config.secret {
-        let connect_id = uuid::Uuid::new_v4().to_string();
-        let connect_rpc = json!({
-            "id": connect_id,
-            "method": "connect",
-            "params": [config.remote_signer_pubkey.to_hex(), secret.as_str()],
-        })
-        .to_string();
-        let encrypted = nip44::encrypt(
-            client_keys.secret_key(),
-            &config.remote_signer_pubkey,
-            connect_rpc,
-            Nip44Version::V2,
-        )
-        .map_err(|err| format!("NIP-44 encrypt failed for bunker connect: {err}"))?;
-        let ev = EventBuilder::new(Kind::Custom(NIP46_KIND), encrypted)
-            .tag(Tag::public_key(config.remote_signer_pubkey))
-            .finalize(&client_keys)
-            .map_err(|err| format!("failed to sign NIP-46 connect event: {err}"))?;
+    let result = async {
+        let filter = Filter::new()
+            .kind(Kind::Custom(NIP46_KIND))
+            .author(config.remote_signer_pubkey)
+            .pubkey(client_keys.public_key())
+            .since(Timestamp::now() - Duration::from_secs(10));
         client
-            .send_event(&ev)
+            .subscribe(filter)
             .await
-            .map_err(|err| format!("failed to send NIP-46 connect event: {err}"))?;
-    }
+            .map_err(|err| format!("failed to subscribe to bunker relay: {err}"))?;
 
-    let req_id = uuid::Uuid::new_v4().to_string();
-    let sign_rpc = build_sign_event_rpc(&req_id, approved);
-    let encrypted = nip44::encrypt(
-        client_keys.secret_key(),
-        &config.remote_signer_pubkey,
-        sign_rpc,
-        Nip44Version::V2,
-    )
-    .map_err(|err| format!("NIP-44 encrypt failed for bunker sign_event: {err}"))?;
-    let req_event = EventBuilder::new(Kind::Custom(NIP46_KIND), encrypted)
-        .tag(Tag::public_key(config.remote_signer_pubkey))
-        .finalize(&client_keys)
-        .map_err(|err| format!("failed to sign NIP-46 request event: {err}"))?;
-    client
-        .send_event(&req_event)
-        .await
-        .map_err(|err| format!("failed to send NIP-46 sign_event request: {err}"))?;
+        let mut notifications = client.notifications();
 
-    let outcome = tokio::time::timeout(BUNKER_RPC_TIMEOUT, async {
-        while let Some(notification) = notifications.next().await {
-            if let ClientNotification::Event { event, .. } = notification
-                && event.kind == Kind::Custom(NIP46_KIND)
-                && event.pubkey == config.remote_signer_pubkey
-            {
-                let Ok(plaintext) = nip44::decrypt(
+        // Serialize `connect` pairing per session so concurrent sign requests
+        // for an unpaired bunker URI do not race and double-spend a one-time
+        // secret.
+        {
+            let _pair_guard = pair_lock.lock().await;
+            if !is_bunker_session_paired(&session_key) {
+                let connect_id = uuid::Uuid::new_v4().to_string();
+                let params = match &config.secret {
+                    Some(secret) => json!([config.remote_signer_pubkey.to_hex(), secret.as_str()]),
+                    None => json!([config.remote_signer_pubkey.to_hex()]),
+                };
+                let connect_rpc = json!({
+                    "id": connect_id,
+                    "method": "connect",
+                    "params": params,
+                })
+                .to_string();
+                let encrypted = nip44::encrypt(
                     client_keys.secret_key(),
                     &config.remote_signer_pubkey,
-                    &event.content,
-                ) else {
-                    continue;
-                };
-                if let Ok(v) = serde_json::from_str::<Value>(&plaintext)
-                    && v.get("id").and_then(Value::as_str) == Some(req_id.as_str())
-                {
-                    return parse_and_verify_sign_event_response(&req_id, &plaintext, approved);
+                    connect_rpc,
+                    Nip44Version::V2,
+                )
+                .map_err(|err| format!("NIP-44 encrypt failed for bunker connect: {err}"))?;
+                let ev = EventBuilder::new(Kind::Custom(NIP46_KIND), encrypted)
+                    .tag(Tag::public_key(config.remote_signer_pubkey))
+                    .finalize(&client_keys)
+                    .map_err(|err| format!("failed to sign NIP-46 connect event: {err}"))?;
+                client
+                    .send_event(&ev)
+                    .await
+                    .map_err(|err| format!("failed to send NIP-46 connect event: {err}"))?;
+
+                let expected_secret = config.secret.as_deref().map(String::as_str);
+                let connect_outcome = tokio::time::timeout(BUNKER_RPC_TIMEOUT, async {
+                    while let Some(notification) = notifications.next().await {
+                        if let ClientNotification::Event { event, .. } = notification
+                            && event.kind == Kind::Custom(NIP46_KIND)
+                            && event.pubkey == config.remote_signer_pubkey
+                        {
+                            let Ok(plaintext) = nip44::decrypt(
+                                client_keys.secret_key(),
+                                &config.remote_signer_pubkey,
+                                &event.content,
+                            ) else {
+                                continue;
+                            };
+                            if let Ok(v) = serde_json::from_str::<Value>(&plaintext)
+                                && v.get("id").and_then(Value::as_str) == Some(connect_id.as_str())
+                            {
+                                return parse_and_verify_connect_response(
+                                    &connect_id,
+                                    &plaintext,
+                                    expected_secret,
+                                );
+                            }
+                        }
+                    }
+                    Err("bunker relay stream closed before acknowledging connect".to_string())
+                })
+                .await;
+
+                match connect_outcome {
+                    Ok(Ok(())) => mark_bunker_session_paired(&session_key),
+                    Ok(Err(err)) => return Err(err),
+                    Err(_) => {
+                        return Err(format!(
+                            "remote bunker did not acknowledge connect within {}s",
+                            BUNKER_RPC_TIMEOUT.as_secs()
+                        ));
+                    }
                 }
             }
         }
-        Err("bunker relay stream closed before returning a signed event".to_string())
-    })
+
+        let req_id = uuid::Uuid::new_v4().to_string();
+        let sign_rpc = build_sign_event_rpc(&req_id, approved);
+        let encrypted = nip44::encrypt(
+            client_keys.secret_key(),
+            &config.remote_signer_pubkey,
+            sign_rpc,
+            Nip44Version::V2,
+        )
+        .map_err(|err| format!("NIP-44 encrypt failed for bunker sign_event: {err}"))?;
+        let req_event = EventBuilder::new(Kind::Custom(NIP46_KIND), encrypted)
+            .tag(Tag::public_key(config.remote_signer_pubkey))
+            .finalize(&client_keys)
+            .map_err(|err| format!("failed to sign NIP-46 request event: {err}"))?;
+        client
+            .send_event(&req_event)
+            .await
+            .map_err(|err| format!("failed to send NIP-46 sign_event request: {err}"))?;
+
+        let outcome = tokio::time::timeout(BUNKER_RPC_TIMEOUT, async {
+            while let Some(notification) = notifications.next().await {
+                if let ClientNotification::Event { event, .. } = notification
+                    && event.kind == Kind::Custom(NIP46_KIND)
+                    && event.pubkey == config.remote_signer_pubkey
+                {
+                    let Ok(plaintext) = nip44::decrypt(
+                        client_keys.secret_key(),
+                        &config.remote_signer_pubkey,
+                        &event.content,
+                    ) else {
+                        continue;
+                    };
+                    if let Ok(v) = serde_json::from_str::<Value>(&plaintext)
+                        && v.get("id").and_then(Value::as_str) == Some(req_id.as_str())
+                    {
+                        return parse_and_verify_sign_event_response(&req_id, &plaintext, approved);
+                    }
+                }
+            }
+            Err("bunker relay stream closed before returning a signed event".to_string())
+        })
+        .await;
+
+        match outcome {
+            Ok(res) => res,
+            Err(_) => Err(format!(
+                "remote bunker did not respond within {}s",
+                BUNKER_RPC_TIMEOUT.as_secs()
+            )),
+        }
+    }
     .await;
 
     client.disconnect().await;
-
-    match outcome {
-        Ok(res) => res,
-        Err(_) => Err("remote bunker did not respond within 20s".to_string()),
-    }
+    result
 }
 
 #[cfg(test)]
@@ -402,5 +560,50 @@ mod tests {
 
         // Mismatched request id MUST be refused
         assert!(parse_and_verify_sign_event_response("req-other", &ok_resp, &approved).is_err());
+    }
+
+    #[test]
+    fn nip46_connect_response_verifies_ack_or_secret_and_refuses_errors() {
+        let ack = json!({"id": "c1", "result": "ack"}).to_string();
+        assert!(parse_and_verify_connect_response("c1", &ack, Some("tok123")).is_ok());
+        assert!(parse_and_verify_connect_response("c1", &ack, None).is_ok());
+
+        let echoed = json!({"id": "c2", "result": "tok123"}).to_string();
+        assert!(parse_and_verify_connect_response("c2", &echoed, Some("tok123")).is_ok());
+        assert!(parse_and_verify_connect_response("c2", &echoed, Some("other")).is_err());
+        assert!(parse_and_verify_connect_response("c2", &echoed, None).is_err());
+
+        let refused = json!({"id": "c3", "result": "", "error": "invalid secret"}).to_string();
+        let err = parse_and_verify_connect_response("c3", &refused, Some("tok123")).unwrap_err();
+        assert!(err.contains("invalid secret"), "{err}");
+
+        assert!(parse_and_verify_connect_response("wrong-id", &ack, None).is_err());
+    }
+
+    #[test]
+    fn bunker_session_reuses_client_identity_and_tracks_pairing() {
+        let pk = "b".repeat(64);
+        let cfg1 = parse_bunker_uri(&format!(
+            "bunker://{pk}?relay=wss%3A%2F%2Frelay.nsec.app&secret=one-time-1"
+        ))
+        .expect("cfg1");
+        let cfg2 = parse_bunker_uri(&format!(
+            "bunker://{pk}?relay=wss%3A%2F%2Frelay.nsec.app&secret=one-time-2"
+        ))
+        .expect("cfg2");
+        let key1 = bunker_session_key(&cfg1);
+        let key2 = bunker_session_key(&cfg2);
+        assert_ne!(key1, key2);
+
+        let (k1a, paired1a, _) = get_or_create_bunker_session(&key1);
+        assert!(!paired1a);
+        mark_bunker_session_paired(&key1);
+        let (k1b, paired1b, _) = get_or_create_bunker_session(&key1);
+        assert!(paired1b);
+        assert_eq!(k1a.public_key(), k1b.public_key());
+
+        let (k2, paired2, _) = get_or_create_bunker_session(&key2);
+        assert!(!paired2);
+        assert_ne!(k1a.public_key(), k2.public_key());
     }
 }

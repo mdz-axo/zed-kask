@@ -4715,8 +4715,57 @@ impl GitPanel {
         diff_text: &str,
         is_private: impl Fn(&RelPath) -> bool,
     ) -> String {
-        fn parse_candidate_path(raw: &str) -> Option<&RelPath> {
-            let trimmed = raw.trim().trim_matches('"');
+        fn unquote_git_path(raw: &str) -> std::borrow::Cow<'_, str> {
+            let trimmed = raw.trim();
+            let Some(inner) = trimmed
+                .strip_prefix('"')
+                .and_then(|rest| rest.strip_suffix('"'))
+            else {
+                return std::borrow::Cow::Borrowed(trimmed);
+            };
+            let bytes = inner.as_bytes();
+            let mut out = Vec::with_capacity(bytes.len());
+            let mut i = 0;
+            while i < bytes.len() {
+                if bytes[i] == b'\\' && i + 1 < bytes.len() {
+                    let next = bytes[i + 1];
+                    if (b'0'..=b'7').contains(&next)
+                        && i + 3 < bytes.len()
+                        && (b'0'..=b'7').contains(&bytes[i + 2])
+                        && (b'0'..=b'7').contains(&bytes[i + 3])
+                    {
+                        let val = ((next - b'0') << 6)
+                            | ((bytes[i + 2] - b'0') << 3)
+                            | (bytes[i + 3] - b'0');
+                        out.push(val);
+                        i += 4;
+                        continue;
+                    }
+                    let decoded = match next {
+                        b'a' => 0x07,
+                        b'b' => 0x08,
+                        b't' => b'\t',
+                        b'n' => b'\n',
+                        b'v' => 0x0b,
+                        b'f' => 0x0c,
+                        b'r' => b'\r',
+                        b'"' => b'"',
+                        b'\\' => b'\\',
+                        other => other,
+                    };
+                    out.push(decoded);
+                    i += 2;
+                } else {
+                    out.push(bytes[i]);
+                    i += 1;
+                }
+            }
+            std::borrow::Cow::Owned(String::from_utf8_lossy(&out).into_owned())
+        }
+
+        fn parse_candidate_path(raw: &str) -> Option<std::sync::Arc<RelPath>> {
+            let unquoted = unquote_git_path(raw);
+            let trimmed = unquoted.trim();
             if trimmed.is_empty() || trimmed == "/dev/null" {
                 return None;
             }
@@ -4724,22 +4773,25 @@ impl GitPanel {
                 .strip_prefix("a/")
                 .or_else(|| trimmed.strip_prefix("b/"))
                 .unwrap_or(trimmed);
-            RelPath::from_unix_str(stripped).ok()
+            RelPath::from_unix_str(stripped).ok().map(RelPath::into_arc)
         }
 
         fn section_is_private(section: &str, is_private: &impl Fn(&RelPath) -> bool) -> bool {
             for line in section.lines() {
                 if let Some(rest) = line.strip_prefix("diff --git ") {
-                    // Format: `diff --git a/<p1> b/<p2>` (or quoted `"a/<p1>" "b/<p2>"`).
-                    if let Some((left, right)) = rest.split_once(" b/") {
-                        if parse_candidate_path(left).is_some_and(is_private)
-                            || parse_candidate_path(right).is_some_and(is_private)
+                    // Format: `diff --git a/<p1> b/<p2>` (or C-quoted `"a/<p1>" "b/<p2>"`).
+                    if let Some((left, right)) = rest.split_once("\" \"") {
+                        let left_q = format!("{left}\"");
+                        let right_q = format!("\"{right}");
+                        if parse_candidate_path(&left_q).is_some_and(|p| is_private(p.as_ref()))
+                            || parse_candidate_path(&right_q)
+                                .is_some_and(|p| is_private(p.as_ref()))
                         {
                             return true;
                         }
-                    } else if let Some((left, right)) = rest.split_once("\" \"") {
-                        if parse_candidate_path(left).is_some_and(is_private)
-                            || parse_candidate_path(right).is_some_and(is_private)
+                    } else if let Some((left, right)) = rest.split_once(" b/") {
+                        if parse_candidate_path(left).is_some_and(|p| is_private(p.as_ref()))
+                            || parse_candidate_path(right).is_some_and(|p| is_private(p.as_ref()))
                         {
                             return true;
                         }
@@ -4751,7 +4803,7 @@ impl GitPanel {
                     .or_else(|| line.strip_prefix("rename to "))
                 {
                     let path_part = rest.split('\t').next().unwrap_or(rest);
-                    if parse_candidate_path(path_part).is_some_and(is_private) {
+                    if parse_candidate_path(path_part).is_some_and(|p| is_private(p.as_ref())) {
                         return true;
                     }
                 }
@@ -5523,11 +5575,13 @@ impl GitPanel {
             this.update(cx, |this, cx| match remote_output {
                 Ok(remote_message) => {
                     this.show_remote_output(action, remote_message, cx);
-                    crate::nostr_remote_ui::maybe_announce_state_after_push(
-                        &repo,
-                        nostr_remote_name,
-                        cx,
-                    );
+                    if this.project.read(cx).is_local() {
+                        crate::nostr_remote_ui::maybe_announce_state_after_push(
+                            &repo,
+                            nostr_remote_name,
+                            cx,
+                        );
+                    }
                 }
                 Err(e) => {
                     log::error!("Error while pushing {:?}", e);
@@ -5581,7 +5635,9 @@ impl GitPanel {
     }
 
     pub fn create_pull_request(&self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(repository) = &self.active_repository {
+        if self.project.read(cx).is_local()
+            && let Some(repository) = &self.active_repository
+        {
             let remote_url = repository.read(cx).default_remote_url();
             if remote_url
                 .as_deref()

@@ -82,7 +82,7 @@ impl MediaViewer {
         let tool_label = recording.as_ref().map(|asset| asset.tool.to_string());
         let unlinked = recording.is_none();
         if self.media_widget_body.as_deref() != Some(body.as_str()) {
-            match hkask_viz_core::shared_media_widget(&body, window, cx) {
+            match hkask_media_widget::shared_media_widget(&body, window, cx) {
                 Some(widget) => {
                     self.media_widget = Some(widget);
                     self.media_widget_body = Some(body);
@@ -120,6 +120,13 @@ impl MediaViewer {
             .on_click(cx.listener(|this, _, _, cx| {
                 this.close_transcript_workspace(cx);
             }));
+        let recording_selected = recording.as_ref().is_some_and(|asset| {
+            asset.gallery_asset_id.is_some()
+                && self
+                    .selected
+                    .and_then(|ix| self.assets.get(ix))
+                    .is_some_and(|selected| selected.gallery_asset_id == asset.gallery_asset_id)
+        });
         let header = h_flex()
             .gap_2()
             .px_3()
@@ -155,16 +162,13 @@ impl MediaViewer {
                         .truncate(),
                 )
             })
-            .child(self.workspace_inspector_toggle(cx));
+            .when(recording_selected, |el| {
+                el.child(self.workspace_inspector_toggle(cx))
+            });
         // The edit toolbar serves the same shared player while the
         // recording is the workspace's selected asset (open_transcript
         // selects it, T3); an unlinked transcript has no gallery asset for
         // the trim/concat actions — honest absence, not a dead toolbar.
-        let recording_selected = recording.as_ref().is_some_and(|asset| {
-            self.selected
-                .and_then(|ix| self.assets.get(ix))
-                .is_some_and(|selected| selected.gallery_asset_id == asset.gallery_asset_id)
-        });
         let toolbar = match (recording_selected, recording.as_ref(), widget.as_ref()) {
             (true, Some(asset), Some(widget)) => Some(self.render_edit_toolbar(widget, asset, cx)),
             _ => None,
@@ -404,7 +408,8 @@ impl MediaViewer {
             )));
         }
         workspace = workspace.child(workspace_list);
-        let inspector = self.inspector_open.then(|| self.render_inspector(cx));
+        let inspector =
+            (self.inspector_open && recording_selected).then(|| self.render_inspector(cx));
         v_flex()
             .flex_1()
             .min_h_0()

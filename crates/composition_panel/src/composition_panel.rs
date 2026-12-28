@@ -21,7 +21,7 @@ use gpui::{
     AnyElement, App, ClipboardItem, Context, Entity, EventEmitter, FocusHandle, SharedString,
     Subscription, Task, WeakEntity, Window, actions,
 };
-use hkask_composition_graph_widget::{
+use graph_widget::{
     CompositionGraph, CompositionGraphEvent, CompositionGraphView, GraphEdge as ViewEdge,
     GraphLayer as ViewLayer, GraphNode as ViewNode, TimelineMark as ViewTimelineMark,
 };
@@ -34,11 +34,13 @@ use workspace::{OpenOptions, Workspace, item::ItemEvent, register_serializable_i
 pub mod builder;
 pub mod extraction;
 mod graph;
+pub mod graph_widget;
 pub mod privacy;
 
 pub use graph::{
-    DecisionEntry, DecisionsParse, FactEntry, GraphFile, StoryEdge, StoryGraph, StoryNode,
-    ThreadEntry, TimelineEntry, parse_decisions_md, parse_graph_yaml,
+    DecisionEntry, DecisionsParse, EpistemicObservation, FactEntry, GateReceipt, GraphFile,
+    StoryEdge, StoryGraph, StoryNode, ThreadEntry, TimelineEntry, WorkDebt, WorkEdge, WorkGraph,
+    WorkNode, parse_decisions_md, parse_graph_yaml,
 };
 
 actions!(
@@ -75,6 +77,7 @@ pub fn init(cx: &mut App) {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Layer {
     Story,
+    Work,
     Process,
     Both,
 }
@@ -168,7 +171,8 @@ impl CompositionPanel {
                         panel.open_source(path.clone(), window, cx);
                     }
                     CompositionGraphEvent::ResumeFrom(node_id) => {
-                        let payload = resume_payload(panel.graph.as_ref(), node_id);
+                        let payload =
+                            resume_payload(panel.graph.as_ref(), &panel.decisions, node_id);
                         cx.write_to_clipboard(ClipboardItem::new_string(payload));
                     }
                     CompositionGraphEvent::SelectionChanged(_) => {}
@@ -275,6 +279,13 @@ impl CompositionPanel {
                     }),
                 ),
                 ToggleButtonSimple::new(
+                    "Work",
+                    cx.listener(|this, _, _, cx| {
+                        this.layer = Layer::Work;
+                        cx.notify();
+                    }),
+                ),
+                ToggleButtonSimple::new(
                     "Process",
                     cx.listener(|this, _, _, cx| {
                         this.layer = Layer::Process;
@@ -292,8 +303,9 @@ impl CompositionPanel {
         )
         .selected_index(match self.layer {
             Layer::Story => 0,
-            Layer::Process => 1,
-            Layer::Both => 2,
+            Layer::Work => 1,
+            Layer::Process => 2,
+            Layer::Both => 3,
         })
         .style(ToggleButtonGroupStyle::Outlined);
 
@@ -356,6 +368,116 @@ impl CompositionPanel {
         Button::new(id, "Open").style(ButtonStyle::Subtle).on_click(
             cx.listener(move |this, _, window, cx| this.open_source(path.clone(), window, cx)),
         )
+    }
+
+    fn render_work(&self, work: &WorkGraph, cx: &mut Context<Self>) -> AnyElement {
+        let mut by_kind: BTreeMap<&str, Vec<&WorkNode>> = BTreeMap::new();
+        for node in &work.nodes {
+            by_kind.entry(&node.kind).or_default().push(node);
+        }
+
+        let mut sections: Vec<AnyElement> = Vec::new();
+        for (kind, nodes) in by_kind {
+            let mut rows: Vec<AnyElement> = Vec::new();
+            for node in nodes {
+                let mut row = v_flex()
+                    .gap_0p5()
+                    .child(Label::new(node.label.clone()))
+                    .child(
+                        Label::new(match &node.ontology_anchor {
+                            Some(anchor) => format!("{} ({anchor})", node.id),
+                            None => node.id.clone(),
+                        })
+                        .size(LabelSize::Small)
+                        .color(Color::Muted),
+                    );
+                if let Some(path) = &node.source_path {
+                    row = row.child(self.open_button(
+                        format!("open-work-node-{}", node.id),
+                        PathBuf::from(path),
+                        cx,
+                    ));
+                }
+                rows.push(row.into_any_element());
+            }
+            sections.push(
+                v_flex()
+                    .gap_1()
+                    .child(
+                        Label::new(format!("work:{kind}"))
+                            .size(LabelSize::Small)
+                            .color(Color::Muted),
+                    )
+                    .children(rows)
+                    .into_any_element(),
+            );
+        }
+
+        if !work.receipts.is_empty() {
+            let rows: Vec<AnyElement> = work
+                .receipts
+                .iter()
+                .map(|r| {
+                    let status = if r.passed { "pass" } else { "fail" };
+                    let flags = match (r.translation_gap, r.shortcut_risk) {
+                        (true, true) => " [translation_gap, shortcut_risk]",
+                        (true, false) => " [translation_gap]",
+                        (false, true) => " [shortcut_risk]",
+                        (false, false) => "",
+                    };
+                    Label::new(format!(
+                        "{} — {}:{} → {}{}",
+                        r.node_id, r.region, r.oracle, status, flags
+                    ))
+                    .into_any_element()
+                })
+                .collect();
+            sections.push(
+                v_flex()
+                    .gap_1()
+                    .child(
+                        Label::new("Gate Receipts")
+                            .size(LabelSize::Small)
+                            .color(Color::Muted),
+                    )
+                    .children(rows)
+                    .into_any_element(),
+            );
+        }
+
+        if !work.debts.is_empty() {
+            let rows: Vec<AnyElement> = work
+                .debts
+                .iter()
+                .map(|d| {
+                    Label::new(format!("[{}] {}: {}", d.state, d.debt_id, d.description))
+                        .into_any_element()
+                })
+                .collect();
+            sections.push(
+                v_flex()
+                    .gap_1()
+                    .child(
+                        Label::new("Work Debts")
+                            .size(LabelSize::Small)
+                            .color(Color::Muted),
+                    )
+                    .children(rows)
+                    .into_any_element(),
+            );
+        }
+
+        if sections.is_empty() {
+            return Label::new("No work nodes recorded yet.")
+                .color(Color::Muted)
+                .into_any_element();
+        }
+
+        v_flex()
+            .gap_3()
+            .child(Label::new("Work Layer").size(LabelSize::Large))
+            .children(sections)
+            .into_any_element()
     }
 
     fn render_story(&self, story: &StoryGraph, cx: &mut Context<Self>) -> AnyElement {
@@ -695,12 +817,21 @@ impl CompositionPanel {
                 .p_4()
                 .child(match self.layer {
                     Layer::Story => self.render_story(&graph.story, cx),
+                    Layer::Work => self.render_work(&graph.work, cx),
                     Layer::Process => self.render_process(cx),
-                    Layer::Both => v_flex()
-                        .gap_4()
-                        .child(self.render_story(&graph.story, cx))
-                        .child(self.render_process(cx))
-                        .into_any_element(),
+                    Layer::Both => {
+                        let mut stack = v_flex().gap_4();
+                        if !graph.story.nodes.is_empty() || graph.work.nodes.is_empty() {
+                            stack = stack.child(self.render_story(&graph.story, cx));
+                        }
+                        if !graph.work.nodes.is_empty()
+                            || !graph.work.receipts.is_empty()
+                            || !graph.work.debts.is_empty()
+                        {
+                            stack = stack.child(self.render_work(&graph.work, cx));
+                        }
+                        stack.child(self.render_process(cx)).into_any_element()
+                    }
                 })
                 .into_any_element(),
         }
@@ -743,20 +874,20 @@ async fn load_files(
 /// Build a deterministic, human-readable resume payload for a story node,
 /// thread, or process decision. The panel copies this to the clipboard; it
 /// never invokes a model or writes a file.
-fn resume_payload(graph: Option<&GraphFile>, node_id: &str) -> String {
+fn resume_payload(graph: Option<&GraphFile>, decisions: &[DecisionEntry], node_id: &str) -> String {
     let mut lines = vec![format!("Resume from here: {node_id}")];
-    let Some(graph) = graph else {
-        return lines.join("\n");
-    };
-
     if let Some(index) = node_id.strip_prefix("decision:") {
         if let Ok(index) = index.parse::<usize>() {
-            if let Some(decision) = graph.process.decisions.get(index) {
+            if let Some(decision) = decisions.get(index) {
                 return resume_decision_payload(index, decision);
             }
         }
         return lines.join("\n");
     }
+
+    let Some(graph) = graph else {
+        return lines.join("\n");
+    };
 
     if let Some(node) = graph.story.nodes.iter().find(|node| node.id == node_id) {
         lines.push(format!("label: {}", node.label));
@@ -766,6 +897,16 @@ fn resume_payload(graph: Option<&GraphFile>, node_id: &str) -> String {
             .get("source_path")
             .and_then(|value| value.as_str())
         {
+            lines.push(format!("source_path: {path}"));
+        }
+    }
+    if let Some(node) = graph.work.nodes.iter().find(|node| node.id == node_id) {
+        lines.push(format!("label: {}", node.label));
+        lines.push(format!("kind: work:{}", node.kind));
+        if let Some(anchor) = &node.ontology_anchor {
+            lines.push(format!("ontology_anchor: {anchor}"));
+        }
+        if let Some(path) = &node.source_path {
             lines.push(format!("source_path: {path}"));
         }
     }
@@ -845,6 +986,31 @@ fn graph_view_model(graph: &GraphFile, decisions: &[DecisionEntry]) -> Compositi
         });
     }
 
+    for node in &graph.work.nodes {
+        let mut details = vec![("kind".to_string(), node.kind.clone())];
+        if let Some(anchor) = &node.ontology_anchor {
+            details.push(("ontology_anchor".to_string(), anchor.clone()));
+        }
+        if let Some(step) = node.asserted_at_step {
+            details.push(("asserted_at_step".to_string(), step.to_string()));
+        }
+        for receipt in graph.work.receipts.iter().filter(|r| r.node_id == node.id) {
+            details.push((
+                format!("gate:{}:{}", receipt.region, receipt.oracle),
+                if receipt.passed { "pass" } else { "fail" }.to_string(),
+            ));
+        }
+        nodes.push(ViewNode {
+            id: node.id.clone(),
+            label: node.label.clone(),
+            golem_class: format!("work:{}", node.kind),
+            layer: ViewLayer::Work,
+            source_path: node.source_path.clone(),
+            details,
+            links: Vec::new(),
+        });
+    }
+
     for (index, decision) in decisions.iter().enumerate() {
         let source_path = decision
             .sources
@@ -874,7 +1040,7 @@ fn graph_view_model(graph: &GraphFile, decisions: &[DecisionEntry]) -> Compositi
         });
     }
 
-    let edges = graph
+    let mut edges: Vec<ViewEdge> = graph
         .story
         .edges
         .iter()
@@ -886,6 +1052,13 @@ fn graph_view_model(graph: &GraphFile, decisions: &[DecisionEntry]) -> Compositi
             chapter_range: edge.chapter_range.clone(),
         })
         .collect();
+    edges.extend(graph.work.edges.iter().map(|edge| ViewEdge {
+        source: edge.source.clone(),
+        target: edge.target.clone(),
+        relation: edge.relation.clone(),
+        label: edge.label.clone(),
+        chapter_range: None,
+    }));
 
     let timeline = graph
         .story
@@ -1209,6 +1382,7 @@ mod tests {
                     origin: None,
                 }],
             },
+            work: WorkGraph::default(),
             process: graph::ProcessGraph {
                 decisions: vec![DecisionEntry {
                     timestamp: "2026-12-07T19:00:00Z".to_string(),
@@ -1222,14 +1396,14 @@ mod tests {
             },
         };
 
-        let node = resume_payload(Some(&graph), "char:mara");
+        let node = resume_payload(Some(&graph), &graph.process.decisions, "char:mara");
         assert!(node.contains("label: Mara"));
         assert!(node.contains("source_path: chapters/ch_02.md"));
 
-        let thread = resume_payload(Some(&graph), "bell-question");
+        let thread = resume_payload(Some(&graph), &graph.process.decisions, "bell-question");
         assert!(thread.contains("thread: bell-question [planted]"));
 
-        let decision = resume_payload(Some(&graph), "decision:0");
+        let decision = resume_payload(Some(&graph), &graph.process.decisions, "decision:0");
         assert!(decision.contains("text: Write the harbor confrontation."));
         assert!(decision.contains("links: char:mara"));
     }
@@ -1253,6 +1427,7 @@ mod tests {
                 facts: Vec::new(),
                 threads: Vec::new(),
             },
+            work: WorkGraph::default(),
             process: graph::ProcessGraph::default(),
         };
         let decisions = vec![DecisionEntry {

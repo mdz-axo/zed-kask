@@ -72,6 +72,7 @@ fn test_panel(cx: &mut Context<ScenariosPanel>) -> ScenariosPanel {
         active_form: None,
         submitting: false,
         charter_expanded: true,
+        project_picker: None,
         project_picker_handle: PopoverMenuHandle::default(),
         steer: SteerSurface::new(),
         thread_picker,

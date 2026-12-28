@@ -64,6 +64,55 @@ impl ProjectPickerDelegate {
             background: cx.background_executor().clone(),
         }
     }
+
+    pub(crate) fn sync_projects(
+        &mut self,
+        projects: Vec<PickerProject>,
+        selected_project_id: Option<&str>,
+    ) -> bool {
+        if self.projects == projects {
+            return false;
+        }
+        self.candidates = Arc::new(
+            projects
+                .iter()
+                .enumerate()
+                .map(|(idx, p)| {
+                    let haystack = match &p.focal_question {
+                        Some(q) => format!("{} {} {}", p.project_id, p.subject, q),
+                        None => format!("{} {}", p.project_id, p.subject),
+                    };
+                    StringMatchCandidate::new(idx, &haystack)
+                })
+                .collect::<Vec<_>>(),
+        );
+        self.projects = projects;
+        if self.query.is_empty() {
+            self.matches = (0..self.projects.len()).collect();
+            self.selected_index = selected_project_id
+                .and_then(|id| self.projects.iter().position(|p| p.project_id == id))
+                .unwrap_or(0);
+        } else {
+            let needle = self.query.to_lowercase();
+            self.matches = self
+                .projects
+                .iter()
+                .enumerate()
+                .filter(|(_, p)| {
+                    p.project_id.to_lowercase().contains(&needle)
+                        || p.subject.to_lowercase().contains(&needle)
+                        || p.focal_question
+                            .as_deref()
+                            .is_some_and(|q| q.to_lowercase().contains(&needle))
+                })
+                .map(|(idx, _)| idx)
+                .collect();
+            self.selected_index = self
+                .selected_index
+                .min(self.matches.len().saturating_sub(1));
+        }
+        true
+    }
 }
 
 impl PickerDelegate for ProjectPickerDelegate {

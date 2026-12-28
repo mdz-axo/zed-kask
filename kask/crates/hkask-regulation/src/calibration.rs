@@ -467,7 +467,8 @@ pub fn baseline_climatology(
             }
             previous = current;
         }
-        if has_future {
+        let covered_to_horizon = snapshots.last().is_some_and(|last| last.observed_at >= end);
+        if has_future && covered_to_horizon {
             scored_windows += 1;
             timeout_events += u64::from(timeout_occurred);
             saturation_events += u64::from(saturation_occurred);

@@ -10,7 +10,8 @@ use std::sync::Arc;
 use agent::{
     BaselineAnalysis, BaselineClimatologyStatus, BaselineCoverageStatus,
     BaselineEventClimatologyStatus, BaselineWindowStatus, DeclaredDoor, ForecastBasisStatus,
-    InferenceForecastStatus, MetacognitionSnapshot, SensorCoverageStatus, UnobservedMetricStatus,
+    InferenceForecastStatus, MetacognitionSnapshot, NeurosymbolicStatusSummary,
+    SensorCoverageStatus, UnobservedMetricStatus,
 };
 use gpui::Task;
 use hkask_regulation::{
@@ -542,6 +543,15 @@ impl agent::MetacognitionProvider for BridgeMetacognitionProvider {
                 inference_forecast: s.inference_forecast.as_ref().map(map_inference_forecast),
                 baseline_window: None,
                 sensor_coverage: Some(map_sensor_coverage(&s.sensor_coverage)),
+                neurosymbolic_summary: (s.neurosymbolic_summary.total > 0).then_some(
+                    NeurosymbolicStatusSummary {
+                        total: s.neurosymbolic_summary.total,
+                        passed: s.neurosymbolic_summary.passed,
+                        failed: s.neurosymbolic_summary.failed,
+                        translation_gaps: s.neurosymbolic_summary.translation_gaps,
+                        shortcut_risks: s.neurosymbolic_summary.shortcut_risks,
+                    },
+                ),
             }
         } else {
             // The mode, declared doors, editor-store health, baseline window,

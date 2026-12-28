@@ -23,17 +23,17 @@ const CONSOLIDATION_PAGE: usize = 500;
 /// so deleting them here would bypass the prune valve's boundary.
 pub struct MemoryConsolidator {
     store: Arc<MemoryStore>,
-    /// The (hmems high-water rowid, confidence_floor bits) of the last fully
-    /// successful sweep — the skip signal. `None` until the first successful
-    /// pass (cold start always sweeps). Keying on the floor matters: a
-    /// higher floor with no intervening writes is a different sweep and
-    /// must not be skipped. The gate advances only after a sweep whose
+    /// The (hmems high-water rowid, low-confidence count, confidence_floor bits)
+    /// of the last fully successful sweep — the skip signal. `None` until the
+    /// first successful pass (cold start always sweeps). Keying on the floor
+    /// matters: a higher floor with no intervening writes is a different sweep
+    /// and must not be skipped. The gate advances only after a sweep whose
     /// candidate query succeeded and whose deletes all succeeded; a failed
     /// sweep leaves it unarmed so the next tick retries. Cross-instance and
     /// cross-process sound by construction: the rowid lives in the DB file,
     /// so any writer's inserts move it — including the curator MCP child's,
     /// which an in-process counter would miss.
-    last_sweep: std::sync::Mutex<Option<(i64, u64)>>,
+    last_sweep: std::sync::Mutex<Option<(i64, i64, u64)>>,
 }
 
 impl MemoryConsolidator {
@@ -49,16 +49,16 @@ impl MemoryConsolidator {
     /// pass (hang-audit Pr4 over F5: the observed passes deleted 0 rows on
     /// every tick, ~2s a sweep).
     pub fn consolidate(&self, perspective: &WebID, confidence_floor: f64) -> ConsolidationOutcome {
-        // Gate on (hmems high-water rowid, confidence_floor): every insert
-        // moves the rowid and confidence updates also advance it, so an
-        // unchanged pair means no new deletion candidates since the last
-        // successful pass — skip. A gate-read failure runs the pass
-        // (fail-open). The gate is NOT armed here: it advances only after
+        // Gate on (hmems high-water rowid, low-confidence count, confidence_floor):
+        // every insert moves the rowid and in-place confidence lowering moves
+        // low_count, so an unchanged triple means no new deletion candidates
+        // since the last successful pass — skip. A gate-read failure runs the
+        // pass (fail-open). The gate is NOT armed here: it advances only after
         // a fully successful sweep, so a failed delete or candidate-read
         // error cannot leave the gate armed and skip the retry.
-        let gate_key = match self.store.max_h_mem_rowid() {
-            Ok(current) => {
-                let key = (current, confidence_floor.to_bits());
+        let gate_key = match self.store.consolidation_watermark(confidence_floor) {
+            Ok((max_rowid, low_count)) => {
+                let key = (max_rowid, low_count, confidence_floor.to_bits());
                 let skip = {
                     let last = self
                         .last_sweep

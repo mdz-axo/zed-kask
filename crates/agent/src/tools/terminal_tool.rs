@@ -414,26 +414,25 @@ async fn run_terminal_tool(
 
     let (working_dir, authorize, sandboxing, is_local_project) = cx.update(|cx| {
         let working_dir = working_dir(&input.cd, &project, cx).map_err(|err| err.to_string())?;
+        let sandboxing = (input.sandbox.is_some() || is_private_inference)
+            && sandboxing_enabled_for_project(project.read(cx), cx);
+        // zed-kask: S123-F01 (GI-087) — fail closed on private threads whenever
+        // OS sandboxing is inactive (e.g. project sandboxing disabled), before
+        // any authorization prompt or command dispatch.
+        if is_private_inference && !sandboxing {
+            return Err(
+                "D100 private-thread boundary refused unsandboxed execution: commands on \
+                 privacy-marked threads require OS sandboxing to be enabled and active."
+                    .to_string(),
+            );
+        }
         let context =
             crate::ToolPermissionContext::new(TerminalTool::NAME, vec![input.command.clone()]);
         let authorize =
             event_stream.authorize(SharedString::new(input.command.clone()), context, cx);
-        let sandboxing = (input.sandbox.is_some() || is_private_inference)
-            && sandboxing_enabled_for_project(project.read(cx), cx);
         let is_local_project = project.read(cx).is_local();
         Result::<_, String>::Ok((working_dir, authorize, sandboxing, is_local_project))
     })?;
-
-    // zed-kask: S123-F01 (GI-087) — fail closed on private threads whenever
-    // OS sandboxing is inactive (e.g. project sandboxing disabled), before any
-    // authorization prompt or command dispatch.
-    if is_private_inference && !sandboxing {
-        return Err(
-            "D100 private-thread boundary refused unsandboxed execution: commands on \
-             privacy-marked threads require OS sandboxing to be enabled and active."
-                .to_string(),
-        );
-    }
 
     authorize.await.map_err(|e| e.to_string())?;
 

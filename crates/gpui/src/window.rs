@@ -4403,10 +4403,12 @@ impl Window {
         }
     }
 
+    /// Move focus to the next tab stop contained within `scope`.
     pub fn focus_next_in(&mut self, scope: &FocusHandle, cx: &mut App) {
         self.focus_in_scope(scope, false, cx)
     }
 
+    /// Move focus to the previous tab stop contained within `scope`.
     pub fn focus_prev_in(&mut self, scope: &FocusHandle, cx: &mut App) {
         self.focus_in_scope(scope, true, cx)
     }
@@ -5026,10 +5028,12 @@ impl Window {
         self.platform_window.is_fullscreen()
     }
 
+    /// Request whether the window should stay above other windows, returning `true` if the platform accepted the request.
     pub fn set_keep_on_top(&self, on: bool) -> bool {
         self.platform_window.set_keep_on_top(on)
     }
 
+    /// Returns whether the window is currently kept on top of other windows.
     pub fn is_kept_on_top(&self) -> bool {
         self.platform_window.is_kept_on_top()
     }

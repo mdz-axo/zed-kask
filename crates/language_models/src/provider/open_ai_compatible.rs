@@ -113,10 +113,20 @@ impl DiscoveryState {
         let _ = state_read;
 
         if !auto_discover {
+            self.fetch_models_task = None;
+            if !self.fetched_models.is_empty() {
+                self.fetched_models.clear();
+                cx.notify();
+            }
             return;
         }
 
         let Some(api_key) = api_key else {
+            self.fetch_models_task = None;
+            if !self.fetched_models.is_empty() {
+                self.fetched_models.clear();
+                cx.notify();
+            }
             log::warn!(
                 "OpenAI-compatible provider {provider_name}: auto_discover is enabled but no API key is set — set the {provider_name} API key to discover models"
             );
@@ -306,6 +316,8 @@ impl OpenAiCompatibleLanguageModelProvider {
     }
 
     /// The current configuration of `model`, if this provider still offers it.
+    /// Searches user-configured `available_models` first (taking precedence),
+    /// then dynamically discovered models (`GI-112`).
     fn config(
         &self,
         model: &LanguageModel,
@@ -314,6 +326,13 @@ impl OpenAiCompatibleLanguageModelProvider {
         self.available_models(cx)
             .iter()
             .find(|available| available.name == model.id.0.as_ref())
+            .or_else(|| {
+                self.discovery_state
+                    .read(cx)
+                    .fetched_models
+                    .iter()
+                    .find(|available| available.name == model.id.0.as_ref())
+            })
             .cloned()
             .ok_or_else(|| unavailable_error(model))
     }

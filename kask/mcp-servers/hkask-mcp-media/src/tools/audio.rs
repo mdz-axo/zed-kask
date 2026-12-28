@@ -574,11 +574,15 @@ impl MediaServer {
                 super::processing::capture_remote_ffmpeg_input(&self.gallery_store, &audio_url)
                     .await?;
             let input_path = super::processing::ffmpeg_input_path(&audio_url, &snapshot);
+            let effective_end = match self.ffmpeg.probe(&input_path).await {
+                Ok(probe) if probe.duration_secs > start_sec => end_sec.min(probe.duration_secs),
+                _ => end_sec,
+            };
             let effective_params = AudioTrimEffectiveParams {
                 source: &audio_url,
                 start_sec,
-                end_sec,
-                duration_sec: end_sec - start_sec,
+                end_sec: effective_end,
+                duration_sec: (effective_end - start_sec).max(0.0),
             };
             let output = self
                 .ffmpeg

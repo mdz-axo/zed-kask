@@ -11,7 +11,7 @@ contract:
       required: false
   output:
     seams: array
-    questions_for_user: array
+    authority_questions: array
 ---
 
 You are planning a test-driven change. Propose where the tests go; do not
@@ -63,8 +63,8 @@ Respond with JSON:
       "boundary_fakes": ["InferencePort", "..."]
     }
   ],
-  "questions_for_user": ["Which of these seams should we test?"]
+  "authority_questions": ["Ask only when no confirmation or scoped delegation is recorded; otherwise []."]
 }
 ```
 
-`seams` stays a proposal until the user confirms it.
+`seams` stays a proposal until the user confirms it or a scoped delegation is recorded; missing or out-of-scope authority stops the work in functional terms.

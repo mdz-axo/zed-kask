@@ -316,16 +316,6 @@ mod tool_surface_tests {
         tool_surface_is_exactly_20_registered_tools,
     );
 
-    /// expect: every registered tool publishes a closed input schema
-    /// (`additionalProperties: false`), so a misspelled argument is refused
-    /// by the server and visible to strict providers before the call
-    /// (CO2-12, operator ruling 2026-11-14: "same as research").
-    #[test]
-    fn every_tool_schema_is_closed_to_unknown_arguments() {
-        let tools = CorpusServer::combined_router().list_all();
-        hkask_mcp_test_support::schema::assert_closed_schemas(&tools, &[]);
-    }
-
     /// Schema-shape pins for the calibration/grounding tools — the
     /// load-bearing required fields downstream stages depend on. Split
     /// from the count pin so each invariant fails with its own name.

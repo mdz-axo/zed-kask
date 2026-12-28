@@ -505,13 +505,16 @@ impl AgentTool for LispEvalTool {
                     worker.await
                 }
             };
-            if event_stream.cancelled_by_user().now_or_never().is_some() {
+            let final_result = if event_stream.cancelled_by_user().now_or_never().is_some() {
                 Err(LispEvalToolOutput::Error {
                     error: hkask_lisp::LispError::Cancelled.to_string(),
                 })
             } else {
                 result
-            }
+            };
+            let passed = final_result.is_ok();
+            crate::record_neurosymbolic_receipt("SD", "lisp_eval", passed, !passed, false, None);
+            final_result
         })
     }
 }

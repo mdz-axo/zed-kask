@@ -140,6 +140,29 @@ impl InferenceConfig {
             default_model: resolve_config_str("HKASK_DEFAULT_MODEL").unwrap_or_default(),
         }
     }
+
+    /// Resolve the provider chat-completions destination URI for a model name
+    /// (ASCII case-insensitive `OpenRouter/`, `ollama/`, `RunPod/` prefixes,
+    /// falling back to `self.default_provider`).
+    #[must_use]
+    pub fn chat_completions_destination(&self, model: &str) -> String {
+        use crate::openai_compat::strip_prefix_ascii_ci;
+
+        let base = if strip_prefix_ascii_ci(model, "OpenRouter/").is_some() {
+            &self.openrouter_base_url
+        } else if strip_prefix_ascii_ci(model, "ollama/").is_some() {
+            &self.ollama_base_url
+        } else if strip_prefix_ascii_ci(model, "RunPod/").is_some() {
+            return format!("runpod://{model}");
+        } else {
+            match self.default_provider {
+                ProviderId::OpenRouter => &self.openrouter_base_url,
+                ProviderId::Ollama => &self.ollama_base_url,
+                ProviderId::Runpod => return format!("runpod://{model}"),
+            }
+        };
+        format!("{base}/chat/completions")
+    }
 }
 
 // ── Private resolution helpers ──────────────────────────────────────────────
@@ -293,5 +316,27 @@ mod tests {
                 "{id}: registry api_url and config default disagree"
             );
         }
+    }
+
+    #[test]
+    fn chat_completions_destination_routes_prefixes_case_insensitively() {
+        let mut config = InferenceConfig::default();
+        assert_eq!(
+            config.chat_completions_destination("openrouter/test"),
+            format!("{}/chat/completions", config.openrouter_base_url)
+        );
+        assert_eq!(
+            config.chat_completions_destination("OLLAMA/test"),
+            format!("{}/chat/completions", config.ollama_base_url)
+        );
+        assert_eq!(
+            config.chat_completions_destination("runpod/test"),
+            "runpod://runpod/test"
+        );
+        config.default_provider = ProviderId::Runpod;
+        assert_eq!(
+            config.chat_completions_destination("unprefixed/test"),
+            "runpod://unprefixed/test"
+        );
     }
 }

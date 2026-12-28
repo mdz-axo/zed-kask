@@ -45,12 +45,14 @@ use gpui::{
     Window, div, px,
 };
 
+pub mod scenarios;
+
 use hkask_graph_widget::GraphWidget;
 use hkask_graph_widget::block::{GraphBlockBody, parse_graph_body};
 use hkask_kanban_widget::KanbanWidget;
 use hkask_kanban_widget::block::{KanbanBlockBody, parse_kanban_body};
-use hkask_scenarios_widget::ScenariosWidget;
-use hkask_scenarios_widget::block::{ScenariosBlockBody, parse_scenarios_body};
+use scenarios::ScenariosWidget;
+use scenarios::block::{ScenariosBlockBody, parse_scenarios_body};
 
 /// The composed block renderer: tries each registered renderer in order and
 /// returns the first `Some(element)`. Structurally identical to
@@ -203,91 +205,17 @@ fn viz_factories() -> &'static [VizFactory] {
     ]
 }
 
-const MAX_CACHE_SIZE: usize = 32;
+pub use hkask_media_widget::shared_media_widget;
+
+const MAX_CACHE_SIZE: usize = hkask_media_widget::MAX_MEDIA_CACHE_SIZE;
 
 thread_local! {
     /// LRU cache of widget entities, keyed by a hash of the block body.
     /// Thread-local because GPUI entities are not `Send` (single-threaded).
     static VIZ_CACHE: RefCell<VizCache> = RefCell::new(VizCache::new());
-    /// Bounded strong media ownership bridges the stateless D18 callback's
-    /// ephemeral elements. Each lookup marks the Asset visible; the widget's
-    /// heartbeat watchdog suspends loading/playback when lookups stop.
-    static MEDIA_WIDGETS: RefCell<MediaCache> = RefCell::new(MediaCache::new());
 }
 
-struct MediaCache {
-    widgets: HashMap<String, Entity<hkask_media_widget::MediaWidget>>,
-    order: VecDeque<String>,
-}
-
-impl MediaCache {
-    fn new() -> Self {
-        Self {
-            widgets: HashMap::new(),
-            order: VecDeque::new(),
-        }
-    }
-
-    fn get(&mut self, key: &str) -> Option<Entity<hkask_media_widget::MediaWidget>> {
-        let entity = self.widgets.get(key)?.clone();
-        self.order.retain(|existing| existing != key);
-        self.order.push_back(key.to_string());
-        Some(entity)
-    }
-
-    fn insert(
-        &mut self,
-        key: String,
-        entity: Entity<hkask_media_widget::MediaWidget>,
-    ) -> Option<Entity<hkask_media_widget::MediaWidget>> {
-        self.order.retain(|existing| existing != &key);
-        self.order.push_back(key.clone());
-        self.widgets.insert(key, entity);
-        if self.widgets.len() <= MAX_CACHE_SIZE {
-            return None;
-        }
-        let oldest = self.order.pop_front()?;
-        self.widgets.remove(&oldest)
-    }
-
-    fn clear(&mut self) {
-        self.widgets.clear();
-        self.order.clear();
-    }
-}
-
-fn media_widget_key(body: &str) -> String {
-    hkask_media_widget::MediaBlockBody::parse(body)
-        .ok()
-        .and_then(|block| block.gallery_asset_id)
-        .filter(|asset_id| !asset_id.trim().is_empty())
-        .map(|asset_id| format!("asset:{asset_id}"))
-        .unwrap_or_else(|| format!("body:{body}"))
-}
-
-/// The single media widget for a stable Asset identity — shared across every
-/// surface that renders it. The registry is weak and prunes released entries,
-/// so it coordinates identity without extending hidden-player lifetime.
-pub fn shared_media_widget(
-    body: &str,
-    window: &mut gpui::Window,
-    cx: &mut gpui::App,
-) -> Option<gpui::Entity<hkask_media_widget::MediaWidget>> {
-    let key = media_widget_key(body);
-    if let Some(existing) = MEDIA_WIDGETS.with(|cache| cache.borrow_mut().get(&key)) {
-        existing.update(cx, |widget, cx| widget.mark_visible(cx));
-        return Some(existing);
-    }
-    let entity = hkask_media_widget::create_media_widget(body, window, cx)?;
-    entity.update(cx, |widget, cx| widget.mark_visible(cx));
-    let evicted = MEDIA_WIDGETS.with(|cache| cache.borrow_mut().insert(key, entity.clone()));
-    if let Some(evicted) = evicted {
-        evicted.update(cx, |widget, cx| widget.suspend(cx));
-    }
-    Some(entity)
-}
-
-/// Drop every strongly cached non-media viz entity so the next render of each
+/// Drop every strongly cached viz and media entity so the next render of each
 /// block body constructs a fresh widget. Call when the environment a widget depends on
 /// changed out from under the cache (e.g. video decode was repaired, a
 /// decoder feature was enabled) — a cached widget built against the broken
@@ -296,7 +224,7 @@ pub fn clear_widget_cache() {
     VIZ_CACHE.with(|cache| {
         cache.borrow_mut().clear();
     });
-    MEDIA_WIDGETS.with(|cache| cache.borrow_mut().clear());
+    hkask_media_widget::clear_media_widget_cache();
 }
 
 struct VizCache {
@@ -400,6 +328,7 @@ pub fn block_renderer() -> BlockRenderer {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use hkask_media_widget::media_widget_key;
 
     /// dcterms:identifier: `hkask_viz_core::media_widget_key`
     /// expect: One durable gallery Asset has one runtime player even when two surfaces carry different provenance bodies.
@@ -454,51 +383,17 @@ mod tests {
         let (_dummy, cx) = cx.add_window_view(|_window, _cx| DummyView);
         let body =
             r#"{"kind":"video","src":"/tmp/bridge.mp4","gallery_asset_id":"asset-render-bridge"}"#;
+        let first = cx.update(|window, cx| {
+            shared_media_widget(body, window, cx).expect("initial shared media widget")
+        });
         let element = cx
             .update(|window, cx| block_renderer()(body, window, cx).expect("media block renders"));
-        let key = media_widget_key(body);
-        let first_id = MEDIA_WIDGETS.with(|cache| {
-            cache
-                .borrow_mut()
-                .get(&key)
-                .expect("registry contains rendered media")
-                .entity_id()
-        });
         drop(element);
         cx.run_until_parked();
-        assert!(
-            MEDIA_WIDGETS.with(|cache| cache.borrow_mut().get(&key).is_some()),
-            "the bounded registry lost the entity between parent renders"
-        );
         let second = cx.update(|window, cx| {
             shared_media_widget(body, window, cx).expect("next render reuses media")
         });
-        assert_eq!(first_id, second.entity_id());
-    }
-
-    /// expect: The dedicated media registry is bounded and suspends its oldest Asset on eviction.
-    #[gpui::test]
-    fn media_registry_is_bounded_and_suspends_eviction(cx: &mut gpui::TestAppContext) {
-        let (_dummy, cx) = cx.add_window_view(|_window, _cx| DummyView);
-        clear_widget_cache();
-        let first_body =
-            r#"{"kind":"video","src":"/tmp/media-0.mp4","gallery_asset_id":"bounded-0"}"#;
-        let first = cx.update(|window, cx| {
-            shared_media_widget(first_body, window, cx).expect("first media widget")
-        });
-        for index in 1..=MAX_CACHE_SIZE {
-            let body = format!(
-                r#"{{"kind":"video","src":"/tmp/media-{index}.mp4","gallery_asset_id":"bounded-{index}"}}"#
-            );
-            cx.update(|window, cx| {
-                shared_media_widget(&body, window, cx).expect("bounded media widget")
-            });
-        }
-        assert_eq!(
-            MEDIA_WIDGETS.with(|cache| cache.borrow().widgets.len()),
-            MAX_CACHE_SIZE
-        );
-        assert!(first.read_with(cx, |widget, _cx| widget.is_suspended()));
+        assert_eq!(first.entity_id(), second.entity_id());
     }
 
     /// dcterms:identifier: `hkask_viz_core::block_renderer`

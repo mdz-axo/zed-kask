@@ -233,6 +233,7 @@ pub struct ScenariosPanel {
     pub(crate) active_form: Option<ActiveScenarioForm>,
     submitting: bool,
     charter_expanded: bool,
+    project_picker: Option<Entity<Picker<ProjectPickerDelegate>>>,
     project_picker_handle: PopoverMenuHandle<Picker<ProjectPickerDelegate>>,
     steer: SteerSurface,
     thread_picker: Entity<hkask_steer::ThreadPicker>,
@@ -317,6 +318,7 @@ impl ScenariosPanel {
                 active_form: None,
                 submitting: false,
                 charter_expanded: true,
+                project_picker: None,
                 project_picker_handle: PopoverMenuHandle::default(),
                 steer: SteerSurface::new(),
                 thread_picker,
@@ -1899,7 +1901,36 @@ impl ScenariosPanel {
 
     // ── Header, Charter Strip & Body rendering ─────────────────────────────
 
-    fn render_header(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    fn ensure_project_picker(
+        &mut self,
+        picker_projects: Vec<PickerProject>,
+        selected_id: Option<&str>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<Picker<ProjectPickerDelegate>> {
+        if let Some(picker) = &self.project_picker {
+            picker.update(cx, |picker, cx| {
+                if picker.delegate.sync_projects(picker_projects, selected_id) {
+                    cx.notify();
+                }
+            });
+            return picker.clone();
+        }
+        let weak_panel = cx.entity().downgrade();
+        let picker = cx.new(|cx| {
+            let on_select = Rc::new(move |id: String, _window: &mut Window, cx: &mut App| {
+                let _ = weak_panel.update(cx, |panel, cx| {
+                    panel.select_project(id, cx);
+                });
+            });
+            let delegate = ProjectPickerDelegate::new(picker_projects, selected_id, on_select, cx);
+            Picker::uniform_list(delegate, window, cx)
+        });
+        self.project_picker = Some(picker.clone());
+        picker
+    }
+
+    fn render_header(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let border = cx.theme().colors().border;
         let picker_projects: Vec<PickerProject> = self
             .projects
@@ -1917,22 +1948,10 @@ impl ScenariosPanel {
             .clone()
             .unwrap_or_else(|| "Select project…".to_string());
         let selected_id = self.selected_project_id.clone();
-        let weak_panel = cx.entity().downgrade();
+        let picker =
+            self.ensure_project_picker(picker_projects, selected_id.as_deref(), window, cx);
         let picker_menu = PickerPopoverMenu::new(
-            cx.new(|cx| {
-                let on_select = Rc::new(move |id: String, _window: &mut Window, cx: &mut App| {
-                    let _ = weak_panel.update(cx, |panel, cx| {
-                        panel.select_project(id, cx);
-                    });
-                });
-                let delegate = ProjectPickerDelegate::new(
-                    picker_projects,
-                    selected_id.as_deref(),
-                    on_select,
-                    cx,
-                );
-                Picker::uniform_list(delegate, window, cx)
-            }),
+            picker,
             Button::new("scenario-project-picker", selected_label)
                 .style(ButtonStyle::Subtle)
                 .end_icon(Icon::new(IconName::ChevronDown).size(IconSize::XSmall)),

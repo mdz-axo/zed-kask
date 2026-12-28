@@ -124,6 +124,23 @@ impl super::CyberneticsLoop {
                     );
                 }
             }
+            match source.blocked_running_experiments().await {
+                Ok(blocked) if !blocked.is_empty() => {
+                    let entries: Vec<serde_json::Value> = blocked
+                        .into_iter()
+                        .map(|(id, reason)| serde_json::json!({ "id": id, "block_reason": reason }))
+                        .collect();
+                    error_context["blocked_experiments"] = serde_json::json!(entries);
+                }
+                Ok(_) => {}
+                Err(error) => {
+                    tracing::warn!(
+                        target: "reg.alert",
+                        error = %error,
+                        "Experimentation-stuck alert delivered without blocked queue depth — the registry re-read failed"
+                    );
+                }
+            }
         }
         match sink
             .try_persist_alert(&alert.message, confidence, &error_context.to_string())
@@ -1084,8 +1101,9 @@ impl super::CyberneticsLoop {
             // populate the advisory context with real counts instead of (0, 0).
             RegulationReason::ContextServerFleetDegraded => {
                 let data = if let Some(ref source) = self.context_server_health_source {
-                    let healthy = source.healthy_count().await as u64;
-                    let total = source.total_count().await as u64;
+                    let (healthy, total) = source.snapshot().await;
+                    let healthy = healthy as u64;
+                    let total = total as u64;
                     if healthy >= total {
                         return None;
                     }

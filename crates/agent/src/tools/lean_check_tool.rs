@@ -471,6 +471,16 @@ impl AgentTool for LeanCheckTool {
                 task.await.map_err(|e| anyhow!("{e}"))?
             }
             .await;
+            let passed = result.as_ref().is_ok_and(|r| r.exit_code == Some(0));
+            let translation_gap = result.is_err();
+            crate::record_neurosymbolic_receipt(
+                "SD",
+                "lean_check",
+                passed,
+                translation_gap,
+                false,
+                None,
+            );
             result
                 .map(LeanCheckToolOutput::Check)
                 .map_err(|e| LeanCheckToolOutput::Error {

@@ -226,7 +226,7 @@ pub struct Ciphertext {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(untagged)]
+#[serde(untagged, deny_unknown_fields)]
 pub enum PresignedTxSet {
     Inline {
         encoding: String,

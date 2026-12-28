@@ -1010,6 +1010,73 @@ async fn experimentation_alert_carries_stuck_experiment_ids() {
         stuck.to_string().contains("exp_stale") && stuck.to_string().contains("exp_spent"),
         "the context names both stuck experiments: {stuck}"
     );
+    assert!(
+        context.get("blocked_experiments").is_none(),
+        "empty blocked queue omits blocked_experiments"
+    );
+}
+
+#[tokio::test]
+async fn experimentation_alert_surfaces_blocked_queue_separately() {
+    struct MixedSource;
+    #[async_trait::async_trait]
+    impl crate::sensor_provider::ExperimentationHealthSource for MixedSource {
+        async fn stuck_running_experiments(
+            &self,
+            _stale_days: u32,
+        ) -> Result<Vec<String>, crate::sensor_provider::ExperimentationHealthError> {
+            Ok(vec!["exp_stale".to_string()])
+        }
+
+        async fn blocked_running_experiments(
+            &self,
+        ) -> Result<Vec<(String, String)>, crate::sensor_provider::ExperimentationHealthError>
+        {
+            Ok(vec![(
+                "exp_budget_wait".to_string(),
+                "resource_budget".to_string(),
+            )])
+        }
+    }
+    let ledger = Arc::new(RwLock::new(RegulationLedger::default()));
+    let escalation = Arc::new(RecordingEscalationSink::new());
+    let mut regulation_loop = CyberneticsLoop::new(Arc::clone(&ledger));
+    regulation_loop.set_alert_escalation_sink(Some(escalation.clone()));
+    regulation_loop.set_experimentation_health_source(Arc::new(MixedSource));
+    regulation_loop.observations.lock().insert(
+        SignalMetric::ExperimentationStuckExperiments,
+        Signal::new(
+            LoopId::Cybernetics,
+            SignalMetric::ExperimentationStuckExperiments,
+            1.0,
+            0.0,
+        ),
+    );
+    let action = RegulatoryAction::with_metric(
+        LoopId::Curation,
+        ActionType::Escalate,
+        RegulatoryActionParams::with_data(
+            "experimentation_stuck_experiments_exceeded",
+            RegulationData::ExperimentationStuckExperimentsExceeded {
+                count: 1.0,
+                threshold: 0.0,
+            },
+        ),
+        SignalMetric::ExperimentationStuckExperiments,
+    );
+    regulation_loop.route_action_as_alert(&action).await;
+
+    let contexts = escalation.contexts.lock().expect("contexts");
+    let context: serde_json::Value =
+        serde_json::from_str(&contexts[0]).expect("error_context is JSON");
+    assert_eq!(
+        context["stuck_experiments"],
+        serde_json::json!(["exp_stale"])
+    );
+    assert_eq!(
+        context["blocked_experiments"],
+        serde_json::json!([{"id": "exp_budget_wait", "block_reason": "resource_budget"}])
+    );
 }
 
 /// Tool-reliability alerts carry the per-domain outcome breakdown in

@@ -324,6 +324,16 @@ pub fn run(args: ProbeArgs) -> Result<()> {
     };
     let json = serde_json::to_string_pretty(&summary)?;
     if let Some(path) = &args.out_summary {
+        let same_path = std::fs::canonicalize(path)
+            .ok()
+            .zip(std::fs::canonicalize(&args.out_jsonl).ok())
+            .is_some_and(|(a, b)| a == b)
+            || path == &args.out_jsonl;
+        anyhow::ensure!(
+            !same_path,
+            "refusing to overwrite probe rows at {} with --summary",
+            path.display()
+        );
         std::fs::write(path, &json)?;
     }
     eprintln!("summary: {json}");

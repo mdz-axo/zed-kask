@@ -167,14 +167,18 @@ struct RawAchievements {
     content: bool,
 }
 
+fn non_blank(value: Option<&str>) -> bool {
+    value.is_some_and(|s| !s.trim().is_empty())
+}
+
 fn raw_achievements(artifact: &EvaluateArtifact) -> RawAchievements {
     let (multiplier, age, basis) = recency_parts(artifact.published.as_deref());
     RawAchievements {
-        sourced: artifact.source.is_some(),
+        sourced: non_blank(artifact.source.as_deref()),
         recency_multiplier: multiplier,
         published_age_days: age,
         recency_basis: basis,
-        content: artifact.content.is_some(),
+        content: non_blank(artifact.content.as_deref()),
     }
 }
 
@@ -200,21 +204,31 @@ fn recency_parts(published: Option<&str>) -> (f64, Option<i64>, String) {
         None => (
             0.0,
             None,
-            "published field present but unparseable as RFC 3339 or YYYY-MM-DD".to_string(),
+            "published field present but unparseable as RFC 3339, YYYY-MM-DD, or YYYY".to_string(),
         ),
     }
 }
 
-/// Age in days of a published-date string (RFC 3339 or `YYYY-MM-DD`),
-/// relative to now. None when neither format parses — an unparseable date
-/// carries no recency signal.
+/// Age in days of a published-date string (RFC 3339, `YYYY-MM-DD`, or bare
+/// 4-digit year `YYYY` as emitted by OpenAlex/Semantic Scholar/Crossref),
+/// relative to now. None when none of those formats parse.
 fn parse_age_days(published: &str) -> Option<i64> {
+    let trimmed = published.trim();
     let now = chrono::Utc::now();
-    if let Ok(dt) = chrono::DateTime::parse_from_rfc3339(published) {
+    if let Ok(dt) = chrono::DateTime::parse_from_rfc3339(trimmed) {
         return Some((now - dt.with_timezone(&chrono::Utc)).num_days());
     }
-    let date = chrono::NaiveDate::parse_from_str(published, "%Y-%m-%d").ok()?;
-    Some((now.date_naive() - date).num_days())
+    if let Ok(date) = chrono::NaiveDate::parse_from_str(trimmed, "%Y-%m-%d") {
+        return Some((now.date_naive() - date).num_days());
+    }
+    if trimmed.len() == 4
+        && trimmed.bytes().all(|b| b.is_ascii_digit())
+        && let Ok(year) = trimmed.parse::<i32>()
+        && let Some(date) = chrono::NaiveDate::from_ymd_opt(year, 1, 1)
+    {
+        return Some((now.date_naive() - date).num_days());
+    }
+    None
 }
 
 /// The corroboration basis string: how the set's units were counted for
@@ -388,7 +402,7 @@ fn cluster_content(
     let content_indices: Vec<usize> = artifacts
         .iter()
         .enumerate()
-        .filter(|(_, artifact)| artifact.content.is_some())
+        .filter(|(_, artifact)| non_blank(artifact.content.as_deref()))
         .map(|(index, _)| index)
         .collect();
     // Shingle sets are computed only for the deterministic floor; the

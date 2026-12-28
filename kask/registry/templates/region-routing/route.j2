@@ -1,4 +1,4 @@
-{# goal: Classify task steps into the 2x2 regions and emit the routing plan: region, tools, gate, and role per step. #}
+{# goal: Classify task steps into the 2x2 regions and emit the routing plan: region, tools, gate, role, and optional IFC ingress/sink checkpoint metadata per step. #}
 [inference]
 contract:
   input:
@@ -48,6 +48,15 @@ scoring; the collapse path for semantic questions that change what the work
 is FOR. curator — memory, rulings, escalation, cross-session calibration.
 agent — the traverse: generate, gate, carry verification states.
 
+Optional IFC provenance flags (orthogonal to regions; consult the host IFC
+runtime — do not duplicate tool tables): omit both fields or set false for
+purely local/trusted tasks. Set `untrusted_ingress: true` on steps that read
+untrusted external data; set `consequential_sink: true` on steps that write
+outside roots, publish/sign externally, or spend/restore funds. Any
+`consequential_sink: true` step (in SD, SP, Sem-D, or Sem-P) that consumes
+untrusted ingress directly or via `depends_on` MUST carry an explicit
+operator-confirm `checkpoint` question.
+
 Emit one JSON object with exactly this shape:
 {
   "step_model": ["<one line per step, derived or confirmed>"],
@@ -71,9 +80,11 @@ Emit one JSON object with exactly this shape:
       "verification_state": "<required when a Sem-P step has no cheap gate; null otherwise>",
       "role": "operator | curator | agent",
       "changes_scope": false,
-      "checkpoint": "<operator-confirm question when changes_scope=true on Sem-P; otherwise a useful handoff note or null>"
+      "untrusted_ingress": false,
+      "consequential_sink": false,
+      "checkpoint": "<operator-confirm question when changes_scope=true on Sem-P OR consequential_sink=true consumes untrusted ingress; otherwise a useful handoff note or null>"
     }
   ]
 }
 
-`step_tags` must contain exactly one entry per `step_model` row, in the same order, with `step` equal to the numeric row id; if the supplied tags do not match, stop and name the mismatch rather than emitting a routing plan. Every step lists its prior-step dependencies. Every non-Sem-P step names a gate; a Sem-P step may carry a null gate only when it has no cheap oracle and then it names `verification_state`. A cross-region dependency always names the consuming step's handoff gate. Every scope-changing Sem-P step sets `changes_scope: true` and names the operator checkpoint question. Produce only the JSON object.
+`step_tags` must contain exactly one entry per `step_model` row, in the same order, with `step` equal to the numeric row id; if the supplied tags do not match, stop and name the mismatch rather than emitting a routing plan. Every step lists its prior-step dependencies. Every non-Sem-P step names a gate; a Sem-P step may carry a null gate only when it has no cheap oracle and then it names `verification_state`. A cross-region dependency always names the consuming step's handoff gate. Every scope-changing Sem-P step sets `changes_scope: true` and names the operator checkpoint question; every consequential sink consuming untrusted ingress sets `consequential_sink: true` and names the operator checkpoint question regardless of region. Produce only the JSON object.

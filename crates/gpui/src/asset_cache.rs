@@ -64,6 +64,13 @@ impl<T: Clone + Send + 'static> CachedLoad<T> {
             CachedLoadState::Loaded(result) => Some(result.clone()),
         }
     }
+
+    pub(crate) fn take_waiting_views(&self) -> Vec<EntityId> {
+        match &mut *self.state.borrow_mut() {
+            CachedLoadState::Loading(views) => views.drain().collect(),
+            CachedLoadState::Loaded(_) => Vec::new(),
+        }
+    }
 }
 
 /// An enum representing

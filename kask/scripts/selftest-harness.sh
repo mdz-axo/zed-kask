@@ -20,6 +20,26 @@ expect() { # expect <actual-exit> <expected-exit> <label>
   fi
 }
 
+# Fail-first mutation assertion: distinguishes Caught (expected non-zero exit AND
+# expected diagnostic substring) from WrongFailure (failed for an unrelated reason)
+# and Survived (gate returned exit 0 on a mutant).
+# shellcheck disable=SC2329  # expect_break() is invoked by the sourcing selftests
+expect_break() { # expect_break <actual-exit> <expected-exit> <output-file> <expected-substring> <label>
+  local actual="$1" expected="$2" out_file="$3" needle="$4" label="$5"
+  if [ "$actual" -eq 0 ] && [ "$expected" -ne 0 ]; then
+    echo "FAIL [SURVIVED]: $label (mutant passed with exit 0; expected exit $expected)"
+    FAILURES=$((FAILURES + 1))
+  elif [ "$actual" -ne "$expected" ]; then
+    echo "FAIL [WRONG_FAILURE]: $label (expected exit $expected, got $actual)"
+    FAILURES=$((FAILURES + 1))
+  elif [ -n "$needle" ] && ! grep -Fq -- "$needle" "$out_file"; then
+    echo "FAIL [WRONG_FAILURE]: $label (exit $actual matched, but output lacked '$needle')"
+    FAILURES=$((FAILURES + 1))
+  else
+    echo "ok [CAUGHT]: $label"
+  fi
+}
+
 selftest_init() { # selftest_init <gate-basename>
   local gate_name="${1:?gate name required}"
   GATE="$(cd "$(dirname "$0")" && pwd)/$gate_name"

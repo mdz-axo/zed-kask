@@ -738,4 +738,297 @@ mod tests {
                 .child(icon().with_transformation(Transformation::alpha(0.5)))
         }
     }
+
+    #[crate::test]
+    fn test_replay_tracking_drift_preserves_source_animations_in_flat_layer(
+        cx: &mut TestAppContext,
+    ) {
+        struct RoundedSpinner {
+            spin: TimedTransformation,
+            left: crate::Pixels,
+            top: crate::Pixels,
+            show: bool,
+        }
+
+        impl Render for RoundedSpinner {
+            fn render(
+                &mut self,
+                _window: &mut Window,
+                _cx: &mut Context<Self>,
+            ) -> impl IntoElement {
+                let spin = self.spin;
+                let show = self.show;
+                div()
+                    .absolute()
+                    .left(self.left)
+                    .top(self.top)
+                    .size(px(32.))
+                    .when(show, |this| {
+                        this.child(
+                            crate::canvas(
+                                |_, _, _| (),
+                                move |bounds, (), window, cx| {
+                                    window.paint_layer(bounds, |window| {
+                                        let _ = window.paint_animated_svg(
+                                            bounds,
+                                            "layered-spinner".into(),
+                                            Some(SQUARE_SVG),
+                                            crate::TransformationMatrix::unit(),
+                                            Some(crate::SpriteAnimation::new(
+                                                spin,
+                                                bounds.center(),
+                                                window.scale_factor(),
+                                            )),
+                                            red(),
+                                            cx,
+                                        );
+                                    });
+                                },
+                            )
+                            .size(px(16.)),
+                        )
+                    })
+            }
+        }
+
+        struct TwoSpinners {
+            first: crate::Entity<RoundedSpinner>,
+            second: crate::Entity<RoundedSpinner>,
+        }
+
+        impl Render for TwoSpinners {
+            fn render(
+                &mut self,
+                _window: &mut Window,
+                _cx: &mut Context<Self>,
+            ) -> impl IntoElement {
+                div()
+                    .relative()
+                    .size(px(400.))
+                    .rounded(px(8.))
+                    .overflow_hidden()
+                    .child(self.first.clone())
+                    .child(self.second.clone())
+            }
+        }
+
+        let spin = TimedTransformation::rotation(Duration::from_secs(1), Transformation::default());
+        let (root, cx) = cx.add_window_view(|_, cx| {
+            let first = cx.new(|_| RoundedSpinner {
+                spin,
+                left: px(300.),
+                top: px(20.),
+                show: true,
+            });
+            let second = cx.new(|_| RoundedSpinner {
+                spin,
+                left: px(20.),
+                top: px(200.),
+                show: false,
+            });
+            TwoSpinners { first, second }
+        });
+        cx.run_until_parked();
+
+        // Dirty only the second spinner so the first spinner's view is replayed
+        // from `prev_scene` while `prev_scene.animations` is empty (moved into a
+        // rounded-clip child scene) and `prev_scene.source_animations` is non-empty.
+        let second = root.read_with(cx, |root, _| root.second.clone());
+        second.update(cx, |view, cx| {
+            view.show = true;
+            cx.notify();
+        });
+        cx.run_until_parked();
+
+        cx.executor().advance_clock(Duration::from_millis(250));
+        cx.update(|window, cx| {
+            window.simulate_next_frame(cx);
+            window.advance_scene_animations(cx);
+
+            let mut animated_sprites = Vec::new();
+            let mut collect = |scene: &crate::Scene| {
+                for sprite in &scene.monochrome_sprites {
+                    if sprite.animation != SpriteAnimationId::NONE {
+                        animated_sprites.push(*sprite);
+                    }
+                }
+            };
+            collect(&window.rendered_frame.scene);
+            for frame in &window.rendered_frame.scene.layers.frames {
+                if let Some(child) = frame.content.scene() {
+                    collect(child);
+                }
+            }
+
+            assert_eq!(
+                animated_sprites.len(),
+                2,
+                "both rounded-clip spinners should remain animated after partial redraw"
+            );
+            for sprite in animated_sprites {
+                let center = sprite.bounds.center();
+                let [[a, b], [c, d]] = sprite.transformation.rotation_scale;
+                let [x, y] = sprite.transformation.translation;
+                let dx = a * center.x.0 + b * center.y.0 + x - center.x.0;
+                let dy = c * center.x.0 + d * center.y.0 + y - center.y.0;
+                assert!(
+                    dx.abs() < 1e-3 && dy.abs() < 1e-3,
+                    "animated sprite at {:?} rotated around the wrong center (offset = ({dx}, {dy}))",
+                    center
+                );
+            }
+        });
+    }
+
+    #[crate::test]
+    fn test_list_layer_animated_spinner_keeps_its_own_center(cx: &mut TestAppContext) {
+        use crate::{ListAlignment, ListState, list};
+
+        struct ListWithSpinner {
+            state: ListState,
+            spin: TimedTransformation,
+            show_list_spinner: bool,
+        }
+
+        impl Render for ListWithSpinner {
+            fn render(
+                &mut self,
+                _window: &mut Window,
+                _cx: &mut Context<Self>,
+            ) -> impl IntoElement {
+                let spin = self.spin;
+                let show_list_spinner = self.show_list_spinner;
+                div()
+                    .relative()
+                    .size(px(400.))
+                    .bg(crate::white())
+                    .child(
+                        // Sibling spinner outside the list (e.g. sidebar ThreadItem)
+                        div().absolute().left(px(10.)).top(px(10.)).child(
+                            svg()
+                                .data(SQUARE_SVG)
+                                .size(px(16.))
+                                .text_color(red())
+                                .with_timed_transformation(spin),
+                        ),
+                    )
+                    .child(
+                        // List on the right side (e.g. AgentPanel ThreadView)
+                        div()
+                            .absolute()
+                            .left(px(200.))
+                            .top(px(20.))
+                            .size(px(180.))
+                            .child(
+                                list(self.state.clone(), move |ix, _window, _cx| {
+                                    div()
+                                        .h(px(30.))
+                                        .w_full()
+                                        .when(show_list_spinner && ix == 1, |this| {
+                                            this.child(
+                                                svg()
+                                                    .data(SQUARE_SVG)
+                                                    .size(px(16.))
+                                                    .text_color(red())
+                                                    .with_timed_transformation(spin),
+                                            )
+                                        })
+                                        .into_any_element()
+                                })
+                                .size_full(),
+                            ),
+                    )
+            }
+        }
+
+        let spin = TimedTransformation::rotation(Duration::from_secs(1), Transformation::default());
+        let (view, cx) = cx.add_window_view(|_, _| ListWithSpinner {
+            state: ListState::new(30, ListAlignment::Top, px(50.)),
+            spin,
+            show_list_spinner: false,
+        });
+        cx.run_until_parked();
+
+        // Scroll the list so gpui-fast promotes it to a cached list layer.
+        for _ in 0..3 {
+            view.update(cx, |this, cx| {
+                this.state.scroll_to(crate::ListOffset {
+                    item_ix: 1,
+                    offset_in_item: px(0.),
+                });
+                cx.notify();
+            });
+            cx.run_until_parked();
+            view.update(cx, |this, cx| {
+                this.state.scroll_to(crate::ListOffset {
+                    item_ix: 0,
+                    offset_in_item: px(0.),
+                });
+                cx.notify();
+            });
+            cx.run_until_parked();
+        }
+
+        // Now show an animated spinner inside row 1 of the cached list.
+        view.update(cx, |this, cx| {
+            this.show_list_spinner = true;
+            this.state.splice(1..2, 1);
+            cx.notify();
+        });
+        cx.run_until_parked();
+
+        let assert_spinners_centered_and_rotated = |cx: &mut VisualTestContext| {
+            cx.update(|window, cx| {
+                window.simulate_next_frame(cx);
+                window.advance_scene_animations(cx);
+
+                let animated: Vec<_> = window
+                    .rendered_frame
+                    .scene
+                    .monochrome_sprites
+                    .iter()
+                    .filter(|sprite| sprite.animation != SpriteAnimationId::NONE)
+                    .copied()
+                    .collect();
+
+                assert_eq!(
+                    animated.len(),
+                    2,
+                    "both the sibling spinner and the list-row spinner should be animated"
+                );
+                for sprite in animated {
+                    let center = sprite.bounds.center();
+                    let [[a, b], [c, d]] = sprite.transformation.rotation_scale;
+                    let [x, y] = sprite.transformation.translation;
+                    let dx = a * center.x.0 + b * center.y.0 + x - center.x.0;
+                    let dy = c * center.x.0 + d * center.y.0 + y - center.y.0;
+                    assert!(
+                        dx.abs() < 1e-3 && dy.abs() < 1e-3,
+                        "animated sprite at {:?} rotated around the wrong center (offset = ({dx}, {dy}))",
+                        center
+                    );
+                    assert!(
+                        a.abs() < 1e-3 && (c - 1.).abs() < 1e-3,
+                        "expected 90-degree rotation at 250ms, got {:?}",
+                        sprite.transformation.rotation_scale
+                    );
+                }
+            });
+        };
+
+        cx.executor().advance_clock(Duration::from_millis(250));
+        assert_spinners_centered_and_rotated(cx);
+
+        // Scroll the cached list so row 1 moves vertically; its animation center
+        // must translate with the row.
+        view.update(cx, |this, cx| {
+            this.state.scroll_to(crate::ListOffset {
+                item_ix: 1,
+                offset_in_item: px(0.),
+            });
+            cx.notify();
+        });
+        cx.run_until_parked();
+        assert_spinners_centered_and_rotated(cx);
+    }
 }

@@ -207,7 +207,7 @@ URLs receive DNS/private-address validation. The FFmpeg input open is itself
 fail-closed on the libavformat version floor: `open_input` runs the version
 guard before its local-path branch, so a local `.m3u8`/`.mpd` cannot reach a
 network-manifest demuxer on an older library
-(`crates/hkask-media-widget/src/video_decoder.rs:1163-1207`). yt-dlp and
+(`crates/hkask-media-widget/src/video_decoder/ffmpeg_impl.rs:140-164`). yt-dlp and
 FFmpeg still own their connect-time DNS, so preflight cannot eliminate
 subprocess DNS-rebinding TOCTOU; this is a documented transport limitation.
 Exact gallery approvals are a bounded recency-ordered cache (1024 paths;

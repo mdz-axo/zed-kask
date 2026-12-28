@@ -239,6 +239,12 @@ pub(super) async fn resolve_project_context_path(
             ));
         }
 
+        if !project.is_local() {
+            return Err(format!(
+                "{field} '{raw_path}': remote worktree files cannot be read directly from the local filesystem"
+            ));
+        }
+
         let abs_path = project
             .absolute_path(&project_path, cx)
             .ok_or_else(|| format!("{field} '{raw_path}': failed to resolve worktree path"))?;
@@ -697,13 +703,18 @@ pub(super) fn load_input_text_with_roots(
     if leaf_lstat.file_type().is_symlink() {
         return Err(format!("{field} '{path}': symlinks are not permitted"));
     }
+    if !leaf_lstat.file_type().is_file() {
+        return Err(format!("{field} '{path}' is not a regular file"));
+    }
 
     let mut open_options = std::fs::OpenOptions::new();
     open_options.read(true);
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt as _;
-        open_options.custom_flags(libc::O_NOFOLLOW);
+        // O_NONBLOCK prevents a TOCTOU swap to a FIFO/named pipe from blocking
+        // the editor thread (GI-221).
+        open_options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
     }
     let file = open_options
         .open(&target_file)

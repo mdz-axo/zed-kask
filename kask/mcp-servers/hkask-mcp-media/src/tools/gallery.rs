@@ -41,6 +41,7 @@ fn validate_annotation_value(value: &str) -> Result<(), McpToolError> {
 #[derive(Debug, PartialEq, Eq)]
 enum AnalysisTarget {
     New,
+    All,
     Indices(Vec<usize>),
 }
 
@@ -99,9 +100,7 @@ fn validate_analysis_target(
                     "image_indices is only valid when mode is 'selection'",
                 ));
             }
-            Ok(AnalysisTarget::Indices(
-                (0..image_count).take(max_images).collect(),
-            ))
+            Ok(AnalysisTarget::All)
         }
         "selection" => {
             let indices = image_indices.ok_or_else(|| {
@@ -151,8 +150,12 @@ fn refresh_analysis_selection(
     let candidates = reconciled
         .analysis_assets
         .iter()
-        .chain(active_assets.iter().filter(|asset| asset.metadata_stale))
-        .filter(|asset| seen.insert(asset.id.clone()))
+        .chain(
+            active_assets
+                .iter()
+                .filter(|asset| asset.media_type == "image" && asset.metadata_stale),
+        )
+        .filter(|asset| asset.media_type == "image" && seen.insert(asset.id.clone()))
         .cloned()
         .collect::<Vec<_>>();
     let total = candidates.len();
@@ -1057,6 +1060,19 @@ impl MediaServer {
 
             let indices = match target {
                 AnalysisTarget::Indices(indices) => indices,
+                AnalysisTarget::All => {
+                    let assets = self
+                        .gallery_store
+                        .list_assets(&ga.gallery_id, 0, i64::MAX as usize)
+                        .map_err(map_gallery_store_error)?;
+                    assets
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, asset)| asset.media_type == "image")
+                        .take(max_images)
+                        .map(|(index, _)| index)
+                        .collect()
+                }
                 AnalysisTarget::New => {
                     let assets = self
                         .gallery_store
@@ -1064,6 +1080,9 @@ impl MediaServer {
                         .map_err(map_gallery_store_error)?;
                     let mut pending = Vec::new();
                     for (index, image) in assets.iter().enumerate() {
+                        if image.media_type != "image" {
+                            continue;
+                        }
                         let needs_analysis = if image.metadata_stale {
                             true
                         } else {

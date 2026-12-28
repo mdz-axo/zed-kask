@@ -27,14 +27,29 @@
 //!              │  gpui::img()   │  rodio     │  ffmpeg → RGBA → RenderImage
 //!              │                │  transport │  transport controls
 //! ```
+//!
+//! ## Reference Model Boundary
+//!
+//! **Project-local design** (no published media-player or A/V playback-clock
+//! reference model is held in `zk-ref-open`; do not cite an external media
+//! framework specification as authority). The module decomposition — isolating
+//! FFmpeg decode (`video_decoder/ffmpeg_impl.rs`), cooperative work admission
+//! (`video_decoder/playback_budget.rs`), latest-frame coalescing, and bounded
+//! instance lifecycle (`shared_registry.rs`) behind narrow internal interfaces
+//! — is constrained by Parnas/Ousterhout deep-module information hiding
+//! (`zk-ref-open`: `ousterhout-posd-deep-modules.md`).
 #![warn(clippy::let_underscore_future)]
 
 mod audio_player;
 mod media_ref;
 mod media_widget;
+mod shared_registry;
 mod simple_slider;
 mod streaming;
 
+pub use shared_registry::{
+    MAX_MEDIA_CACHE_SIZE, clear_media_widget_cache, media_widget_key, shared_media_widget,
+};
 pub use streaming::DEFAULT_STREAM_MAX_HEIGHT;
 mod transport;
 mod video_decoder;

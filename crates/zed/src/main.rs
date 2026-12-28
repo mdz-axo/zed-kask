@@ -1093,6 +1093,44 @@ pub fn run(hosted: bool) {
             ));
         }
 
+        // zed-kask: neuro-symbolic oracle receipt wiring (closes S1->S4
+        // loop for onto_anchor / lisp_eval / lean_check).
+        {
+            let tokio_handle = gpui_tokio::Tokio::handle(&*cx);
+            let ledger_for_ns = regulation_ledger.clone();
+            agent::set_neurosymbolic_receipt_recorder(std::sync::Arc::new(
+                move |region, oracle, passed, translation_gap, shortcut_risk, note| {
+                    let parsed_region = match region {
+                        "SD" => hkask_regulation::RoutingRegion::Sd,
+                        "SP" => hkask_regulation::RoutingRegion::Sp,
+                        "Sem-D" => hkask_regulation::RoutingRegion::SemD,
+                        _ => hkask_regulation::RoutingRegion::SemP,
+                    };
+                    let parsed_oracle = match oracle {
+                        "onto_anchor" => hkask_regulation::NeurosymbolicOracle::OntoAnchor,
+                        "lisp_eval" => hkask_regulation::NeurosymbolicOracle::LispEval,
+                        "lean_check" => hkask_regulation::NeurosymbolicOracle::LeanCheck,
+                        "cargo" => hkask_regulation::NeurosymbolicOracle::Cargo,
+                        "render_template" => hkask_regulation::NeurosymbolicOracle::RenderTemplate,
+                        other => hkask_regulation::NeurosymbolicOracle::Other(other.to_string()),
+                    };
+                    let receipt = hkask_regulation::NeurosymbolicReceipt {
+                        region: parsed_region,
+                        oracle: parsed_oracle,
+                        passed,
+                        translation_gap,
+                        shortcut_risk,
+                        note: note.map(str::to_string),
+                    };
+                    let ledger = ledger_for_ns.clone();
+                    tokio_handle.spawn(async move {
+                        let ledger = ledger.read().await;
+                        ledger.record_neurosymbolic_receipt(receipt).await;
+                    });
+                },
+            ));
+        }
+
         // zed-kask: D94 — spec B's observing gate (v1): the claim-gate
         // recorder receives deterministic findings from completed
         // substantive native-first turns (the drift population the
@@ -6321,7 +6359,7 @@ mod tests {
         let source = include_str!("main.rs");
         let branch_needle = concat!("} else if previous != e", "nv {");
         let insert_needle = concat!(".insert(server_id.to_string(), env", ".clone())");
-        let push_needle = concat!("to_restart.push((server_id, ser", "ver, env))");
+        let push_needle = concat!("to_restart.push((server_id, ser", "ver, previous, env))");
         let branch = source
             .find(branch_needle)
             .expect("env-changed restart branch");

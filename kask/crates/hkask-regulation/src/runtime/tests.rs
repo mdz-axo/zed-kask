@@ -352,3 +352,84 @@ async fn record_cycle_keeps_delivery_failures_distinct_from_undispositioned() {
         "a completed cycle carries its liveness timestamp"
     );
 }
+
+/// expect: "Neuro-symbolic receipts track regions, pass/fail, translation gaps, and shortcut risks separately"
+#[tokio::test]
+async fn neurosymbolic_receipts_track_regions_and_failure_signals() {
+    let ledger = RegulationLedger::default();
+    assert_eq!(ledger.neurosymbolic_summary().await.total, 0);
+
+    ledger
+        .record_neurosymbolic_receipt(NeurosymbolicReceipt {
+            region: RoutingRegion::SemD,
+            oracle: NeurosymbolicOracle::OntoAnchor,
+            passed: true,
+            translation_gap: false,
+            shortcut_risk: false,
+            note: None,
+        })
+        .await;
+    ledger
+        .record_neurosymbolic_receipt(NeurosymbolicReceipt {
+            region: RoutingRegion::Sp,
+            oracle: NeurosymbolicOracle::LispEval,
+            passed: true,
+            translation_gap: false,
+            shortcut_risk: true,
+            note: Some("structural membership passed without semantic citation check".into()),
+        })
+        .await;
+    ledger
+        .record_neurosymbolic_receipt(NeurosymbolicReceipt {
+            region: RoutingRegion::Sd,
+            oracle: NeurosymbolicOracle::LeanCheck,
+            passed: false,
+            translation_gap: true,
+            shortcut_risk: false,
+            note: Some("formalized wrong lemma statement".into()),
+        })
+        .await;
+    ledger
+        .record_neurosymbolic_receipt(NeurosymbolicReceipt {
+            region: RoutingRegion::SemP,
+            oracle: NeurosymbolicOracle::RenderTemplate,
+            passed: true,
+            translation_gap: false,
+            shortcut_risk: false,
+            note: None,
+        })
+        .await;
+
+    let summary = ledger.neurosymbolic_summary().await;
+    assert_eq!(summary.total, 4);
+    assert_eq!(summary.passed, 3);
+    assert_eq!(summary.failed, 1);
+    assert_eq!(summary.translation_gaps, 1);
+    assert_eq!(summary.shortcut_risks, 1);
+    assert_eq!(summary.sd, 1);
+    assert_eq!(summary.sp, 1);
+    assert_eq!(summary.sem_d, 1);
+    assert_eq!(summary.sem_p, 1);
+}
+
+/// expect: "Neuro-symbolic receipt window evicts oldest receipts at capacity so memory stays bounded"
+#[tokio::test]
+async fn neurosymbolic_receipt_window_is_bounded() {
+    let ledger = RegulationLedger::default();
+    for i in 0..300usize {
+        ledger
+            .record_neurosymbolic_receipt(NeurosymbolicReceipt {
+                region: RoutingRegion::Sd,
+                oracle: NeurosymbolicOracle::LispEval,
+                passed: i >= 100,
+                translation_gap: false,
+                shortcut_risk: false,
+                note: None,
+            })
+            .await;
+    }
+    let summary = ledger.neurosymbolic_summary().await;
+    assert_eq!(summary.total, NEUROSYMBOLIC_RECEIPT_WINDOW_CAP);
+    assert_eq!(summary.passed, 200);
+    assert_eq!(summary.failed, 56);
+}

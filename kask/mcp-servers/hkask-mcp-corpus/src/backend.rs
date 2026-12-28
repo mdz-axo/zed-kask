@@ -128,12 +128,12 @@ fn parse_markdown_blocks(markdown: &str) -> Vec<Block> {
         // Table row: starts and ends with '|'
         if trimmed.starts_with('|') && trimmed.ends_with('|') && trimmed.len() > 1 {
             flush_paragraph(&mut paragraph_lines, &mut blocks);
-            let cells: Vec<String> = trimmed
-                .trim_start_matches('|')
-                .trim_end_matches('|')
-                .split('|')
-                .map(|c| c.trim().to_string())
-                .collect();
+            let inner = trimmed
+                .strip_prefix('|')
+                .unwrap_or(trimmed)
+                .strip_suffix('|')
+                .unwrap_or(trimmed);
+            let cells: Vec<String> = inner.split('|').map(|c| c.trim().to_string()).collect();
             table_rows.push(cells);
             continue;
         } else {

@@ -295,15 +295,16 @@ impl OperationRunner {
     }
 }
 
-pub struct GitNostrServer {
-    pub webid: hkask_types::WebID,
-    pub runner: Arc<OperationRunner>,
+hkask_mcp_server::mcp_server! {
+    pub struct GitNostrServer {
+        pub runner: Arc<OperationRunner>,
+    } = crate::ontology::annotate;
 }
 
-impl hkask_mcp_server::server::ToolContext for GitNostrServer {}
-
-fn operation_json(record: &OperationRecord) -> Value {
-    serde_json::to_value(record).unwrap_or(Value::Null)
+fn operation_json(record: &OperationRecord) -> Result<Value, McpToolError> {
+    serde_json::to_value(record).map_err(|error| {
+        McpToolError::internal(format!("Failed to serialize operation record: {error}"))
+    })
 }
 
 fn accepted(record: &OperationRecord) -> Value {
@@ -322,6 +323,29 @@ fn require_nonblank(value: &str, name: &str) -> Result<(), McpToolError> {
         )))
     } else {
         Ok(())
+    }
+}
+
+impl GitNostrServer {
+    async fn enqueue_operation<T: serde::Serialize>(
+        &self,
+        tool_name: &str,
+        kind: &str,
+        required: &[(&str, &str)],
+        request: &T,
+        idempotency_key: Option<String>,
+    ) -> Result<String, McpToolError> {
+        execute_tool(self, tool_name, async {
+            for (value, field) in required {
+                require_nonblank(value, field)?;
+            }
+            let record = self
+                .runner
+                .enqueue(kind, serialize_request(request), idempotency_key)
+                .map_err(McpToolError::invalid_argument)?;
+            Ok(accepted(&record))
+        })
+        .await
     }
 }
 
@@ -350,7 +374,7 @@ impl GitNostrServer {
                 .filter(|record| state.is_none_or(|state| record.state.as_str() == state))
                 .take(limit)
                 .map(|record| operation_json(&record))
-                .collect();
+                .collect::<Result<Vec<_>, _>>()?;
             Ok(json!({"operations": operations, "count": operations.len()}))
         })
         .await
@@ -375,7 +399,7 @@ impl GitNostrServer {
                         request.operation_id
                     ))
                 })?;
-            Ok(operation_json(&record))
+            operation_json(&record)
         })
         .await
     }
@@ -392,7 +416,7 @@ impl GitNostrServer {
                 .runner
                 .cancel(&request.operation_id)
                 .map_err(McpToolError::invalid_argument)?;
-            Ok(operation_json(&record))
+            operation_json(&record)
         })
         .await
     }
@@ -433,7 +457,7 @@ impl GitNostrServer {
                         request.operation_id
                     ))
                 })?;
-            Ok(operation_json(&record))
+            operation_json(&record)
         })
         .await
     }
@@ -482,19 +506,16 @@ impl GitNostrServer {
         &self,
         Parameters(request): Parameters<CloneRequest>,
     ) -> Result<String, McpToolError> {
-        execute_tool(self, "git_nostr_clone", async {
-            require_nonblank(&request.repository, "repository")?;
-            require_nonblank(&request.directory, "directory")?;
-            let record = self
-                .runner
-                .enqueue(
-                    "clone",
-                    serialize_request(&request),
-                    request.idempotency_key.clone(),
-                )
-                .map_err(McpToolError::invalid_argument)?;
-            Ok(accepted(&record))
-        })
+        self.enqueue_operation(
+            "git_nostr_clone",
+            "clone",
+            &[
+                (&request.repository, "repository"),
+                (&request.directory, "directory"),
+            ],
+            &request,
+            request.idempotency_key.clone(),
+        )
         .await
     }
 
@@ -503,18 +524,13 @@ impl GitNostrServer {
         &self,
         Parameters(request): Parameters<FetchRequest>,
     ) -> Result<String, McpToolError> {
-        execute_tool(self, "git_nostr_fetch", async {
-            require_nonblank(&request.repo_path, "repo_path")?;
-            let record = self
-                .runner
-                .enqueue(
-                    "fetch",
-                    serialize_request(&request),
-                    request.idempotency_key.clone(),
-                )
-                .map_err(McpToolError::invalid_argument)?;
-            Ok(accepted(&record))
-        })
+        self.enqueue_operation(
+            "git_nostr_fetch",
+            "fetch",
+            &[(&request.repo_path, "repo_path")],
+            &request,
+            request.idempotency_key.clone(),
+        )
         .await
     }
 
@@ -523,18 +539,13 @@ impl GitNostrServer {
         &self,
         Parameters(request): Parameters<PullRequest>,
     ) -> Result<String, McpToolError> {
-        execute_tool(self, "git_nostr_pull", async {
-            require_nonblank(&request.repo_path, "repo_path")?;
-            let record = self
-                .runner
-                .enqueue(
-                    "pull",
-                    serialize_request(&request),
-                    request.idempotency_key.clone(),
-                )
-                .map_err(McpToolError::invalid_argument)?;
-            Ok(accepted(&record))
-        })
+        self.enqueue_operation(
+            "git_nostr_pull",
+            "pull",
+            &[(&request.repo_path, "repo_path")],
+            &request,
+            request.idempotency_key.clone(),
+        )
         .await
     }
 
@@ -545,18 +556,13 @@ impl GitNostrServer {
         &self,
         Parameters(request): Parameters<PushRequest>,
     ) -> Result<String, McpToolError> {
-        execute_tool(self, "git_nostr_push", async {
-            require_nonblank(&request.repo_path, "repo_path")?;
-            let record = self
-                .runner
-                .enqueue(
-                    "push",
-                    serialize_request(&request),
-                    request.idempotency_key.clone(),
-                )
-                .map_err(McpToolError::invalid_argument)?;
-            Ok(accepted(&record))
-        })
+        self.enqueue_operation(
+            "git_nostr_push",
+            "push",
+            &[(&request.repo_path, "repo_path")],
+            &request,
+            request.idempotency_key.clone(),
+        )
         .await
     }
 
@@ -567,19 +573,13 @@ impl GitNostrServer {
         &self,
         Parameters(request): Parameters<LoginRequest>,
     ) -> Result<String, McpToolError> {
-        execute_tool(self, "git_nostr_login", async {
-            require_nonblank(&request.repo_path, "repo_path")?;
-            require_nonblank(&request.token, "token")?;
-            let record = self
-                .runner
-                .enqueue(
-                    "login",
-                    serialize_request(&request),
-                    request.idempotency_key.clone(),
-                )
-                .map_err(McpToolError::invalid_argument)?;
-            Ok(accepted(&record))
-        })
+        self.enqueue_operation(
+            "git_nostr_login",
+            "login",
+            &[(&request.repo_path, "repo_path"), (&request.token, "token")],
+            &request,
+            request.idempotency_key.clone(),
+        )
         .await
     }
 
@@ -590,19 +590,16 @@ impl GitNostrServer {
         &self,
         Parameters(request): Parameters<InitRequest>,
     ) -> Result<String, McpToolError> {
-        execute_tool(self, "git_nostr_init", async {
-            require_nonblank(&request.repo_path, "repo_path")?;
-            require_nonblank(&request.repo_id, "repo_id")?;
-            let record = self
-                .runner
-                .enqueue(
-                    "init",
-                    serialize_request(&request),
-                    request.idempotency_key.clone(),
-                )
-                .map_err(McpToolError::invalid_argument)?;
-            Ok(accepted(&record))
-        })
+        self.enqueue_operation(
+            "git_nostr_init",
+            "init",
+            &[
+                (&request.repo_path, "repo_path"),
+                (&request.repo_id, "repo_id"),
+            ],
+            &request,
+            request.idempotency_key.clone(),
+        )
         .await
     }
 
@@ -613,19 +610,16 @@ impl GitNostrServer {
         &self,
         Parameters(request): Parameters<CreateRequest>,
     ) -> Result<String, McpToolError> {
-        execute_tool(self, "git_nostr_create", async {
-            require_nonblank(&request.repo_id, "repo_id")?;
-            require_nonblank(&request.directory, "directory")?;
-            let record = self
-                .runner
-                .enqueue(
-                    "create",
-                    serialize_request(&request),
-                    request.idempotency_key.clone(),
-                )
-                .map_err(McpToolError::invalid_argument)?;
-            Ok(accepted(&record))
-        })
+        self.enqueue_operation(
+            "git_nostr_create",
+            "create",
+            &[
+                (&request.repo_id, "repo_id"),
+                (&request.directory, "directory"),
+            ],
+            &request,
+            request.idempotency_key.clone(),
+        )
         .await
     }
 
@@ -636,18 +630,13 @@ impl GitNostrServer {
         &self,
         Parameters(request): Parameters<AnnounceRequest>,
     ) -> Result<String, McpToolError> {
-        execute_tool(self, "git_nostr_announce", async {
-            require_nonblank(&request.repo_path, "repo_path")?;
-            let record = self
-                .runner
-                .enqueue(
-                    "announce",
-                    serialize_request(&request),
-                    request.idempotency_key.clone(),
-                )
-                .map_err(McpToolError::invalid_argument)?;
-            Ok(accepted(&record))
-        })
+        self.enqueue_operation(
+            "git_nostr_announce",
+            "announce",
+            &[(&request.repo_path, "repo_path")],
+            &request,
+            request.idempotency_key.clone(),
+        )
         .await
     }
 
@@ -658,18 +647,13 @@ impl GitNostrServer {
         &self,
         Parameters(request): Parameters<ForkRequest>,
     ) -> Result<String, McpToolError> {
-        execute_tool(self, "git_nostr_fork", async {
-            require_nonblank(&request.repo_path, "repo_path")?;
-            let record = self
-                .runner
-                .enqueue(
-                    "fork",
-                    serialize_request(&request),
-                    request.idempotency_key.clone(),
-                )
-                .map_err(McpToolError::invalid_argument)?;
-            Ok(accepted(&record))
-        })
+        self.enqueue_operation(
+            "git_nostr_fork",
+            "fork",
+            &[(&request.repo_path, "repo_path")],
+            &request,
+            request.idempotency_key.clone(),
+        )
         .await
     }
 
@@ -680,19 +664,16 @@ impl GitNostrServer {
         &self,
         Parameters(request): Parameters<SetPushUrlRequest>,
     ) -> Result<String, McpToolError> {
-        execute_tool(self, "git_nostr_set_push_url", async {
-            require_nonblank(&request.repo_path, "repo_path")?;
-            require_nonblank(&request.push_url, "push_url")?;
-            let record = self
-                .runner
-                .enqueue(
-                    "set_push_url",
-                    serialize_request(&request),
-                    request.idempotency_key.clone(),
-                )
-                .map_err(McpToolError::invalid_argument)?;
-            Ok(accepted(&record))
-        })
+        self.enqueue_operation(
+            "git_nostr_set_push_url",
+            "set_push_url",
+            &[
+                (&request.repo_path, "repo_path"),
+                (&request.push_url, "push_url"),
+            ],
+            &request,
+            request.idempotency_key.clone(),
+        )
         .await
     }
 
@@ -703,18 +684,13 @@ impl GitNostrServer {
         &self,
         Parameters(request): Parameters<PrOpenRequest>,
     ) -> Result<String, McpToolError> {
-        execute_tool(self, "git_nostr_pr_open", async {
-            require_nonblank(&request.repo_path, "repo_path")?;
-            let record = self
-                .runner
-                .enqueue(
-                    "pr_open",
-                    serialize_request(&request),
-                    request.idempotency_key.clone(),
-                )
-                .map_err(McpToolError::invalid_argument)?;
-            Ok(accepted(&record))
-        })
+        self.enqueue_operation(
+            "git_nostr_pr_open",
+            "pr_open",
+            &[(&request.repo_path, "repo_path")],
+            &request,
+            request.idempotency_key.clone(),
+        )
         .await
     }
 
@@ -725,18 +701,13 @@ impl GitNostrServer {
         &self,
         Parameters(request): Parameters<PrUpdateRequest>,
     ) -> Result<String, McpToolError> {
-        execute_tool(self, "git_nostr_pr_update", async {
-            require_nonblank(&request.repo_path, "repo_path")?;
-            let record = self
-                .runner
-                .enqueue(
-                    "pr_update",
-                    serialize_request(&request),
-                    request.idempotency_key.clone(),
-                )
-                .map_err(McpToolError::invalid_argument)?;
-            Ok(accepted(&record))
-        })
+        self.enqueue_operation(
+            "git_nostr_pr_update",
+            "pr_update",
+            &[(&request.repo_path, "repo_path")],
+            &request,
+            request.idempotency_key.clone(),
+        )
         .await
     }
 
@@ -747,19 +718,16 @@ impl GitNostrServer {
         &self,
         Parameters(request): Parameters<PrCheckoutRequest>,
     ) -> Result<String, McpToolError> {
-        execute_tool(self, "git_nostr_pr_checkout", async {
-            require_nonblank(&request.repo_path, "repo_path")?;
-            require_nonblank(&request.nevent, "nevent")?;
-            let record = self
-                .runner
-                .enqueue(
-                    "pr_checkout",
-                    serialize_request(&request),
-                    request.idempotency_key.clone(),
-                )
-                .map_err(McpToolError::invalid_argument)?;
-            Ok(accepted(&record))
-        })
+        self.enqueue_operation(
+            "git_nostr_pr_checkout",
+            "pr_checkout",
+            &[
+                (&request.repo_path, "repo_path"),
+                (&request.nevent, "nevent"),
+            ],
+            &request,
+            request.idempotency_key.clone(),
+        )
         .await
     }
 
@@ -770,19 +738,13 @@ impl GitNostrServer {
         &self,
         Parameters(request): Parameters<SendPatchRequest>,
     ) -> Result<String, McpToolError> {
-        execute_tool(self, "git_nostr_send_patch", async {
-            require_nonblank(&request.repo_path, "repo_path")?;
-            require_nonblank(&request.range, "range")?;
-            let record = self
-                .runner
-                .enqueue(
-                    "send_patch",
-                    serialize_request(&request),
-                    request.idempotency_key.clone(),
-                )
-                .map_err(McpToolError::invalid_argument)?;
-            Ok(accepted(&record))
-        })
+        self.enqueue_operation(
+            "git_nostr_send_patch",
+            "send_patch",
+            &[(&request.repo_path, "repo_path"), (&request.range, "range")],
+            &request,
+            request.idempotency_key.clone(),
+        )
         .await
     }
 
@@ -793,19 +755,16 @@ impl GitNostrServer {
         &self,
         Parameters(request): Parameters<AmRequest>,
     ) -> Result<String, McpToolError> {
-        execute_tool(self, "git_nostr_am", async {
-            require_nonblank(&request.repo_path, "repo_path")?;
-            require_nonblank(&request.nevent, "nevent")?;
-            let record = self
-                .runner
-                .enqueue(
-                    "am",
-                    serialize_request(&request),
-                    request.idempotency_key.clone(),
-                )
-                .map_err(McpToolError::invalid_argument)?;
-            Ok(accepted(&record))
-        })
+        self.enqueue_operation(
+            "git_nostr_am",
+            "am",
+            &[
+                (&request.repo_path, "repo_path"),
+                (&request.nevent, "nevent"),
+            ],
+            &request,
+            request.idempotency_key.clone(),
+        )
         .await
     }
 
@@ -816,18 +775,13 @@ impl GitNostrServer {
         &self,
         Parameters(request): Parameters<BackupRequest>,
     ) -> Result<String, McpToolError> {
-        execute_tool(self, "git_nostr_backup", async {
-            require_nonblank(&request.repo_path, "repo_path")?;
-            let record = self
-                .runner
-                .enqueue(
-                    "backup",
-                    serialize_request(&request),
-                    request.idempotency_key.clone(),
-                )
-                .map_err(McpToolError::invalid_argument)?;
-            Ok(accepted(&record))
-        })
+        self.enqueue_operation(
+            "git_nostr_backup",
+            "backup",
+            &[(&request.repo_path, "repo_path")],
+            &request,
+            request.idempotency_key.clone(),
+        )
         .await
     }
 
@@ -859,19 +813,16 @@ impl GitNostrServer {
         &self,
         Parameters(request): Parameters<RestoreRequest>,
     ) -> Result<String, McpToolError> {
-        execute_tool(self, "git_nostr_restore", async {
-            require_nonblank(&request.backup_dir, "backup_dir")?;
-            require_nonblank(&request.target_dir, "target_dir")?;
-            let record = self
-                .runner
-                .enqueue(
-                    "restore",
-                    serialize_request(&request),
-                    request.idempotency_key.clone(),
-                )
-                .map_err(McpToolError::invalid_argument)?;
-            Ok(accepted(&record))
-        })
+        self.enqueue_operation(
+            "git_nostr_restore",
+            "restore",
+            &[
+                (&request.backup_dir, "backup_dir"),
+                (&request.target_dir, "target_dir"),
+            ],
+            &request,
+            request.idempotency_key.clone(),
+        )
         .await
     }
 }
@@ -884,7 +835,6 @@ pub async fn run() -> Result<(), hkask_mcp_server::McpError> {
         .install_default()
         .ok();
     let config = Arc::new(Config::from_env());
-    let client = Arc::new(NostrClientServer::new(hkask_types::WebID::new(), config));
     let store = Arc::new(
         OperationStore::open(OperationStore::default_path()).map_err(|error| {
             hkask_mcp_server::McpError::Infrastructure(hkask_types::InfrastructureError::Io(
@@ -903,20 +853,15 @@ pub async fn run() -> Result<(), hkask_mcp_server::McpError> {
             "Git-Nostr operations require reconciliation after restart"
         );
     }
-    let engine = Arc::new(Engine::new(
-        Nostr::new(client),
-        store,
-        RuntimeSettings::from_env(),
-    ));
-    let runner = Arc::new(OperationRunner::new(engine));
+    let runtime_settings = RuntimeSettings::from_env();
     hkask_mcp_server::run_server(
         "hkask-mcp-git-nostr",
         env!("CARGO_PKG_VERSION"),
         move |ctx: hkask_mcp_server::ServerContext| {
-            Ok(GitNostrServer {
-                webid: ctx.webid,
-                runner,
-            })
+            let client = Arc::new(NostrClientServer::new(ctx.webid, config));
+            let engine = Arc::new(Engine::new(Nostr::new(client), store, runtime_settings));
+            let runner = Arc::new(OperationRunner::new(engine));
+            Ok(GitNostrServer::new(ctx.webid, runner))
         },
         Vec::new(),
     )

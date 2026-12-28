@@ -311,6 +311,11 @@ fn confirm_change(window: &mut Window, cx: &mut App) {
         if !matches!(answer.await, Ok(0)) {
             return;
         }
+        cx.update(|cx| {
+            let state = cx.global_mut::<InventoryState>();
+            state.action_busy = true;
+            cx.refresh_windows();
+        });
         let schedule = cx
             .background_spawn(async move {
                 kask_bridge::schedule_db_passphrase_rotation(&new_passphrase, &receipt)
@@ -341,6 +346,11 @@ fn confirm_change(window: &mut Window, cx: &mut App) {
 }
 
 fn cancel_change(cx: &mut App) {
+    {
+        let state = cx.global_mut::<InventoryState>();
+        state.action_busy = true;
+    }
+    cx.refresh_windows();
     cx.spawn(async move |cx| {
         let cancel = cx
             .background_spawn(async move { kask_bridge::cancel_pending_db_rotation() })

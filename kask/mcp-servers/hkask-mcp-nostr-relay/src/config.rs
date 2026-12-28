@@ -5,11 +5,9 @@
 //! in `warnings`, which `nostr_relay_status` reports.
 
 use std::collections::BTreeSet;
-use std::net::{Ipv4Addr, Ipv6Addr};
 
 use hkask_nostr_core::is_secret_key_like;
 use nostr_sdk::prelude::{PublicKey, RelayUrl, RelayUrlScheme};
-use url::Host;
 
 /// Fan-out bounds: one sync opens one concurrent fetch per relay, so an
 /// unbounded config is an unbounded connection burst.
@@ -94,20 +92,6 @@ fn parse_bool(raw: &str) -> Option<bool> {
     }
 }
 
-fn ipv4_is_public(ip: Ipv4Addr) -> bool {
-    hkask_types::net_guard::is_public_ipv4(ip)
-}
-
-fn ipv6_is_public(ip: Ipv6Addr) -> bool {
-    hkask_types::net_guard::is_public_ipv6(ip) && !hkask_types::net_guard::is_nat64_ipv6(ip)
-}
-
-fn domain_is_public(name: &str) -> bool {
-    // Single-label names resolve through local search domains, so they are
-    // not public sync endpoints.
-    hkask_types::net_guard::is_public_fqdn(name)
-}
-
 /// Accept a relay address for sync only if it is `wss://`, carries no
 /// credentials, and its host is not this machine or a private network.
 ///
@@ -123,13 +107,7 @@ pub fn validate_sync_relay(raw: &str) -> Result<RelayUrl, RelayAddressError> {
     if url.scheme() != RelayUrlScheme::Wss {
         return Err(RelayAddressError::NotWss);
     }
-    let public = match url.host() {
-        Some(Host::Domain(name)) => domain_is_public(name),
-        Some(Host::Ipv4(ip)) => ipv4_is_public(ip),
-        Some(Host::Ipv6(ip)) => ipv6_is_public(ip),
-        None => false,
-    };
-    if !public {
+    if !hkask_mcp_server::nostr_transport::relay_host_is_public(&url) {
         return Err(RelayAddressError::NotPublic);
     }
     Ok(url)

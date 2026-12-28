@@ -69,6 +69,10 @@ pub(crate) static RECENTLY_WRITTEN_CREDENTIALS: Mutex<Option<HashSet<String>>> =
 /// checks this cache (instant) instead of doing a D-Bus round-trip per row.
 pub(crate) static KEYCHAIN_CREDENTIAL_CACHE: Mutex<Option<HashSet<String>>> = Mutex::new(None);
 
+/// Credentials explicitly deleted during this session so a concurrent
+/// background prefetch cannot resurrect a deleted key in the cache.
+static RECENTLY_DELETED_CREDENTIALS: Mutex<Option<HashSet<String>>> = Mutex::new(None);
+
 /// Whether the keychain pre-fetch has been spawned.
 static KEYCHAIN_PREFETCH_STARTED: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);
@@ -83,6 +87,11 @@ pub(crate) fn was_recently_written(url: &str) -> bool {
 
 /// Mark a credential URL as written during this session.
 pub(crate) fn mark_recently_written(url: &str) {
+    if let Ok(mut guard) = RECENTLY_DELETED_CREDENTIALS.lock() {
+        if let Some(set) = guard.as_mut() {
+            set.remove(url);
+        }
+    }
     if let Ok(mut guard) = RECENTLY_WRITTEN_CREDENTIALS.lock() {
         guard
             .get_or_insert_with(HashSet::default)
@@ -99,6 +108,11 @@ pub(crate) fn mark_recently_written(url: &str) {
 
 /// Remove a credential URL from the session cache (after deletion).
 pub(crate) fn unmark_recently_written(url: &str) {
+    if let Ok(mut guard) = RECENTLY_DELETED_CREDENTIALS.lock() {
+        guard
+            .get_or_insert_with(HashSet::default)
+            .insert(url.to_string());
+    }
     if let Ok(mut guard) = RECENTLY_WRITTEN_CREDENTIALS.lock() {
         if let Some(set) = guard.as_mut() {
             set.remove(url);
@@ -113,11 +127,28 @@ pub(crate) fn unmark_recently_written(url: &str) {
     }
 }
 
+fn merge_prefetched_credentials(mut found: HashSet<String>) {
+    if let Ok(deleted) = RECENTLY_DELETED_CREDENTIALS.lock() {
+        if let Some(deleted_set) = deleted.as_ref() {
+            found.retain(|url| !deleted_set.contains(url));
+        }
+    }
+    if let Ok(written) = RECENTLY_WRITTEN_CREDENTIALS.lock() {
+        if let Some(written_set) = written.as_ref() {
+            found.extend(written_set.iter().cloned());
+        }
+    }
+    if let Ok(mut guard) = KEYCHAIN_CREDENTIAL_CACHE.lock() {
+        *guard = Some(found);
+    }
+}
+
 /// Spawn a background task that reads all kask credential URLs from the
 /// OS keychain and populates `KEYCHAIN_CREDENTIAL_CACHE`. Called once on
 /// first settings page render. Keystore I/O runs on async-std's executor;
-/// the background task awaits each lookup without blocking a GPUI worker.
-pub(crate) fn ensure_keychain_prefetch(cx: &impl AppContext) {
+/// the background task awaits each lookup without blocking a GPUI worker,
+/// merges without clobbering concurrent deletions, and requests a redraw.
+pub(crate) fn ensure_keychain_prefetch(cx: &mut Context<SettingsWindow>) {
     if KEYCHAIN_PREFETCH_STARTED.swap(true, std::sync::atomic::Ordering::Relaxed) {
         return;
     }
@@ -125,7 +156,7 @@ pub(crate) fn ensure_keychain_prefetch(cx: &impl AppContext) {
         .into_iter()
         .map(|(_, url)| url)
         .collect();
-    cx.background_spawn(async move {
+    let prefetch = cx.background_spawn(async move {
         let mut found = HashSet::default();
         for url in &urls {
             if hkask_keystore::Keychain
@@ -136,9 +167,12 @@ pub(crate) fn ensure_keychain_prefetch(cx: &impl AppContext) {
                 found.insert(url.clone());
             }
         }
-        if let Ok(mut guard) = KEYCHAIN_CREDENTIAL_CACHE.lock() {
-            *guard = Some(found);
-        }
+        found
+    });
+    cx.spawn(async move |this, cx| {
+        let found = prefetch.await;
+        merge_prefetched_credentials(found);
+        let _ = this.update(cx, |_, cx| cx.notify());
     })
     .detach();
 }

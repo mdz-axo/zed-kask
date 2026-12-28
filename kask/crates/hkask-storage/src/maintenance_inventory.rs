@@ -40,7 +40,14 @@ pub fn database_catalog_path() -> Option<&'static Path> {
 
 pub(crate) fn record_managed_database(path: &Path) -> Result<(), InventoryError> {
     if let Some(catalog) = CATALOG_PATH.get() {
-        record_catalog_path(catalog, path)
+        let abs = if path.is_absolute() {
+            path.to_path_buf()
+        } else {
+            std::env::current_dir()
+                .map_err(|source| catalog_io(path, source))?
+                .join(path)
+        };
+        record_catalog_path(catalog, &abs)
     } else {
         tracing::trace!(target: "reg.storage", "Database opened outside a configured managed inventory");
         Ok(())

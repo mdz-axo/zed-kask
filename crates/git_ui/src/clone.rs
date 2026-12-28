@@ -155,11 +155,15 @@ pub fn clone_and_open(
 
 fn repository_directory_name(url: &str) -> String {
     let trimmed = url.trim_end_matches('/');
-    let last = trimmed
-        .rsplit(['/', ':'])
-        .next()
-        .unwrap_or("repository")
-        .trim_end_matches(".git");
+    // Only split on `:` for SCP-style remotes (`git@host:org/repo.git`), never
+    // for URLs with a scheme or local filesystem paths containing `:` (GI-230).
+    let segment = if !trimmed.contains("://") && !trimmed.starts_with('/') {
+        trimmed.rsplit(['/', ':']).next()
+    } else {
+        trimmed.rsplit('/').next()
+    };
+    let last = segment.unwrap_or("repository");
+    let last = last.strip_suffix(".git").unwrap_or(last);
     if last.is_empty() {
         "repository".to_string()
     } else {

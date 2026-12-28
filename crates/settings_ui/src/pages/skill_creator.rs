@@ -1,7 +1,7 @@
 use agent_skills::{
-    SKILL_FILE_NAME, SkillsUpdatedHook, existing_skill_path_error, format_skill_file,
+    SKILL_FILE_NAME, SkillsUpdatedHook, existing_skill_path_error, format_skill_file_with_metadata,
     global_skills_dir, is_reserved_skill_name, project_skills_relative_path, validate_description,
-    validate_name, write_skill_to_disk,
+    validate_name, write_skill_to_disk_with_metadata,
 };
 use anyhow::{Context as _, Result};
 use editor::{CurrentLineHighlight, Editor, EditorElement, EditorEvent, EditorStyle};
@@ -87,6 +87,8 @@ pub struct SkillCreatorPage {
     body_editor: Entity<Editor>,
     settings_window: WeakEntity<SettingsWindow>,
     disable_model_invocation: bool,
+    imported_dependencies: Vec<String>,
+    imported_audience: Option<String>,
     body_error: Option<&'static str>,
     save_error: Option<SharedString>,
     saving: bool,
@@ -207,6 +209,8 @@ impl SkillCreatorPage {
             body_editor,
             settings_window,
             disable_model_invocation: false,
+            imported_dependencies: Vec::new(),
+            imported_audience: None,
             body_error: None,
             save_error: None,
             saving: false,
@@ -317,7 +321,10 @@ impl SkillCreatorPage {
         cx: &mut Context<Self>,
     ) {
         match open_mode {
-            SkillCreatorOpenMode::Form => {}
+            SkillCreatorOpenMode::Form => {
+                self.imported_dependencies.clear();
+                self.imported_audience = None;
+            }
             SkillCreatorOpenMode::Install { content } => {
                 self.open_install_review(content, window, cx);
             }
@@ -340,6 +347,8 @@ impl SkillCreatorPage {
                 let name = metadata.name;
                 let description = metadata.description;
                 let disable_model_invocation = metadata.disable_model_invocation;
+                let dependencies = metadata.dependencies;
+                let audience = metadata.audience;
                 let body = body.trim().to_string();
                 let name_editor = self.name_editor.clone();
                 let description_editor = self.description_editor.clone();
@@ -358,6 +367,8 @@ impl SkillCreatorPage {
                     skill_creator
                         .update(cx, |this, cx| {
                             this.disable_model_invocation = disable_model_invocation;
+                            this.imported_dependencies = dependencies;
+                            this.imported_audience = audience;
                             this.save_error = None;
                             this.recompute_name_error(cx);
                             this.recompute_description_error(cx);
@@ -400,6 +411,8 @@ impl SkillCreatorPage {
         let description = self.current_description(cx);
         let body = self.current_body(cx);
         let disable_model_invocation = self.disable_model_invocation;
+        let dependencies = self.imported_dependencies.clone();
+        let audience = self.imported_audience.clone();
         let fs = self.fs.clone();
 
         self.saving = true;
@@ -409,13 +422,15 @@ impl SkillCreatorPage {
         let task = cx.spawn_in(window, async move |this, cx| {
             let result = match &location {
                 SkillLocation::Local => {
-                    write_skill_to_disk(
+                    write_skill_to_disk_with_metadata(
                         fs.as_ref(),
                         &global_skills_dir(),
                         &name,
                         &description,
                         &body,
                         disable_model_invocation,
+                        &dependencies,
+                        audience.as_deref(),
                     )
                     .await
                 }
@@ -427,6 +442,8 @@ impl SkillCreatorPage {
                         &description,
                         &body,
                         disable_model_invocation,
+                        &dependencies,
+                        audience.as_deref(),
                         cx,
                     )
                     .await
@@ -696,6 +713,8 @@ async fn write_skill_to_worktree(
     description: &str,
     body: &str,
     disable_model_invocation: bool,
+    dependencies: &[String],
+    audience: Option<&str>,
     cx: &mut AsyncApp,
 ) -> Result<PathBuf> {
     let skills_dir = RelPath::from_unix_str(project_skills_relative_path())?;
@@ -718,7 +737,14 @@ async fn write_skill_to_worktree(
         return Err(existing_skill_path_error(name, &skill_dir_abs_path, is_dir));
     }
 
-    let content = format_skill_file(name, description, body, disable_model_invocation)?;
+    let content = format_skill_file_with_metadata(
+        name,
+        description,
+        body,
+        disable_model_invocation,
+        dependencies,
+        audience,
+    )?;
     let skill_file_abs_path =
         worktree.read_with(cx, |worktree, _| worktree.absolutize(&skill_file_path));
     worktree
@@ -739,7 +765,7 @@ async fn write_skill_to_worktree(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use agent_skills::{SkillSource, parse_skill_frontmatter};
+    use agent_skills::{SkillSource, parse_skill_frontmatter, write_skill_to_disk};
     use fs::FakeFs;
     use std::path::Path;
     use util::path;
@@ -803,6 +829,8 @@ mod tests {
             "Push a draft PR",
             "Body of the skill.",
             false,
+            &[],
+            None,
             &mut cx.to_async(),
         )
         .await

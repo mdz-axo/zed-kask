@@ -14,7 +14,7 @@ use serde_json::json;
 
 use crate::graph::{
     DecisionEntry, FactEntry, GraphFile, ProcessGraph, StoryEdge, StoryGraph, StoryNode,
-    ThreadEntry, TimelineEntry, validate_graph,
+    ThreadEntry, TimelineEntry, WorkGraph, validate_graph,
 };
 use crate::privacy::{strip_private_blocks, strip_private_json};
 
@@ -35,6 +35,8 @@ pub struct BuildInput {
     pub facts: Vec<FactUpdate>,
     #[serde(default)]
     pub threads: Vec<ThreadUpdate>,
+    #[serde(default)]
+    pub work: Option<WorkGraph>,
     #[serde(default)]
     pub decisions: Vec<DecisionEntry>,
 }
@@ -184,7 +186,7 @@ pub fn build_graph(input: BuildInput) -> Result<BuildOutput> {
                 }
                 // Aliases merged into an existing AI node must be resolvable
                 // by later relationships/timeline entries in this same build.
-                allocator.index_aliases(&id, &aliases);
+                allocator.index_aliases(&id, &golem_class, &aliases);
             } else {
                 push_unique(&mut diff.preserved_nodes, id.clone());
             }
@@ -198,6 +200,7 @@ pub fn build_graph(input: BuildInput) -> Result<BuildOutput> {
             if let Some(path) = &source_path {
                 set_property(&mut properties, "source_path", json!(path));
             }
+            allocator.index_aliases(&id, &golem_class, &aliases);
             graph.story.nodes.push(StoryNode {
                 id: id.clone(),
                 golem_class,
@@ -205,7 +208,6 @@ pub fn build_graph(input: BuildInput) -> Result<BuildOutput> {
                 properties,
                 origin: Some("ai".to_string()),
             });
-            allocator.index_aliases(&id, &aliases);
             diff.added_nodes.push(id);
         }
     }
@@ -238,12 +240,18 @@ pub fn build_graph(input: BuildInput) -> Result<BuildOutput> {
             .chapter_range
             .as_deref()
             .map(strip_private_blocks);
-        let source = allocator.lookup(&source_name).ok_or_else(|| {
-            anyhow::anyhow!("relationship references unknown entity `{source_name}`")
-        })?;
-        let target = allocator.lookup(&target_name).ok_or_else(|| {
-            anyhow::anyhow!("relationship references unknown entity `{target_name}`")
-        })?;
+        let source = allocator
+            .lookup_in_class(&source_name, "gc:G1_Character")
+            .or_else(|| allocator.lookup(&source_name))
+            .ok_or_else(|| {
+                anyhow::anyhow!("relationship references unknown entity `{source_name}`")
+            })?;
+        let target = allocator
+            .lookup_in_class(&target_name, "gc:G1_Character")
+            .or_else(|| allocator.lookup(&target_name))
+            .ok_or_else(|| {
+                anyhow::anyhow!("relationship references unknown entity `{target_name}`")
+            })?;
         let key = (
             source.clone(),
             target.clone(),
@@ -281,22 +289,31 @@ pub fn build_graph(input: BuildInput) -> Result<BuildOutput> {
         let note = entry.note.as_deref().map(strip_private_blocks);
         let source_path = entry.source_path.as_deref().map(strip_private_blocks);
 
-        let character = allocator.lookup(&character_name).ok_or_else(|| {
-            anyhow::anyhow!("timeline references unknown character `{character_name}`")
-        })?;
+        let character = allocator
+            .lookup_in_class(&character_name, "gc:G1_Character")
+            .or_else(|| allocator.lookup(&character_name))
+            .ok_or_else(|| {
+                anyhow::anyhow!("timeline references unknown character `{character_name}`")
+            })?;
         let location = location_name
             .as_ref()
             .map(|name| {
                 allocator
-                    .lookup(name)
+                    .lookup_in_class(name, "gc:G13_Narrative_Location")
+                    .or_else(|| allocator.lookup(name))
                     .ok_or_else(|| anyhow::anyhow!("timeline references unknown location `{name}`"))
             })
             .transpose()?;
         let mut with = Vec::new();
         for name in &with_names {
-            with.push(allocator.lookup(name).ok_or_else(|| {
-                anyhow::anyhow!("timeline references unknown companion `{name}`")
-            })?);
+            with.push(
+                allocator
+                    .lookup_in_class(name, "gc:G1_Character")
+                    .or_else(|| allocator.lookup(name))
+                    .ok_or_else(|| {
+                        anyhow::anyhow!("timeline references unknown companion `{name}`")
+                    })?,
+            );
         }
         let timeline_entry = TimelineEntry {
             character,
@@ -393,6 +410,66 @@ pub fn build_graph(input: BuildInput) -> Result<BuildOutput> {
         }
     }
 
+    if let Some(work_in) = input.work {
+        for mut node in work_in.nodes {
+            node.label = strip_private_blocks(&node.label);
+            strip_private_json(&mut node.properties);
+            node.origin = Some("ai".to_string());
+            if let Some(existing) = graph.work.nodes.iter_mut().find(|n| n.id == node.id) {
+                if existing.origin.as_deref() == Some("ai") {
+                    *existing = node;
+                    diff.updated_nodes.push(existing.id.clone());
+                } else {
+                    push_unique(&mut diff.preserved_nodes, existing.id.clone());
+                }
+            } else {
+                diff.added_nodes.push(node.id.clone());
+                graph.work.nodes.push(node);
+            }
+        }
+        for mut edge in work_in.edges {
+            edge.label = edge.label.as_deref().map(strip_private_blocks);
+            edge.origin = Some("ai".to_string());
+            let key = format!("{}:{}:{}", edge.source, edge.relation, edge.target);
+            if !graph.work.edges.iter().any(|e| {
+                e.source == edge.source && e.target == edge.target && e.relation == edge.relation
+            }) {
+                diff.added_edges.push(key);
+                graph.work.edges.push(edge);
+            } else {
+                push_unique(&mut diff.preserved_edges, key);
+            }
+        }
+        for mut obs in work_in.observations {
+            obs.evidence_ref = strip_private_blocks(&obs.evidence_ref);
+            if !graph.work.observations.contains(&obs) {
+                graph.work.observations.push(obs);
+            }
+        }
+        for mut receipt in work_in.receipts {
+            receipt.note = receipt.note.as_deref().map(strip_private_blocks);
+            if !graph.work.receipts.contains(&receipt) {
+                graph.work.receipts.push(receipt);
+            }
+        }
+        for mut debt in work_in.debts {
+            debt.description = strip_private_blocks(&debt.description);
+            debt.origin = Some("ai".to_string());
+            if let Some(existing) = graph
+                .work
+                .debts
+                .iter_mut()
+                .find(|d| d.debt_id == debt.debt_id)
+            {
+                if existing.origin.as_deref() == Some("ai") {
+                    *existing = debt;
+                }
+            } else {
+                graph.work.debts.push(debt);
+            }
+        }
+    }
+
     for mut decision in input.decisions {
         decision.timestamp = strip_private_blocks(&decision.timestamp);
         decision.decision = strip_private_blocks(&decision.decision);
@@ -431,6 +508,7 @@ fn empty_graph() -> GraphFile {
         generated_at: None,
         sources: Vec::new(),
         story: StoryGraph::default(),
+        work: WorkGraph::default(),
         process: ProcessGraph::default(),
     }
 }
@@ -488,6 +566,7 @@ fn class_prefix(golem_class: &str) -> &'static str {
 struct IdAllocator {
     used_ids: HashSet<String>,
     name_to_id: HashMap<String, String>,
+    class_name_to_id: HashMap<(String, String), String>,
 }
 
 impl IdAllocator {
@@ -495,24 +574,37 @@ impl IdAllocator {
         let mut allocator = Self {
             used_ids: HashSet::new(),
             name_to_id: HashMap::new(),
+            class_name_to_id: HashMap::new(),
         };
         for node in nodes {
+            let prefix = class_prefix(&node.golem_class).to_string();
             allocator.used_ids.insert(node.id.clone());
-            allocator.index_aliases(&node.id, &node_aliases(node));
+            allocator.index_aliases(&node.id, &node.golem_class, &node_aliases(node));
+            let norm_label = normalize_name(&node.label);
+            let norm_id = normalize_name(&node.id);
+            allocator
+                .class_name_to_id
+                .insert((prefix.clone(), norm_label.clone()), node.id.clone());
+            allocator
+                .class_name_to_id
+                .insert((prefix, norm_id.clone()), node.id.clone());
             allocator
                 .name_to_id
-                .insert(normalize_name(&node.label), node.id.clone());
-            allocator
-                .name_to_id
-                .insert(normalize_name(&node.id), node.id.clone());
+                .entry(norm_label)
+                .or_insert_with(|| node.id.clone());
+            allocator.name_to_id.insert(norm_id, node.id.clone());
         }
         allocator
     }
 
-    fn index_aliases(&mut self, id: &str, aliases: &[String]) {
+    fn index_aliases(&mut self, id: &str, golem_class: &str, aliases: &[String]) {
+        let prefix = class_prefix(golem_class).to_string();
         for alias in aliases {
             let normalized = normalize_name(alias);
             if !normalized.is_empty() {
+                self.class_name_to_id
+                    .entry((prefix.clone(), normalized.clone()))
+                    .or_insert_with(|| id.to_string());
                 self.name_to_id
                     .entry(normalized)
                     .or_insert_with(|| id.to_string());
@@ -524,8 +616,15 @@ impl IdAllocator {
         self.name_to_id.get(&normalize_name(name)).cloned()
     }
 
+    fn lookup_in_class(&self, name: &str, golem_class: &str) -> Option<String> {
+        let prefix = class_prefix(golem_class).to_string();
+        self.class_name_to_id
+            .get(&(prefix, normalize_name(name)))
+            .cloned()
+    }
+
     fn resolve(&mut self, name: &str, golem_class: &str) -> String {
-        if let Some(id) = self.lookup(name) {
+        if let Some(id) = self.lookup_in_class(name, golem_class) {
             return id;
         }
         let prefix = class_prefix(golem_class);
@@ -541,8 +640,17 @@ impl IdAllocator {
             id = format!("{base}-{suffix}");
             suffix += 1;
         }
+        let norm_name = normalize_name(name);
+        let norm_id = normalize_name(&id);
         self.used_ids.insert(id.clone());
-        self.name_to_id.insert(normalize_name(name), id.clone());
+        self.class_name_to_id
+            .insert((prefix.to_string(), norm_name.clone()), id.clone());
+        self.class_name_to_id
+            .insert((prefix.to_string(), norm_id.clone()), id.clone());
+        self.name_to_id
+            .entry(norm_name)
+            .or_insert_with(|| id.clone());
+        self.name_to_id.insert(norm_id, id.clone());
         id
     }
 }
@@ -739,6 +847,7 @@ mod tests {
                 evidence: Some("A low note under the bell.".to_string()),
                 source_path: Some("chapters/ch_01.md".to_string()),
             }],
+            work: None,
             decisions: vec![DecisionEntry {
                 timestamp: "2026-12-07T19:00:00Z".to_string(),
                 decision: "accepted".to_string(),

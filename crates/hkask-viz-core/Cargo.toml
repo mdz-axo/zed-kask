@@ -11,11 +11,15 @@ path = "src/hkask_viz_core.rs"
 [dependencies]
 anyhow.workspace = true
 gpui.workspace = true
+hkask-types.workspace = true
 log.workspace = true
 serde.workspace = true
+serde_json.workspace = true
+theme.workspace = true
+tracing.workspace = true
+ui.workspace = true
 hkask_graph_widget.workspace = true
 hkask_kanban_widget.workspace = true
-hkask_scenarios_widget.workspace = true
 hkask_media_widget.workspace = true
 
 [lints]

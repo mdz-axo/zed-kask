@@ -1071,8 +1071,8 @@ impl KanbanPanel {
                     at: activity.at.clone(),
                 }),
                 ontology: None,
-                priority: None,
-                labels: Vec::new(),
+                priority: task.priority.clone(),
+                labels: task.labels.clone(),
                 criteria: Vec::new(),
                 comments: self
                     .task_comments

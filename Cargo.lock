@@ -3381,7 +3381,8 @@ dependencies = [
  "fs",
  "futures 0.3.34",
  "gpui",
- "hkask-composition-graph-widget",
+ "hkask-bridge-ontology",
+ "hkask-graph-core",
  "hkask-panel-ui",
  "hkask-steer",
  "log",
@@ -7362,19 +7363,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "hkask-composition-graph-widget"
-version = "0.42.3"
-dependencies = [
- "gpui",
- "hkask-bridge-ontology",
- "hkask-graph-core",
- "settings",
- "theme",
- "theme_settings",
- "ui",
-]
-
-[[package]]
 name = "hkask-condenser"
 version = "0.42.3"
 dependencies = [
@@ -7477,6 +7465,7 @@ name = "hkask-ipc-wire"
 version = "0.42.3"
 dependencies = [
  "hkask-types",
+ "log",
  "serde",
  "serde_json",
 ]
@@ -7675,6 +7664,7 @@ name = "hkask-mcp-git-nostr"
 version = "0.42.3"
 dependencies = [
  "hex",
+ "hkask-bridge-ontology",
  "hkask-git-nostr",
  "hkask-ipc-wire",
  "hkask-mcp-nostr-client",
@@ -7683,6 +7673,7 @@ dependencies = [
  "hkask-nostr-core",
  "hkask-types",
  "nostr-sdk",
+ "proptest",
  "regex",
  "rmcp",
  "rustls",
@@ -7863,7 +7854,6 @@ dependencies = [
  "thiserror 2.0.21",
  "tokio",
  "tracing",
- "url",
 ]
 
 [[package]]
@@ -7956,6 +7946,7 @@ version = "0.42.3"
 dependencies = [
  "hkask-mcp-server",
  "hkask-types",
+ "proptest",
  "rmcp",
  "serde_json",
  "tokio",
@@ -8169,20 +8160,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "hkask-scenarios-widget"
-version = "0.42.3"
-dependencies = [
- "anyhow",
- "gpui",
- "hkask-types",
- "serde",
- "serde_json",
- "theme",
- "tracing",
- "ui",
-]
-
-[[package]]
 name = "hkask-steer"
 version = "0.42.3"
 dependencies = [
@@ -8194,7 +8171,7 @@ dependencies = [
  "fs",
  "fuzzy",
  "gpui",
- "hkask-steer-core",
+ "hkask-ipc-wire",
  "log",
  "picker",
  "project",
@@ -8204,13 +8181,6 @@ dependencies = [
  "ui",
  "util",
  "workspace",
-]
-
-[[package]]
-name = "hkask-steer-core"
-version = "0.42.3"
-dependencies = [
- "log",
 ]
 
 [[package]]
@@ -8296,9 +8266,13 @@ dependencies = [
  "hkask-graph-widget",
  "hkask-kanban-widget",
  "hkask-media-widget",
- "hkask-scenarios-widget",
+ "hkask-types",
  "log",
  "serde",
+ "serde_json",
+ "theme",
+ "tracing",
+ "ui",
 ]
 
 [[package]]
@@ -10845,8 +10819,6 @@ dependencies = [
  "hkask-steer",
  "hkask-tool-invoker",
  "hkask-types",
- "hkask-viz-core",
- "kask_bridge",
  "log",
  "project",
  "serde_json",

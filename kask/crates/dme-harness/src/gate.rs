@@ -126,6 +126,8 @@ pub struct InputReceipt {
 pub struct GateReceipt {
     pub gate: String,
     pub harness: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gates_dir: Option<String>,
     pub form_sha256: String,
     pub measure_sha256: String,
     pub env_file: String,
@@ -445,12 +447,12 @@ pub fn run(request: &GateRequest) -> Result<Value> {
     if !env_file_bytes.ends_with(b"\n") {
         env_file_bytes.push(b'\n');
     }
-    crate::gguf_writer::write_new_file(&request.env_out, &env_file_bytes)?;
     let env_sha256 = hkask_types::hashing::sha256_bytes(&env_file_bytes);
     let result = eval(&form, &env)?;
     let receipt = GateReceipt {
         gate: request.gate.name().to_string(),
         harness: HARNESS_GATE.into(),
+        gates_dir: Some(request.gates_dir.display().to_string()),
         form_sha256,
         measure_sha256,
         env_file: request.env_out.display().to_string(),
@@ -461,7 +463,11 @@ pub fn run(request: &GateRequest) -> Result<Value> {
         max_depth: MAX_DEPTH,
     };
     let receipt_bytes = serde_json::to_vec_pretty(&receipt)?;
-    crate::gguf_writer::write_new_file(&request.receipt_out, &receipt_bytes)?;
+    crate::gguf_writer::write_new_file(&request.env_out, &env_file_bytes)?;
+    if let Err(err) = crate::gguf_writer::write_new_file(&request.receipt_out, &receipt_bytes) {
+        let _ = std::fs::remove_file(&request.env_out);
+        return Err(err.into());
+    }
     Ok(result)
 }
 
@@ -469,13 +475,26 @@ pub fn run(request: &GateRequest) -> Result<Value> {
 /// receipt. A hand-edited env, a changed input file, a changed gate form or a
 /// different result is a typed refusal.
 pub fn verify(receipt_path: &Path) -> Result<Value> {
+    verify_with_gates_dir(receipt_path, None)
+}
+
+/// Same as [`verify`], allowing an explicit `--gates-dir` override. When no
+/// override is given, prefers the `gates_dir` recorded in the receipt before
+/// falling back to [`default_gates_dir`].
+pub fn verify_with_gates_dir(
+    receipt_path: &Path,
+    gates_dir_override: Option<&Path>,
+) -> Result<Value> {
     let receipt: GateReceipt = serde_json::from_str(
         &std::fs::read_to_string(receipt_path)
             .with_context(|| format!("read gate receipt {}", receipt_path.display()))?,
     )
     .context("parse gate receipt")?;
     let gate = GateKind::parse(&receipt.gate)?;
-    let gates_dir = default_gates_dir();
+    let gates_dir = gates_dir_override
+        .map(Path::to_path_buf)
+        .or_else(|| receipt.gates_dir.as_deref().map(PathBuf::from))
+        .unwrap_or_else(default_gates_dir);
     let form_path = gates_dir.join(gate.form_file());
     let measure_path = gates_dir.join("dme-measure.jq");
     anyhow::ensure!(

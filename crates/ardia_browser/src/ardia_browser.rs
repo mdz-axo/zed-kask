@@ -2,9 +2,15 @@
 //!
 //! The browser surface itself is Ardia's `BrowserWindowView`; this crate does
 //! not reimplement the browser, toolbar, engine, or input forwarding.
+//!
+//! ## Reference Model Boundary
+//!
+//! **Project-local design** (`DIAG-ARCH-GPUI-ARDIA-001` in `DIAGRAMS_INDEX.md`:
+//! no published embedded-browser UI-host reference model is held in
+//! `zk-ref-open`). Isolating Ardia's `UiHost` / `BrowserWindowView` seam from
+//! Zed workspace items is constrained by Parnas/Ousterhout deep-module
+//! information hiding (`zk-ref-open`: `ousterhout-posd-deep-modules.md`).
 
-use std::cell::Cell;
-use std::rc::Rc;
 use std::sync::Arc;
 
 use anyhow::{Context as _, anyhow};
@@ -450,6 +456,7 @@ impl Render for ArdiaBrowserView {
     fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
         match &self.content {
             BrowserContent::Ready(browser) => div()
+                .track_focus(&self.focus_handle)
                 .size_full()
                 .relative()
                 .debug_selector(|| "ardia-browser-panel-content".into())
@@ -457,6 +464,7 @@ impl Render for ArdiaBrowserView {
                 .child(BrowserElement::new(browser.clone()).size_full())
                 .into_any_element(),
             BrowserContent::Unavailable(message) => div()
+                .track_focus(&self.focus_handle)
                 .size_full()
                 .items_center()
                 .justify_center()
@@ -466,9 +474,10 @@ impl Render for ArdiaBrowserView {
     }
 }
 
-/// Registers the shared center-pane browser actions for every workspace. In
-/// hosted mode the first window-bearing workspace also opens the browser item
-/// so the engine-hosted surface is visible without a manual command.
+/// Registers the shared center-pane browser actions and Murmur toolbar
+/// integration for every workspace. The browser pane stays closed on startup
+/// until the user explicitly opens it via `OpenArdiaBrowser` (status-bar
+/// Browser button or View → Browser).
 pub fn init(cx: &mut App) {
     let Some(host) = browser_host(cx).cloned() else {
         return;
@@ -495,8 +504,7 @@ pub fn init(cx: &mut App) {
             build_browser_view(&host, window, cx)
         },
     );
-    let auto_opened = Rc::new(Cell::new(false));
-    cx.observe_new(move |workspace: &mut Workspace, window, cx| {
+    cx.observe_new(|workspace: &mut Workspace, _window, _cx| {
         workspace.register_action(|workspace, action: &murmur::MurmurArdiaPage, window, cx| {
             let Some(host) = cx.try_global::<ArdiaBrowserHost>().cloned() else {
                 murmur::notify_error(workspace, "Murmur: the browser host is gone", cx);
@@ -520,13 +528,6 @@ pub fn init(cx: &mut App) {
                 cx,
             );
         });
-        let Some(window) = window else {
-            return;
-        };
-        if auto_opened.replace(true) {
-            return;
-        }
-        open_browser(workspace, window, cx);
     })
     .detach();
     register_murmur_toolbar(cx);
@@ -564,14 +565,6 @@ fn build_browser_view(
             cx,
         ),
     })
-}
-
-fn open_browser(workspace: &mut Workspace, window: &mut Window, cx: &mut Context<Workspace>) {
-    let Some(host) = browser_host(cx).cloned() else {
-        return;
-    };
-    let view = build_browser_view(&host, window, cx);
-    workspace.add_item_to_active_pane(Box::new(view), None, true, window, cx);
 }
 
 #[cfg(test)]
@@ -957,11 +950,14 @@ mod tests {
             .read_with(cx, |multi_workspace, _| multi_workspace.workspace().clone())
             .expect("inner workspace");
         cx.run_until_parked();
+        cx.refresh().expect("refresh workspace before opening");
+        cx.dispatch_action(OpenArdiaBrowser);
+        cx.run_until_parked();
 
         let (original_pane, browser_pane) = workspace.update_in(cx, |workspace, window, cx| {
             let browser = workspace
                 .item_of_type::<ArdiaBrowserView>(cx)
-                .expect("auto-opened browser item");
+                .expect("opened browser item");
             let original_pane = workspace.active_pane().clone();
             workspace.split_and_move(
                 original_pane.clone(),
@@ -1029,6 +1025,9 @@ mod tests {
         let workspace = window
             .read_with(cx, |multi_workspace, _| multi_workspace.workspace().clone())
             .expect("inner workspace");
+        cx.run_until_parked();
+        cx.refresh().expect("refresh workspace before opening");
+        cx.dispatch_action(OpenArdiaBrowser);
         cx.run_until_parked();
 
         workspace.update_in(cx, |workspace, window, cx| {
@@ -1191,26 +1190,21 @@ mod tests {
             init(cx);
         });
         let fake_fs = fs::FakeFs::new(cx.executor());
-        let first_project = project::Project::test(fake_fs.clone(), [], cx).await;
-        let second_project = project::Project::test(fake_fs, [], cx).await;
-        let _first_window =
-            cx.add_window(|window, cx| MultiWorkspace::test_new(first_project, window, cx));
-        let second_window =
-            cx.add_window(|window, cx| MultiWorkspace::test_new(second_project, window, cx));
-        let cx = &mut VisualTestContext::from_window(second_window.into(), cx);
-        let second_workspace = second_window
+        let project = project::Project::test(fake_fs, [], cx).await;
+        let window = cx.add_window(|window, cx| MultiWorkspace::test_new(project, window, cx));
+        let cx = &mut VisualTestContext::from_window(window.into(), cx);
+        let workspace = window
             .read_with(cx, |multi_workspace, _| multi_workspace.workspace().clone())
-            .expect("second inner workspace");
+            .expect("inner workspace");
         cx.run_until_parked();
 
-        second_workspace.read_with(cx, |workspace, cx| {
+        workspace.read_with(cx, |workspace, cx| {
             assert_eq!(workspace.active_pane().read(cx).items_len(), 0);
         });
-        cx.refresh()
-            .expect("refresh second workspace before dispatch");
+        cx.refresh().expect("refresh workspace before dispatch");
         cx.dispatch_action(ToggleFocus);
         cx.run_until_parked();
-        second_workspace.read_with(cx, |workspace, cx| {
+        workspace.read_with(cx, |workspace, cx| {
             assert_eq!(workspace.active_pane().read(cx).items_len(), 0);
         });
     }
@@ -1367,6 +1361,9 @@ mod tests {
         let cx = &mut VisualTestContext::from_window(window.into(), cx);
         cx.simulate_resize(gpui::size(gpui::px(1200.0), gpui::px(800.0)));
         cx.run_until_parked();
+        cx.refresh().expect("refresh workspace before opening");
+        cx.dispatch_action(OpenArdiaBrowser);
+        cx.run_until_parked();
         let workspace = window
             .read_with(cx, |multi_workspace, _| multi_workspace.workspace().clone())
             .expect("inner workspace");
@@ -1417,7 +1414,7 @@ mod tests {
     }
 
     #[gpui::test]
-    async fn browser_auto_opens_only_in_the_first_workspace(cx: &mut TestAppContext) {
+    async fn browser_does_not_auto_open_on_startup_and_opens_on_action(cx: &mut TestAppContext) {
         let (host, window_id, engine) = test_host();
         cx.update(|cx| {
             let settings_store = settings::SettingsStore::test(cx);
@@ -1434,27 +1431,40 @@ mod tests {
         let fake_fs = fs::FakeFs::new(cx.executor());
         let first_project = project::Project::test(fake_fs.clone(), [], cx).await;
         let second_project = project::Project::test(fake_fs, [], cx).await;
-        let (first, cx) =
-            cx.add_window_view(|window, cx| Workspace::test_new(first_project, window, cx));
-        cx.update(|_window, cx| init(cx));
-        let (second, cx) =
-            cx.add_window_view(|window, cx| Workspace::test_new(second_project, window, cx));
+        let first_window =
+            cx.add_window(|window, cx| MultiWorkspace::test_new(first_project, window, cx));
+        cx.update(init);
+        let second_window =
+            cx.add_window(|window, cx| MultiWorkspace::test_new(second_project, window, cx));
+        let cx = &mut VisualTestContext::from_window(first_window.into(), cx);
+        let first = first_window
+            .read_with(cx, |multi_workspace, _| multi_workspace.workspace().clone())
+            .expect("first inner workspace");
+        let second = second_window
+            .read_with(cx, |multi_workspace, _| multi_workspace.workspace().clone())
+            .expect("second inner workspace");
         cx.run_until_parked();
 
         first.read_with(cx, |workspace, cx| {
-            assert_eq!(workspace.active_pane().read(cx).items_len(), 1);
+            assert_eq!(workspace.active_pane().read(cx).items_len(), 0);
         });
         second.read_with(cx, |workspace, cx| {
             assert_eq!(workspace.active_pane().read(cx).items_len(), 0);
         });
 
-        cx.update(|window, cx| {
-            window.dispatch_action(
-                Box::new(murmur::MurmurArdiaPage {
-                    tab_id: "missing-tab".into(),
-                }),
-                cx,
-            );
+        cx.refresh().expect("refresh first workspace before open");
+        cx.dispatch_action(OpenArdiaBrowser);
+        cx.run_until_parked();
+
+        first.read_with(cx, |workspace, cx| {
+            assert_eq!(workspace.items_of_type::<ArdiaBrowserView>(cx).count(), 1);
+        });
+        second.read_with(cx, |workspace, cx| {
+            assert_eq!(workspace.active_pane().read(cx).items_len(), 0);
+        });
+
+        cx.dispatch_action(murmur::MurmurArdiaPage {
+            tab_id: "missing-tab".into(),
         });
         cx.run_until_parked();
     }

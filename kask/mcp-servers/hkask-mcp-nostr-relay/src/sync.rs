@@ -98,6 +98,7 @@ struct SyncAccumulator<'a> {
     gate: &'a Gate,
     modes: &'a BTreeMap<String, BTreeMap<PublicKey, AuthorSyncMode>>,
     events: BTreeSet<Event>,
+    event_relays: BTreeMap<EventId, BTreeSet<String>>,
     pages: BTreeMap<String, BTreeMap<PublicKey, PageStat>>,
     fetched_relays: BTreeSet<String>,
     max_seen: BTreeMap<(String, PublicKey), u64>,
@@ -160,6 +161,12 @@ impl SyncAccumulator<'_> {
                 }
                 for (author, total) in counts {
                     relay_pages.entry(author).or_default().total = Some(total);
+                }
+                for event in &relay_events {
+                    self.event_relays
+                        .entry(event.id)
+                        .or_default()
+                        .insert(relay_key.clone());
                 }
                 self.events.extend(relay_events);
             }
@@ -480,11 +487,9 @@ pub async fn run_with_options(
                     .or_default()
                     .push((author, count_filter));
             }
-            // Invariant: relay_key comes from connected.success — the same
-            // map filters_by_relay was built from — so the entry exists.
             filters_by_relay
-                .get_mut(&relay_key)
-                .expect("connected relay has a filter list")
+                .entry(relay_key.clone())
+                .or_default()
                 .push(mode.filter_for(author, since, options.max_events_per_sync));
         }
         if all_relays_connected && author_all_complete {
@@ -566,6 +571,7 @@ pub async fn run_with_options(
         gate,
         modes: &modes,
         events: BTreeSet::new(),
+        event_relays: BTreeMap::new(),
         pages: BTreeMap::new(),
         fetched_relays: BTreeSet::new(),
         max_seen: BTreeMap::new(),
@@ -655,12 +661,16 @@ pub async fn run_with_options(
                 );
             }
             if !filters.is_empty() {
-                // Invariant: mode keys are the string forms of RelayUrls
-                // parsed before entering the map, so re-parsing cannot fail.
-                followups.push((
-                    RelayUrl::parse(&relay_key).expect("mode key is a relay url"),
-                    filters,
-                ));
+                match RelayUrl::parse(&relay_key) {
+                    Ok(url) => followups.push((url, filters)),
+                    Err(error) => {
+                        tracing::warn!(
+                            relay = %relay_key,
+                            error = %error,
+                            "skipping followup sync for unparseable relay key"
+                        );
+                    }
+                }
             }
         }
         if followups.is_empty() {
@@ -691,17 +701,12 @@ pub async fn run_with_options(
     }
     client.shutdown().await;
 
-    // Per-relay success cursors: a relay returning from an outage resumes
-    // from its own last successful position, not another relay's.
-    for ((relay_key, author), ts) in &accumulator.max_seen {
-        let entry = sync_state.authors.entry(author.to_hex()).or_default();
-        entry.cursor_for(relay_key).record_success(Some(*ts));
-    }
-
     let SyncAccumulator {
         events,
+        event_relays,
         pages,
         fetched_relays,
+        max_seen,
         ..
     } = accumulator;
     report.fetched = events.len();
@@ -757,16 +762,49 @@ pub async fn run_with_options(
                 .get(&author.to_hex())
                 .is_some_and(|entry| !entry.complete)
         });
+    let mut admitted_max_by_relay_author: BTreeMap<(String, PublicKey), u64> = BTreeMap::new();
     for event in events {
         if gate.admit(PATH_SYNC, &event).is_err() {
             report.refused += 1;
             continue;
         }
         report.admitted += 1;
+        let author = event.pubkey;
+        let created_at = event.created_at.as_secs();
+        if let Some(relays) = event_relays.get(&event.id) {
+            for relay_key in relays {
+                admitted_max_by_relay_author
+                    .entry((relay_key.clone(), author))
+                    .and_modify(|max| *max = (*max).max(created_at))
+                    .or_insert(created_at);
+            }
+        }
         match relay.add_event(event).await {
             Ok(status) if status.is_success() => report.stored += 1,
             Ok(_) => report.not_stored += 1,
             Err(_) => report.invalid += 1,
+        }
+    }
+
+    // Per-relay success cursors: advance only when incremental paging completed
+    // without truncation/failure (GI-210) and clamp to the newest admitted
+    // timestamp for that specific relay so a rejected future-dated event on
+    // Relay A cannot be advanced by Relay B's admitted event (GI-209).
+    if !followup_failed {
+        for ((relay_key, author), ts) in &max_seen {
+            if incremental_truncated.contains(&(relay_key.clone(), *author)) {
+                continue;
+            }
+            let effective_ts = admitted_max_by_relay_author
+                .get(&(relay_key.clone(), *author))
+                .copied()
+                .map(|admitted| (*ts).min(admitted));
+            if let Some(effective_ts) = effective_ts {
+                let entry = sync_state.authors.entry(author.to_hex()).or_default();
+                entry
+                    .cursor_for(relay_key)
+                    .record_success(Some(effective_ts));
+            }
         }
     }
 

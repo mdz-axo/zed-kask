@@ -155,6 +155,9 @@ pub struct HealthSnapshot {
     /// empty window read as perfect instrument compliance would be the
     /// `unwrap_or(0)` trap).
     pub native_first_rate: Option<(f64, u64)>,
+    /// Rolling neuro-symbolic oracle receipt summary from
+    /// `RegulationLedger::neurosymbolic_summary`.
+    pub neurosymbolic_summary: crate::NeurosymbolicSummary,
 }
 
 /// Escalation alert emitted when a threshold is breached.
@@ -477,6 +480,7 @@ impl MetacognitionLoop {
         let regulation_health = ledger.regulation_health().await;
         let drift_alerts = self.sense_feedback_drift(&ledger).await;
         let native_first_rate = ledger.native_first_rate().await;
+        let neurosymbolic_summary = ledger.neurosymbolic_summary().await;
         drop(ledger); // release the read lock before acting
 
         let sensor_coverage = self.sensor_coverage.read().clone();
@@ -504,6 +508,7 @@ impl MetacognitionLoop {
             escalation_count: 0,
             metacognition_delivery_failures: 0,
             native_first_rate,
+            neurosymbolic_summary,
         };
 
         // ── Compare + Compute ──────────────────────────────────────────

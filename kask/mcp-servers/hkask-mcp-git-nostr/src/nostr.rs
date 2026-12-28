@@ -11,7 +11,6 @@ use hkask_mcp_nostr_client::server::{
     PublishGitPullRequestRequest, PublishGitPullRequestUpdateRequest, PublishGitStateRequest,
     ResolveGitRepositoryRequest,
 };
-use rmcp::handler::server::wrapper::Parameters;
 use serde_json::Value;
 
 #[derive(Clone)]
@@ -107,14 +106,13 @@ impl Nostr {
     }
 
     pub async fn resolve(&self, repository: &str) -> StringResult<ResolvedRepo> {
-        let response = self
+        let value = self
             .client
-            .nostr_resolve_git_repository(Parameters(ResolveGitRepositoryRequest {
+            .resolve_git_repository_value(ResolveGitRepositoryRequest {
                 repository: repository.to_string(),
-            }))
+            })
             .await
             .map_err(|error| error.to_string())?;
-        let value = parse_envelope(&response, "repository resolution")?;
         let coordinate = value
             .get("coordinate")
             .and_then(Value::as_str)
@@ -164,12 +162,11 @@ impl Nostr {
     }
 
     pub async fn fetch_events(&self, request: FetchEventsRequest) -> StringResult<Vec<Value>> {
-        let response = self
+        let value = self
             .client
-            .nostr_fetch_events(Parameters(request))
+            .fetch_events_value(request)
             .await
             .map_err(|error| error.to_string())?;
-        let value = parse_envelope(&response, "event query")?;
         Ok(value
             .get("events")
             .and_then(Value::as_array)
@@ -181,12 +178,12 @@ impl Nostr {
         &self,
         request: PublishGitAnnouncementRequest,
     ) -> StringResult<PublishOutcome> {
-        let response = self
+        let value = self
             .client
-            .nostr_publish_git_announcement(Parameters(request))
+            .publish_git_announcement_value(request)
             .await
             .map_err(|error| error.to_string())?;
-        parse_publish(&response, "announcement")
+        PublishOutcome::from_value(value)
     }
 
     pub async fn publish_state(
@@ -203,65 +200,49 @@ impl Nostr {
             head_branch,
             visibility_escalation: false,
         };
-        let response = self
+        let value = self
             .client
-            .nostr_publish_git_state(Parameters(request))
+            .publish_git_state_value(request)
             .await
             .map_err(|error| error.to_string())?;
-        parse_publish(&response, "state")
+        PublishOutcome::from_value(value)
     }
 
     pub async fn publish_pr(
         &self,
         request: PublishGitPullRequestRequest,
     ) -> StringResult<PublishOutcome> {
-        let response = self
+        let value = self
             .client
-            .nostr_publish_git_pull_request(Parameters(request))
+            .publish_git_pull_request_value(request)
             .await
             .map_err(|error| error.to_string())?;
-        parse_publish(&response, "pull request")
+        PublishOutcome::from_value(value)
     }
 
     pub async fn publish_pr_update(
         &self,
         request: PublishGitPullRequestUpdateRequest,
     ) -> StringResult<PublishOutcome> {
-        let response = self
+        let value = self
             .client
-            .nostr_publish_git_pull_request_update(Parameters(request))
+            .publish_git_pull_request_update_value(request)
             .await
             .map_err(|error| error.to_string())?;
-        parse_publish(&response, "pull request update")
+        PublishOutcome::from_value(value)
     }
 
     pub async fn publish_patch(
         &self,
         request: PublishGitPatchRequest,
     ) -> StringResult<PublishOutcome> {
-        let response = self
+        let value = self
             .client
-            .nostr_publish_git_patch(Parameters(request))
+            .publish_git_patch_value(request)
             .await
             .map_err(|error| error.to_string())?;
-        parse_publish(&response, "patch")
+        PublishOutcome::from_value(value)
     }
-}
-
-fn parse_publish(response: &str, label: &str) -> StringResult<PublishOutcome> {
-    let value = parse_envelope(response, label)?;
-    if let Some(error) = value.get("error").and_then(Value::as_str) {
-        return Err(format!("{label}: {error}"));
-    }
-    PublishOutcome::from_value(value)
-}
-
-/// `execute_tool` wraps successful payloads as `{content: ...}` and failures
-/// as `{error, kind}`. Unwrap the success envelope before reading fields.
-fn parse_envelope(response: &str, label: &str) -> StringResult<Value> {
-    let value: Value = serde_json::from_str(response)
-        .map_err(|error| format!("{label} response was not JSON: {error}"))?;
-    Ok(value.get("content").cloned().unwrap_or(value))
 }
 
 fn string_array(value: Option<&Value>) -> Vec<String> {

@@ -136,7 +136,7 @@ fn main() {
     code.push_str("pub(crate) static SHIPPED_SKILL_SEED_ENTRIES: &[(&str, &str)] = &[\n");
     for (name, path) in &entries {
         let abs = path.to_str().expect("UTF-8 SKILL.md path");
-        code.push_str(&format!("    (\"{name}\", include_str!(\"{abs}\")),\n"));
+        code.push_str(&format!("    ({name:?}, include_str!({abs:?})),\n"));
     }
     code.push_str("];\n");
 
@@ -179,11 +179,9 @@ fn main() {
 ",
     );
     for (rel, path) in &template_entries {
+        let rel_posix = rel.replace('\\', "/");
         let abs = path.to_str().expect("UTF-8 template path");
-        template_code.push_str(&format!(
-            "    (\"{rel}\", include_str!(\"{abs}\")),
-"
-        ));
+        template_code.push_str(&format!("    ({rel_posix:?}, include_str!({abs:?})),\n"));
     }
     template_code.push_str(
         "];

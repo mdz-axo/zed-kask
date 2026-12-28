@@ -35,6 +35,19 @@
 //!   compression path wired into the agent turn loop)
 //! - `crates/agent` (`SpilloverVault` + `read_file` bounded slice resolution
 //!   over `kask://spillover/<blake3>` handles)
+//!
+//! ## Reference models
+//!
+//! - **Term-specificity & TF-IDF weighting (`word_rank`):** Spärck Jones (1972),
+//!   *A Statistical Interpretation of Term Specificity and Its Application in
+//!   Retrieval* (`doi:10.1108/eb026526`), and Salton & Buckley (1988),
+//!   *Term-Weighting Approaches in Automatic Text Retrieval*
+//!   (`doi:10.1016/0306-4573(88)90021-0`).
+//! - **Greedy marginal-utility / diversity-aware selection (`flashrank`):**
+//!   Carbonell & Goldstein (1998), *The Use of MMR, Diversity-Based Reranking
+//!   for Reordering Documents and Producing Summaries* (`doi:10.1145/290941.291025`).
+//! - **JSON array elision (`structured_json_array`) & `SpilloverVault`:**
+//!   project-local engineering designs (unanchored in `zk-ref-open`).
 
 pub(crate) mod algorithms;
 pub mod engine;

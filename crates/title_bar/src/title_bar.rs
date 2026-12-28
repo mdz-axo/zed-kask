@@ -387,23 +387,26 @@ impl Render for TitleBar {
         );
 
         if show_menus {
-            self.platform_titlebar.update(cx, |this, _| {
-                this.set_button_layout(button_layout);
-                this.set_children(
-                    self.application_menu
-                        .clone()
-                        .map(|menu| menu.into_any_element()),
-                );
-            });
-
             let height = platform_title_bar_height(window);
-            let title_bar_color = self.platform_titlebar.update(cx, |platform_titlebar, cx| {
-                platform_titlebar.title_bar_color(window, cx)
-            });
+            let (title_bar_color, platform_titlebar) =
+                self.platform_titlebar.update(cx, |this, cx| {
+                    this.set_button_layout(button_layout);
+                    let color = this.title_bar_color(window, cx);
+                    let element = this
+                        .render_with_children(
+                            self.application_menu
+                                .clone()
+                                .map(|menu| menu.into_any_element()),
+                            window,
+                            cx,
+                        )
+                        .into_any_element();
+                    (color, element)
+                });
 
             v_flex()
                 .w_full()
-                .child(self.platform_titlebar.clone().into_any_element())
+                .child(platform_titlebar)
                 .child(
                     h_flex()
                         .bg(title_bar_color)
@@ -415,11 +418,11 @@ impl Render for TitleBar {
                 )
                 .into_any_element()
         } else {
-            self.platform_titlebar.update(cx, |this, _| {
+            self.platform_titlebar.update(cx, |this, cx| {
                 this.set_button_layout(button_layout);
-                this.set_children(children);
-            });
-            self.platform_titlebar.clone().into_any_element()
+                this.render_with_children(children, window, cx)
+                    .into_any_element()
+            })
         }
     }
 }
@@ -492,6 +495,9 @@ impl TitleBar {
             }
             titlebar
         });
+        subscriptions.push(cx.observe(&platform_titlebar, |_, _, cx| {
+            cx.notify();
+        }));
 
         let this = Self {
             platform_titlebar,

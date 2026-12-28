@@ -8,9 +8,9 @@
 //! - Runs strictly inside the editor process: never exposed as an MCP tool,
 //!   never stored in the unencrypted loopback LMDB relay (`hkask-mcp-nostr-relay`),
 //!   and never injected into Steer/LLM context.
-//! - Local persistence uses a SQLCipher-encrypted SQLite database
-//!   (`{data_dir}/nostr-dm/messages.db`) keyed with the operator's keychain
-//!   password (`NOSTR_PASSWORD_CREDENTIAL_URL`).
+//! - Local persistence uses a per-identity SQLCipher-encrypted SQLite database
+//!   (`{data_dir}/nostr-dm/messages-{pubkey_hex}.db`) keyed with the operator's
+//!   keychain password (`NOSTR_PASSWORD_CREDENTIAL_URL`).
 //! - Sending a DM always requires explicit operator confirmation via a native
 //!   editor prompt (never bypassed by `kask.nostr.autopublish`).
 
@@ -310,10 +310,10 @@ pub fn unwrap_nip17_dm(my_keys: &Keys, wrap: &Event) -> Result<Option<DmMessage>
     }))
 }
 
-fn dm_db_path() -> PathBuf {
+fn dm_db_path_for_pubkey(pubkey: &PublicKey) -> PathBuf {
     crate::resolve_data_dir()
         .join("nostr-dm")
-        .join("messages.db")
+        .join(format!("messages-{}.db", pubkey.to_hex()))
 }
 
 fn is_public_wss_relay(raw: &str) -> bool {
@@ -401,14 +401,14 @@ impl DmResources {
         }
     }
 
-    fn db_path(&self) -> PathBuf {
+    fn db_path(&self, _pubkey: &PublicKey) -> PathBuf {
         #[cfg(test)]
         {
             self.db_path.clone()
         }
         #[cfg(not(test))]
         {
-            dm_db_path()
+            dm_db_path_for_pubkey(_pubkey)
         }
     }
 
@@ -469,8 +469,8 @@ async fn load_keys_and_passphrase() -> Result<(Keys, Zeroizing<String>), String>
 
 /// Load locally stored DM threads from the SQLCipher database (zero network calls).
 pub async fn load_local_threads() -> Result<Vec<DmThreadSummary>, String> {
-    let (_, password) = load_keys_and_passphrase().await?;
-    let path = dm_db_path();
+    let (keys, password) = load_keys_and_passphrase().await?;
+    let path = dm_db_path_for_pubkey(&keys.public_key());
     if !path.exists() {
         return Ok(Vec::new());
     }
@@ -480,8 +480,8 @@ pub async fn load_local_threads() -> Result<Vec<DmThreadSummary>, String> {
 
 /// Load locally stored messages for a specific peer (zero network calls).
 pub async fn load_local_messages(peer_pubkey_hex: String) -> Result<Vec<DmMessage>, String> {
-    let (_, password) = load_keys_and_passphrase().await?;
-    let path = dm_db_path();
+    let (keys, password) = load_keys_and_passphrase().await?;
+    let path = dm_db_path_for_pubkey(&keys.public_key());
     if !path.exists() {
         return Ok(Vec::new());
     }
@@ -490,8 +490,9 @@ pub async fn load_local_messages(peer_pubkey_hex: String) -> Result<Vec<DmMessag
 }
 
 /// Fetch `kind: 1059` NIP-59 gift wraps for the configured identity from
-/// `kask.nostr.seed_relays`, unwrap NIP-17 `kind: 14` messages inside the editor,
-/// and store them in the SQLCipher database.
+/// `kask.nostr.seed_relays` plus the identity's advertised NIP-17 `kind: 10050`
+/// DM inbox relays, unwrap NIP-17 `kind: 14` messages inside the editor, and
+/// store them in the identity-scoped SQLCipher database.
 pub async fn sync_dms(cx: &mut AsyncApp) -> Result<DmSyncReport, String> {
     let seed_relays = DmResources::seed_relays(cx)?;
     let relays: Vec<String> = seed_relays
@@ -510,12 +511,60 @@ pub async fn sync_dms(cx: &mut AsyncApp) -> Result<DmSyncReport, String> {
     let (keys, password) = resources.load_identity().await?;
     let client = resources.client_with_signer(keys.clone());
     let mut failed_relays = Vec::new();
+    let mut connected_relays: Vec<String> = Vec::new();
     for relay in &relays {
-        if let Err(err) = client.add_relay(relay.as_str()).await {
-            failed_relays.push(format!("{relay}: {err}"));
+        let normalized = relay.trim_end_matches('/').to_string();
+        if connected_relays
+            .iter()
+            .any(|seen| seen.eq_ignore_ascii_case(&normalized))
+        {
+            continue;
+        }
+        match client.add_relay(relay.as_str()).await {
+            Ok(_) => connected_relays.push(normalized),
+            Err(err) => failed_relays.push(format!("{relay}: {err}")),
         }
     }
     client.connect().await;
+
+    // Discover the local identity's own NIP-17 `kind: 10050` DM inbox relays
+    // on the connected seed relays and add any distinct inbox relays so
+    // messages delivered there are not missed.
+    let inbox_filter = Filter::new()
+        .kind(Kind::Custom(DM_INBOX_RELAYS_KIND))
+        .author(keys.public_key())
+        .limit(4);
+    let inbox_fetch = client
+        .fetch_events(inbox_filter)
+        .timeout(Duration::from_secs(5));
+    #[cfg(test)]
+    let inbox_fetch = match resources.fetch_max_events {
+        Some(max) => inbox_fetch.max_events(max),
+        None => inbox_fetch,
+    };
+    if let Ok(list) = inbox_fetch.await {
+        let collected: Vec<Event> = list.into_iter().collect();
+        let own_inbox_relays = extract_dm_inbox_relays(&collected);
+        let mut added_inbox = false;
+        for relay in own_inbox_relays {
+            if connected_relays
+                .iter()
+                .any(|seen| seen.eq_ignore_ascii_case(&relay))
+            {
+                continue;
+            }
+            match client.add_relay(relay.as_str()).await {
+                Ok(_) => {
+                    connected_relays.push(relay);
+                    added_inbox = true;
+                }
+                Err(err) => failed_relays.push(format!("{relay}: {err}")),
+            }
+        }
+        if added_inbox {
+            client.connect().await;
+        }
+    }
 
     // Page backwards with `until` until a short page. A single 100-event
     // window can never reach gift wraps older than the newest page.
@@ -568,7 +617,7 @@ pub async fn sync_dms(cx: &mut AsyncApp) -> Result<DmSyncReport, String> {
     }
     client.disconnect().await;
 
-    let store = DmStore::open(&resources.db_path(), &password)?;
+    let store = DmStore::open(&resources.db_path(&keys.public_key()), &password)?;
     let fetched_wraps = events.len();
     let mut newly_stored = 0usize;
     for wrap in events.iter() {
@@ -956,7 +1005,7 @@ async fn send_dm_with_detail(
         content,
         outgoing: true,
     };
-    let store = DmStore::open(&resources.db_path(), &password)?;
+    let store = DmStore::open(&resources.db_path(&keys.public_key()), &password)?;
     store.insert(&message, Some(&recipient_wrap.id.to_hex()))?;
     #[cfg(test)]
     resources.trace.record("stored");

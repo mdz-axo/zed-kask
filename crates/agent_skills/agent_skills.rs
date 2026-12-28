@@ -1655,6 +1655,29 @@ pub async fn write_skill_to_disk(
     body: &str,
     disable_model_invocation: bool,
 ) -> Result<PathBuf> {
+    write_skill_to_disk_with_metadata(
+        fs,
+        skills_dir,
+        name,
+        description,
+        body,
+        disable_model_invocation,
+        &[],
+        None,
+    )
+    .await
+}
+
+pub async fn write_skill_to_disk_with_metadata(
+    fs: &dyn Fs,
+    skills_dir: &Path,
+    name: &str,
+    description: &str,
+    body: &str,
+    disable_model_invocation: bool,
+    dependencies: &[String],
+    audience: Option<&str>,
+) -> Result<PathBuf> {
     // zed-kask: D1 — reserved (core) skill names cannot be used by user-authored skills.
     if is_reserved_skill_name(name) {
         anyhow::bail!(
@@ -1678,7 +1701,14 @@ pub async fn write_skill_to_disk(
         }
     }
 
-    let content = format_skill_file(name, description, body, disable_model_invocation)?;
+    let content = format_skill_file_with_metadata(
+        name,
+        description,
+        body,
+        disable_model_invocation,
+        dependencies,
+        audience,
+    )?;
 
     fs.create_dir(&skill_dir)
         .await
@@ -1713,13 +1743,24 @@ pub fn format_skill_file(
     body: &str,
     disable_model_invocation: bool,
 ) -> Result<String> {
+    format_skill_file_with_metadata(name, description, body, disable_model_invocation, &[], None)
+}
+
+pub fn format_skill_file_with_metadata(
+    name: &str,
+    description: &str,
+    body: &str,
+    disable_model_invocation: bool,
+    dependencies: &[String],
+    audience: Option<&str>,
+) -> Result<String> {
     let metadata = SkillMetadata {
         name: name.to_string(),
         description: description.to_string(),
         disable_model_invocation,
-        dependencies: Vec::new(),
+        dependencies: dependencies.to_vec(),
         core: false,
-        audience: None,
+        audience: audience.map(str::to_string),
     };
     let frontmatter = serde_yaml_ng::to_string(&metadata)
         .context("failed to serialize skill frontmatter as YAML")?;

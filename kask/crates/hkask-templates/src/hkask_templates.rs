@@ -1,3 +1,4 @@
+#![forbid(unsafe_code)]
 //! Unified MiniJinja template registry for hKask and zed-kask.
 //!
 //! Consolidates template root resolution, path-traversal defense, line-ending
@@ -5,6 +6,15 @@
 //! with `mtime` invalidation (including tracked `{% include %}` fragments,
 //! zero `Box::leak`), and explicit `Strict` / `Lenient` undefined-variable
 //! policies.
+//!
+//! ## Reference models
+//!
+//! - **Template syntax & rendering:** Jinja2 template dialect as implemented
+//!   by the workspace-pinned `minijinja` crate.
+//! - **Contract header syntax & `[inference]` splitting:** TOML v1.0.0
+//!   (`contract.input` / `contract.output` terminated by a lone `---` line);
+//!   the `[inference]` frontmatter protocol itself is a project-local design
+//!   (unanchored in `zk-ref-open`).
 
 use std::borrow::Cow;
 use std::collections::HashMap;

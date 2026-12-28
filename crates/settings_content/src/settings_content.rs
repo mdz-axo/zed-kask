@@ -1768,6 +1768,11 @@ pub struct KaskSecuritySettingsContent {
     /// reference them. Default `false`.
     #[serde(default)]
     pub ifc_provenance_prototype: Option<bool>,
+    /// Per-sink IFC rollout modes (`off`, `observe`, `enforce`), keyed by
+    /// snake_case sink name (e.g. `"file_write_outside_roots": "observe"`).
+    /// Unconfigured sinks default to `observe`.
+    #[serde(default)]
+    pub ifc_sink_rollout: Option<HashMap<String, String>>,
 }
 
 /// Nostr configuration (the `"kask.nostr"` section in settings.json).

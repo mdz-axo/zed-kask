@@ -115,10 +115,14 @@ impl NostrViewer {
         let (attachments, previews) = media_index_of(&rows);
         self.media_attachments = attachments;
         self.media_previews = previews;
-        self.video_widgets.retain(|id, _| ids.contains(id));
+        let retain_by_base_id = |id: &String| {
+            let base_id = id.split_once('#').map_or(id.as_str(), |(base, _)| base);
+            ids.contains(base_id)
+        };
+        self.video_widgets.retain(|id, _| retain_by_base_id(id));
         self.article_markdowns.retain(|id, _| ids.contains(id));
-        self.fetched_images.retain(|id, _| ids.contains(id));
-        self.image_requests.retain(|id, _| ids.contains(id));
+        self.fetched_images.retain(|id, _| retain_by_base_id(id));
+        self.image_requests.retain(|id, _| retain_by_base_id(id));
         if self.tab == ViewerTab::Timeline
             && self
                 .selected
@@ -562,13 +566,16 @@ impl NostrViewer {
         let widget = cx.new(|cx| {
             let mut widget =
                 MediaWidget::new(MediaRef::new(SharedString::from(url), MediaKind::Video), cx);
-            widget.set_stream_max_height(stream_max_height);
+            widget.set_stream_max_height(stream_max_height, cx);
             widget.load(cx);
             widget
         });
         // The row may have left the archive/Following union while the player
-        // was loading; do not resurrect it.
-        if !self.media_attachments.contains_key(&id) {
+        // was loading; do not resurrect it. Secondary media attachments key
+        // video widgets as `"{event_id}#media-{ix}"`, while `media_attachments`
+        // is keyed by the base `event_id` (GI-238).
+        let base_id = id.split_once('#').map_or(id.as_str(), |(base, _)| base);
+        if !self.media_attachments.contains_key(base_id) {
             return;
         }
         self.video_widgets.insert(id, widget);
@@ -651,7 +658,7 @@ impl NostrViewer {
                     MediaRef::new(SharedString::from(path), MediaKind::Video),
                     cx,
                 );
-                widget.set_stream_max_height(stream_max_height);
+                widget.set_stream_max_height(stream_max_height, cx);
                 widget.load(cx);
                 widget
             });

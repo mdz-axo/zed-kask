@@ -519,10 +519,16 @@ where
                     tokio::time::timeout(remaining, future).await
                 }) {
                     Ok(result) => result,
-                    Err(_elapsed) => Err(KeychainError::Timeout {
-                        key: worker_key,
-                        timeout_secs: timeout.as_secs(),
-                    }),
+                    Err(_elapsed) => {
+                        // Poison the keyring session epoch before releasing `_hold`
+                        // so the next waiter never reuses a wedged session even if
+                        // the caller was dropped or called `delete_by_url_async` (GI-180).
+                        poison_keyring_epoch();
+                        Err(KeychainError::Timeout {
+                            key: worker_key,
+                            timeout_secs: timeout.as_secs(),
+                        })
+                    }
                 };
                 let _ = reply.send(output);
                 // `_hold` drops here: the lane hands off to the next waiter.

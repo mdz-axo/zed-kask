@@ -7,7 +7,7 @@ dependencies: [hypothesis-framer, falsifiability, experimental-design, grounding
 
 # Hypothesis Testing
 
-Hypothesis testing is the one end-to-end scientific inquiry lifecycle in zed-kask. It composes the skills and instruments that own each phase; it never reimplements their methods. The operator remains principal investigator: holding the question, judgment and veto. The experimentation MCP server is the sealed registry and lab notebook, never the executor.
+Hypothesis testing is the one end-to-end scientific inquiry lifecycle in zed-kask. It composes the skills and instruments that own each phase; it never reimplements their methods. The operator remains principal investigator: holding the question, judgment and veto. The experimentation MCP server is the sealed registry and lab notebook (plus optional bounded explicit-message inference dispatch via `experiment_dispatch`), never the domain executor.
 
 ## Goal responsibilities
 
@@ -17,7 +17,7 @@ Keep scientific findings and the human judgment of the research goal separate. N
 ## Reference models
 
 - Experimentation registry contract (`kask/docs/research/experimentation-reference-model.md`) — preregistered lifecycle (`Proposed -> Running -> Resolved`), baseline-only pre-seal headroom check, held-out final evaluation disjointness, and checked budget ceiling.
-- Formal Lean spec pin: `kask/lean/experimentation_invariants.lean` (pinned Lean 4.34.0, with `experimentation_invariants_negative_control.lean`) proves `resolved_is_absorbing`, `recordFitness_preserves_invariants`, and `recordFinalEval_preserves_invariants`.
+- Formal Lean spec pin: `kask/lean/experimentation_invariants.lean` (pinned Lean 4.34.0, with `experimentation_invariants_negative_control.lean`) proves `resolved_is_absorbing`, `recordFitness_preserves_invariants`, `recordFinalEval_preserves_invariants`, and `reserveDispatch_preserves_invariants`.
 
 ## Pipeline and ownership
 
@@ -27,14 +27,14 @@ Keep scientific findings and the human judgment of the research goal separate. N
 - `falsifiability`: admissibility, rivals, counterfactuals, falsifiers and discrimination matrix.
 - `experimental-design`: `HypothesisSpec`, materially different candidate designs, assessment against design constraints, the selected versioned `DesignSpec` with precision, analysis and stopping, executor binding and `FindingsSpec` interpretation.
 - Domain executor: measurements and report references. Physical, biological and human-subject work remains human-operated.
-- Experimentation server: eight-tool registry (`experiment_propose`, `variant_register`, `experiment_seal`, `fitness_record`, `final_evaluation_record`, `selection_record`, `lineage_read`, `population_query`).
+- Experimentation server: ten-tool registry (`experiment_propose`, `variant_register`, `experiment_seal`, `fitness_record`, `final_evaluation_record`, `selection_record`, `lineage_read`, `population_query`, `experiment_dispatch`, `experiment_dispatch_receipt`).
 - `grounding-verify`: claims/source audit and material omissions.
 - Gemba walk: human-chaired disposition and adoption.
 
 ## When to Use
 
 - A real scientific hypothesis should move through framing, discriminating design, preregistration, measurement, findings audit and human review.
-- A compatible scientific experiment needs the eight-tool experimentation registry used without losing scientific meaning.
+- A compatible scientific experiment needs the ten-tool experimentation registry used without losing scientific meaning.
 - An inquiry must coordinate a domain executor and preserve real report references, design lineage and deviations.
 
 ## When NOT to Use

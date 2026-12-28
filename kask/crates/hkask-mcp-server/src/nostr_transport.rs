@@ -16,7 +16,7 @@
 
 use std::fmt;
 use std::io;
-use std::net::{IpAddr, SocketAddr};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::pin::Pin;
 use std::sync::{Arc, OnceLock};
 use std::task::{Context, Poll};
@@ -46,6 +46,38 @@ pub fn relay_url_has_credentials(url: &nostr_sdk::prelude::RelayUrl) -> bool {
         .next()
         .unwrap_or_default();
     authority.contains('@')
+}
+
+/// True when an IPv4 address is a globally routable public address.
+#[must_use]
+pub fn is_public_ipv4(ip: Ipv4Addr) -> bool {
+    hkask_types::net_guard::is_public_ipv4(ip)
+}
+
+/// True when an IPv6 address is publicly routable and not a NAT64-synthesized
+/// address (which can bridge to private IPv4 destinations).
+#[must_use]
+pub fn is_public_ipv6(ip: Ipv6Addr) -> bool {
+    hkask_types::net_guard::is_public_ipv6(ip) && !hkask_types::net_guard::is_nat64_ipv6(ip)
+}
+
+/// True when a domain name is a public FQDN (rejects single-label names that
+/// resolve through local search domains).
+#[must_use]
+pub fn is_public_domain(name: &str) -> bool {
+    hkask_types::net_guard::is_public_fqdn(name)
+}
+
+/// True when the relay URL's literal host is outside this machine and private
+/// networks (including NAT64 IPv6 and single-label local domains).
+#[must_use]
+pub fn relay_host_is_public(url: &nostr_sdk::prelude::RelayUrl) -> bool {
+    match url.host() {
+        Some(url::Host::Domain(name)) => is_public_domain(name),
+        Some(url::Host::Ipv4(ip)) => is_public_ipv4(ip),
+        Some(url::Host::Ipv6(ip)) => is_public_ipv6(ip),
+        None => false,
+    }
 }
 
 /// How a relay hostname is resolved before the guarded connection.

@@ -482,6 +482,18 @@ pub fn interleave_ranked_batches(
     if limit == 0 || batches.is_empty() {
         return Vec::new();
     }
+    // Map each unique text digest to its highest-authority (lowest batch index)
+    // hit so a higher-ranked duplicate in a lower-authority source (e.g. Corpus
+    // #1 vs Curator #8) still emits at that slot with Curator provenance and is
+    // never dropped when `limit` truncates the earlier batch.
+    let mut authority_hit: std::collections::HashMap<[u8; 32], &FederatedHit> =
+        std::collections::HashMap::new();
+    for batch in &batches {
+        for hit in &batch.hits {
+            let digest = *blake3::hash(hit.text.as_bytes()).as_bytes();
+            authority_hit.entry(digest).or_insert(hit);
+        }
+    }
     let mut cursors = vec![0_usize; batches.len()];
     let mut seen = HashSet::new();
     let mut fused = Vec::with_capacity(limit);
@@ -489,12 +501,13 @@ pub fn interleave_ranked_batches(
         let mut progressed = false;
         for (batch_index, batch) in batches.iter().enumerate() {
             while cursors[batch_index] < batch.hits.len() {
-                let mut hit = batch.hits[cursors[batch_index]].clone();
+                let candidate = &batch.hits[cursors[batch_index]];
                 cursors[batch_index] += 1;
-                let digest = *blake3::hash(hit.text.as_bytes()).as_bytes();
+                let digest = *blake3::hash(candidate.text.as_bytes()).as_bytes();
                 if !seen.insert(digest) {
                     continue;
                 }
+                let mut hit = (*authority_hit.get(&digest).unwrap_or(&candidate)).clone();
                 hit.fused_rank = fused.len() + 1;
                 fused.push(hit);
                 progressed = true;

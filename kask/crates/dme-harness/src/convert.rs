@@ -263,8 +263,8 @@ fn read_f32s(path: &Path, expect: usize) -> Result<Vec<f32>> {
         .map(|c| f32::from_le_bytes(*c))
         .collect();
     anyhow::ensure!(
-        vals.len() >= expect,
-        "capture {} holds {} f32s, expected at least {expect}",
+        vals.len() == expect,
+        "capture {} holds {} f32s, expected exactly {expect}",
         path.display(),
         vals.len()
     );

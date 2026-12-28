@@ -751,21 +751,68 @@ impl<K: Clone + Eq> ConfirmArm<K> {
     }
 }
 
+/// Narrow settings projection for `kask.media.stream_max_height`.
+///
+/// Decouples `media_panel` from the 45k-LOC `kask_bridge` crate while reading
+/// the same layered `SettingsContent` value and shared default.
+#[derive(Clone, Debug, settings::RegisterSetting)]
+struct MediaStreamSettings {
+    stream_max_height: u32,
+}
+
+impl settings::Settings for MediaStreamSettings {
+    fn from_settings(s: &settings::SettingsContent) -> Self {
+        Self {
+            stream_max_height: s
+                .kask
+                .as_ref()
+                .and_then(|k| k.media.as_ref())
+                .and_then(|m| m.stream_max_height)
+                .unwrap_or(hkask_media::media_limits::DEFAULT_STREAM_MAX_HEIGHT),
+        }
+    }
+}
+
 /// Apply the operator's media settings to a shared widget before use.
 ///
 /// The widget is shared across surfaces, so the setting is re-applied on each
 /// render; a settings change takes effect on the next stream load.
 fn apply_media_widget_settings(widget: &Entity<hkask_media_widget::MediaWidget>, cx: &mut App) {
     let stream_max_height = if cx.try_global::<SettingsStore>().is_some() {
-        kask_bridge::KaskSettings::get_global(cx)
-            .media
-            .stream_max_height
+        MediaStreamSettings::get_global(cx).stream_max_height
     } else {
         hkask_media::media_limits::DEFAULT_STREAM_MAX_HEIGHT
     };
-    widget.update(cx, |widget, _cx| {
-        widget.set_stream_max_height(stream_max_height);
+    widget.update(cx, |widget, cx| {
+        widget.set_stream_max_height(stream_max_height, cx);
     });
+}
+
+#[cfg(test)]
+mod media_stream_settings_tests {
+    use super::MediaStreamSettings;
+    use settings::{KaskMediaSettingsContent, KaskSettingsContent, Settings as _, SettingsContent};
+
+    #[test]
+    fn defaults_to_shared_stream_max_height_and_reads_override() {
+        let default = MediaStreamSettings::from_settings(&SettingsContent::default());
+        assert_eq!(
+            default.stream_max_height,
+            hkask_media::media_limits::DEFAULT_STREAM_MAX_HEIGHT
+        );
+
+        let custom = MediaStreamSettings::from_settings(&SettingsContent {
+            kask: Some(KaskSettingsContent {
+                media: Some(KaskMediaSettingsContent {
+                    stream_max_height: Some(1080),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            }),
+            ..Default::default()
+        });
+        assert_eq!(custom.stream_max_height, 1080);
+    }
 }
 
 pub struct MediaViewer {
@@ -1416,7 +1463,7 @@ impl MediaViewer {
     /// suspend/release the selected media widget when refreshing Media, and
     /// reload the active mode's data from its source.
     fn refresh(&mut self, cx: &mut Context<Self>) {
-        hkask_viz_core::clear_widget_cache();
+        hkask_media_widget::clear_media_widget_cache();
         match self.active_tab {
             ViewerTab::Workspace => {
                 if let Some(transcript) = self.transcript.as_ref() {
@@ -1590,7 +1637,7 @@ impl MediaViewer {
         // entity so the edit toolbar can reach its playback clock and trim
         // marks; selection changes suspend before resolving the next identity.
         if self.media_widget_body.as_deref() != Some(asset.body.as_str()) {
-            match hkask_viz_core::shared_media_widget(&asset.body, window, cx) {
+            match hkask_media_widget::shared_media_widget(&asset.body, window, cx) {
                 Some(widget) => {
                     self.media_widget = Some(widget);
                     self.media_widget_body = Some(asset.body.clone());

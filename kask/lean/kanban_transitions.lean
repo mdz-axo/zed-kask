@@ -10,9 +10,11 @@ This file proves:
 1. `taskMove_preserves_done_gate`: on a verification-gated board
    (`doneRequiresVerification = true`), `taskMove` preserves the invariant that
    every task in `.done` has `verified = true`.
-2. `taskVerify_preserves_done_gate`: `taskVerify` preserves the Done-gate
+2. `taskMove_preserves_done_wip`: when `doneWipLimit = some L`, `taskMove`
+   preserves `countDone tasks ≤ L`.
+3. `taskVerify_preserves_done_gate`: `taskVerify` preserves the Done-gate
    invariant (sets `verified := true` when moving to `.done`).
-3. `taskVerify_preserves_done_wip`: when `doneWipLimit = some L`, `taskVerify`
+4. `taskVerify_preserves_done_wip`: when `doneWipLimit = some L`, `taskVerify`
    preserves `countDone tasks ≤ L`.
 
 Check: `lean_check` on this file (pinned Lean 4.34.0); the paired
@@ -54,11 +56,23 @@ def WipHolds (p : BoardPolicy) (ts : List Task) : Prop :=
 def updateTask (ts : List Task) (id : Nat) (f : Task → Task) : List Task :=
   ts.map (fun t => if t.id == id then f t else t)
 
-/-- Pure `task_move` transition: refuses `.done` when `doneRequiresVerification = true`. -/
+/-- Whether entering `.done` respects `doneWipLimit`. -/
+def withinDoneWip (p : BoardPolicy) (ts : List Task) : Bool :=
+  match p.doneWipLimit with
+  | none => true
+  | some limit => decide (countDone ts < limit)
+
+/-- Pure `task_move` transition: refuses `.done` when `doneRequiresVerification = true`
+or when `doneWipLimit` would be exceeded. Intentionally abstracts away column
+adjacency (`Board::can_transition`), making the model strictly more permissive
+than Rust so `DoneGateHolds` and `WipHolds` hold over all Rust moves. -/
 def taskMove (p : BoardPolicy) (ts : List Task) (id : Nat) (target : TaskStatus) :
     Option (List Task) :=
-  if p.doneRequiresVerification && (target == .done) then
-    none
+  if target == .done then
+    if p.doneRequiresVerification || !withinDoneWip p ts then
+      none
+    else
+      some (updateTask ts id (fun t => { t with status := target }))
   else
     some (updateTask ts id (fun t => { t with status := target }))
 
@@ -68,17 +82,11 @@ def taskVerify (p : BoardPolicy) (ts : List Task) (id : Nat) (passed : Bool) :
     Option (List Task) :=
   if !passed then
     some ts
+  else if !withinDoneWip p ts then
+    none
   else
-    match p.doneWipLimit with
-    | some limit =>
-        if countDone ts < limit then
-          some (updateTask ts id (fun t =>
-            if t.status == .review then { t with status := .done, verified := true } else t))
-        else
-          none
-    | none =>
-        some (updateTask ts id (fun t =>
-          if t.status == .review then { t with status := .done, verified := true } else t))
+    some (updateTask ts id (fun t =>
+      if t.status == .review then { t with status := .done, verified := true } else t))
 
 theorem taskMove_preserves_done_gate
     {p : BoardPolicy} {ts ts' : List Task} {id : Nat} {target : TaskStatus}
@@ -115,9 +123,10 @@ theorem taskVerify_preserves_done_gate
     subst hstep
     exact hinv hreq t ht hdone
   · simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte] at hstep
-    cases hlim : p.doneWipLimit <;> simp only [hlim] at hstep
-    · injection hstep with heq
-      subst heq
+    cases hwip : withinDoneWip p ts
+    · simp [hwip] at hstep
+    · simp only [hwip, Bool.not_true, Bool.false_eq_true, ↓reduceIte, Option.some.injEq] at hstep
+      subst hstep
       unfold updateTask at ht
       simp only [List.mem_map] at ht
       rcases ht with ⟨t0, ht0, rfl⟩
@@ -129,22 +138,6 @@ theorem taskVerify_preserves_done_gate
           exact hinv hreq t0 ht0 hdone
       · simp only [hid] at hdone ⊢
         exact hinv hreq t0 ht0 hdone
-    · next limit =>
-        by_cases hlt : countDone ts < limit
-        · simp only [hlt, ↓reduceIte, Option.some.injEq] at hstep
-          subst hstep
-          unfold updateTask at ht
-          simp only [List.mem_map] at ht
-          rcases ht with ⟨t0, ht0, rfl⟩
-          by_cases hid : (t0.id == id) = true
-          · simp only [hid, ↓reduceIte] at hdone ⊢
-            by_cases hrev : (t0.status == .review) = true
-            · simp [hrev]
-            · simp only [hrev, Bool.false_eq_true, ↓reduceIte] at hdone ⊢
-              exact hinv hreq t0 ht0 hdone
-          · simp only [hid] at hdone ⊢
-            exact hinv hreq t0 ht0 hdone
-        · simp [hlt] at hstep
 
 private theorem map_noop_when_absent (l : List Task) (id : Nat) (f : Task → Task)
     (h : ∀ x ∈ l, (x.id == id) = false) :
@@ -187,13 +180,61 @@ theorem countDone_update_unique (ts : List Task) (id : Nat)
         cases h2 : t.status == .done <;>
           simp only [Bool.false_eq_true, ↓reduceIte, List.length_cons] <;> omega
 
+/-- Moving a task to a non-`.done` target never increases `countDone`. -/
+theorem countDone_update_non_done (ts : List Task) (id : Nat) (target : TaskStatus)
+    (htgt : target ≠ .done) :
+    countDone (updateTask ts id (fun t => { t with status := target })) ≤ countDone ts := by
+  induction ts with
+  | nil => simp [countDone, updateTask]
+  | cons t ts ih =>
+      unfold countDone updateTask at ih ⊢
+      simp only [List.map_cons, List.filter_cons] at ih ⊢
+      have hnd : (target == .done) = false := beq_false_of_ne htgt
+      by_cases hid : (t.id == id) = true
+      · simp only [hid, ↓reduceIte, hnd, Bool.false_eq_true]
+        cases h2 : t.status == .done <;> simp only [Bool.false_eq_true, ↓reduceIte, List.length_cons] <;> omega
+      · simp only [hid, Bool.false_eq_true, ↓reduceIte]
+        cases h2 : t.status == .done <;> simp only [Bool.false_eq_true, ↓reduceIte, List.length_cons] <;> omega
+
+theorem taskMove_preserves_done_wip
+    {p : BoardPolicy} {ts ts' : List Task} {id : Nat} {target : TaskStatus}
+    (huniq : (ts.filter (fun t => t.id == id)).length ≤ 1)
+    (hwip : WipHolds p ts)
+    (hstep : taskMove p ts id target = some ts') :
+    WipHolds p ts' := by
+  unfold WipHolds taskMove withinDoneWip at *
+  cases hlim : p.doneWipLimit with
+  | none =>
+      trivial
+  | some limit =>
+      simp only [hlim] at hwip hstep ⊢
+      cases htgt : target
+      case done =>
+        simp only [htgt, beq_self_eq_true, ↓reduceIte] at hstep
+        cases hreq : p.doneRequiresVerification
+        · simp only [hreq, Bool.false_or] at hstep
+          by_cases hlt : countDone ts < limit
+          · simp only [hlt, decide_true, Bool.not_true, Bool.false_eq_true, ↓reduceIte, Option.some.injEq] at hstep
+            subst hstep
+            have hinc := countDone_update_unique ts id huniq (fun t => { t with status := .done })
+            omega
+          · simp [hlt] at hstep
+        · simp [hreq] at hstep
+      all_goals
+        have hnd : target ≠ .done := by simp [htgt]
+        have hle := countDone_update_non_done ts id target hnd
+        simp only [htgt] at hstep hle
+        simp only [reduceCtorEq, beq_iff_eq, ↓reduceIte, Option.some.injEq] at hstep
+        subst hstep
+        omega
+
 theorem taskVerify_preserves_done_wip
     {p : BoardPolicy} {ts ts' : List Task} {id : Nat} {passed : Bool}
     (huniq : (ts.filter (fun t => t.id == id)).length ≤ 1)
     (hwip : WipHolds p ts)
     (hstep : taskVerify p ts id passed = some ts') :
     WipHolds p ts' := by
-  unfold WipHolds taskVerify at *
+  unfold WipHolds taskVerify withinDoneWip at *
   cases passed
   · simp only [Bool.not_false, ↓reduceIte, Option.some.injEq] at hstep
     subst hstep
@@ -201,11 +242,11 @@ theorem taskVerify_preserves_done_wip
   · simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte] at hstep
     cases hlim : p.doneWipLimit with
     | none =>
-        simp only [hlim] at hwip hstep ⊢
+        trivial
     | some limit =>
         simp only [hlim] at hwip hstep ⊢
         by_cases hlt : countDone ts < limit
-        · simp only [hlt, ↓reduceIte, Option.some.injEq] at hstep
+        · simp only [hlt, decide_true, Bool.not_true, Bool.false_eq_true, ↓reduceIte, Option.some.injEq] at hstep
           subst hstep
           have hinc := countDone_update_unique ts id huniq
             (fun t => if t.status == .review then { t with status := .done, verified := true } else t)
@@ -216,8 +257,10 @@ theorem taskVerify_preserves_done_wip
 -- Axiom audit (LP-1)
 #print axioms KanbanTransitions.map_noop_when_absent
 #print axioms KanbanTransitions.countDone_update_unique
+#print axioms KanbanTransitions.countDone_update_non_done
 end KanbanTransitions
 
 #print axioms KanbanTransitions.taskMove_preserves_done_gate
+#print axioms KanbanTransitions.taskMove_preserves_done_wip
 #print axioms KanbanTransitions.taskVerify_preserves_done_gate
 #print axioms KanbanTransitions.taskVerify_preserves_done_wip

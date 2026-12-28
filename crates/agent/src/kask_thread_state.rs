@@ -44,7 +44,9 @@ use agent_client_protocol::v2::schema as acp_v2;
 use collections::{HashMap, HashSet};
 use futures::channel::oneshot;
 use gpui::SharedString;
-use hkask_types::ifc::{IfcCallContext, IngressMark, TaintSource, ToolOrigin, TurnTaint};
+use hkask_types::ifc::{
+    DenialLedger, IfcCallContext, IngressMark, SensitivityLabel, TaintSource, ToolOrigin, TurnTaint,
+};
 use language_model::{
     LanguageModelCompletionError, LanguageModelRequestMessage, LanguageModelToolUseId,
 };
@@ -52,7 +54,10 @@ use project::AgentId;
 
 use crate::InjectedContextMessage;
 use crate::curator_agent_server::{AgentIdentity, PromptComposition};
-use crate::ifc_provenance_prototype::{self, ValueStore};
+use crate::ifc_provenance_prototype::{
+    self, QuarantinedEndorsementBudget, QuarantinedExtraction, QuarantinedExtractionError,
+    QuarantinedOutputSchema, ValueStore,
+};
 use crate::thread::{CachedFilteredContext, CachedSystemPrompt};
 use crate::tool_retry_tracker::ToolRetryTracker;
 use crate::turn_hooks::HookRegistry;
@@ -148,6 +153,12 @@ pub(crate) struct KaskThreadState {
     // back to the tool's trusted identity instead of blanket distrust.
     ifc_tool_origins: HashMap<LanguageModelToolUseId, ToolOrigin>,
     ifc_turn_taint: TurnTaint,
+    /// Turn-scoped confidentiality sensitivity (`Public` at turn start,
+    /// monotonically joined on sensitive local reads).
+    ifc_turn_sensitivity: SensitivityLabel,
+    /// Session-scoped denial and target-quarantine ledger (persists across
+    /// turns on this thread and is shared with tool-permission checks).
+    ifc_denial_ledger: Rc<RefCell<DenialLedger>>,
     // S1 N1 experimental control/data-flow prototype. `ifc_provenance_prototype`
     // is the effective per-turn flag; `ifc_prototype_session` is false once
     // any non-prototype turn has run, so a thread cannot mix quarantined and
@@ -157,6 +168,9 @@ pub(crate) struct KaskThreadState {
     /// Tool-result values persist across turns so their handles stay
     /// resolvable; injected-memory values are dropped at each turn start.
     ifc_values: ValueStore,
+    /// Per-turn information-capacity budget (in bits) for quarantined
+    /// low-capacity endorsements (`quarantined_extract`). Reset at turn start.
+    ifc_endorsement_budget: QuarantinedEndorsementBudget,
 
     // S3 durable-delegation runtime. Present only on a child that was
     // created/resumed through the native-approved durable path. Ephemeral
@@ -204,9 +218,12 @@ impl KaskThreadState {
             ifc_tool_marks: HashMap::default(),
             ifc_tool_origins: HashMap::default(),
             ifc_turn_taint: TurnTaint::default(),
+            ifc_turn_sensitivity: SensitivityLabel::Public,
+            ifc_denial_ledger: Rc::new(RefCell::new(DenialLedger::default())),
             ifc_provenance_prototype: false,
             ifc_prototype_session: false,
             ifc_values: ValueStore::default(),
+            ifc_endorsement_budget: QuarantinedEndorsementBudget::default(),
             delegation_runtime: RefCell::new(None),
         }
     }
@@ -254,7 +271,9 @@ impl KaskThreadState {
         self.ifc_enabled = enabled;
         self.ifc_provenance_prototype = false;
         self.ifc_turn_taint.clear();
+        self.ifc_turn_sensitivity = SensitivityLabel::Public;
         self.ifc_values.clear_memory_values();
+        self.ifc_endorsement_budget = QuarantinedEndorsementBudget::default();
     }
 
     /// Begin a turn for the N1 experimental path. The prototype is
@@ -332,6 +351,46 @@ impl KaskThreadState {
 
     pub(crate) fn ifc_value_store_snapshot(&self) -> ValueStore {
         self.ifc_values.clone()
+    }
+
+    /// Resolve opaque `value_ids` from `ifc_values` for a quarantined
+    /// extraction call, returning the raw payloads (for the tool-less
+    /// quarantined prompt only) and their monotonically joined sensitivity.
+    pub(crate) fn ifc_resolve_values(
+        &self,
+        value_ids: &[u32],
+    ) -> Result<(Vec<(u32, String)>, SensitivityLabel), String> {
+        let mut resolved = Vec::with_capacity(value_ids.len());
+        let mut joined_sensitivity = SensitivityLabel::Public;
+        for &id in value_ids {
+            let Some(value) = self.ifc_values.value(id) else {
+                return Err(format!("unknown IFC value handle #{id}"));
+            };
+            joined_sensitivity = joined_sensitivity.join(value.sensitivity());
+            resolved.push((id, value.payload().to_string()));
+        }
+        Ok((resolved, joined_sensitivity))
+    }
+
+    /// Validate and endorse (or re-wrap as an opaque handle) a quarantined
+    /// extraction output against the current turn's bit budget, propagating
+    /// source sensitivity into turn state on endorsement.
+    pub(crate) fn ifc_apply_quarantined_extraction(
+        &mut self,
+        raw_json: &str,
+        schema: &QuarantinedOutputSchema,
+        source_sensitivity: SensitivityLabel,
+    ) -> Result<(QuarantinedExtraction, u32), QuarantinedExtractionError> {
+        let extraction = self.ifc_endorsement_budget.validate_and_endorse(
+            raw_json,
+            schema,
+            source_sensitivity,
+            &mut self.ifc_values,
+        )?;
+        if let QuarantinedExtraction::Endorsed { sensitivity, .. } = &extraction {
+            self.ifc_join_turn_sensitivity(*sensitivity);
+        }
+        Ok((extraction, self.ifc_endorsement_budget.remaining_bits()))
     }
 
     /// Drop provenance/IFC state for messages and tool uses that were removed
@@ -412,12 +471,30 @@ impl KaskThreadState {
         &self.ifc_turn_taint
     }
 
+    /// Monotonically join a sensitivity label into the current turn's
+    /// confidentiality state. Inert when IFC is disabled.
+    pub(crate) fn ifc_join_turn_sensitivity(&mut self, label: SensitivityLabel) {
+        if !self.ifc_active() {
+            return;
+        }
+        self.ifc_turn_sensitivity = self.ifc_turn_sensitivity.join(label);
+    }
+
+    pub(crate) fn ifc_turn_sensitivity(&self) -> SensitivityLabel {
+        self.ifc_turn_sensitivity
+    }
+
+    pub(crate) fn ifc_denial_ledger_handle(&self) -> Rc<RefCell<DenialLedger>> {
+        self.ifc_denial_ledger.clone()
+    }
+
     pub(crate) fn ifc_call_context(&self, thread_id: String, turn_id: String) -> IfcCallContext {
         IfcCallContext {
             enabled: self.ifc_enabled,
             thread_id,
             turn_id,
             taint: self.ifc_turn_taint.clone(),
+            sensitivity: self.ifc_turn_sensitivity,
         }
     }
 
@@ -1253,8 +1330,13 @@ pub(crate) fn is_mutating_tool(tool_name: &str, kind: acp_v2::ToolKind) -> bool 
 /// The host default tools that count as kask instruments for the native-first
 /// classification. Context-server (MCP) tools are classified against the
 /// live registry by the caller; these built-ins are name-matched.
-pub(crate) const KASK_HOST_INSTRUMENT_TOOLS: &[&str] =
-    &["lisp_eval", "render_template", "skill", "unfold_plan"];
+pub(crate) const KASK_HOST_INSTRUMENT_TOOLS: &[&str] = &[
+    "lisp_eval",
+    "quarantined_extract",
+    "render_template",
+    "skill",
+    "unfold_plan",
+];
 
 /// A turn's user prompt under this many words is not substantive work —
 /// acknowledgments and mode toggles must not count as native-first drift.
@@ -2048,5 +2130,47 @@ mod tests {
         );
         state.ifc_inspect_tool_result(&id);
         assert!(!state.ifc_turn_taint().is_tainted());
+    }
+
+    #[test]
+    fn ifc_turn_sensitivity_resets_per_turn_while_denial_ledger_persists_per_session() {
+        use hkask_types::ifc::{IfcEnforcedVerdict, SensitivityLabel};
+
+        let mut state = KaskThreadState::new();
+        // Inert when IFC is off.
+        state.ifc_join_turn_sensitivity(SensitivityLabel::Sensitive);
+        assert_eq!(state.ifc_turn_sensitivity(), SensitivityLabel::Public);
+
+        // Turn 1: sensitive read raises turn sensitivity; denial quarantines target.
+        state.ifc_begin_turn(true);
+        state.ifc_join_turn_sensitivity(SensitivityLabel::Sensitive);
+        assert_eq!(state.ifc_turn_sensitivity(), SensitivityLabel::Sensitive);
+        state.ifc_join_turn_sensitivity(SensitivityLabel::Public);
+        assert_eq!(
+            state.ifc_turn_sensitivity(),
+            SensitivityLabel::Sensitive,
+            "sensitivity join must be monotonic within a turn"
+        );
+        state
+            .ifc_denial_ledger_handle()
+            .borrow_mut()
+            .record_denial("file:/external/out.txt", false);
+        assert!(
+            state
+                .ifc_denial_ledger_handle()
+                .borrow()
+                .is_quarantined("file:/external/out.txt")
+        );
+
+        // Turn 2: turn sensitivity resets to Public, while session denial ledger persists.
+        state.ifc_begin_turn(true);
+        assert_eq!(state.ifc_turn_sensitivity(), SensitivityLabel::Public);
+        assert_eq!(
+            state
+                .ifc_denial_ledger_handle()
+                .borrow()
+                .apply("file:/external/out.txt", IfcEnforcedVerdict::Allow),
+            IfcEnforcedVerdict::RequireApproval
+        );
     }
 }

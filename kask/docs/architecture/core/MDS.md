@@ -1,7 +1,7 @@
 ---
 title: "MDS — Minimal Domain Specification"
 audience: [architects, developers, agents]
-last_updated: 2026-12-24
+last_updated: 2026-12-26
 version: "0.45.3"
 status: "Active"
 domain: "Cross-cutting"
@@ -16,7 +16,7 @@ mds_categories: [domain, composition, trust, lifecycle, curation]
 
 
 
-**Architecture anchor:** [`zed-host-architecture-plan.md`](../zed-host-architecture-plan.md) §2 (essentialist split). hKask is compiled in-process inside zed-kask. The standalone `hkask-api`, `hkask-cli`, `hkask-repl`, `hkask-identity`, `hkask-communication`, `hkask-acp`, and the `hkask-services-*` subcrates (`chat`, `onboarding`, `skill`, `wallet`) are **removed**. Their jobs move to zed-kask surfaces: zed's agent panel (chat), zed's first-launch (onboarding), upstream-Zed body injection via the project-aware `SkillTool` resolver → `render_skill_envelope` (skill execution — see `crates/agent/src/tools/skill_tool.rs:150,194-240`; resolver at `crates/agent/src/agent.rs:5952@skill_body_resolver_for_project`, registered at `crates/agent/src/agent.rs:1211@NativeAgent::register_session`), and the former gas-budget `hkask-services-wallet` was deleted (2026-08-30) — governed tool-call bounding lives in `hkask-regulation::CallCapManager` (while the separate D110 Cashu + Lightning NWC payment wallet lives in `hkask-wallet-core` + `hkask-mcp-wallet`). The 29 surviving top-level kask crate entries (`26 hkask-*` + `dme-harness` + `kask_bridge` + `wa-read`) and 13 built-in MCP servers (12 workspace packages with 273 tools, plus external Ardia) are listed in the architecture plan §2.2/§2.3.
+**Architecture anchor:** [`zed-host-architecture-plan.md`](../zed-host-architecture-plan.md) §2 (essentialist split). hKask is compiled in-process inside zed-kask. The standalone `hkask-api`, `hkask-cli`, `hkask-repl`, `hkask-identity`, `hkask-communication`, `hkask-acp`, and the `hkask-services-*` subcrates (`chat`, `onboarding`, `skill`, `wallet`) are **removed**. Their jobs move to zed-kask surfaces: zed's agent panel (chat), zed's first-launch (onboarding), upstream-Zed body injection via the project-aware `SkillTool` resolver → `render_skill_envelope` (skill execution — see `crates/agent/src/tools/skill_tool.rs:150,194-240`; resolver at `crates/agent/src/agent.rs:5996@skill_body_resolver_for_project`, registered at `crates/agent/src/agent.rs:1211@NativeAgent::register_session`), and the former gas-budget `hkask-services-wallet` was deleted (2026-08-30) — governed tool-call bounding lives in `hkask-regulation::CallCapManager` (while the separate D110 Cashu + Lightning NWC payment wallet lives in `hkask-wallet-core` + `hkask-mcp-wallet`). The 29 surviving top-level kask crate entries (`26 hkask-*` + `dme-harness` + `kask_bridge` + `wa-read`) and 13 built-in MCP servers (12 workspace packages with 273 tools, plus external Ardia) are listed in the architecture plan §2.2/§2.3.
 
 **Related:** [`PRINCIPLES.md`](PRINCIPLES.md), [`magna-carta.md`](magna-carta.md), [`magnifica-humanitas.md`](magnifica-humanitas.md)
 
@@ -70,7 +70,7 @@ The deleted subcrates (`hkask-services-chat`, `hkask-services-onboarding`, `hkas
 |------------------|--------------|
 | `hkask-services-chat` | zed's agent panel (`crates/agent`, `agent_ui`) — zed owns chat |
 | `hkask-services-onboarding` | zed's first-launch flow — zed owns onboarding |
-| `hkask-services-skill` | Project-aware body injection via `SkillTool::with_body_resolver` → `render_skill_envelope` (`crates/agent/src/tools/skill_tool.rs:150,194-240`; resolver at `crates/agent/src/agent.rs:5952@skill_body_resolver_for_project`, registered at `crates/agent/src/agent.rs:1211@NativeAgent::register_session`) — skill execution is native, no service layer. |
+| `hkask-services-skill` | Project-aware body injection via `SkillTool::with_body_resolver` → `render_skill_envelope` (`crates/agent/src/tools/skill_tool.rs:150,194-240`; resolver at `crates/agent/src/agent.rs:5996@skill_body_resolver_for_project`, registered at `crates/agent/src/agent.rs:1211@NativeAgent::register_session`) — skill execution is native, no service layer. |
 | `hkask-services-wallet` | Removed. Governed tool-call bounding now lives in `hkask-regulation::CallCapManager`. |
 
 Surviving subcrates (kept temporarily while MCP servers depend on them; dissolve at T3.0):
@@ -286,7 +286,7 @@ threat_model:
 capability_separation:
   - "Tool authority is a list the calling party does not write: the parent-held delegation grant (minted from `kask.mcp.delegated_tools` at `kask_bridge/src/delegation_grants.rs:28`, revocable before unload) intersected with the request's tool narrowing at the inference IPC `create_worktree_thread` dispatch (fail-closed on a missing narrowing, `kask_bridge/src/inference_ipc_server.rs:1431-1445`), and the per-server MCP env/credential allowlists"
   - "`McpRuntime::invoke` performs NO per-call authorization — it meters the call against the agent's per-window runaway ceiling, dispatches, and emits the span. Its `agent: WebID` is an accounting identity, not a credential"
-  - "Information flow is not enforced by default. S1 sensors are observe-only and the prototype sanitizer is default-off (kask/crates/kask_bridge/src/settings.rs:115-118,1565-1569); treat every tool path as unenforced"
+  - "Information flow is not enforced by default (`kask.security.ifc_enabled` defaults false, `ifc_sink_rollout` defaults all 9 ratified sinks to `observe`, and `ifc_provenance_prototype` defaults false at `kask/crates/kask_bridge/src/settings.rs:118-128,1674-1711`). Opt-in blocking enforcement with per-actor `calling_actor` attribution, live file-read/shell sensitivity, and a shared cross-sink `DenialLedger` is wired for `file_write_outside_roots` (`crates/agent/src/tools/tool_permissions.rs:31`), `nostr_publication_or_signing` (`kask/crates/kask_bridge/src/nostr_signing.rs`), and `wallet_spend_or_restore` (`kask/crates/kask_bridge/src/wallet_approval.rs`), plus tool-less `quarantined_extract` (`crates/agent/src/tools/quarantined_extract_tool.rs`); treat all other tool paths and default settings as unenforced"
   - "Removed 2026-08-12: the per-call DelegationToken capability match (it compared a caller-supplied value against itself). Do not re-add a per-call authorization argument to `McpRuntime::invoke`"
   - "Removed 2026-08-12: the FIDES Source→Sink taint check on `ToolInfo.taint` (both inputs were constants, so it could not deny). This is now an absence check; do not re-add the machinery without live inputs and a test proving a real block"
 
@@ -456,12 +456,11 @@ Cross-references are verified by the link checker in CI (relative links within t
 | Crate | MDS Category | Key Entities |
 |-------|-------------|-------------|
 | `hkask-types` | Domain | IDs, `InferencePort` / `MemoryPort` traits, `RegulationSpan`, closed vocabularies, `server_env`, `json_extract` |
-| `hkask-ipc-wire` | Composition | Shared IPC protocol (`inference_ipc`) and domain wire constants/types (`kanban_wire`, `media_wire`, `nostr_wire`, `wallet_wire`) shared by MCP servers, GPUI panels, and `kask_bridge` (`kask/crates/hkask-ipc-wire/src/hkask_ipc_wire.rs:1-15`) |
+| `hkask-ipc-wire` | Composition | Shared IPC protocol (`inference_ipc`), domain wire constants/types (`kanban_wire`, `media_wire`, `nostr_wire`, `wallet_wire`), and the zed-free Steer prompt surface (`steer_core`, folded from `hkask-steer-core`) shared by MCP servers, GPUI panels, and `kask_bridge` (`kask/crates/hkask-ipc-wire/src/hkask_ipc_wire.rs:1-22`) |
 | `hkask-storage` | Domain, Lifecycle | `hMem`, SQLCipher `Database`, `vec0` int8 vector index, shared SQLite helpers (`database::helpers`). (`SpecStore` is planned, not yet implemented — see §4 note.) |
 | `hkask-memory` | Domain, Curation | Unified memory (`curator.db` + `curator-private.db` via `SelfHealingStore`), consolidation, `hMem` coherence |
 | `hkask-regulation` | Lifecycle, Trust | `RegulationLedger`, `CallCapManager`/`CallCap` (per-agent tool-call ceiling), `CyberneticsLoop`, variety/algedonic |
 | `hkask-keystore` | Trust | Sovereignty crypto only: DB passphrase, internal-secret derivation. Uses `oo7` (async Secret Service API) directly for all keychain access (D5 — NOT zed's `CredentialsProvider`; `kask/crates/hkask-keystore/Cargo.toml:14`, `kask/crates/hkask-keystore/src/keychain.rs:33-34`) |
-| `hkask-steer-core` | Composition | The zed-free half of the Steer prompt surface: rendering and verification of the tool-advertisement contract against the server's `build.rs`-generated `TOOL_NAMES` (`advertised_tool_names`, `render_tool_names`). `crates/hkask-steer` (zed-side) keeps the `ConversationView` lifecycle and re-exports everything here. |
 | `hkask-inference` | Composition | `MediaRouter`, `InferenceIpcClient`, `ProviderId`, `decisions` — reads API keys from env vars injected into MCP children (`kask/crates/hkask-inference/src/config.rs:122-137,160-169,235-246`); media generation is child-local while chat/vision/embed/list/rerank/decide/sign may cross the IPC bridge (`kask/crates/hkask-inference/src/hkask_inference.rs:180-495`). |
 | `hkask-mcp-server` | Composition | Shared MCP response boundary: `execute_tool` isolates per-call inference usage, applies optional ontology annotation, scopes `_meta.inference_provenance`, preserves typed errors, and returns `content` + `duration_ms` + `usage` (`kask/crates/hkask-mcp-server/src/server/tool_execution.rs:71-89`). Outcome recording belongs to host dispatch, not child stderr. |
 | `hkask-mcp-test-support` | Composition | Shared dev-only `Parameters<T>` test harness and envelope assertions for MCP server integration suites. |
@@ -498,7 +497,7 @@ graph TD
         REG[Process-global Regulation ledger]
         KEYSTORE[hkask-keystore via oo7]
     end
-    subgraph CHILDREN["12 MCP child processes over stdio"]
+    subgraph CHILDREN["13 built-in MCP child processes over stdio"]
         MCP[MCP server binaries]
         LOCALINF[Child-local hkask-inference]
     end
@@ -516,8 +515,8 @@ graph TD
 ```
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-MDS-001
-verified_date: 2026-12-09
-verified_against: crates/zed/src/main.rs; kask/crates/hkask-mcp/src/runtime.rs; kask/crates/kask_bridge/src/mcp_servers/catalog.rs:26-488; kask/crates/hkask-inference/src/hkask_inference.rs; kask/crates/hkask-keystore/Cargo.toml; crates/kanban_panel/src/kanban_panel.rs; crates/media_panel/src/media_panel.rs; crates/nostr_panel/src/nostr_panel.rs; crates/scenarios_panel/src/scenarios_panel.rs
+verified_date: 2026-12-26
+verified_against: crates/zed/src/main.rs:2874-2878,3954-3964; kask/crates/hkask-mcp/src/runtime.rs; kask/crates/kask_bridge/src/mcp_servers/catalog.rs:28-519; kask/crates/hkask-inference/src/hkask_inference.rs; kask/crates/hkask-keystore/Cargo.toml:14; crates/kanban_panel/src/kanban_panel.rs; crates/media_panel/src/media_panel.rs; crates/nostr_panel/src/nostr_panel.rs; crates/scenarios_panel/src/scenarios_panel.rs
 status: VERIFIED
 -->
 
@@ -538,7 +537,7 @@ other than the caller being checked; the rows below satisfy that.
 | Delegated tool dispatch | The parent-held grant (`kask/crates/kask_bridge/src/delegation_grants.rs:28`) intersected with the request's tool narrowing at the inference IPC `create_worktree_thread` dispatch (`kask/crates/kask_bridge/src/inference_ipc_server.rs:1431-1445`), fail-closed on a missing narrowing, enforced before the sibling thread is created | P4 |
 | Per-agent tool reach | The granted ceiling derived from the parent grant and the requested narrowing (`kask/crates/kask_bridge/src/delegation_grants.rs:108` `worktree_tools`) — an empty list deliberately creates an inference-only child, never grant-all | P4 |
 | Per-server credentials | Per-server MCP env / credential allowlists (`kask/crates/kask_bridge/src/mcp_servers/catalog.rs:36-527@BUILT_IN_MCP_SERVERS` and `kask/crates/kask_bridge/src/mcp_servers/env.rs:315@build_mcp_server_env`) | P1 |
-| Information flow | **Not enforced by default.** Defense Layer 5 is not a production control: S1 sensors are observe-only (`kask/crates/hkask-mcp/src/runtime.rs:1951`, `crates/agent/src/tools/tool_permissions.rs:25`) and the prototype sanitizer is default-off (`kask/crates/kask_bridge/src/settings.rs:115-118,1565-1569`). Treat tool paths as unenforced unless the operator explicitly enables the prototype | P4 |
+| Information flow | **Not enforced by default.** Defense Layer 5 is not a production control: S1 sensors are observe-only (`kask/crates/hkask-mcp/src/runtime.rs:1915`, `crates/agent/src/tools/tool_permissions.rs:25`) and the prototype sanitizer is default-off (`kask/crates/kask_bridge/src/settings.rs:115-118,1565-1569`). Treat tool paths as unenforced unless the operator explicitly enables the prototype | P4 |
 | MCP server isolation | Child processes over stdio, owned by `McpRuntime`; server crates do not link Zed crates (`kask/crates/hkask-mcp/src/runtime.rs`) | P1 |
 | Runaway-loop bounds | Per-window call ceiling charged in `McpRuntime::invoke` (`EnergyBudgetExceeded`, fail-open on an unseeded agent). Breakers and meters, **not** authorization. | P4 |
 | Sovereignty keys | `hkask-keystore` uses `oo7::Keyring` directly for its `kask://credentials/` entries (`kask/crates/hkask-keystore/Cargo.toml:12-16`; `kask/crates/hkask-keystore/src/keychain.rs:33-34,133-161`) | P1 |

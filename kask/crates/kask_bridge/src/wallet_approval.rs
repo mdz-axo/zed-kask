@@ -333,6 +333,7 @@ impl std::fmt::Debug for WalletApprovalResponse {
 pub(crate) struct WalletApprovalRequest {
     pub(crate) operation: WalletApprovalOperation,
     pub(crate) grant: String,
+    pub(crate) calling_actor: Option<String>,
     pub(crate) reply: oneshot::Sender<Result<WalletApprovalResponse, InferenceErrorPayload>>,
 }
 
@@ -931,6 +932,29 @@ async fn prompt_active_window(
 }
 
 /// Testable core of the GPUI-side wallet approval handler.
+/// Pure IFC verdict for `SensitiveSink::WalletSpendOrRestore`, combining the
+/// 2D (`Trust × Sensitivity`) decision, per-sink rollout mode, and the
+/// caller's shared cross-sink `DenialLedger`.
+pub(crate) fn ifc_wallet_verdict(
+    ifc_enabled: bool,
+    rollout: &hkask_types::ifc::SinkRolloutConfig,
+    active_bounds: Option<(
+        hkask_types::ifc::TrustLabel,
+        hkask_types::ifc::SensitivityLabel,
+    )>,
+    calling_actor: Option<&str>,
+    target_key: &str,
+) -> hkask_types::ifc::IfcEnforcedVerdict {
+    hkask_types::ifc::evaluate_host_sink_verdict(
+        hkask_types::ifc::SensitiveSink::WalletSpendOrRestore,
+        ifc_enabled,
+        rollout,
+        active_bounds,
+        calling_actor,
+        target_key,
+    )
+}
+
 async fn handle_with_state(
     request: WalletApprovalRequest,
     ledger: &Mutex<RollingSpendLedger>,
@@ -944,16 +968,32 @@ async fn handle_with_state(
     let WalletApprovalRequest {
         operation,
         grant,
+        calling_actor,
         reply,
     } = request;
+    tracing::debug!(
+        target: "reg.wallet",
+        calling_actor = ?calling_actor,
+        "handling wallet approval request"
+    );
 
-    let outcome = dispatch_operation(operation, &grant, ledger, hmac_key, now_secs, cx).await;
+    let outcome = dispatch_operation(
+        operation,
+        &grant,
+        calling_actor.as_deref(),
+        ledger,
+        hmac_key,
+        now_secs,
+        cx,
+    )
+    .await;
     let _ = reply.send(outcome);
 }
 
 async fn dispatch_operation(
     operation: WalletApprovalOperation,
     grant: &str,
+    calling_actor: Option<&str>,
     ledger: &Mutex<RollingSpendLedger>,
     hmac_key: &[u8],
     now_secs: u64,
@@ -997,7 +1037,29 @@ async fn dispatch_operation(
             )?;
             refuse_nwc_spend_with_hard_fee_cap(&intent)?;
 
-            let policy = cx.update(|cx| KaskSettings::get_global(cx).wallet.to_spend_cap_policy());
+            let (policy, ifc_enabled, ifc_sink_rollout) = cx.update(|cx| {
+                let settings = KaskSettings::get_global(cx);
+                (
+                    settings.wallet.to_spend_cap_policy(),
+                    settings.security.ifc_enabled,
+                    settings.security.ifc_sink_rollout.clone(),
+                )
+            });
+
+            let wallet_target_key = format!("wallet:{:?}:{}", intent.rail, intent.destination_hash);
+            let ifc_verdict = ifc_wallet_verdict(
+                ifc_enabled,
+                &ifc_sink_rollout,
+                hkask_types::ifc::call_context_bounds_for_actor(calling_actor),
+                calling_actor,
+                &wallet_target_key,
+            );
+            if ifc_verdict == hkask_types::ifc::IfcEnforcedVerdict::Deny {
+                return Err(refusal(
+                    "PolicyDenied",
+                    "IFC policy blocked wallet spend: session locked out after repeated hard denials",
+                ));
+            }
 
             // 1. Pre-modal policy + rolling 24h cap check (pure — no keychain read).
             let remaining_after = {
@@ -1017,7 +1079,7 @@ async fn dispatch_operation(
             let approve_label = approve_button_label(intent.amount.as_u64());
 
             // 2-3. Mandatory active editor window + native GPUI confirmation modal (never bypassed).
-            prompt_active_window(
+            let prompt_res = prompt_active_window(
                 &message,
                 &detail,
                 &approve_label,
@@ -1025,7 +1087,24 @@ async fn dispatch_operation(
                 "the operator declined the payment; no funds moved",
                 cx,
             )
-            .await?;
+            .await;
+            if ifc_enabled
+                && ifc_sink_rollout.mode_for(hkask_types::ifc::SensitiveSink::WalletSpendOrRestore)
+                    == hkask_types::ifc::SinkRolloutMode::Enforce
+            {
+                match &prompt_res {
+                    Ok(()) => hkask_types::ifc::record_approved_for_actor(calling_actor),
+                    Err(err) if err.code == "Cancelled" => {
+                        hkask_types::ifc::record_denial_for_actor(
+                            calling_actor,
+                            &wallet_target_key,
+                            true,
+                        );
+                    }
+                    Err(_) => {}
+                }
+            }
+            prompt_res?;
 
             // 4. Only AFTER explicit operator approval: re-establish every
             //    authorization input. The grant, policy and clock were

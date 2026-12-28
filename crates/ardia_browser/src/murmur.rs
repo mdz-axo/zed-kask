@@ -152,13 +152,15 @@ fn capture_dom_expression(max_dom: usize) -> String {
             if (!root) return {{ html: "" }};
             function hidden(element) {{
                 try {{
-                    if (typeof element.checkVisibility === "function" &&
+                    var style = window.getComputedStyle(element);
+                    var isContents = style && style.display === "contents";
+                    if (!isContents &&
+                        typeof element.checkVisibility === "function" &&
                         !element.checkVisibility({{
                             checkOpacity: true,
                             checkVisibilityCSS: true,
                             contentVisibilityAuto: false
                         }})) return true;
-                    var style = window.getComputedStyle(element);
                     if (!style) return false;
                     if (style.display === "none" ||
                         style.visibility === "hidden" ||

@@ -232,7 +232,9 @@ pub fn read_state_dict_named(path: &Path, names: &[&str]) -> Result<Vec<HfTensor
 /// SHA-256. Refuses an existing output, an unknown architecture, a
 /// missing/extra decoded tensor, a shape mismatch, or a dtype mismatch.
 pub fn write_decoded_gguf(source: &Path, output: &Path, decoded: &[HfTensor]) -> Result<String> {
-    if output.exists() {
+    // Use `symlink_metadata` so dangling symlinks are detected and rejected
+    // rather than silently written through.
+    if std::fs::symlink_metadata(output).is_ok() {
         bail!("refusing to overwrite existing {}", output.display());
     }
     let meta = gguf::parse_file(source)?;
@@ -245,8 +247,17 @@ pub fn write_decoded_gguf(source: &Path, output: &Path, decoded: &[HfTensor]) ->
             bail!("duplicate decoded tensor for {gguf_name}");
         }
     }
-    std::fs::copy(source, output)
-        .with_context(|| format!("copy {} to {}", source.display(), output.display()))?;
+    {
+        let mut src =
+            std::fs::File::open(source).with_context(|| format!("open {}", source.display()))?;
+        let mut dst = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(output)
+            .with_context(|| format!("create {}", output.display()))?;
+        std::io::copy(&mut src, &mut dst)
+            .with_context(|| format!("copy {} to {}", source.display(), output.display()))?;
+    }
     let result = (|| -> Result<()> {
         for tensor in &meta.tensors {
             let decoded = by_gguf
@@ -280,6 +291,12 @@ pub fn write_decoded_gguf(source: &Path, output: &Path, decoded: &[HfTensor]) ->
                         tensor.name,
                         decoded.dtype
                     );
+                    anyhow::ensure!(
+                        decoded.data.len() % 4 == 0,
+                        "{} Q8_0 F32 payload has non-multiple-of-4 byte length {}",
+                        tensor.name,
+                        decoded.data.len()
+                    );
                     let values: Vec<f32> = decoded
                         .data
                         .as_chunks::<4>()
@@ -287,6 +304,13 @@ pub fn write_decoded_gguf(source: &Path, output: &Path, decoded: &[HfTensor]) ->
                         .iter()
                         .map(|b| f32::from_le_bytes(*b))
                         .collect();
+                    anyhow::ensure!(
+                        values.len() as u64 == tensor.nelements(),
+                        "{} Q8_0 decoded element count {} != expected {}",
+                        tensor.name,
+                        values.len(),
+                        tensor.nelements()
+                    );
                     gguf_writer::requant_q8_0(&values)
                 }
                 other => bail!(
@@ -312,15 +336,19 @@ pub fn write_decoded_gguf(source: &Path, output: &Path, decoded: &[HfTensor]) ->
         Ok(())
     })();
     if let Err(error) = result {
-        if let Err(cleanup_error) = std::fs::remove_file(output) {
-            log::warn!(
-                "could not remove partial GGUF output {}: {cleanup_error}",
-                output.display()
-            );
-        }
-        return Err(error);
+        return Err(cleanup_partial_output(output, error));
     }
     Ok(gguf_writer::sha256_file(output)?)
+}
+
+fn cleanup_partial_output(output: &Path, error: anyhow::Error) -> anyhow::Error {
+    if let Err(cleanup_error) = std::fs::remove_file(output) {
+        log::warn!(
+            "could not remove partial GGUF output {}: {cleanup_error}",
+            output.display()
+        );
+    }
+    error
 }
 
 #[cfg(test)]
@@ -575,19 +603,38 @@ mod tests {
         let targets = dir.path().join("targets");
         fs::create_dir(&links).unwrap();
         fs::create_dir(&targets).unwrap();
-        let output = links.join("decoded.gguf");
-        std::os::unix::fs::symlink(targets.join("decoded.gguf"), &output).unwrap();
-        let mut permissions = fs::metadata(&links).unwrap().permissions();
-        permissions.set_mode(0o500);
-        fs::set_permissions(&links, permissions).unwrap();
+        let dangling = links.join("decoded.gguf");
+        std::os::unix::fs::symlink(targets.join("decoded.gguf"), &dangling).unwrap();
+        let symlink_err = write_decoded_gguf(&source, &dangling, &[])
+            .expect_err("dangling symlink output must be refused rather than written through");
+        assert!(
+            format!("{symlink_err:#}").contains("refusing to overwrite existing"),
+            "{symlink_err:#}"
+        );
+        assert!(
+            !targets.join("decoded.gguf").exists(),
+            "dangling symlink target must not be created"
+        );
 
-        let error = write_decoded_gguf(&source, &output, &[])
-            .expect_err("a decoded-tensor mismatch must fail after the copy");
+        // Verify cleanup error logging preserves the original transformation error
+        // when removing a partial output fails (e.g., parent dir became read-only).
+        let locked = dir.path().join("locked");
+        fs::create_dir(&locked).unwrap();
+        let partial = locked.join("decoded.gguf");
+        fs::write(&partial, b"partial").unwrap();
+        let mut permissions = fs::metadata(&locked).unwrap().permissions();
+        permissions.set_mode(0o500);
+        fs::set_permissions(&locked, permissions).unwrap();
+
+        let error = cleanup_partial_output(
+            &partial,
+            anyhow::anyhow!("decoded state dict lacks GGUF tensor blk.0.ffn_norm.weight"),
+        );
         let rendered = format!("{error:#}");
         let records = LOG_RECORDS.lock().expect("lock log records").clone();
-        let mut permissions = fs::metadata(&links).unwrap().permissions();
+        let mut permissions = fs::metadata(&locked).unwrap().permissions();
         permissions.set_mode(0o700);
-        fs::set_permissions(&links, permissions).unwrap();
+        fs::set_permissions(&locked, permissions).unwrap();
 
         assert!(
             rendered.contains("decoded state dict lacks GGUF tensor"),

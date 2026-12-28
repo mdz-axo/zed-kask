@@ -164,6 +164,148 @@ async fn publish_git_contribution(
         .await
 }
 
+impl NostrClientServer {
+    pub async fn publish_git_announcement_value(
+        &self,
+        request: PublishGitAnnouncementRequest,
+    ) -> Result<Value, McpToolError> {
+        let ctx = GitPublishContext::resolve(self, request.visibility.as_deref()).await?;
+        let unsigned = hkask_git_nostr::build_repo_announcement(
+            hkask_git_nostr::RepoAnnouncementInput {
+                repo_id: request.repo_id,
+                visibility: ctx.visibility,
+                name: request.name,
+                description: request.description,
+                clone_urls: request.clone_urls,
+                web_urls: request.web_urls,
+                relays_override: Vec::new(),
+                earliest_unique_commit: request.earliest_unique_commit,
+                maintainers: request.maintainers,
+                upstream_fork: request.upstream_fork,
+                hashtags: request.hashtags,
+            },
+            &ctx.config,
+        )
+        .map_err(|err| McpToolError::invalid_argument(err.to_string()))?;
+
+        let escalation = request.visibility_escalation;
+        self.publish_signed_event_in_session(ctx.session, "git announcement", |ipc, now_secs, _| {
+            sign_nip34(
+                ipc,
+                now_secs,
+                unsigned.kind,
+                unsigned.content,
+                unsigned.tags,
+                ctx.visibility_label,
+                unsigned.target_relays,
+                escalation,
+            )
+        })
+        .await
+    }
+
+    pub async fn publish_git_state_value(
+        &self,
+        request: PublishGitStateRequest,
+    ) -> Result<Value, McpToolError> {
+        let ctx = GitPublishContext::resolve(self, request.visibility.as_deref()).await?;
+        let refs: Vec<(String, String)> = request.refs.into_iter().map(|[r, c]| (r, c)).collect();
+        let unsigned = hkask_git_nostr::build_repo_state(
+            hkask_git_nostr::RepoStateInput {
+                repo_id: request.repo_id,
+                visibility: ctx.visibility,
+                refs,
+                head_branch: request.head_branch,
+                relays_override: Vec::new(),
+            },
+            &ctx.config,
+        )
+        .map_err(|err| McpToolError::invalid_argument(err.to_string()))?;
+
+        let escalation = request.visibility_escalation;
+        self.publish_signed_event_in_session(ctx.session, "git state", |ipc, now_secs, _| {
+            sign_nip34(
+                ipc,
+                now_secs,
+                unsigned.kind,
+                unsigned.content,
+                unsigned.tags,
+                ctx.visibility_label,
+                unsigned.target_relays,
+                escalation,
+            )
+        })
+        .await
+    }
+
+    pub async fn publish_git_patch_value(
+        &self,
+        request: PublishGitPatchRequest,
+    ) -> Result<Value, McpToolError> {
+        publish_git_contribution(
+            self,
+            request.visibility.as_deref(),
+            &request.repo_address,
+            request.earliest_unique_commit,
+            hkask_git_nostr::ContributionKind::Patch {
+                patch_body: request.patch_body,
+                commit_id: request.commit_id,
+                is_root: request.is_root,
+                is_root_revision: request.is_root_revision,
+                predecessor_event_id: request.predecessor_event_id,
+                predecessor_relay: request.predecessor_relay,
+            },
+            "git patch",
+        )
+        .await
+    }
+
+    pub async fn publish_git_pull_request_value(
+        &self,
+        request: PublishGitPullRequestRequest,
+    ) -> Result<Value, McpToolError> {
+        publish_git_contribution(
+            self,
+            request.visibility.as_deref(),
+            &request.repo_address,
+            request.earliest_unique_commit,
+            hkask_git_nostr::ContributionKind::PullRequest {
+                subject: request.subject,
+                body_markdown: request.body_markdown,
+                tip_commit: request.tip_commit,
+                clone_urls: request.clone_urls,
+                branch_name: request.branch_name,
+                merge_base: request.merge_base,
+            },
+            "git pull request",
+        )
+        .await
+    }
+
+    pub async fn publish_git_pull_request_update_value(
+        &self,
+        request: PublishGitPullRequestUpdateRequest,
+    ) -> Result<Value, McpToolError> {
+        let pr_event_id = parse_event_id_hex("pr_event_id", &request.pr_event_id)?;
+        let pr_author_pubkey = parse_pubkey_hex("pr_author_pubkey", &request.pr_author_pubkey)?;
+        publish_git_contribution(
+            self,
+            request.visibility.as_deref(),
+            &request.repo_address,
+            request.earliest_unique_commit,
+            hkask_git_nostr::ContributionKind::PullRequestUpdate {
+                pr_event_id,
+                pr_author_pubkey,
+                tip_commit: request.tip_commit,
+                clone_urls: request.clone_urls,
+                merge_base: request.merge_base,
+            },
+            "git pull request update",
+        )
+        .await
+    }
+}
+
 #[tool_router(router = publish_git_router, vis = "pub(super)")]
 impl NostrClientServer {
     #[tool(
@@ -173,45 +315,11 @@ impl NostrClientServer {
         &self,
         Parameters(request): Parameters<PublishGitAnnouncementRequest>,
     ) -> Result<String, McpToolError> {
-        execute_tool(self, "nostr_publish_git_announcement", async {
-            let ctx = GitPublishContext::resolve(self, request.visibility.as_deref()).await?;
-            let unsigned = hkask_git_nostr::build_repo_announcement(
-                hkask_git_nostr::RepoAnnouncementInput {
-                    repo_id: request.repo_id,
-                    visibility: ctx.visibility,
-                    name: request.name,
-                    description: request.description,
-                    clone_urls: request.clone_urls,
-                    web_urls: request.web_urls,
-                    relays_override: Vec::new(),
-                    earliest_unique_commit: request.earliest_unique_commit,
-                    maintainers: request.maintainers,
-                    upstream_fork: request.upstream_fork,
-                    hashtags: request.hashtags,
-                },
-                &ctx.config,
-            )
-            .map_err(|err| McpToolError::invalid_argument(err.to_string()))?;
-
-            let escalation = request.visibility_escalation;
-            self.publish_signed_event_in_session(
-                ctx.session,
-                "git announcement",
-                |ipc, now_secs, _| {
-                    sign_nip34(
-                        ipc,
-                        now_secs,
-                        unsigned.kind,
-                        unsigned.content,
-                        unsigned.tags,
-                        ctx.visibility_label,
-                        unsigned.target_relays,
-                        escalation,
-                    )
-                },
-            )
-            .await
-        })
+        execute_tool(
+            self,
+            "nostr_publish_git_announcement",
+            self.publish_git_announcement_value(request),
+        )
         .await
     }
 
@@ -222,37 +330,11 @@ impl NostrClientServer {
         &self,
         Parameters(request): Parameters<PublishGitStateRequest>,
     ) -> Result<String, McpToolError> {
-        execute_tool(self, "nostr_publish_git_state", async {
-            let ctx = GitPublishContext::resolve(self, request.visibility.as_deref()).await?;
-            let refs: Vec<(String, String)> =
-                request.refs.into_iter().map(|[r, c]| (r, c)).collect();
-            let unsigned = hkask_git_nostr::build_repo_state(
-                hkask_git_nostr::RepoStateInput {
-                    repo_id: request.repo_id,
-                    visibility: ctx.visibility,
-                    refs,
-                    head_branch: request.head_branch,
-                    relays_override: Vec::new(),
-                },
-                &ctx.config,
-            )
-            .map_err(|err| McpToolError::invalid_argument(err.to_string()))?;
-
-            let escalation = request.visibility_escalation;
-            self.publish_signed_event_in_session(ctx.session, "git state", |ipc, now_secs, _| {
-                sign_nip34(
-                    ipc,
-                    now_secs,
-                    unsigned.kind,
-                    unsigned.content,
-                    unsigned.tags,
-                    ctx.visibility_label,
-                    unsigned.target_relays,
-                    escalation,
-                )
-            })
-            .await
-        })
+        execute_tool(
+            self,
+            "nostr_publish_git_state",
+            self.publish_git_state_value(request),
+        )
         .await
     }
 
@@ -326,24 +408,11 @@ impl NostrClientServer {
         &self,
         Parameters(request): Parameters<PublishGitPatchRequest>,
     ) -> Result<String, McpToolError> {
-        execute_tool(self, "nostr_publish_git_patch", async {
-            publish_git_contribution(
-                self,
-                request.visibility.as_deref(),
-                &request.repo_address,
-                request.earliest_unique_commit,
-                hkask_git_nostr::ContributionKind::Patch {
-                    patch_body: request.patch_body,
-                    commit_id: request.commit_id,
-                    is_root: request.is_root,
-                    is_root_revision: request.is_root_revision,
-                    predecessor_event_id: request.predecessor_event_id,
-                    predecessor_relay: request.predecessor_relay,
-                },
-                "git patch",
-            )
-            .await
-        })
+        execute_tool(
+            self,
+            "nostr_publish_git_patch",
+            self.publish_git_patch_value(request),
+        )
         .await
     }
 
@@ -354,24 +423,11 @@ impl NostrClientServer {
         &self,
         Parameters(request): Parameters<PublishGitPullRequestRequest>,
     ) -> Result<String, McpToolError> {
-        execute_tool(self, "nostr_publish_git_pull_request", async {
-            publish_git_contribution(
-                self,
-                request.visibility.as_deref(),
-                &request.repo_address,
-                request.earliest_unique_commit,
-                hkask_git_nostr::ContributionKind::PullRequest {
-                    subject: request.subject,
-                    body_markdown: request.body_markdown,
-                    tip_commit: request.tip_commit,
-                    clone_urls: request.clone_urls,
-                    branch_name: request.branch_name,
-                    merge_base: request.merge_base,
-                },
-                "git pull request",
-            )
-            .await
-        })
+        execute_tool(
+            self,
+            "nostr_publish_git_pull_request",
+            self.publish_git_pull_request_value(request),
+        )
         .await
     }
 
@@ -382,29 +438,11 @@ impl NostrClientServer {
         &self,
         Parameters(request): Parameters<PublishGitPullRequestUpdateRequest>,
     ) -> Result<String, McpToolError> {
-        execute_tool(self, "nostr_publish_git_pull_request_update", async {
-            let pr_event_id = identifiers::parse_event_id(&request.pr_event_id)
-                .map_err(|error| refused("pr_event_id", error))?
-                .to_hex();
-            let pr_author_pubkey = identifiers::parse_public_key(&request.pr_author_pubkey)
-                .map_err(|error| refused("pr_author_pubkey", error))?
-                .to_hex();
-            publish_git_contribution(
-                self,
-                request.visibility.as_deref(),
-                &request.repo_address,
-                request.earliest_unique_commit,
-                hkask_git_nostr::ContributionKind::PullRequestUpdate {
-                    pr_event_id,
-                    pr_author_pubkey,
-                    tip_commit: request.tip_commit,
-                    clone_urls: request.clone_urls,
-                    merge_base: request.merge_base,
-                },
-                "git pull request update",
-            )
-            .await
-        })
+        execute_tool(
+            self,
+            "nostr_publish_git_pull_request_update",
+            self.publish_git_pull_request_update_value(request),
+        )
         .await
     }
 
@@ -429,17 +467,10 @@ impl NostrClientServer {
                     )));
                 }
             };
-            let accepted_revision = request
-                .accepted_revision_event_id
-                .as_deref()
-                .map(str::trim)
-                .filter(|value| !value.is_empty())
-                .map(|value| {
-                    identifiers::parse_event_id(value)
-                        .map(|id| id.to_hex())
-                        .map_err(|error| refused("accepted_revision_event_id", error))
-                })
-                .transpose()?;
+            let accepted_revision = parse_opt_event_id_hex(
+                "accepted_revision_event_id",
+                request.accepted_revision_event_id.as_deref(),
+            )?;
             let merge_commit =
                 optional_git_commit("merge_commit", request.merge_commit.as_deref())?;
             if request.applied_as_commits.len() > MAX_NAMED {
@@ -452,17 +483,8 @@ impl NostrClientServer {
                 .iter()
                 .map(|commit| validate_git_commit("applied_as_commits", commit))
                 .collect::<Result<Vec<_>, _>>()?;
-            let root_author = request
-                .root_author_pubkey
-                .as_deref()
-                .map(str::trim)
-                .filter(|value| !value.is_empty())
-                .map(|value| {
-                    identifiers::parse_public_key(value)
-                        .map(|key| key.to_hex())
-                        .map_err(|error| refused("root_author_pubkey", error))
-                })
-                .transpose()?;
+            let root_author =
+                parse_opt_pubkey_hex("root_author_pubkey", request.root_author_pubkey.as_deref())?;
             let earliest_unique_commit = optional_git_commit(
                 "earliest_unique_commit",
                 request.earliest_unique_commit.as_deref(),

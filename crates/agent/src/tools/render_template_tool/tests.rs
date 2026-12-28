@@ -653,6 +653,55 @@ fn grill_delivery_preserves_retries_explanations_and_final_evidence() {
 }
 
 #[test]
+fn grill_final_evidence_validates_three_area_summary_and_rejects_malformed() {
+    let valid_three_area = serde_json::json!({
+        "question_bank": [
+            {"id": 1, "question": "Q1", "level": 2, "area": "architecture"},
+            {"id": 2, "question": "Q2", "level": 2, "area": "protocols"},
+            {"id": 3, "question": "Q3", "level": 2, "area": "measurement"}
+        ],
+        "answers": [
+            {"id": 10, "question_id": 1, "text": "A1", "evidence": ["src/a.rs:1"], "round": 1, "rating": "Solid", "failed": false, "note": "ok"},
+            {"id": 11, "question_id": 2, "text": "A2", "evidence": ["src/b.rs:2"], "round": 1, "rating": "Partial", "failed": false, "note": "partial"},
+            {"id": 12, "question_id": 3, "text": "A3", "evidence": ["src/c.rs:3"], "round": 1, "rating": "Gap", "failed": true, "note": "gap"}
+        ],
+        "summary": [
+            {"area": "architecture", "rating": "Solid", "answer_ids": [10]},
+            {"area": "protocols", "rating": "Partial", "answer_ids": [11]},
+            {"area": "measurement", "rating": "Gap", "answer_ids": [12]}
+        ]
+    });
+    assert_eq!(
+        grill_jq("Final evidence", valid_three_area.clone()).expect("valid three-area summary"),
+        true
+    );
+
+    let mut bad_rating = valid_three_area.clone();
+    bad_rating["summary"][0]["rating"] = serde_json::json!("InvalidRating");
+    assert!(
+        grill_jq("Final evidence", bad_rating).is_err(),
+        "invalid rating must fail closed"
+    );
+
+    let mut duplicate_ids = valid_three_area.clone();
+    duplicate_ids["summary"][0]["answer_ids"] = serde_json::json!([10, 10]);
+    assert!(
+        grill_jq("Final evidence", duplicate_ids).is_err(),
+        "duplicate answer_ids must fail closed"
+    );
+
+    let mut missing_area = valid_three_area;
+    missing_area["summary"]
+        .as_array_mut()
+        .expect("summary")
+        .pop();
+    assert!(
+        grill_jq("Final evidence", missing_area).is_err(),
+        "missing asked area must fail closed"
+    );
+}
+
+#[test]
 fn grill_round_separates_identified_grading_from_next_questions() {
     let session = grill_input();
     let mut context = serde_json::json!({"topic":"fixture","respondent":"human","phase":"grade","mode":"interrogate",
@@ -1382,6 +1431,49 @@ fn idiomatic_rust_templates_tell_not_run_from_clean_from_reported() {
             "the model is not asked to type {typed}"
         );
     }
+}
+
+#[test]
+fn idiomatic_rust_documented_contexts_render_against_template_contracts() {
+    let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../.agents/skills/idiomatic-rust/SKILL.md");
+    let source = std::fs::read_to_string(&path)
+        .unwrap_or_else(|error| panic!("read {}: {error}", path.display()));
+
+    for template_ref in [
+        "idiomatic-rust/idiomatic-rust-inquiry",
+        "idiomatic-rust/idiomatic-rust-design",
+        "idiomatic-rust/idiomatic-rust-challenge",
+    ] {
+        let marker = format!("`{template_ref}`:\n```json\n");
+        let start = source.find(&marker).unwrap_or_else(|| {
+            panic!("missing copyable context block for {template_ref} in SKILL.md")
+        }) + marker.len();
+        let rest = &source[start..];
+        let end = rest
+            .find("\n```")
+            .unwrap_or_else(|| panic!("unterminated json fence for {template_ref} in SKILL.md"));
+        let context: serde_json::Value = serde_json::from_str(&rest[..end])
+            .unwrap_or_else(|error| panic!("invalid JSON context for {template_ref}: {error}"));
+        render_template_for_test(template_ref, context).unwrap_or_else(|error| {
+            panic!("documented context for {template_ref} failed contract: {error}")
+        });
+    }
+}
+
+#[test]
+fn tdd_seams_template_renders_authority_questions_and_delegated_rule() {
+    let rendered = render_template_for_test(
+        "tdd/tdd-seams",
+        serde_json::json!({
+            "task": "Verify delegated technical seam authority",
+            "crate_scope": "kask_bridge"
+        }),
+    )
+    .expect("tdd/tdd-seams render");
+    assert!(rendered.contains("\"authority_questions\""));
+    assert!(!rendered.contains("\"questions_for_user\""));
+    assert!(rendered.contains("scoped delegation is recorded"));
 }
 
 fn change_scope(

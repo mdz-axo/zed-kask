@@ -7,7 +7,7 @@
 
 // expectation-contract: dme-probe-out-guard
 // contract-source: kask/crates/dme-harness/src/probe.rs
-// contract-sha256: 9a3422dce9c8d0a1dba8a3dd9d2a21555299f1518f47a5dd16be11e2b7eb67a9
+// contract-sha256: 1eab3fe7808524f76932f2abe7c3e034bffa0b1b34ae82a56038269ada5f4e2b
 // expectation: probe refuses a non-empty --out without --append and leaves its bytes untouched; fresh, empty, and explicit-append outputs succeed.
 // falsifier: A non-empty output is truncated or appended without opt-in, or the refusal omits the path, size, or --append guidance.
 // oracle: Real filesystem bytes and CLI exit status/stderr, independent of probe internals.

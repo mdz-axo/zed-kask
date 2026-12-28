@@ -74,6 +74,7 @@ ignore = [
     # upstream bumps (RUSTSEC-2025-0057 fxhash, RUSTSEC-2026-0386 tokio,
     # RUSTSEC-2026-0414/0433 pulldown-cmark, RUSTSEC-2026-0422/0423/0424 wasmtime).
     { id = "RUSTSEC-2026-0391", reason = "zstd-safe stream encoder/decoder context carry-over between abandoned streams; upstream graph (rope/compression paths). Not kask-introduced. Re-review 2027-03-17." },
+    { id = "RUSTSEC-2026-0724", reason = "zbus unknown D-Bus header field disconnects client (patched >=6.9.0); zbus 5.19.0 is transitive via upstream accesskit_unix <- gpui_linux (no 5.x patch) and zbus 6.6.0 via oo7/ashpd pending next online cargo update. Re-review 2027-03-17." },
     # 2026-12-04 stale-ignore cleanup: RUSTSEC-2026-0398/0403 (zstd-safe)
     # and RUSTSEC-2026-0410 (zstd-sys) are patched in the locked graph
     # (zstd-safe 7.4.0, zstd-sys 2.2.0+zstd.1.6.0). The R6 zstd-safe 7.3.0

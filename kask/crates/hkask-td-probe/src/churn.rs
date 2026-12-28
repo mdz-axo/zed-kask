@@ -128,8 +128,9 @@ pub fn collect_churn(repo_root: &Path, scope_rel: Option<&str>, window_days: u32
         .and_then(|s| s.trim().parse::<i64>().ok())
         .unwrap_or(0);
     let recent_cutoff = now_unix.saturating_sub(14 * 86_400);
+    let window_start = now_unix.saturating_sub(i64::from(window_days) * 86_400);
 
-    let since_arg = format!("--since={} days ago", window_days);
+    let since_arg = format!("--since=@{window_start}");
     let mut args = vec![
         "log",
         "--no-merges",

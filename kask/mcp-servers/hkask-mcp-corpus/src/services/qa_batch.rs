@@ -217,11 +217,13 @@ impl QaBatchService {
             adjudications.level_generates(),
             adjudications.level_skips(),
         );
+        let request_sem = Arc::new(tokio::sync::Semaphore::new(concurrency.max(1)));
         self.generate_prepared(
             prompts,
             adjudications,
             &selected_model,
             AdaptiveLimiter::shared(concurrency),
+            request_sem,
             completions,
             lease,
             &output,
@@ -229,12 +231,14 @@ impl QaBatchService {
         .await
     }
 
+    #[allow(clippy::too_many_arguments)]
     async fn generate_prepared<W: Write>(
         &self,
         prompts: Vec<PreparedQaPrompt>,
         adjudications: ReviewedQaAdjudications,
         selected_model: &str,
         limiter: AdaptiveLimiter,
+        request_sem: Arc<tokio::sync::Semaphore>,
         mut completions: QaOutput<W>,
         lease: Arc<QaOutputLease>,
         output: &str,
@@ -259,6 +263,7 @@ impl QaBatchService {
                 }
                 let router = Arc::clone(&self.inference_router);
                 let limiter = limiter.clone();
+                let request_sem = Arc::clone(&request_sem);
                 let selected_model = selected_model.to_owned();
                 let task_lease = Arc::clone(&lease);
                 let planning_messages = render_disposition_plan_messages(
@@ -271,6 +276,14 @@ impl QaBatchService {
                     // JoinSet abort is asynchronous: retain ownership until this
                     // worker actually drops, not merely until its abort is requested.
                     let _lease = task_lease;
+                    let Ok(_req_permit) = request_sem.acquire_owned().await else {
+                        return (
+                            Vec::new(),
+                            Err(QaCompletionError::JoinFailed(
+                                "QA batch request semaphore closed".to_string(),
+                            )),
+                        );
+                    };
                     let mut prior_responses = Vec::new();
                     let mut planning_response = match infer_with_retry(
                         &router,

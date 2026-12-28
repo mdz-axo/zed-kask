@@ -549,6 +549,32 @@ impl KanbanService {
                 "cannot import pre-completed Done tasks onto a verification-gated board: import tasks in Review or earlier and complete them via kanban_task_verify".into(),
             ));
         }
+        // Validate that every imported card's status maps to a declared column
+        // and that no column exceeds its declared WIP limit.
+        let mut counts_by_status: std::collections::HashMap<TaskStatus, usize> =
+            std::collections::HashMap::new();
+        for card in cards {
+            if !board.columns.iter().any(|col| col.status == card.status) {
+                return Err(KanbanError::InvalidInput(format!(
+                    "imported card '{}' targets status '{}' which has no declared column on board '{}'",
+                    card.title,
+                    card.status.as_str(),
+                    board.name
+                )));
+            }
+            *counts_by_status.entry(card.status).or_insert(0) += 1;
+        }
+        for col in &board.columns {
+            if let Some(limit) = col.wip_limit {
+                let count = counts_by_status.get(&col.status).copied().unwrap_or(0);
+                if count > limit as usize {
+                    return Err(KanbanError::InvalidInput(format!(
+                        "column '{}' imports {} cards but declares a WIP limit of {limit}",
+                        col.name, count
+                    )));
+                }
+            }
+        }
         board.mode = mode;
         board.nostr_publication = nostr_link;
         let mut records = vec![Self::board_h_mem(&board)?];
@@ -969,6 +995,10 @@ impl KanbanService {
             &eref(BOARD_ENTITY),
             &board_id_text,
             |reads| {
+                // GI-187: re-verify mutability inside the publication transaction
+                // so a concurrent `board_set_nostr_link(..., ReadOnlyMirror)`
+                // cannot race past the pre-check.
+                Self::require_mutable_task_board(reads, board_id)?;
                 if let Some(limit) = backlog_limit {
                     let count = Self::count_status_in_txn(reads, board_id, TaskStatus::Backlog)?;
                     if count >= limit as usize {
@@ -1525,17 +1555,19 @@ impl KanbanService {
         self.require_mutable_task_board_snapshot(&task)?;
 
         let index_entity = format!("{BOARD_TASKS_PREFIX}{}", task.board_id);
-        let deleted = self
-            .store
-            .delete_related_keys_atomic(
-                &eref(TASK_ENTITY),
-                &task_id.to_string(),
-                &eref(index_entity),
-                &task_id.to_string(),
-            )
-            .map_err(|error| {
-                KanbanError::Internal(format!("atomic task deletion failed: {error}"))
-            })?;
+        let deleted = self.store.delete_related_keys_atomic_with_reads(
+            &eref(TASK_ENTITY),
+            &task_id.to_string(),
+            &eref(index_entity),
+            &task_id.to_string(),
+            |reads| {
+                // GI-187: re-verify mutability inside the deletion transaction
+                // so a concurrent `board_set_nostr_link(..., ReadOnlyMirror)`
+                // cannot race past the pre-check.
+                Self::require_mutable_task_board(reads, task.board_id)?;
+                Ok::<(), KanbanError>(())
+            },
+        )?;
         if !deleted {
             return Err(KanbanError::NotFound(NotFound {
                 entity_type: "task".to_string(),

@@ -335,6 +335,20 @@ impl GraphWidget {
     /// multiply-connected DAGs, with a `tracing::warn!` so an operator can
     /// distinguish "no evidence" from "backward inference unavailable."
     fn repropagate(&mut self, cx: &mut Context<Self>) {
+        if self.evidence.is_empty() {
+            // GI-123: when all overrides are cleared, restore the exact
+            // supplied base marginals rather than recomputing an approximation
+            // that may drift from the initial render.
+            self.inference_error = None;
+            for (i, node) in self.layout.nodes.iter_mut().enumerate() {
+                node.marginal_probability = self.base_marginals.get(i).copied().flatten();
+                node.certainty_tier = node
+                    .marginal_probability
+                    .map(|p| hkask_forecast::certainty_tier(p).to_string());
+            }
+            cx.notify();
+            return;
+        }
         if !self.backward_inference_available && !self.evidence.is_empty() {
             tracing::warn!(
                 target: "hkask-graph-widget",
@@ -631,7 +645,7 @@ impl Render for GraphWidget {
         let graph_canvas = canvas(
             move |_, _, _| {},
             move |bounds: Bounds<Pixels>, _: (), window: &mut Window, cx: &mut App| {
-                let was_none = last_bounds.replace(Some(bounds)).is_none();
+                let bounds_changed = last_bounds.replace(Some(bounds)) != Some(bounds);
                 let (scale, ox, oy) = graph_transform(
                     bounds,
                     draw_layout.width,
@@ -650,9 +664,9 @@ impl Render for GraphWidget {
                     window,
                     cx,
                 );
-                if was_none {
-                    // Bounds are now known — re-render so the label overlay, which
-                    // reads cached bounds, appears on the next frame.
+                if bounds_changed {
+                    // Bounds became known or changed — re-render so the label overlay,
+                    // which reads cached bounds, repositions on the next frame.
                     window.request_animation_frame();
                 }
             },

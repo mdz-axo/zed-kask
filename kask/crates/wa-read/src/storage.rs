@@ -1,4 +1,14 @@
 //! Bounded physical LevelDB scan; no MANIFEST or logical snapshot semantics.
+//!
+//! ## Reference models
+//!
+//! - **On-disk SSTable & WAL framing:** Google LevelDB `doc/table_format.md`
+//!   and `doc/log_format.md` (varint encoding, 32 KiB WAL blocks, restart-point
+//!   prefix compression).
+//! - **Block decompression:** Google Snappy `format_description.txt`.
+//! - **IndexedDB value payloads:** Chromium Blink `SerializedScriptValue` /
+//!   V8 serialization wire format (implemented std-only for read-only offline
+//!   extraction; none of these format specs are carried in `zk-ref-open`).
 use std::borrow::Cow;
 use std::fs::{self, File};
 use std::io::Read;
@@ -402,8 +412,8 @@ pub(crate) fn scan(dir: &Path, visit: impl FnMut(&[u8])) -> Scan {
         }
     }
     // Newest-first read order: the WAL holds the newest writes and LevelDB
-    // table file numbers grow with time, so logs ascending before tables
-    // descending makes first-seen tie-breaking keep the newest version.
+    // file numbers grow with time, so both logs and tables descending makes
+    // first-seen tie-breaking keep the newest version (GI-193).
     let mut logs = Vec::new();
     let mut tables = Vec::new();
     for entry in files {
@@ -413,7 +423,7 @@ pub(crate) fn scan(dir: &Path, visit: impl FnMut(&[u8])) -> Scan {
             tables.push(entry);
         }
     }
-    logs.sort_by_key(fs::DirEntry::file_name);
+    logs.sort_by_key(|entry| std::cmp::Reverse(entry.file_name()));
     tables.sort_by_key(|entry| std::cmp::Reverse(entry.file_name()));
     logs.append(&mut tables);
     let files = logs;

@@ -85,6 +85,20 @@ impl ExperimentationHealthSource for BridgeExperimentationHealthSource {
             .map_err(|error| ExperimentationHealthError::Snapshot(error.to_string()))?;
         Ok(snapshot.stuck_running(stale_days as u64))
     }
+
+    async fn blocked_running_experiments(
+        &self,
+    ) -> Result<Vec<(String, String)>, ExperimentationHealthError> {
+        let snapshot = self
+            .store
+            .health_snapshot()
+            .map_err(|error| ExperimentationHealthError::Snapshot(error.to_string()))?;
+        Ok(snapshot
+            .blocked_running()
+            .into_iter()
+            .map(|entry| (entry.id, entry.block_reason.as_str().to_string()))
+            .collect())
+    }
 }
 
 #[cfg(test)]
@@ -143,6 +157,8 @@ mod tests {
                 max_runs: 9,
                 linked_goal_id: None,
                 continues_experiment_id: None,
+                expected_progress_interval_days: None,
+                block_reason: None,
                 experiment_key: None,
                 design_spec: None,
             })
@@ -177,10 +193,31 @@ mod tests {
             .expect("snapshot read");
         assert_eq!(stuck, vec![experiment.id.clone()]);
 
-        // A verdict un-sticks it: the experiment resolves and leaves the
-        // running set entirely.
-        // (Resolved experiments are never stuck — stuck_running filters on
-        // ExperimentStatus::Running; this is pinned in the experimentation crate's snapshot
-        // tests. Here the budget-spent branch is the bridge's own path.)
+        // Declaring a block reason excludes the experiment from stuck_running
+        // and surfaces it separately in blocked_running_experiments (card 47f4389c).
+        source
+            .store
+            .set_health_metadata(
+                &experiment.id,
+                None,
+                Some(Some(
+                    hkask_experimentation::types::ExperimentBlockReason::ResourceBudget,
+                )),
+            )
+            .expect("set block reason");
+        assert!(
+            source
+                .stuck_running_experiments(7)
+                .await
+                .expect("stuck after block")
+                .is_empty()
+        );
+        assert_eq!(
+            source
+                .blocked_running_experiments()
+                .await
+                .expect("blocked queue"),
+            vec![(experiment.id.clone(), "resource_budget".to_string())]
+        );
     }
 }

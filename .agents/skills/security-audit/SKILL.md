@@ -47,7 +47,7 @@ map-surface phase walks the rows that intersect the target):
 
 | ID | Surface | OWASP LLM 2025 | ATLAS | Current defense state (evidence) |
 |----|---------|---------------|-------|----------------------------------|
-| S1 | Indirect prompt injection — untrusted content (fetched pages, RSS/synthetic feeds, transcripts, memory recall, tool outputs) flowing into agent context | LLM01:2025 | AML.T0051 (indirect) | No deterministic mediation: tool results stored verbatim (`crates/agent/src/agent.rs:3864`); content scanning deleted as inert (2026-10-24 run 2db097380d2005d8) |
+| S1 | Indirect prompt injection — untrusted content (fetched pages, RSS/synthetic feeds, transcripts, memory recall, tool outputs, blind OS pipes, cross-session workspace/memory staging) flowing into agent context or sinks | LLM01:2025 | AML.T0051 (indirect) | Observe-only S1 Phase 1 taint logging present (`kask/crates/hkask-types/src/ifc.rs:1`, `crates/agent/src/tools/tool_permissions.rs:25`), no blocking mediation (`no_enforcement_point`); tool results stored verbatim (`crates/agent/src/agent.rs:3864`); content scanning deleted as inert (2026-10-24 run 2db097380d2005d8) |
 | S2 | Credential resolution and keychain boundary | LLM02, LLM06 | — | Live: two-tier resolution with `permission_denied` contract (`kask/crates/hkask-mcp-server/src/server/credentials.rs:76`, `kask/crates/hkask-keystore/src/keychain.rs:425`) |
 | S3 | Arbitrary-JSON MCP tool inputs | LLM01, LLM06 | AML.T0051 | Live: `AnyJsonValue` contract, schema validation, closed vocabularies, typed `McpToolError` boundary |
 | S4 | Path containment and traversal (file tools, template rendering, server path params) | LLM06 | — | Live: `tool_permissions` canonicalize + symlink-escape detection (`crates/agent/src/tools/tool_permissions.rs`); `render_template` canonicalize+starts_with; symlink alias rejection |
@@ -85,13 +85,7 @@ Live:
 Recorded absences — never report these as present or as missing machinery;
 they are de-advertised with reasons:
 
-- **Information-flow control** — deleted as inert (2026-10-24 run 2db097380d2005d8, card 8f69c30d; both gate inputs
-  were constants). Evolution path if the indirect-injection threat
-  materializes: FIDES-style variable-mediated IFC (Costa, Köpf et al.,
-  arXiv:2505.23643) — tool results enter variables carrying security labels,
-  the conversation history taints only when a variable is inspected, and
-  tool-call arguments that must be trusted (recipients, paths, commands) are
-  gated on the context label.
+- **Information-flow control** — prior inert gate deleted (2026-10-24 run 2db097380d2005d8, card 8f69c30d; both gate inputs were constants). S1 taint + 2D `Trust × Sensitivity` (file reads + `terminal` commands) + per-sink `SinkRolloutConfig` + per-actor `calling_actor` attribution + shared cross-sink `DenialLedger` are in tree (`kask/crates/hkask-types/src/ifc.rs:1`). All 9 ratified sinks default to `observe` (non-blocking), with opt-in `enforce` blocking wired for `FileWriteOutsideRoots` (`crates/agent/src/tools/tool_permissions.rs:31`), `NostrPublicationOrSigning` (`kask/crates/kask_bridge/src/nostr_signing.rs`), and `WalletSpendOrRestore` (`kask/crates/kask_bridge/src/wallet_approval.rs`), plus the tool-less `quarantined_extract` builtin (`crates/agent/src/tools/quarantined_extract_tool.rs`) and FIDES Alg. 7 selective hiding in `crates/agent/src/ifc_provenance_prototype.rs`. Report default config and the other 6 sinks as observe-only / `no_enforcement_point`, never `live` globally. Reference models: FIDES variable-mediated IFC (Costa, Köpf et al., arXiv:2505.23643) and stateful neuro-symbolic oversight (`Trust × Sensitivity`, per-scope rollout, H5 denial ledger — Brunk et al., Google DeepMind, 2026-12-16).
 - **Consent gating** — removed with the ABW backend (2026-10-22); local
   delegation has no consent gate by design.
 - **Deception detection** — no production enforcement point (2026-10-24 tree
@@ -218,6 +212,23 @@ enforcement point in the same change.
    disprove it), derive severity from constraint force, and produce the
    `adjudicated` object including per-surface status and defense-layer
    verdicts.
+
+### Step 3a — Decoupled refutation pass (optional, recommended for `blocker` / `should_fix`)
+
+When an audit produces `blocker` or `should_fix` findings intended for operator
+escalation or external disclosure, run an opt-in second-session adversarial
+refutation (`spawn_agent` with `isolate_memory: true` or a fresh session) before
+Step 4:
+1. Pass only the adjudicated `blocker`/`should_fix` findings (with their
+   `file_line`, `evidence`, and `falsifier`) — never the probe transcript.
+2. The refuter re-reads each cited location via `read_file`/`grep`, attempts the
+   finding's falsifier, and either **retains** or **downgrades** severity (never
+   upgrades; an upgrade is new detection). Every row must carry fresh
+   `post_ref != pre_ref` evidence; a downgrade must cite fresh contradicting
+   `post_location` + `post_evidence` under the asymmetric-error rule (retain
+   when fresh evidence is inconclusive).
+3. Disclose `decoupling` (`in_thread` | `spawn_agent` | `fresh_session`) in the
+   final report's `coverage_honesty`.
 
 ### Step 4 — Convergence gate (Check, D)
 

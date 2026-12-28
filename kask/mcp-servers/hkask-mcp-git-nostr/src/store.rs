@@ -258,12 +258,14 @@ impl OperationStore {
                 }
             }
         }
+        let mut next = data.clone();
         if let Some(key) = &record.idempotency_key {
-            data.idempotency.insert(key.clone(), record.id.clone());
+            next.idempotency.insert(key.clone(), record.id.clone());
         }
-        data.operations.insert(record.id.clone(), record.clone());
-        prune(&mut data);
-        self.persist(&data)?;
+        next.operations.insert(record.id.clone(), record.clone());
+        prune(&mut next);
+        self.persist(&next)?;
+        *data = next;
         Ok(record)
     }
 
@@ -330,9 +332,10 @@ impl OperationStore {
     /// the recorded stages and retry, which re-checks remote state first.
     pub fn recover_interrupted(&self) -> Result<usize, StoreError> {
         let mut data = self.lock();
+        let mut next = data.clone();
         let now = hkask_types::time::now_rfc3339();
         let mut recovered = 0;
-        for record in data.operations.values_mut() {
+        for record in next.operations.values_mut() {
             if matches!(
                 record.state,
                 OperationState::Queued | OperationState::Running
@@ -348,7 +351,8 @@ impl OperationStore {
             }
         }
         if recovered > 0 {
-            self.persist(&data)?;
+            self.persist(&next)?;
+            *data = next;
         }
         Ok(recovered)
     }

@@ -9,6 +9,7 @@ pub trait PlatformKeyboardLayout {
     /// Get the keyboard layout display name
     fn name(&self) -> &str;
 
+    /// Get `(base, shifted)` character pairs for the layout's main keys.
     fn shifted_symbols(&self) -> Vec<(char, char)> {
         Vec::new()
     }

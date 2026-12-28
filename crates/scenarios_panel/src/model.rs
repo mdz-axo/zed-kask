@@ -5,6 +5,17 @@
 //! `hkask-mcp-scenarios`, optionally joined with a linked `kata-kanban` board.
 //! Keeping classification, sorting, and drift detection pure makes every edge
 //! case unit-testable without a GPUI `Workspace`.
+//!
+//! ## Reference Model
+//!
+//! - Scenario planning lifecycle, framing, and assessment semantics are
+//!   anchored to Chermack, Lynham & Ruona (2001) and Schwartz (*The Art of the
+//!   Long View*) in `zk-ref-open` (`chermack-2011-carrier-wikipedia.html`),
+//!   matching the `hkask-mcp-scenarios` server's domain model.
+//! - Keeping projection, drift detection, and view classification pure and
+//!   UI-free follows Parnas/Ousterhout deep-module information hiding
+//!   (`zk-ref-open`: `ousterhout-posd-deep-modules.md`). The three-view GPUI
+//!   layout and Steer mode wiring are project-local UI design.
 
 use std::collections::{HashMap, HashSet};
 use std::hash::{Hash, Hasher};

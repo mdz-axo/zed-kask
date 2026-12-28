@@ -214,7 +214,17 @@ impl AgentTool for OntoAnchorTool {
             let input = input.recv().await.map_err(|e| {
                 OntoAnchorToolOutput::input_error(format!("failed to receive input: {e}"))
             })?;
-            Ok(resolve_onto_anchor(&input))
+            let output = resolve_onto_anchor(&input);
+            let passed = output.error.is_none() && output.resolution.is_some();
+            crate::record_neurosymbolic_receipt(
+                "Sem-D",
+                "onto_anchor",
+                passed,
+                false,
+                false,
+                if passed { None } else { Some("unmatched_term") },
+            );
+            Ok(output)
         })
     }
 }

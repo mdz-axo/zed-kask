@@ -354,9 +354,26 @@ impl Serving {
 }
 
 /// Verify the per-request LoRA selection against the server's
-/// `generation_settings` echo. No adapter requested means no check.
+/// `generation_settings` echo. Rejects missing requested adapters, mismatched
+/// scales, and any unexpected active (non-zero scale) adapter — including when
+/// no adapter was requested (scale-0 sham probes).
 pub fn verify_lora_echo(req: &CompletionRequest, echo: &Value) -> Result<()> {
     let Some(requested) = &req.lora else {
+        if let Some(echoed) = echo.get("lora").and_then(|value| value.as_array()) {
+            for entry in echoed {
+                let scale = entry.get("scale").and_then(|v| v.as_f64()).unwrap_or(0.0);
+                if scale.abs() >= 1e-6 {
+                    let id = entry
+                        .get("id")
+                        .and_then(|v| v.as_u64())
+                        .map(|v| v.to_string())
+                        .unwrap_or_else(|| "unknown".to_string());
+                    bail!(
+                        "lora parity FAILED — no adapter was requested, but server echoed active adapter id {id} at scale {scale}"
+                    );
+                }
+            }
+        }
         return Ok(());
     };
     let echoed = echo
@@ -381,6 +398,21 @@ pub fn verify_lora_echo(req: &CompletionRequest, echo: &Value) -> Result<()> {
                 "lora parity FAILED — adapter id {} requested scale {}, echoed {scale}",
                 want.id,
                 want.scale
+            );
+        }
+    }
+    for entry in echoed {
+        let scale = entry.get("scale").and_then(|v| v.as_f64()).unwrap_or(0.0);
+        if scale.abs() < 1e-6 {
+            continue;
+        }
+        let id = entry
+            .get("id")
+            .and_then(|v| v.as_u64())
+            .context("the server's lora echo entry carries an adapter id")?;
+        if !requested.iter().any(|want| u64::from(want.id) == id) {
+            bail!(
+                "lora parity FAILED — server echoed unrequested active adapter id {id} at scale {scale}"
             );
         }
     }

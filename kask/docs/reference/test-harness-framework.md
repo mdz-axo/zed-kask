@@ -192,7 +192,7 @@ named; "open" is an explicit gap.
 | `hkask-forecast` | 52 | Forecast arithmetic and calibration | Covered |
 | `hkask-git-nostr` | 21 | Verified reduction and NIP-34 types | Covered |
 | `hkask-inference` | 92 | Provider/model routing, IPC client, media router | Covered |
-| `hkask-ipc-wire` | 14 | Wire serialization and Nostr types | Covered |
+| `hkask-ipc-wire` | 23 | Wire serialization, Nostr types, and folded `steer_core` prompt-truth tests | Covered |
 | `hkask-kanban-nostr` | 8 | NIP-100 mapping | Covered |
 | `hkask-kata-kanban` | 105 | Board domain and `test_support` fixtures | Covered |
 | `hkask-keystore` | 29 | Keychain lane (nextest process-per-test) | Covered by canonical runner; parallel bare cargo test is unsupported |
@@ -206,7 +206,6 @@ named; "open" is an explicit gap.
 | `hkask-nostr-signer` | 38 | NIP-49/key signing | Covered |
 | `hkask-regulation` | 236 | Cybernetics loop, alert ledger, telemetry | Covered |
 | `hkask-rubric` | 16 | Rubric assessment | Covered |
-| `hkask-steer-core` | 9 | Portable steer types | Covered |
 | `hkask-storage` | 124 | SQLCipher, leases, vector migration | Covered under `sequential-db-tests` |
 | `hkask-types` | 124 | Tool response, error, net guard, IPC types | Covered |
 | `hkask-wallet-core` | 25 | Satoshis, spend intents, approval receipts | Covered |
@@ -243,17 +242,16 @@ migrated test file, so `check-mcp-tool-tests.sh` still sees the real seam.
 |---|---:|---|---|
 | `kask_bridge` | 479 | D8 bridge; `test_support::MockKeychain`; real kanban adapter | **Changed and covered** |
 | `kanban_panel` | 48 | Pure state/action tests; `FakeToolInvoker::with_tasks`; shared task-queue helper | **Changed and covered** |
-| `media_panel` | 154 | Viewer layout/transcript/redaction; specialized local fakes | Covered; no migration — its fakes encode media-specific argument assertions |
+| `media_panel` | 155 | Viewer layout/transcript/redaction/settings; specialized local fakes | Covered; no migration — its fakes encode media-specific argument assertions |
 | `scenarios_panel` | 38 | Pure projection model; `FakeToolInvoker`; shared task-queue helper; stale-response tests; one case per top-level test | **Changed and covered** |
 | `nostr_panel` | 109 | Event model, composer, relay, zap tests; local fakes | Covered |
-| `composition_panel` | 39 | Pure parsers, malformed-input fuzz, source-path confinement | Covered |
+| `composition_panel` | 55 | Pure parsers, malformed-input fuzz, source-path confinement, and folded `graph_widget` tests | Covered |
 | `hkask-panel-ui` | 3 | `PanelToggleButton`, request generation | Covered |
 | `hkask-tool-invoker` | 16 | `test_support` fake and oracle, scoped global restoration, raw-error success controls | **Changed and covered** |
-| `hkask-viz-core` | 9 | D18 block registry and fence dispatch | Covered |
+| `hkask-viz-core` | 30 | D18 block registry, fence dispatch, and folded `scenarios` widget tests | Covered |
 | `hkask-media-widget` | 104 | Media block rendering and gallery behavior | Covered |
 | `hkask-graph-widget` | 42 | Graph block/state rendering | Covered |
 | `hkask-kanban-widget` | 61 | Kanban block rendering | Covered |
-| `hkask-scenarios-widget` | 21 | Scenario block rendering | Covered |
 | `hkask-steer` | 8 | GPUI steer lifecycle and prompt tests | Covered |
 | `remote_server_download` | 4 | Version/download path | Covered |
 | `ardia_browser` | 2 | Browser host adapter | Covered |

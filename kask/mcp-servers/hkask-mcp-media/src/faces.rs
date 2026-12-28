@@ -444,18 +444,15 @@ impl MediaServer {
             if !entry.file_type().is_file() {
                 continue;
             }
-            let ext = path
-                .extension()
-                .and_then(|e| e.to_str())
-                .map(|e| e.to_lowercase())
-                .unwrap_or_default();
-            if !IMG_EXTS.contains(&ext.as_str()) {
+            let raw_ext = path.extension().and_then(|e| e.to_str()).unwrap_or("");
+            let ext_lower = raw_ext.to_ascii_lowercase();
+            if !IMG_EXTS.contains(&ext_lower.as_str()) {
                 continue;
             }
 
             scanned += 1;
 
-            match self.register_one_face(path, folder, &ext, force).await {
+            match self.register_one_face(path, folder, raw_ext, force).await {
                 Ok(face_json) => {
                     if face_json["status"] == FaceStatus::Valid.as_ref() {
                         registered += 1;

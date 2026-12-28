@@ -74,7 +74,7 @@ class OrdField (F : Type) where
 
 open OrdField
 
-variable {F : Type} [OrdField F]
+variable {F : Type}
 
 /-- Even-indexed sublist: the entries whose assignment bit 0 (first
 parent) is clear. -/
@@ -89,21 +89,6 @@ def odds : List F → List F
   | [] => []
   | [_] => []
   | _ :: b :: rest => b :: odds rest
-
-/--
-Marginalization over independent parents. `marginalize ps c` consumes the
-parent list one parent at a time against the bitmap-ordered table: the
-first parent splits `c` into its even indices (parent false) and odd
-indices (parent true). `none` when the table length is not 2^|ps| — the
-model of the server's validation rejection.
--/
-def marginalize : List F → List F → Option F
-  | [], [c] => some c
-  | [], _ => none
-  | p :: ps, c =>
-      match marginalize ps (evens c), marginalize ps (odds c) with
-      | some m0, some m1 => some (add (mul (sub one p) m0) (mul p m1))
-      | _, _ => none
 
 -- ── Membership flows into the halves ────────────────────────────────────────
 
@@ -171,6 +156,23 @@ theorem lengths_evens_odds : ∀ (c : List F) (k : Nat),
       have ih := lengths_evens_odds rest (k - 1) (by omega) (by omega)
       simp only [List.length_cons, List.length_cons]
       omega
+
+variable [OrdField F]
+
+/--
+Marginalization over independent parents. `marginalize ps c` consumes the
+parent list one parent at a time against the bitmap-ordered table: the
+first parent splits `c` into its even indices (parent false) and odd
+indices (parent true). `none` when the table length is not 2^|ps| — the
+model of the server's validation rejection.
+-/
+def marginalize : List F → List F → Option F
+  | [], [c] => some c
+  | [], _ => none
+  | p :: ps, c =>
+      match marginalize ps (evens c), marginalize ps (odds c) with
+      | some m0, some m1 => some (add (mul (sub one p) m0) (mul p m1))
+      | _, _ => none
 
 -- ── The CPT-length invariant (types.rs:684-695) ────────────────────────────
 

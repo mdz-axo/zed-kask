@@ -290,6 +290,10 @@ pub struct InferenceParams {
     pub tool_allowlist: Option<Vec<String>>,
     /// Opaque reference to a parent-owned grant; never a caller-defined permission set.
     pub tool_grant: Option<String>,
+    /// Parent-set calling actor (`WebID::to_string()`) forwarded from MCP `_meta`
+    /// so host approval brokers can resolve exact per-thread IFC state.
+    #[serde(default)]
+    pub calling_actor: Option<String>,
     // ── Worktree thread fields (for `InferenceMethod::CreateWorktreeThread`) ──
     /// The initial prompt for the new agent thread.
     #[serde(default)]
@@ -352,6 +356,9 @@ pub struct InferenceParams {
     /// Optional NIP-13 PoW difficulty (`1..=24` leading zero bits) for `SignNostrNote`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub nostr_pow_bits: Option<u8>,
+    /// Optional decoupled hashtags (`t` tags, up to 16) for `SignNostrNote`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub nostr_hashtags: Vec<String>,
     /// Expiration Unix timestamp for `SignBlossomUpload` (`BUD-11` `expiration` tag).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub blossom_expiration: Option<u64>,

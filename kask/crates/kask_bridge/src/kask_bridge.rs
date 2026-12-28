@@ -46,7 +46,6 @@ mod goals;
 mod identity;
 pub use goals::GoalHost;
 mod inference_chat;
-mod inference_resilience;
 mod passphrase_rotation;
 pub use delegation_grants::revoke_delegation_grant;
 mod inference_embedding;
@@ -73,6 +72,7 @@ pub use condenser_bridge::BridgeThreadCondenser;
 pub use context_injector::BridgeContextInjector;
 pub use hkask_types::agent_paths::{resolve_artifacts_dir, resolve_data_dir};
 
+pub use hkask_regulation::inference_circuit::InferenceResilienceConfig;
 pub use hkask_storage::DatabaseRegistry;
 pub use identity::{ProvisionError, ProvisionedAgent, agent_name_from_username, provision_agent};
 pub use inference_chat::{
@@ -92,7 +92,6 @@ pub use inference_providers::{
     data_service_credential_urls, local_ollama_embedding_credentials,
     resolve_embedding_credentials,
 };
-pub use inference_resilience::InferenceResilienceConfig;
 pub use inference_socket::{
     get_inference_socket_path, get_inference_timeout_secs, set_inference_socket_path,
     set_inference_timeout_secs,

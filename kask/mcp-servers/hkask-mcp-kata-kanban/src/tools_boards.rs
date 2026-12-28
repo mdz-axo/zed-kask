@@ -196,22 +196,7 @@ impl KanbanServer {
     ) -> Result<String, McpToolError> {
         execute_tool(self, "kanban_board_delete", async {
             let bid = parse_board_id(&board_id)?;
-            // Verify ownership before delete — only the board owner can
-            // delete it (P12).
-            let board = self
-                .service
-                .board_get(bid)
-                .map_err(map_kanban_error)?
-                .ok_or_else(|| McpToolError::not_found(format!("board {bid} not found")))?;
-            if board.owner != self.webid {
-                // Same classification as `kanban_board_update`/`export`: a
-                // non-owner is an authorization failure, not a bad argument —
-                // and the service layer's own mapper classifies the identical
-                // case as PermissionDenied.
-                return Err(McpToolError::permission_denied(format!(
-                    "board {bid} is not owned by caller — cannot delete"
-                )));
-            }
+            let _board = self.owned_board(bid, "delete")?;
             let tasks_deleted = self
                 .service
                 .board_delete(bid, self.webid)
@@ -247,19 +232,7 @@ impl KanbanServer {
     ) -> Result<String, McpToolError> {
         execute_tool(self, "kanban_board_update", async {
             let bid = parse_board_id(&board_id)?;
-            // Verify ownership before rename — only the board owner can
-            // rename it (P12), mirroring `kanban_board_delete` and
-            // `kanban_board_export`.
-            let board = self
-                .service
-                .board_get(bid)
-                .map_err(map_kanban_error)?
-                .ok_or_else(|| McpToolError::not_found(format!("board {bid} not found")))?;
-            if board.owner != self.webid {
-                return Err(McpToolError::permission_denied(format!(
-                    "board {bid} is not owned by caller — cannot rename"
-                )));
-            }
+            let _board = self.owned_board(bid, "rename")?;
             let board = self
                 .service
                 .board_rename(self.webid, bid, &name)
@@ -487,6 +460,364 @@ impl KanbanServer {
                 .map_err(|e| McpToolError::internal(e.to_string()))?)
             }
         })
+        .await
+    }
+
+    /// Export a kanban board as mermaid kanban markdown (structure only:
+    /// columns, task titles, and column WIP limits). The markdown round-trips
+    /// through
+    /// `kanban_board_import`. Only the board owner can export (P12).
+    ///
+    /// contract: P3-svc-kanban-012
+    /// expect: "I can export a kanban board I own as mermaid markdown" \[P3\]
+    /// pre:  board_id is a valid board id owned by the caller
+    /// post: returns the mermaid markdown plus a structural summary
+    #[tool(
+        description = "Export a kanban board as mermaid kanban markdown (columns, task titles, and column WIP limits)."
+    )]
+    pub async fn kanban_board_export(
+        &self,
+        Parameters(BoardExportRequest { board_id }): Parameters<BoardExportRequest>,
+    ) -> Result<String, McpToolError> {
+        execute_tool(self, "kanban_board_export", async {
+            let bid = parse_board_id(&board_id)?;
+            let board = self.owned_board(bid, "export")?;
+            let report = self
+                .service
+                .task_list(bid, None)
+                .map_err(map_kanban_error)?;
+            let task_count = report.tasks.len();
+            let undecodable_count = report.undecodable.len();
+            let column_count = board.columns.len();
+            let markdown = kanban::mermaid::export_board_to_mermaid(&board, &report.tasks);
+            serde_json::to_value(BoardExportResponse {
+                markdown,
+                board_id: bid.to_string(),
+                board_name: board.name,
+                column_count,
+                task_count,
+                undecodable_count,
+            })
+            .map_err(|e| McpToolError::internal(e.to_string()))
+        })
+        .await
+    }
+
+    /// Import mermaid kanban markdown as one atomic board aggregate. The MCP
+    /// adapter parses the document; `KanbanService::board_import` publishes the
+    /// board, task payloads, and indexes together with their parsed statuses.
+    /// Replay-safe via `idempotency_key`.
+    ///
+    /// contract: P3-svc-kanban-013
+    /// expect: "I can import mermaid kanban markdown as a new board" \[P3\]
+    /// pre:  markdown contains a `kanban` directive and at least one `section`
+    /// post: returns the new board id and a structural summary
+    #[tool(
+        description = "Import mermaid kanban markdown as a new board with tasks in parsed columns (column WIP limits round-trip via the `%% kanban column wip: N` line). Refused, with nothing created, when a column lists more tasks than the limit it declares or a task title is blank."
+    )]
+    pub async fn kanban_board_import(
+        &self,
+        Parameters(BoardImportRequest {
+            markdown,
+            board_name,
+            idempotency_key,
+            done_requires_verification,
+        }): Parameters<BoardImportRequest>,
+    ) -> Result<String, McpToolError> {
+        execute_tool(
+            self,
+            "kanban_board_import",
+            with_idempotency(
+                &self.idempotency,
+                "kanban_board_import",
+                idempotency_key.as_deref(),
+                &self.webid,
+                serde_json::json!({
+                    "markdown": markdown,
+                    "board_name": board_name,
+                    "done_requires_verification": done_requires_verification,
+                }),
+                async {
+                    let mut parsed = kanban::mermaid::parse_mermaid_kanban(&markdown)
+                        .map_err(|e| McpToolError::invalid_argument(e.to_string()))?;
+                    let parsed_done_gate = parsed.done_requires_verification;
+                    if parsed.columns.is_empty() {
+                        return Err(McpToolError::invalid_argument(
+                            "mermaid kanban markdown has no sections — nothing to import",
+                        ));
+                    }
+                    let name = board_name
+                        .or(parsed.name.take())
+                        .unwrap_or_else(|| "Imported Board".to_string());
+                    let requested_done_gate = done_requires_verification.or(parsed_done_gate);
+                    let trimmed_name = kanban::KanbanService::validate_board_name(&name)
+                        .map_err(map_kanban_error)?;
+                    if hkask_ipc_wire::kanban_wire::is_gemba_walk_board_name(trimmed_name)
+                        && requested_done_gate == Some(false)
+                    {
+                        return Err(McpToolError::invalid_argument(
+                            "reserved board 'Gemba walk' always requires Done verification",
+                        ));
+                    }
+                    // Pass the merged policy override to `KanbanService::board_import`,
+                    // which authoritatively stamps the Gemba walk Done gate and refuses
+                    // pre-completed Done tasks on verification-gated boards.
+                    parsed.done_requires_verification = requested_done_gate;
+                    let (board, task_count) = self
+                        .service
+                        .board_import(self.webid, &name, &parsed)
+                        .map_err(map_kanban_error)?;
+                    let column_count = board.columns.len();
+
+                    serde_json::to_value(BoardImportResponse {
+                        board_id: board.id.to_string(),
+                        board_name: board.name,
+                        column_count,
+                        task_count,
+                    })
+                    .map_err(|e| McpToolError::internal(e.to_string()))
+                },
+            ),
+        )
+        .await
+    }
+
+    #[tool(
+        description = "Export an opted-in board and its eligible tasks as unsigned Kanbanstr NIP-100 (kind 30301 Board + kind 30302 Card) events behind the privacy/path leak gate. Refuses Local boards unless publish_opt_in is true; permanently refuses Gemba walk (including legacy-named records) and verification-gated boards; strips local file-path deliverables and canonical goal citations. Performs zero network I/O."
+    )]
+    pub async fn kanban_board_export_nip100(
+        &self,
+        Parameters(request): Parameters<BoardExportNip100Request>,
+    ) -> Result<String, McpToolError> {
+        execute_tool(self, "kanban_board_export_nip100", async {
+            let bid = parse_board_id(&request.board_id)?;
+            let mut board = self.owned_board(bid, "export")?;
+            if board.mode == kanban::BoardMode::ReadOnlyMirror {
+                return Err(McpToolError::permission_denied(
+                    "read-only Nostr mirror boards cannot be re-exported as owned NIP-100 boards",
+                ));
+            }
+            let will_opt_in = board.mode == kanban::BoardMode::Local && request.publish_opt_in;
+            let visibility = if board.mode == kanban::BoardMode::NostrPublic || will_opt_in {
+                hkask_kanban_nostr::BoardVisibility::NostrPublic
+            } else {
+                hkask_kanban_nostr::BoardVisibility::Local
+            };
+            let policy = hkask_kanban_nostr::NostrBoardPublishPolicy {
+                visibility,
+                creator_pubkey_hex: request.creator_pubkey_hex.clone(),
+                relay_hint: request.relay_hint.clone(),
+                allow_reserved_tasks: request.allow_reserved_tasks,
+            };
+            let board_event = hkask_kanban_nostr::encode_board_event(&board, &policy)
+                .map_err(|e| McpToolError::permission_denied(e.to_string()))?;
+            let coord = hkask_kanban_nostr::BoardCoordinate::new(
+                request.creator_pubkey_hex.clone(),
+                board.id.to_string(),
+                request.relay_hint.clone(),
+            )
+            .map_err(|e| McpToolError::invalid_argument(e.to_string()))?;
+            let report = self
+                .service
+                .task_list(bid, None)
+                .map_err(map_kanban_error)?;
+            let mut tasks = report.tasks;
+            tasks.sort_by_key(|t| t.created_at);
+            let mut card_events = Vec::new();
+            let mut skipped_reserved_count = 0usize;
+            for (idx, task) in tasks.iter().enumerate() {
+                if task.reserved && !request.allow_reserved_tasks {
+                    skipped_reserved_count += 1;
+                    continue;
+                }
+                let rank = ((idx + 1) as i64) * 10;
+                let card =
+                    hkask_kanban_nostr::encode_card_event(task, &board, &coord, rank, &policy)
+                        .map_err(|e| McpToolError::invalid_argument(e.to_string()))?;
+                card_events.push(card);
+            }
+            if will_opt_in {
+                let d_tag = board.id.to_string();
+                let relays = request.relay_hint.into_iter().collect();
+                board = self
+                    .service
+                    .board_set_nostr_link(
+                        self.webid,
+                        bid,
+                        kanban::BoardMode::NostrPublic,
+                        Some(kanban::NostrBoardLink {
+                            d_tag,
+                            creator_pubkey_hex: Some(request.creator_pubkey_hex),
+                            relays,
+                            dirty: true,
+                            last_synced_at: None,
+                        }),
+                    )
+                    .map_err(map_kanban_error)?;
+            }
+            Ok(serde_json::json!({
+                "board_id": bid.to_string(),
+                "board_name": board.name,
+                "board_a_tag": coord.to_a_tag(),
+                "board_event": board_event,
+                "card_events": card_events,
+                "skipped_reserved_count": skipped_reserved_count,
+            }))
+        })
+        .await
+    }
+
+    #[tool(
+        description = "Cryptographically verify and import signed Kanbanstr NIP-100 (kind 30301 Board + kind 30302 Card) JSON events as a local ReadOnlyMirror board. All local mutations and agent claims are refused at the service seam on imported mirrors. Performs zero network I/O."
+    )]
+    pub async fn kanban_board_import_nip100(
+        &self,
+        Parameters(request): Parameters<BoardImportNip100Request>,
+    ) -> Result<String, McpToolError> {
+        let replay_request = serde_json::json!({
+            "board_event_json": &request.board_event_json,
+            "card_events_json": &request.card_events_json,
+            "foreign_column_policy": &request.foreign_column_policy,
+            "relays": &request.relays,
+        });
+        execute_tool(
+            self,
+            "kanban_board_import_nip100",
+            with_idempotency(
+                &self.idempotency,
+                "kanban_board_import_nip100",
+                request.idempotency_key.as_deref(),
+                &self.webid,
+                replay_request,
+                async {
+            let foreign_policy = match request.foreign_column_policy.as_deref() {
+                None | Some("strict") => hkask_kanban_nostr::ForeignColumnPolicy::Strict,
+                Some("fold_overflow") => hkask_kanban_nostr::ForeignColumnPolicy::FoldOverflow,
+                Some(other) => {
+                    return Err(McpToolError::invalid_argument(format!(
+                        "invalid foreign_column_policy `{other}`; expected `strict` or `fold_overflow`"
+                    )));
+                }
+            };
+            let (decoded_board, creator_hex) = if let Ok(verified_board) =
+                hkask_nostr_core::Event::from_json(&request.board_event_json)
+            {
+                let decoded =
+                    hkask_kanban_nostr::decode_board_event(&verified_board, foreign_policy)
+                        .map_err(|e| McpToolError::invalid_argument(e.to_string()))?;
+                let hex = verified_board
+                    .pubkey()
+                    .iter()
+                    .map(|b| format!("{b:02x}"))
+                    .collect::<String>();
+                (decoded, hex)
+            } else if let Ok(wire_board) =
+                serde_json::from_str::<hkask_ipc_wire::nostr_wire::WireEvent>(
+                    &request.board_event_json,
+                )
+            {
+                let decoded =
+                    hkask_kanban_nostr::decode_board_wire_event(&wire_board, foreign_policy)
+                        .map_err(|e| McpToolError::invalid_argument(e.to_string()))?;
+                (decoded, wire_board.author)
+            } else {
+                return Err(McpToolError::invalid_argument(
+                    "board_event_json failed verification: expected a signed NIP-01 event or server-verified WireEvent JSON",
+                ));
+            };
+            let coord = hkask_kanban_nostr::BoardCoordinate::new(
+                creator_hex.clone(),
+                decoded_board.d_tag.clone(),
+                None,
+            )
+            .map_err(|e| McpToolError::invalid_argument(e.to_string()))?;
+
+            let mut warnings = decoded_board.warnings.clone();
+            let mut decoded_cards = Vec::with_capacity(request.card_events_json.len());
+            for raw_card in &request.card_events_json {
+                let card = if let Ok(verified_card) = hkask_nostr_core::Event::from_json(raw_card) {
+                    hkask_kanban_nostr::decode_card_event(&verified_card, &decoded_board, &coord)
+                        .map_err(|e| McpToolError::invalid_argument(e.to_string()))?
+                } else if let Ok(wire_card) =
+                    serde_json::from_str::<hkask_ipc_wire::nostr_wire::WireEvent>(raw_card)
+                {
+                    hkask_kanban_nostr::decode_card_wire_event(&wire_card, &decoded_board, &coord)
+                        .map_err(|e| McpToolError::invalid_argument(e.to_string()))?
+                } else {
+                    return Err(McpToolError::invalid_argument(
+                        "card event failed verification: expected a signed NIP-01 event or server-verified WireEvent JSON",
+                    ));
+                };
+                warnings.extend(card.warnings.clone());
+                decoded_cards.push(card);
+            }
+            decoded_cards.sort_by_key(|c| c.rank.unwrap_or(i64::MAX));
+
+            let mut columns = if decoded_board.columns.is_empty() {
+                kanban::KanbanService::standard_columns()
+            } else {
+                let mut seen = std::collections::HashSet::new();
+                let mut cols = Vec::new();
+                for col in &decoded_board.columns {
+                    if seen.insert(col.status) {
+                        let mut def = kanban::ColumnDef::new(
+                            col.name.clone(),
+                            col.status,
+                            cols.len() as u32,
+                        );
+                        if let Some(wip) = col.wip_limit {
+                            def = def.with_wip_limit(wip);
+                        }
+                        cols.push(def);
+                    }
+                }
+                cols
+            };
+            if columns.is_empty() {
+                columns = kanban::KanbanService::standard_columns();
+            }
+
+            let cards: Vec<kanban::ImportedCard> = decoded_cards
+                .iter()
+                .map(|card| kanban::ImportedCard {
+                    title: card.title.clone(),
+                    description: card.description.clone(),
+                    status: card.mapped_status,
+                    labels: card.labels.clone(),
+                    deliverables: card.deliverable_urls.clone(),
+                    kata_state: card.kata_state.clone(),
+                })
+                .collect();
+            let (mirrored, task_count) = self
+                .service
+                .board_import_cards(
+                    self.webid,
+                    &decoded_board.title,
+                    &columns,
+                    &cards,
+                    Some(false),
+                    kanban::BoardMode::ReadOnlyMirror,
+                    Some(kanban::NostrBoardLink {
+                        d_tag: decoded_board.d_tag,
+                        creator_pubkey_hex: Some(creator_hex),
+                        relays: request.relays,
+                        dirty: false,
+                        last_synced_at: Some(chrono::Utc::now()),
+                    }),
+                )
+                .map_err(map_kanban_error)?;
+
+            Ok(serde_json::json!({
+                "board_id": mirrored.id.to_string(),
+                "board_name": mirrored.name,
+                "mode": "read_only_mirror",
+                "column_count": mirrored.columns.len(),
+                "task_count": task_count,
+                "warnings": warnings,
+            }))
+                },
+            ),
+        )
         .await
     }
 }

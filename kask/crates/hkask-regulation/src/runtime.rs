@@ -22,6 +22,7 @@ use crate::algedonic::{
 };
 use crate::loops::LoopMetrics;
 use crate::set_points::DEFAULT_VARIETY_MAX_DEFICIT;
+use serde::{Deserialize, Serialize};
 
 use hkask_types::event::{RegulationRecord, RegulationSink};
 use hkask_types::regulation::{LedgerHealth, RegulationHealth};
@@ -763,6 +764,105 @@ struct RegState {
     regulation_health: RegulationHealth,
     skill_spans: SkillSpanStore,
     native_first: NativeFirstWindow,
+    neurosymbolic_receipts: NeurosymbolicReceiptWindow,
+}
+
+/// The 2x2 syntax/semantic x deterministic/probabilistic routing regions
+/// (`region-routing` SKILL.md, P8.4 entropy-matched computation).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum RoutingRegion {
+    /// Syntactic x Deterministic (`SD`).
+    Sd,
+    /// Syntactic x Probabilistic (`SP`).
+    Sp,
+    /// Semantic x Deterministic (`Sem-D`).
+    SemD,
+    /// Semantic x Probabilistic (`Sem-P`).
+    SemP,
+}
+
+/// Deterministic or symbolic oracle invoked at a neuro-symbolic seam
+/// (`neurosymbolic-master-loop-reference-model.md`).
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum NeurosymbolicOracle {
+    OntoAnchor,
+    LispEval,
+    LeanCheck,
+    Cargo,
+    RenderTemplate,
+    Other(String),
+}
+
+/// One typed receipt recorded at a neuro-symbolic `P -> D` or `D` boundary.
+///
+/// Separates structural oracle pass/fail from the two Belle & Marcus (AAAI-26)
+/// failure signals: `translation_gap` (informal-to-formal mismatch) and
+/// `shortcut_risk` (structural pass without semantic grounding).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NeurosymbolicReceipt {
+    pub region: RoutingRegion,
+    pub oracle: NeurosymbolicOracle,
+    pub passed: bool,
+    pub translation_gap: bool,
+    pub shortcut_risk: bool,
+    pub note: Option<String>,
+}
+
+/// Summary of the bounded neuro-symbolic receipt window.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NeurosymbolicSummary {
+    pub total: usize,
+    pub passed: usize,
+    pub failed: usize,
+    pub translation_gaps: usize,
+    pub shortcut_risks: usize,
+    pub sd: usize,
+    pub sp: usize,
+    pub sem_d: usize,
+    pub sem_p: usize,
+}
+
+const NEUROSYMBOLIC_RECEIPT_WINDOW_CAP: usize = 256;
+
+#[derive(Default)]
+struct NeurosymbolicReceiptWindow {
+    records: std::collections::VecDeque<NeurosymbolicReceipt>,
+}
+
+impl NeurosymbolicReceiptWindow {
+    fn record(&mut self, receipt: NeurosymbolicReceipt) {
+        if self.records.len() >= NEUROSYMBOLIC_RECEIPT_WINDOW_CAP {
+            self.records.pop_front();
+        }
+        self.records.push_back(receipt);
+    }
+
+    fn summary(&self) -> NeurosymbolicSummary {
+        let mut s = NeurosymbolicSummary {
+            total: self.records.len(),
+            ..Default::default()
+        };
+        for r in &self.records {
+            if r.passed {
+                s.passed += 1;
+            } else {
+                s.failed += 1;
+            }
+            if r.translation_gap {
+                s.translation_gaps += 1;
+            }
+            if r.shortcut_risk {
+                s.shortcut_risks += 1;
+            }
+            match r.region {
+                RoutingRegion::Sd => s.sd += 1,
+                RoutingRegion::Sp => s.sp += 1,
+                RoutingRegion::SemD => s.sem_d += 1,
+                RoutingRegion::SemP => s.sem_p += 1,
+            }
+        }
+        s
+    }
 }
 
 /// Rolling record of substantive agent turns for the native-first rate
@@ -827,6 +927,7 @@ impl RegState {
             regulation_health,
             skill_spans,
             native_first: NativeFirstWindow::default(),
+            neurosymbolic_receipts: NeurosymbolicReceiptWindow::default(),
         }
     }
 }
@@ -1292,6 +1393,27 @@ impl RegulationLedger {
     pub async fn native_first_rate(&self) -> Option<(f64, u64)> {
         let state = self.state.read().await;
         state.native_first.rate()
+    }
+
+    /// Record a typed neuro-symbolic receipt from an oracle boundary
+    /// (`onto_anchor`, `lisp_eval`, `lean_check`, `cargo`, `render_template`).
+    ///
+    /// expect: "Regulation senses P->D translation gaps and shortcut risks alongside oracle pass/fail"
+    /// \[P9\] Motivating: Homeostatic Self-Regulation — closes the S1->S4 neuro-symbolic telemetry seam
+    /// \[P8\] Constraining: Semantic Grounding — keeps structural pass distinct from translation/shortcut flags
+    /// pre:  none
+    /// post: receipt appended to the bounded neuro-symbolic window (oldest evicted at capacity)
+    pub async fn record_neurosymbolic_receipt(&self, receipt: NeurosymbolicReceipt) {
+        let mut state = self.state.write().await;
+        state.neurosymbolic_receipts.record(receipt);
+    }
+
+    /// Summarize the rolling window of neuro-symbolic receipts.
+    ///
+    /// An empty window returns zero counts (never fabricated rates).
+    pub async fn neurosymbolic_summary(&self) -> NeurosymbolicSummary {
+        let state = self.state.read().await;
+        state.neurosymbolic_receipts.summary()
     }
 
     /// Check variety health for a domain.

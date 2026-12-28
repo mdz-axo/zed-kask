@@ -8,6 +8,7 @@ use chrono::Datelike;
 
 use hkask_types::InferencePort;
 
+use crate::research::providers::truncate_str;
 use crate::research::types::RankedResult;
 
 // ── Domain-agnostic ranking utilities ──────────────────────────────────────
@@ -284,19 +285,6 @@ fn age_in_days(result: &RankedResult) -> f64 {
 /// context window (Qwen3-Reranker-8B: 41K tokens per query and document).
 const RERANK_FIELD_MAX_CHARS: usize = 400;
 
-fn truncate_field(text: &str, max_chars: usize) -> String {
-    if text.len() <= max_chars {
-        text.to_string()
-    } else {
-        // Cut at a char boundary, not mid-codepoint.
-        let mut end = max_chars;
-        while !text.is_char_boundary(end) {
-            end -= 1;
-        }
-        format!("{}…", &text[..end])
-    }
-}
-
 /// Build the document text for one candidate — the fields a relevance
 /// judgment needs (title, URL, description, date, preview), truncated per
 /// field. Every candidate gets the same shape, so the reranker's judgments
@@ -305,13 +293,13 @@ fn build_rerank_document(result: &RankedResult) -> String {
     let mut document = String::new();
     document.push_str(&format!(
         "Title: {}\n",
-        truncate_field(&result.title, RERANK_FIELD_MAX_CHARS)
+        truncate_str(&result.title, RERANK_FIELD_MAX_CHARS)
     ));
     document.push_str(&format!("URL: {}\n", result.url));
     if let Some(ref description) = result.description {
         document.push_str(&format!(
             "Description: {}\n",
-            truncate_field(description, RERANK_FIELD_MAX_CHARS)
+            truncate_str(description, RERANK_FIELD_MAX_CHARS)
         ));
     }
     if let Some(ref published) = result.published {
@@ -320,7 +308,7 @@ fn build_rerank_document(result: &RankedResult) -> String {
     if let Some(ref preview) = result.content_preview {
         document.push_str(&format!(
             "Preview: {}",
-            truncate_field(preview, RERANK_FIELD_MAX_CHARS)
+            truncate_str(preview, RERANK_FIELD_MAX_CHARS)
         ));
     }
     document

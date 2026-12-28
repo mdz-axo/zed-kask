@@ -5,6 +5,13 @@
 //! Callers retain the policies that differ between their surfaces: whether fit
 //! is capped at 1.0, zoom limits, hit radius, traversal order, and whether the
 //! hit boundary is inclusive.
+//!
+//! ## Reference models
+//!
+//! - Project-local GPUI 2D viewport fit/zoom/pan and spatial hit-test kernel
+//!   shared by `hkask-graph-widget` and `composition_panel::graph_widget`
+//!   (no external `zk-ref-open` reference model adopted; passes Ousterhout's
+//!   deletion test while two graph surfaces share the coordinate math).
 
 use gpui::{Bounds, Pixels, Point, point, px};
 

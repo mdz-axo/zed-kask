@@ -32,15 +32,13 @@ use std::sync::{Arc, Mutex};
 /// foreground `ServerStatusChangedEvent` observer. The sensor reads the
 /// shared counts asynchronously on its tick.
 pub struct BridgeContextServerHealthSource {
-    healthy: Arc<Mutex<usize>>,
-    total: Arc<Mutex<usize>>,
+    counts: Arc<Mutex<(usize, usize)>>,
 }
 
 impl BridgeContextServerHealthSource {
     pub fn new() -> Self {
         Self {
-            healthy: Arc::new(Mutex::new(0)),
-            total: Arc::new(Mutex::new(0)),
+            counts: Arc::new(Mutex::new((0, 0))),
         }
     }
 
@@ -49,8 +47,7 @@ impl BridgeContextServerHealthSource {
     /// foreground thread (a `ServerStatusChangedEvent` observer or a
     /// `maintain_servers` hook).
     pub fn update(&self, healthy: usize, total: usize) {
-        *self.healthy.lock().expect("health snapshot mutex poisoned") = healthy;
-        *self.total.lock().expect("health snapshot mutex poisoned") = total;
+        *self.counts.lock().expect("health snapshot mutex poisoned") = (healthy, total);
     }
 }
 
@@ -63,11 +60,21 @@ impl Default for BridgeContextServerHealthSource {
 #[async_trait::async_trait]
 impl hkask_regulation::ContextServerHealthSource for BridgeContextServerHealthSource {
     async fn healthy_count(&self) -> usize {
-        *self.healthy.lock().expect("health snapshot mutex poisoned")
+        self.counts
+            .lock()
+            .expect("health snapshot mutex poisoned")
+            .0
     }
 
     async fn total_count(&self) -> usize {
-        *self.total.lock().expect("health snapshot mutex poisoned")
+        self.counts
+            .lock()
+            .expect("health snapshot mutex poisoned")
+            .1
+    }
+
+    async fn snapshot(&self) -> (usize, usize) {
+        *self.counts.lock().expect("health snapshot mutex poisoned")
     }
 }
 

@@ -1,7 +1,7 @@
 ---
 title: "zed-kask Documentation"
 audience: [developers, architects, agents, operators]
-last_updated: 2026-12-26
+last_updated: 2026-12-27
 version: "3.1.4"
 status: "Active"
 domain: "Cross-cutting"
@@ -31,18 +31,18 @@ mds_categories: [domain, composition, trust, lifecycle, curation]
 
 | Surface | Current inventory | Authority |
 | --- | ---: | --- |
-| Documentation corpus | **76 files: 75 Markdown + 1 YAML** | `find kask/docs -type f` |
+| Documentation corpus | **70 files: 69 Markdown + 1 YAML** | `find kask/docs -type f` |
 | MCP fleet | **12 workspace servers / 273 tools + external Ardia** | `kask/scripts/build/mcp-servers.txt`; `BUILT_IN_MCP_SERVERS`; `mcp-servers-external.txt`; `tool_surface_pin!` |
 | Embedded browser | **Ardia host + external `ardia mcp`** | `crates/zed_ardia_host/src/lib.rs`; `crates/zed/src/zed/app_menus.rs:61`; `crates/zed/src/zed.rs:418-423,618-636`; `kask/crates/kask_bridge/src/settings.rs:205-213` |
 | Skills | **72 skills / 9 core** | `.agents/skills/*/SKILL.md`; `crates/agent_skills/build.rs` |
 | Prompt templates | **258 `.j2` / 65 namespaces** | `kask/registry/templates/` |
-| Diataxis sets | **16 artifacts / 8 sets** | [Diataxis map](#diataxis-map) |
+| Diataxis sets | **12 artifacts / 8 sets** | [Diataxis map](#diataxis-map) |
 | Diagram records | **81 current records / 81 unique IDs** | [`DIAGRAMS_INDEX.md`](DIAGRAMS_INDEX.md) |
 | Loop register | **21 current records (20 live + L20 retired); 4 historical-only IDs** | [`loop-register.md`](loop-register.md) |
 | Derived ontology registry | **335 derived concepts on `HEAD`** | `kask/crates/hkask-bridge-ontology/src/derived.rs` (335 top-level `DerivedConcept` entries) |
 | D-seam register | **D1–D147: 98 active + 15 removal; 34 retired** | [`DIVERGENCE.md`](../../DIVERGENCE.md); `check-d-seam-audit-ledger.sh` |
 
-**Corpus size (measured 2026-12-26):** 76 files total under `find kask/docs -type f | wc -l` — 75 Markdown documents plus the live [`architecture/principle-constraints.yaml`](architecture/principle-constraints.yaml) inventory, six above the 70-file working target and under the fewer-than-80 cap.
+**Corpus size (measured 2026-12-27):** 70 files total under `find kask/docs -type f | wc -l` — 69 Markdown documents plus the live [`architecture/principle-constraints.yaml`](architecture/principle-constraints.yaml) inventory, at the 70-file working target and under the fewer-than-80 cap.
 `principle-constraints.yaml` is a live governance inventory consumed by
 `kask/scripts/check-principle-constraints.sh`, not a deletion candidate.
 Counts are current-state claims: re-run the named source or gate before
@@ -82,7 +82,6 @@ completed or stale plans are removed, with git history as the archive.
 | [`core/PRINCIPLES.md`](architecture/core/PRINCIPLES.md) | Architecture principles P1–P12. |
 | [`core/magna-carta.md`](architecture/core/magna-carta.md) | Four sovereignty principles and their `principle-constraints.yaml` enforcement ledger. |
 | [`core/magnifica-humanitas.md`](architecture/core/magnifica-humanitas.md) | Values charter grounding P1–P12 in human dignity. |
-| [`core/media-playback-budget.md`](architecture/core/media-playback-budget.md) | Cooperative per-`MediaWidget` operation budget (`PlaybackPermit` / `PlaybackWork`) and timeline rules. |
 | [`core/co-research-environment.md`](architecture/core/co-research-environment.md) | Thesis charter: identity, anatomy, lineage, and the collaboration test. |
 | [`core/source-driven-practice.md`](architecture/core/source-driven-practice.md) | Two-stratum pragmatic source-driven development contract (Stratum 1 reference models + Stratum 2 version-pinned APIs, conflict surfacing, retrieval safety). |
 | [`core/MDS.md`](architecture/core/MDS.md) | Five-category taxonomy, composition crates, and the 13-built-in registry (12 workspace packages plus external Ardia). |
@@ -93,7 +92,6 @@ completed or stale plans are removed, with git history as the archive.
 | Document | Description |
 | --- | --- |
 | [`reference/testing-protocol.md`](reference/testing-protocol.md) | Expectation contracts, test layers, bounded proofs, WoN/rubric verification, and the almost.green CTest adapter. |
-| [`reference/test-expectation-contracts.md`](reference/test-expectation-contracts.md) | Test expectation contract format binding test files to product outcomes, independent oracles, and live disturbance channels. |
 | [`reference/test-harness-framework.md`](reference/test-harness-framework.md) | Shared test-harness framework, composition rules, scope/divergence coverage matrix, and validation evidence. |
 | [dme-harness README](../crates/dme-harness/README.md) | Rust direct-model-edit instrument: probe, contrast, convert, GGUF edit, rank-one LoRA adapter, and summary modes; optional `dme-capture`; Lisp decision gates. Its process authority is the [`direct-model-edit` skill](../../.agents/skills/direct-model-edit/SKILL.md). |
 | [WoN protocol and schemas](../crates/hkask-won/schemas/README.md) | WoN v1 event kinds, work/assessment flow, rubric execution, signed DM return, settlement rows, and verification. |
@@ -143,16 +141,16 @@ completed or stale plans are removed, with git history as the archive.
 | [`research/sakanacode-loop-composition-reference-model.md`](research/sakanacode-loop-composition-reference-model.md) | Operator-elevated design authority for the agent-to-model loop recomposition. |
 | [`research/temporal-bitemporal-and-tbox-reference-models.md`](research/temporal-bitemporal-and-tbox-reference-models.md) | Temporal, bitemporal, and TBox-consistency models backing memory and ontology audit. |
 | [`research/source-driven-development-reference-models.md`](research/source-driven-development-reference-models.md) | Practitioner origin, homonym disambiguation, and four published engineering lineages behind pragmatic source-driven development. |
-| [`research/memory-audit.md`](research/memory-audit.md) | Frame-queue attribution, task-timing share, and the background-initializer confound in the opt-in memory audit. |
 | [`research/rattle-logical-patterns.md`](research/rattle-logical-patterns.md) | Static source reconstruction and zed-kask reinterpretation of Rattle logical verification patterns (research record, not adoption). |
 | [`research/rattle-won-lean-rust-correspondence.md`](research/rattle-won-lean-rust-correspondence.md) | ACN/WoN agreed-outcome framing and bounded formal source-to-model correspondence lessons. |
 | [`.agents/skills/patterns/SKILL.md`](../../.agents/skills/patterns/SKILL.md) | `patterns` skill — eight-pattern set, PD gates, measurement tiers, and routing benchmark. |
 
 ## Diataxis map
 
-The retained set is **16 artifacts across 8 cross-cutting sets**. Per-crate
-how-to procedures live in each set's reference under `Procedures`; one tutorial
-remains at `hkask-mcp-server/tutorial.md`.
+The retained set is **12 artifacts across 8 cross-cutting sets**. Per-crate
+how-to procedures live in each set's reference under `Procedures` (and folded
+design rationales live under `Design rationale`); one tutorial remains at
+`hkask-mcp-server/tutorial.md`.
 
 | Quadrant | Purpose | MDS category | Typical diagram |
 | --- | --- | --- | --- |
@@ -163,12 +161,12 @@ remains at `hkask-mcp-server/tutorial.md`.
 
 | Set | Tutorial | How-to | Reference | Explanation |
 | --- | --- | --- | --- | --- |
-| `hkask-types` | folded | folded | [Reference](diataxis/hkask-types/reference.md) | [Explanation](diataxis/hkask-types/explanation.md) |
-| `hkask-storage` | folded | folded | [Reference](diataxis/hkask-storage/reference.md) | [Explanation](diataxis/hkask-storage/explanation.md) |
+| `hkask-types` | folded | folded | [Reference](diataxis/hkask-types/reference.md) | folded |
+| `hkask-storage` | folded | folded | [Reference](diataxis/hkask-storage/reference.md) | folded |
 | `hkask-regulation` | folded | folded | [Reference](diataxis/hkask-regulation/reference.md) | [Explanation](diataxis/hkask-regulation/explanation.md) |
-| `hkask-inference` | folded | folded | [Reference](diataxis/hkask-inference/reference.md) | [Explanation](diataxis/hkask-inference/explanation.md) |
+| `hkask-inference` | folded | folded | [Reference](diataxis/hkask-inference/reference.md) | folded |
 | `hkask-condenser` | folded | folded | [Reference](diataxis/hkask-condenser/reference.md) | [Explanation](diataxis/hkask-condenser/explanation.md) |
-| `hkask-mcp-server` | [Tutorial](diataxis/hkask-mcp-server/tutorial.md) | folded | [Reference](diataxis/hkask-mcp-server/reference.md) | [Explanation](diataxis/hkask-mcp-server/explanation.md) |
+| `hkask-mcp-server` | [Tutorial](diataxis/hkask-mcp-server/tutorial.md) | folded | [Reference](diataxis/hkask-mcp-server/reference.md) | folded |
 | `kask_bridge` | folded | folded | [Reference](diataxis/kask_bridge/reference.md) | [Explanation](diataxis/kask_bridge/explanation.md) |
 | `media_panel` | — | — | [Reference](diataxis/media_panel/reference.md) | — |
 
@@ -186,19 +184,20 @@ seam register.
 
 ## Verification gate
 
-**Current pass:** docs gates re-run on the 2026-12-26 tree; Phase 6 convergence returns true. Required checks:
+**Current pass:** full-tree realignment (Tracks A–D) and Phase 3.5 decoupled examination (`exemplar_passed: true`) completed on 2026-12-26; Phase 6 gates re-run via `/tmp/doc-update-phase6-env.json` (`env_path`). Required checks:
 
-- [x] `bash kask/scripts/check-docs-count-gate.sh` — Document count is 76 (75 Markdown + 1 live `principle-constraints.yaml`), six above the 70-file working target and under the fewer-than-80 cap; measured 2026-12-26
-- [x] `bash kask/scripts/check-docs-frontmatter.sh` — 75 Markdown files carry the seven-field header, 0 violations (measured 2026-12-26)
-- [x] `bash kask/scripts/check-docs-citations.sh` — 1788 resolved, 0 rotted, 0 line-drift warnings, 38 ambiguous-name warnings across 75 docs (measured 2026-12-26)
-- [x] relative-link sweep — 406 repo-relative links checked, 0 broken (`file://` artifact references excluded as external local evidence; measured 2026-12-26)
-- [x] no-deleted-surfaces sweep — exact deleted-path probes returned zero surviving mentions in `kask/docs/` (measured 2026-12-26)
-- [x] Phase 6 convergence — `count_ok`, `links_ok`, `citations_ok`, `frontmatter_ok`, `no_deleted_ok`, `portal_coverage_ok`, and `exemplar_ok` all evaluated true in `lisp_eval` (measured 2026-12-26)
-- [x] `bash kask/scripts/check-diagram-registry-parity.sh` — 81 implementation fences (83 total − 2 conceptual) = 81 records = 81 index rows (measured 2026-12-26)
-- [x] `bash kask/scripts/check-mcp-readme-counts.sh`, `check-mcp-servers.sh`, and `check-mcp-registration.sh` — 12 servers, 0 failed (measured 2026-12-26)
-- [x] `bash kask/scripts/check-d-seam-audit-ledger.sh` — 113 live seams reconciled (98 active + 15 removal records, 34 retired; measured 2026-12-26)
-- [x] `bash kask/scripts/check-template-contracts.sh` — 258 templates checked, 0 flagged, 6 skipped (no contract; measured 2026-12-26)
-- [x] per-server `tool_surface_pin!` tests and full Rust validation (`bash kask/scripts/test`, `check-clippy.sh`, `cargo check -p zed`) — last run on 2026-12-24 (4958/4958 passed, rc 0); **not re-run** during the 2026-12-26 Markdown-only pass
+- [x] `bash kask/scripts/check-docs-count-gate.sh` — Document count is 70 (69 Markdown + 1 live `principle-constraints.yaml`), at the 70-file working target and under the fewer-than-80 cap; measured 2026-12-27
+- [x] `bash kask/scripts/check-docs-frontmatter.sh` — 69 Markdown files carry the seven-field header, 0 violations (measured 2026-12-27)
+- [x] `bash kask/scripts/check-docs-citations.sh` — 0 rotted failures, 0 line-drift warnings across 68 docs (measured 2026-12-26)
+- [x] `bash kask/scripts/check-docs-citation-drift.sh` — 0 `@sym` mismatches across 68 docs (measured 2026-12-26)
+- [x] `bash kask/scripts/check-code-docs-citations.sh` — 0 rotted code→docs failures (measured 2026-12-26)
+- [x] `bash kask/scripts/check-diagram-registry-parity.sh` — 81 implementation fences (83 total − 2 conceptual) = 81 records = 81 index rows, IDs & dates aligned (measured 2026-12-26)
+- [x] `bash kask/scripts/check-mcp-readme-counts.sh`, `check-mcp-servers.sh`, and `check-mcp-registration.sh` — 12 workspace servers, 0 failed (measured 2026-12-26)
+- [x] `bash kask/scripts/check-d-seam-audit-ledger.sh` — live seams reconciled, 0 failed (measured 2026-12-26)
+- [x] `bash kask/scripts/check-template-contracts.sh` — 0 flagged (measured 2026-12-26)
+- [x] relative-link, no-deleted-surfaces, and README portal-coverage sweeps — 0 broken links, 0 deleted-surface hits, 0 unlisted files (measured 2026-12-26)
+- [x] Phase 6 convergence — evaluated in `lisp_eval` via `env_path: "/tmp/doc-update-phase6-env.json"` (measured 2026-12-26)
+- [x] per-server `tool_surface_pin!` tests and full Rust validation (`bash kask/scripts/test`, `check-clippy.sh`, `cargo check -p zed`) — last run on 2026-12-24 (4958/4958 passed, rc 0); **not re-run** during the 2026-12-26 documentation realignment pass
 
 This section is updated only from observed command results.
 

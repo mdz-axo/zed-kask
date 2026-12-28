@@ -15,7 +15,7 @@
 //!   the local relay and a public one is one event with two sources: that is
 //!   the redundancy the local relay exists for.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
@@ -291,9 +291,10 @@ impl Session {
         self.slots.iter().any(|slot| slot.role == Role::Search)
     }
 
-    /// Whether this session reads exclusively from caller-specified scoped relays.
+    /// Whether this session is rooted in caller-specified scoped relays
+    /// (with optional opt-in NIP-65 outbox relays, never local or seed relays).
     pub fn is_scoped(&self) -> bool {
-        !self.slots.is_empty() && self.slots.iter().all(|slot| slot.role == Role::Scoped)
+        self.slots.iter().any(|slot| slot.role == Role::Scoped)
     }
 
     /// Whether there is any relay to ask at all.
@@ -446,8 +447,10 @@ impl Session {
             largest_answer = largest_answer.max(events.len());
             let usable = match outcome {
                 ReadOutcome::Complete | ReadOutcome::OverLimit => true,
-                ReadOutcome::TimedOut | ReadOutcome::Disconnected => !events.is_empty(),
-                ReadOutcome::Closed { .. } | ReadOutcome::NotConnected(_) => false,
+                ReadOutcome::TimedOut | ReadOutcome::Disconnected | ReadOutcome::Closed { .. } => {
+                    !events.is_empty()
+                }
+                ReadOutcome::NotConnected(_) => false,
             };
             if usable {
                 served += 1;
@@ -515,16 +518,40 @@ fn filter_for_client_match(filter: &Filter) -> Filter {
 }
 
 /// One relay's answer: the events kept, how many were dropped, and how the
-/// read ended.
+/// read ended. Retries once on an empty timeout while the relay is still
+/// connected so transient single-relay stalls do not drop an author's page.
 async fn read_slot(
     slot: &Slot,
     filters: &[Filter],
     cap: usize,
 ) -> (Vec<Event>, usize, ReadOutcome) {
+    read_slot_with_timeout(slot, filters, cap, READ_TIMEOUT).await
+}
+
+async fn read_slot_with_timeout(
+    slot: &Slot,
+    filters: &[Filter],
+    cap: usize,
+    timeout: Duration,
+) -> (Vec<Event>, usize, ReadOutcome) {
     let relay = match &slot.link {
         Ok(relay) => relay,
         Err(outcome) => return (Vec::new(), 0, ReadOutcome::NotConnected(outcome.clone())),
     };
+    let first = read_slot_once(relay, filters, cap, timeout).await;
+    if first.2 == ReadOutcome::TimedOut && first.0.is_empty() && relay.status().is_connected() {
+        read_slot_once(relay, filters, cap, timeout).await
+    } else {
+        first
+    }
+}
+
+async fn read_slot_once(
+    relay: &Relay,
+    filters: &[Filter],
+    cap: usize,
+    timeout: Duration,
+) -> (Vec<Event>, usize, ReadOutcome) {
     let mut stream = match relay.stream_events(filters.to_vec()).await {
         Ok(stream) => stream,
         Err(error) => {
@@ -540,8 +567,9 @@ async fn read_slot(
 
     let client_filters: Vec<Filter> = filters.iter().map(filter_for_client_match).collect();
     let mut events: Vec<Event> = Vec::new();
+    let mut seen_ids: HashSet<EventId> = HashSet::new();
     let mut dropped = 0usize;
-    let ended = tokio::time::timeout(READ_TIMEOUT, async {
+    let ended = tokio::time::timeout(timeout, async {
         while let Some(item) = stream.next().await {
             let event = match item {
                 Ok(event) => event,
@@ -557,7 +585,7 @@ async fn read_slot(
                 dropped += 1;
                 continue;
             }
-            if events.iter().any(|seen| seen.id == event.id) {
+            if !seen_ids.insert(event.id) {
                 continue;
             }
             if events.len() == cap {

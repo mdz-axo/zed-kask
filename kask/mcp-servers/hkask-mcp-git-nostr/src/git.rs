@@ -441,7 +441,27 @@ impl Git {
         directory: &Path,
         timeout: Duration,
     ) -> StringResult<GitOutput> {
+        Self::clone_repository_with_env(source, directory, timeout, false).await
+    }
+
+    pub async fn clone_repository_skip_lfs_smudge(
+        source: &str,
+        directory: &Path,
+        timeout: Duration,
+    ) -> StringResult<GitOutput> {
+        Self::clone_repository_with_env(source, directory, timeout, true).await
+    }
+
+    async fn clone_repository_with_env(
+        source: &str,
+        directory: &Path,
+        timeout: Duration,
+        skip_lfs_smudge: bool,
+    ) -> StringResult<GitOutput> {
         let mut command = git_command();
+        if skip_lfs_smudge {
+            command.env("GIT_LFS_SKIP_SMUDGE", "1");
+        }
         command
             .arg("clone")
             .arg("--progress")
@@ -613,9 +633,33 @@ impl Git {
     }
 
     pub async fn uses_lfs(&self) -> bool {
-        self.run(&["lfs", "ls-files"], None, DEFAULT_TIMEOUT)
+        if self
+            .run(&["lfs", "ls-files", "--all"], None, DEFAULT_TIMEOUT)
             .await
             .is_ok_and(|output| output.success && !output.stdout.trim().is_empty())
+        {
+            return true;
+        }
+        // Fallback when `git-lfs` is not installed or LFS pointers live on
+        // non-checked-out branches (GI-212): check `.git/lfs/objects` or
+        // `filter=lfs` in `.gitattributes`.
+        if self.lfs_objects_dir().is_dir() {
+            return true;
+        }
+        self.run(
+            &[
+                "grep",
+                "-q",
+                "filter=lfs",
+                "HEAD",
+                "--",
+                ":(glob)**/.gitattributes",
+            ],
+            None,
+            DEFAULT_TIMEOUT,
+        )
+        .await
+        .is_ok_and(|output| output.success)
     }
 
     pub async fn lfs_fetch_all(&self) -> StringResult<()> {

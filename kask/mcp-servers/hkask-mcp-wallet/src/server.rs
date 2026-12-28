@@ -136,6 +136,13 @@ pub struct WalletWonSettleParams {
     pub median_time_past: u32,
     /// Caller-supplied idempotency key.
     pub idempotency_key: String,
+    /// Optional Nostr Condition event ID/coordinate surfaced on the native
+    /// approval prompt (defaults to `commit.condition_hash` when omitted).
+    #[serde(default)]
+    pub won_condition_id: Option<String>,
+    /// Optional Nostr Commit event ID surfaced on the native approval prompt.
+    #[serde(default)]
+    pub won_commit_id: Option<String>,
 }
 
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
@@ -252,25 +259,32 @@ impl WalletServer {
         map_approval_err(crate::approval::map_ipc_err(error))
     }
 
-    /// Proxy a custody-bearing tool to the editor-hosted wallet engine.
+    /// Proxy a custody-bearing tool to the editor-hosted wallet engine when
+    /// running in remote-proxy mode, returning `Ok(None)` in local-engine mode.
     /// The child supplies only the typed tool name and JSON arguments; the
     /// editor revalidates both and owns the seed, passphrase, and proofs.
-    async fn remote_call(
+    async fn try_remote_call<T: serde::Serialize>(
         &self,
         tool_name: &str,
-        arguments: serde_json::Value,
-    ) -> Result<serde_json::Value, McpToolError> {
+        params: &T,
+    ) -> Result<Option<serde_json::Value>, McpToolError> {
         let Some(client) = self.remote.as_ref() else {
-            return Err(McpToolError::failed_precondition(
-                "wallet remote is not configured",
-            ));
+            return Ok(None);
         };
+        let args = to_json_value(params)?;
         let result = client
-            .wallet_tool_call(tool_name, arguments)
+            .wallet_tool_call(tool_name, args)
             .await
             .map_err(Self::remote_call_error)?;
-        Ok(hkask_types::tool_response::unwrap_tool_envelope(result))
+        Ok(Some(hkask_types::tool_response::unwrap_tool_envelope(
+            result,
+        )))
     }
+}
+
+/// Serialize a typed payload into a JSON value, surfacing errors as `internal`.
+fn to_json_value<T: serde::Serialize>(value: T) -> Result<serde_json::Value, McpToolError> {
+    serde_json::to_value(value).map_err(|e| McpToolError::internal(e.to_string()))
 }
 
 #[tool_router(router = wallet_router, vis = "pub")]
@@ -280,11 +294,11 @@ impl WalletServer {
     )]
     pub async fn wallet_status(
         &self,
-        Parameters(_params): Parameters<WalletStatusParams>,
+        Parameters(params): Parameters<WalletStatusParams>,
     ) -> Result<String, McpToolError> {
         execute_tool(self, "wallet_status", async {
-            if self.remote.is_some() {
-                return self.remote_call("wallet_status", json!({})).await;
+            if let Some(res) = self.try_remote_call("wallet_status", &params).await? {
+                return Ok(res);
             }
             let report = match &self.engine {
                 Some(engine) => engine.status().map_err(map_wallet_err)?,
@@ -306,7 +320,7 @@ impl WalletServer {
                     }
                 }
             };
-            serde_json::to_value(report).map_err(|e| McpToolError::internal(e.to_string()))
+            to_json_value(report)
         })
         .await
     }
@@ -316,15 +330,15 @@ impl WalletServer {
     )]
     pub async fn wallet_balance(
         &self,
-        Parameters(_params): Parameters<WalletBalanceParams>,
+        Parameters(params): Parameters<WalletBalanceParams>,
     ) -> Result<String, McpToolError> {
         execute_tool(self, "wallet_balance", async {
-            if self.remote.is_some() {
-                return self.remote_call("wallet_balance", json!({})).await;
+            if let Some(res) = self.try_remote_call("wallet_balance", &params).await? {
+                return Ok(res);
             }
             let engine = self.require_engine()?;
             let report = engine.balance().await.map_err(map_wallet_err)?;
-            serde_json::to_value(report).map_err(|e| McpToolError::internal(e.to_string()))
+            to_json_value(report)
         })
         .await
     }
@@ -337,10 +351,8 @@ impl WalletServer {
         Parameters(params): Parameters<WalletTransactionsParams>,
     ) -> Result<String, McpToolError> {
         execute_tool(self, "wallet_transactions", async {
-            if self.remote.is_some() {
-                let args = serde_json::to_value(&params)
-                    .map_err(|e| McpToolError::internal(e.to_string()))?;
-                return self.remote_call("wallet_transactions", args).await;
+            if let Some(res) = self.try_remote_call("wallet_transactions", &params).await? {
+                return Ok(res);
             }
             let engine = self.require_engine()?;
             let mut rows = engine
@@ -371,7 +383,7 @@ impl WalletServer {
         execute_tool(self, "wallet_decode_payment", async {
             let report =
                 crate::engine::decode_payment_input(&params.input).map_err(map_wallet_err)?;
-            serde_json::to_value(report).map_err(|e| McpToolError::internal(e.to_string()))
+            to_json_value(report)
         })
         .await
     }
@@ -381,15 +393,15 @@ impl WalletServer {
     )]
     pub async fn wallet_reconcile(
         &self,
-        Parameters(_params): Parameters<WalletReconcileParams>,
+        Parameters(params): Parameters<WalletReconcileParams>,
     ) -> Result<String, McpToolError> {
         execute_tool(self, "wallet_reconcile", async {
-            if self.remote.is_some() {
-                return self.remote_call("wallet_reconcile", json!({})).await;
+            if let Some(res) = self.try_remote_call("wallet_reconcile", &params).await? {
+                return Ok(res);
             }
             let engine = self.require_engine()?;
             let report = engine.reconcile().await.map_err(map_wallet_err)?;
-            serde_json::to_value(report).map_err(|e| McpToolError::internal(e.to_string()))
+            to_json_value(report)
         })
         .await
     }
@@ -402,10 +414,11 @@ impl WalletServer {
         Parameters(params): Parameters<WalletCreateInvoiceParams>,
     ) -> Result<String, McpToolError> {
         execute_tool(self, "wallet_create_invoice", async {
-            if self.remote.is_some() {
-                let args = serde_json::to_value(&params)
-                    .map_err(|e| McpToolError::internal(e.to_string()))?;
-                return self.remote_call("wallet_create_invoice", args).await;
+            if let Some(res) = self
+                .try_remote_call("wallet_create_invoice", &params)
+                .await?
+            {
+                return Ok(res);
             }
             let engine = self.require_engine()?;
             let report = engine
@@ -417,7 +430,7 @@ impl WalletServer {
                 )
                 .await
                 .map_err(map_wallet_err)?;
-            serde_json::to_value(report).map_err(|e| McpToolError::internal(e.to_string()))
+            to_json_value(report)
         })
         .await
     }
@@ -430,10 +443,11 @@ impl WalletServer {
         Parameters(params): Parameters<WalletReceiveEcashParams>,
     ) -> Result<String, McpToolError> {
         execute_tool(self, "wallet_receive_ecash", async {
-            if self.remote.is_some() {
-                let args = serde_json::to_value(&params)
-                    .map_err(|e| McpToolError::internal(e.to_string()))?;
-                return self.remote_call("wallet_receive_ecash", args).await;
+            if let Some(res) = self
+                .try_remote_call("wallet_receive_ecash", &params)
+                .await?
+            {
+                return Ok(res);
             }
             let engine = self.require_engine()?;
             let report = match (params.token, params.mint_url, params.proofs_json) {
@@ -454,7 +468,7 @@ impl WalletServer {
                     ));
                 }
             };
-            serde_json::to_value(report).map_err(|e| McpToolError::internal(e.to_string()))
+            to_json_value(report)
         })
         .await
     }
@@ -467,10 +481,8 @@ impl WalletServer {
         Parameters(params): Parameters<WalletPayInvoiceParams>,
     ) -> Result<String, McpToolError> {
         execute_tool(self, "wallet_pay_invoice", async {
-            if self.remote.is_some() {
-                let args = serde_json::to_value(&params)
-                    .map_err(|e| McpToolError::internal(e.to_string()))?;
-                return self.remote_call("wallet_pay_invoice", args).await;
+            if let Some(res) = self.try_remote_call("wallet_pay_invoice", &params).await? {
+                return Ok(res);
             }
             let engine = self.require_engine()?;
             let report = engine
@@ -482,7 +494,7 @@ impl WalletServer {
                 )
                 .await
                 .map_err(map_wallet_err)?;
-            serde_json::to_value(report).map_err(|e| McpToolError::internal(e.to_string()))
+            to_json_value(report)
         })
         .await
     }
@@ -495,10 +507,8 @@ impl WalletServer {
         Parameters(params): Parameters<WalletSendEcashParams>,
     ) -> Result<String, McpToolError> {
         execute_tool(self, "wallet_send_ecash", async {
-            if self.remote.is_some() {
-                let args = serde_json::to_value(&params)
-                    .map_err(|e| McpToolError::internal(e.to_string()))?;
-                return self.remote_call("wallet_send_ecash", args).await;
+            if let Some(res) = self.try_remote_call("wallet_send_ecash", &params).await? {
+                return Ok(res);
             }
             let engine = self.require_engine()?;
             let report = engine
@@ -511,7 +521,7 @@ impl WalletServer {
                 )
                 .await
                 .map_err(map_wallet_err)?;
-            serde_json::to_value(report).map_err(|e| McpToolError::internal(e.to_string()))
+            to_json_value(report)
         })
         .await
     }
@@ -524,17 +534,18 @@ impl WalletServer {
         Parameters(params): Parameters<WalletRestoreFromSeedParams>,
     ) -> Result<String, McpToolError> {
         execute_tool(self, "wallet_restore_from_seed", async {
-            if self.remote.is_some() {
-                let args = serde_json::to_value(&params)
-                    .map_err(|e| McpToolError::internal(e.to_string()))?;
-                return self.remote_call("wallet_restore_from_seed", args).await;
+            if let Some(res) = self
+                .try_remote_call("wallet_restore_from_seed", &params)
+                .await?
+            {
+                return Ok(res);
             }
             let engine = self.require_engine()?;
             let report = engine
                 .restore_from_seed(params.mint_url.as_deref())
                 .await
                 .map_err(map_wallet_err)?;
-            serde_json::to_value(report).map_err(|e| McpToolError::internal(e.to_string()))
+            to_json_value(report)
         })
         .await
     }
@@ -575,8 +586,14 @@ impl WalletServer {
                 },
                 median_time_past: params.median_time_past,
             };
-            let proposal = verify_won_settlement(&condition, &commit, row, &tx, &chain)
+            let mut proposal = verify_won_settlement(&condition, &commit, row, &tx, &chain)
                 .map_err(|error| McpToolError::invalid_argument(error.to_string()))?;
+            if let Some(condition_id) = params.won_condition_id.filter(|s| !s.trim().is_empty()) {
+                proposal.condition_id = Some(condition_id);
+            }
+            if let Some(commit_id) = params.won_commit_id.filter(|s| !s.trim().is_empty()) {
+                proposal.commit_id = Some(commit_id);
+            }
             let approval = crate::won_settlement::approve_won_settlement(
                 self.approval.as_ref(),
                 &proposal,
@@ -584,7 +601,7 @@ impl WalletServer {
             )
             .await
             .map_err(map_approval_err)?;
-            serde_json::to_value(approval).map_err(|e| McpToolError::internal(e.to_string()))
+            to_json_value(approval)
         })
         .await
     }

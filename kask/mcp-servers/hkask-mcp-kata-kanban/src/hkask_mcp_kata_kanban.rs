@@ -354,6 +354,26 @@ impl KanbanServer {
     pub fn tool_router() -> rmcp::handler::server::router::tool::ToolRouter<Self> {
         Self::boards_router() + Self::tasks_router()
     }
+
+    /// Fetch a board and verify caller ownership (P12), mapping missing boards
+    /// to `not_found` and non-owner calls to `permission_denied`.
+    pub(crate) fn owned_board(
+        &self,
+        bid: hkask_types::BoardId,
+        action: &str,
+    ) -> Result<kanban::Board, McpToolError> {
+        let board = self
+            .service
+            .board_get(bid)
+            .map_err(map_kanban_error)?
+            .ok_or_else(|| McpToolError::not_found(format!("board {bid} not found")))?;
+        if board.owner != self.webid {
+            return Err(McpToolError::permission_denied(format!(
+                "board {bid} is not owned by caller — cannot {action}"
+            )));
+        }
+        Ok(board)
+    }
 }
 
 #[rmcp::tool_handler(router = Self::tool_router())]

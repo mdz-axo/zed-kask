@@ -239,7 +239,6 @@ members = [
     "kask/crates/hkask-inference",
     "kask/crates/hkask-bridge-ontology",
     "kask/crates/hkask-condenser",
-    "kask/crates/hkask-steer-core",
     "kask/crates/dme-harness",
     "kask/crates/hkask-nostr-core",
     "kask/crates/hkask-git-nostr",
@@ -260,7 +259,6 @@ members = [
     "crates/hkask-tool-invoker",
     "crates/hkask-viz-core",
     "crates/hkask-graph-widget",
-    "crates/hkask-composition-graph-widget",
     "crates/hkask-graph-core",
     "crates/hkask-kanban-widget",
     "crates/hkask-steer",
@@ -269,7 +267,6 @@ members = [
     "crates/media_panel",
     "crates/nostr_panel",
     "crates/scenarios_panel",
-    "crates/hkask-scenarios-widget",
     "crates/hkask-media-widget",
     "crates/hkask-media-benchmarks",
     "crates/hkask-scenarios-benchmarks",
@@ -350,7 +347,6 @@ kask_bridge = { path = "kask/crates/kask_bridge" }
 hkask_tool_invoker = { path = "crates/hkask-tool-invoker", package = "hkask-tool-invoker" }
 hkask_viz_core = { path = "crates/hkask-viz-core", package = "hkask-viz-core" }
 hkask_graph_widget = { path = "crates/hkask-graph-widget", package = "hkask-graph-widget" }
-hkask_composition_graph_widget = { path = "crates/hkask-composition-graph-widget", package = "hkask-composition-graph-widget" }
 hkask_graph_core = { path = "crates/hkask-graph-core", package = "hkask-graph-core" }
 hkask_kanban_widget = { path = "crates/hkask-kanban-widget", package = "hkask-kanban-widget" }
 hkask_steer = { path = "crates/hkask-steer", package = "hkask-steer" }
@@ -359,7 +355,6 @@ composition_panel = { path = "crates/composition_panel" }
 media_panel = { path = "crates/media_panel" }
 nostr_panel = { path = "crates/nostr_panel" }
 scenarios_panel = { path = "crates/scenarios_panel" }
-hkask_scenarios_widget = { path = "crates/hkask-scenarios-widget", package = "hkask-scenarios-widget" }
 hkask_media_widget = { path = "crates/hkask-media-widget", package = "hkask-media-widget" }
 diagnostics = { path = "crates/diagnostics" }
 edit_prediction = { path = "crates/edit_prediction" }
@@ -725,7 +720,6 @@ hkask-templates = { path = "kask/crates/hkask-templates" }
 hkask-inference = { path = "kask/crates/hkask-inference" }
 
 hkask-bridge-ontology = { path = "kask/crates/hkask-bridge-ontology" }
-hkask-steer-core = { path = "kask/crates/hkask-steer-core" }
 hkask-nostr-core = { path = "kask/crates/hkask-nostr-core" }
 hkask-git-nostr = { path = "kask/crates/hkask-git-nostr" }
 hkask-kanban-nostr = { path = "kask/crates/hkask-kanban-nostr" }

@@ -250,6 +250,14 @@ impl AudioInner {
             }
             AudioCommand::SetPlaying(desired) => {
                 if desired {
+                    // GI-125: if playback finished naturally, the rodio sink is
+                    // empty with no parked decoder; re-arm from `source_bytes`
+                    // before playing so clicking Play replays from the start.
+                    if self.player.as_ref().is_some_and(|p| p.empty())
+                        && self.pending_source.is_none()
+                    {
+                        self.stop();
+                    }
                     self.ensure_output();
                 }
                 if let Some(player) = &self.player {
@@ -326,6 +334,11 @@ impl AudioInner {
                 self.clamped_seek_position(self.duration.as_secs_f64() * f64::from(fraction))?
             }
         };
+        // If playback finished naturally, the rodio sink is empty; re-arm from
+        // `source_bytes` before seeking so seeking after EOF works (GI-125).
+        if self.player.as_ref().is_some_and(|p| p.empty()) && self.pending_source.is_none() {
+            self.stop();
+        }
         self.ensure_output();
         if let Some(player) = &self.player
             && let Err(error) = player.try_seek(wall_deadline(position, self.speed))
@@ -452,15 +465,32 @@ impl AudioPlayer {
         self.submit(AudioCommand::SetSpeed(rate), None)
     }
 
-    #[cfg(test)]
     pub fn pause(&self) -> anyhow::Result<Option<Duration>> {
         self.submit(AudioCommand::SetPlaying(false), Some(false))
+    }
+
+    /// Whether the audio player has naturally drained to end-of-stream.
+    #[must_use]
+    pub fn is_finished(&self) -> bool {
+        let inner = self.inner.lock();
+        !inner.budget_frozen
+            && inner.pending_source.is_none()
+            && inner.player.as_ref().is_some_and(|p| p.empty())
     }
 
     pub fn toggle(&self) -> anyhow::Result<Option<Duration>> {
         let mut inner = self.inner.lock();
         // Resolve against requested state, never rodio's budget-frozen state.
-        let desired = !inner.desired_playing;
+        // If playback finished naturally (sink empty, not budget-frozen),
+        // clicking Play should replay rather than queueing a redundant Pause.
+        let finished_naturally = !inner.budget_frozen
+            && inner.pending_source.is_none()
+            && inner.player.as_ref().is_some_and(|p| p.empty());
+        let desired = if finished_naturally {
+            true
+        } else {
+            !inner.desired_playing
+        };
         self.submit_locked(&mut inner, AudioCommand::SetPlaying(desired), Some(desired))
     }
 

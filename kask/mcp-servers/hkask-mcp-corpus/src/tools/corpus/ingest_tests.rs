@@ -1050,7 +1050,7 @@ async fn exact_source_grounded_qa_round_trips_with_manifest() -> anyhow::Result<
     let req = request(directory.path(), false);
     let generated = content(
         server
-            .corpus_generate_qa_batch(Parameters(GenerateQaBatchRequest {
+            .corpus_generate_qa_batch_inner(Parameters(GenerateQaBatchRequest {
                 prompts_jsonl: prompts.to_string_lossy().into(),
                 quality_adjudications_jsonl: adjudications.to_string_lossy().into(),
                 output: req.generated_jsonl.clone(),

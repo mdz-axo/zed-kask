@@ -129,13 +129,8 @@ pub fn cache_key(
     params: &serde_json::Value,
     provider_fingerprint: &str,
 ) -> CacheKey {
-    let hash = blake3::hash(
-        format!(
-            "{strategy}:{query}:{}:{provider_fingerprint}",
-            serde_json::to_string(params).unwrap_or_default()
-        )
-        .as_bytes(),
-    );
+    let hash =
+        blake3::hash(format!("{strategy}:{query}:{params}:{provider_fingerprint}").as_bytes());
     CacheKey(hash.to_hex().to_string())
 }
 

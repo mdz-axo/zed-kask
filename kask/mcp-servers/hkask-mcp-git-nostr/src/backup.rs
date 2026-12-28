@@ -96,20 +96,19 @@ impl Engine {
         let raw_remote = git.config_get(&format!("remote.{remote}.url")).await?;
         let mut coordinate = None;
         let mut resolved_repo = None;
-        let source = match &raw_remote {
+        let source_candidates: Vec<String> = match &raw_remote {
             Some(url) if url.starts_with("nostr://") => {
                 let resolved = self.nostr.resolve(url).await?;
                 coordinate = Some(resolved.coordinate.clone());
-                let source = resolved
-                    .clone_urls
-                    .first()
-                    .cloned()
-                    .ok_or_else(|| "repository announcement has no clone URL".to_string())?;
+                if resolved.clone_urls.is_empty() {
+                    return Err("repository announcement has no clone URL".to_string());
+                }
+                let urls = resolved.clone_urls.clone();
                 resolved_repo = Some(resolved);
-                source
+                urls
             }
-            Some(url) => url.clone(),
-            None => git.repo().display().to_string(),
+            Some(url) => vec![url.clone()],
+            None => vec![git.repo().display().to_string()],
         };
         if coordinate.is_none() {
             if let Some(repository) = optional_str(request, "repository") {
@@ -121,36 +120,84 @@ impl Engine {
             }
         }
 
-        ctx.progress(format!("mirroring object store {source}"));
-        ctx.check_cancel()?;
-        Git::mirror_clone(&source, &mirror).await?;
-        ctx.stage("object_mirror", StageState::Succeeded, None);
-
-        let lfs_used = git.uses_lfs().await;
-        let lfs_available = git.lfs_available().await;
-        let mut lfs_objects = 0;
-        let mut unsupported = Vec::new();
-        if lfs_used {
-            if lfs_available {
-                git.lfs_fetch_all().await?;
-                let source_lfs = git.lfs_objects_dir();
-                if source_lfs.is_dir() {
-                    lfs_objects = copy_dir_recursive(&source_lfs, &backup_dir.join("lfs/objects"))?;
+        let staging_mirror = backup_dir.join(".repo.git.staging");
+        let mut winning_source = None;
+        let mut mirror_failures = Vec::new();
+        for candidate in &source_candidates {
+            ctx.progress(format!("mirroring object store {candidate}"));
+            ctx.check_cancel()?;
+            if staging_mirror.exists() {
+                let _ = std::fs::remove_dir_all(&staging_mirror);
+            }
+            match Git::mirror_clone(candidate, &staging_mirror).await {
+                Ok(()) => {
+                    winning_source = Some(candidate.clone());
+                    break;
                 }
-            } else {
-                unsupported.push(
-                    "Git-LFS content is referenced but git-lfs is not installed; LFS objects were not mirrored"
-                        .to_string(),
-                );
+                Err(error) => {
+                    if staging_mirror.exists() {
+                        let _ = std::fs::remove_dir_all(&staging_mirror);
+                    }
+                    mirror_failures.push(format!("{candidate}: {error}"));
+                }
             }
         }
-        let submodules = git.submodule_entries().await?;
-        if !submodules.is_empty() {
-            unsupported.push(format!(
-                "{} submodule(s) recorded but their object stores are independent and were not mirrored",
-                submodules.len()
-            ));
+        let source = winning_source.ok_or_else(|| {
+            format!(
+                "mirror clone failed across all {} candidate URL(s): {}",
+                source_candidates.len(),
+                mirror_failures.join("; ")
+            )
+        })?;
+        let stage_detail = (!mirror_failures.is_empty()).then(|| {
+            format!(
+                "succeeded on {source} after {} failover attempt(s): {}",
+                mirror_failures.len(),
+                mirror_failures.join("; ")
+            )
+        });
+        ctx.stage("object_mirror", StageState::Succeeded, stage_detail);
+
+        let finalize_result = async {
+            let lfs_used = git.uses_lfs().await;
+            let lfs_available = git.lfs_available().await;
+            let mut lfs_objects = 0;
+            let mut unsupported = Vec::new();
+            if lfs_used {
+                if lfs_available {
+                    git.lfs_fetch_all().await?;
+                    let source_lfs = git.lfs_objects_dir();
+                    if source_lfs.is_dir() {
+                        lfs_objects =
+                            copy_dir_recursive(&source_lfs, &backup_dir.join("lfs/objects"))?;
+                    }
+                } else {
+                    unsupported.push(
+                        "Git-LFS content is referenced but git-lfs is not installed; LFS objects were not mirrored"
+                            .to_string(),
+                    );
+                }
+            }
+            let submodules = git.submodule_entries().await?;
+            if !submodules.is_empty() {
+                unsupported.push(format!(
+                    "{} submodule(s) recorded but their object stores are independent and were not mirrored",
+                    submodules.len()
+                ));
+            }
+            std::fs::rename(&staging_mirror, &mirror)
+                .map_err(|error| format!("finalize backup mirror: {error}"))?;
+            Ok::<_, String>((lfs_used, lfs_available, lfs_objects, unsupported, submodules))
         }
+        .await;
+        let (lfs_used, lfs_available, lfs_objects, unsupported, submodules) = match finalize_result
+        {
+            Ok(res) => res,
+            Err(error) => {
+                let _ = std::fs::remove_dir_all(&staging_mirror);
+                return Err(error);
+            }
+        };
 
         let associations = git
             .config_regexp("^branch\\..*\\.nostr-pr$")
@@ -316,7 +363,9 @@ impl Engine {
             mirror.display()
         ));
         ctx.check_cancel()?;
-        let output = Git::clone_repository(
+        // Skip LFS smudge during initial clone so restore copies `lfs/objects`
+        // from the backup first, then checks them out locally.
+        let output = Git::clone_repository_skip_lfs_smudge(
             mirror
                 .to_str()
                 .ok_or_else(|| "backup path is not UTF-8".to_string())?,

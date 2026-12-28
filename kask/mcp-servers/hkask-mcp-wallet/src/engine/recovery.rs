@@ -18,8 +18,10 @@ use crate::storage::WalletLedger;
 /// Reconcile this mint's recovered/compensated melt sagas back to their
 /// wallet_ledger rows. A row is only safe to resolve when it provably reached
 /// `prepare_melt` (its saga id was persisted, or its quote is on an incomplete
-/// saga); a `pending` row with no saga reference may belong to an in-flight
-/// payment and is left alone.
+/// saga), or when a `pending` row with no saga reference has aged past the
+/// 300-second grace window (`PENDING_WITHOUT_SAGA_GRACE_SECS`); a fresh
+/// `pending` row with no saga reference may belong to an in-flight payment and
+/// is left alone.
 pub(crate) async fn reconcile_cashu_sagas(
     wallet: &Wallet,
     ledger: &WalletLedger,
@@ -72,7 +74,6 @@ pub(crate) async fn reconcile_cashu_sagas(
                 .as_deref()
                 .is_some_and(|quote_id| saga_by_quote.contains_key(quote_id))
             || (row.saga_id.is_none()
-                && row.quote_id.is_none()
                 && now.saturating_sub(row.updated_at) >= PENDING_WITHOUT_SAGA_GRACE_SECS)
     }));
     // A spend row is written `awaiting_approval` before the approval

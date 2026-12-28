@@ -20,6 +20,7 @@ struct Args {
     input: Option<PathBuf>,
     extraction: Option<PathBuf>,
     assertions: Option<PathBuf>,
+    work: Option<PathBuf>,
     existing: Option<PathBuf>,
     output: Option<PathBuf>,
     dry_run: bool,
@@ -89,10 +90,26 @@ fn load_build_input(args: &Args) -> Result<BuildInput> {
         }
         return Ok(input);
     }
-    let path = args
-        .input
-        .as_ref()
-        .ok_or_else(|| anyhow::anyhow!("one of --input, --extraction, --assertions is required"))?;
+    if let Some(path) = &args.work {
+        let text = fs::read_to_string(path).with_context(|| format!("read {}", path.display()))?;
+        let work: composition_panel::WorkGraph =
+            serde_json::from_str(&text).with_context(|| format!("parse {}", path.display()))?;
+        return Ok(BuildInput {
+            generated_at: String::new(),
+            sources: vec![path.display().to_string()],
+            existing_graph: None,
+            entities: Vec::new(),
+            relationships: Vec::new(),
+            timeline: Vec::new(),
+            facts: Vec::new(),
+            threads: Vec::new(),
+            work: Some(work),
+            decisions: Vec::new(),
+        });
+    }
+    let path = args.input.as_ref().ok_or_else(|| {
+        anyhow::anyhow!("one of --input, --extraction, --assertions, --work is required")
+    })?;
     let text = fs::read_to_string(path).with_context(|| format!("read {}", path.display()))?;
     serde_json::from_str(&text).with_context(|| format!("parse {}", path.display()))
 }
@@ -101,6 +118,7 @@ fn parse_args() -> Result<Args> {
     let mut input = None;
     let mut extraction = None;
     let mut assertions = None;
+    let mut work = None;
     let mut existing = None;
     let mut output = None;
     let mut dry_run = false;
@@ -126,6 +144,12 @@ fn parse_args() -> Result<Args> {
                     Some(PathBuf::from(args.next().ok_or_else(|| {
                         anyhow::anyhow!("--assertions requires a path")
                     })?));
+            }
+            "--work" => {
+                work = Some(PathBuf::from(
+                    args.next()
+                        .ok_or_else(|| anyhow::anyhow!("--work requires a path"))?,
+                ));
             }
             "--existing" => {
                 existing =
@@ -153,6 +177,7 @@ fn parse_args() -> Result<Args> {
         input,
         extraction,
         assertions,
+        work,
         existing,
         output,
         dry_run,
@@ -169,6 +194,7 @@ fn print_usage() {
                  \x20 --input <build.json>       Builder input JSON\n\
                  \x20 --extraction <file.json>   co-composition Stage 3 extraction output\n\
                  \x20 --assertions <file.json>   corpus_extract_assertions triples\n\
+                 \x20 --work <work.json>         neuro-symbolic WorkGraph JSON\n\
                  \n\
                  Build or merge a composition graph from extraction outputs and L1 decisions.\n\
          --dry-run prints the diff without writing."

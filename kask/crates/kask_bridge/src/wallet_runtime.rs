@@ -197,6 +197,7 @@ impl ApprovalPort for EditorApprovalPort {
             .send(WalletApprovalRequest {
                 operation,
                 grant: self.grant.clone(),
+                calling_actor: None,
                 reply,
             })
             .await
@@ -227,6 +228,7 @@ impl ApprovalPort for EditorApprovalPort {
             .send(WalletApprovalRequest {
                 operation,
                 grant: self.grant.clone(),
+                calling_actor: None,
                 reply,
             })
             .await

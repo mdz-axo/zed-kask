@@ -389,6 +389,19 @@ impl LayerContent {
             .flat_map(|part| part.scene.paint_operations.iter())
     }
 
+    /// The scenes of the content's parts, in drawing order.
+    pub(crate) fn scenes(&self) -> impl Iterator<Item = &Scene> {
+        self.parts.iter().map(|part| part.scene.as_ref())
+    }
+
+    /// The scenes of the parts that can draw over `bounds`, in drawing order.
+    pub(crate) fn scenes_over(&self, bounds: Bounds<ScaledPixels>) -> impl Iterator<Item = &Scene> {
+        self.parts
+            .iter()
+            .filter(move |part| part.bounds.is_none_or(|part| part.intersects(&bounds)))
+            .map(|part| part.scene.as_ref())
+    }
+
     /// The paint operations of the parts that can draw over `bounds`, in
     /// drawing order. Leaving out a part that draws nothing there changes
     /// no pixel there: a layer it pushed only raises the draw orders of what

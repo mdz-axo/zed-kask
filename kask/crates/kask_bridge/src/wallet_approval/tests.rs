@@ -387,6 +387,7 @@ async fn missing_window_refusal_never_touches_keychain(cx: &mut gpui::TestAppCon
         WalletApprovalRequest {
             operation: op,
             grant: grant.clone(),
+            calling_actor: None,
             reply: tx,
         },
         &ledger,
@@ -415,6 +416,7 @@ async fn missing_window_refusal_never_touches_keychain(cx: &mut gpui::TestAppCon
         WalletApprovalRequest {
             operation: op,
             grant: grant.clone(),
+            calling_actor: None,
             reply: tx,
         },
         &ledger,
@@ -679,4 +681,61 @@ async fn won_finalization_enforces_spend_caps_and_reserves(cx: &mut gpui::TestAp
     );
 
     revoke_delegation_grant(&server);
+}
+
+#[test]
+fn ifc_wallet_verdict_blocks_on_cross_sink_lockout_and_stays_nonblocking_when_disabled() {
+    use hkask_types::WebID;
+    use hkask_types::ifc::{
+        IfcEnforcedVerdict, SensitiveSink, SensitivityLabel, SinkRolloutConfig, SinkRolloutMode,
+        TrustLabel, clear_denial_ledger, record_denial_for_actor,
+    };
+
+    let actor = WebID::for_agent_name("ifc-wallet-verdict-test");
+    clear_denial_ledger(&actor);
+    let actor_str = actor.to_string();
+
+    let observe = SinkRolloutConfig::default();
+    let enforce = SinkRolloutConfig::default().with_mode(
+        SensitiveSink::WalletSpendOrRestore,
+        SinkRolloutMode::Enforce,
+    );
+
+    assert_eq!(
+        ifc_wallet_verdict(
+            false,
+            &enforce,
+            Some((TrustLabel::UntrustedExternal, SensitivityLabel::Public)),
+            Some(&actor_str),
+            "wallet:Cashu:mint-1",
+        ),
+        IfcEnforcedVerdict::Allow
+    );
+    assert_eq!(
+        ifc_wallet_verdict(
+            true,
+            &observe,
+            Some((TrustLabel::UntrustedExternal, SensitivityLabel::Public)),
+            Some(&actor_str),
+            "wallet:Cashu:mint-1",
+        ),
+        IfcEnforcedVerdict::LogOnly
+    );
+
+    // Three cross-sink hard denials (e.g. file write + nostr + wallet) trip Deny lockout.
+    record_denial_for_actor(Some(&actor_str), "file:/external/a.txt", true);
+    record_denial_for_actor(Some(&actor_str), "nostr:note", true);
+    record_denial_for_actor(Some(&actor_str), "wallet:Cashu:mint-1", true);
+    assert_eq!(
+        ifc_wallet_verdict(
+            true,
+            &enforce,
+            Some((TrustLabel::TrustedLocal, SensitivityLabel::Public)),
+            Some(&actor_str),
+            "wallet:Cashu:other-mint",
+        ),
+        IfcEnforcedVerdict::Deny
+    );
+
+    clear_denial_ledger(&actor);
 }

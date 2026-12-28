@@ -1,7 +1,7 @@
 ---
 title: "UI Widget Diagrams — Graph, Kanban, Scenarios"
 audience: [architects, developers]
-last_updated: 2026-12-16
+last_updated: 2026-12-26
 version: "1.6.0"
 status: "Active"
 domain: "Composition"
@@ -18,7 +18,7 @@ root). Unique `DIAGRAM_ALIGNMENT` IDs are preserved from the originals.
 
 ## Scenario evidence status — 2026-10-20
 
-`crates/hkask-scenarios-widget/src/block.rs::CalibrationSummary` carries optional
+`crates/hkask-viz-core/src/scenarios/block.rs::CalibrationSummary` carries optional
 `overall_brier`, `signed_probability_error`, and
 `signed_probability_error_sample_count`,
 `signed_probability_error_qualifying_bins`,
@@ -53,6 +53,7 @@ classDiagram
         +viz: Option~String~
         +subject: Option~String~
         +joint_probability: Option~f64~
+        +approximation_note: Option~String~
         +nodes: Vec~NodeBody~
     }
     class NodeBody {
@@ -72,7 +73,6 @@ classDiagram
         <<enumeration>>
         Hard(f64) clamps marginal
         Soft(f64) likelihood-ratio update
-        +apply(prior) f64
     }
     class parse_graph_body {
         +parse_graph_body(body) Result~GraphBlockBody~
@@ -106,12 +106,17 @@ classDiagram
     class GraphWidget {
         +body: GraphBlockBody
         +layout: LayeredLayout
+        +base_marginals: Vec~Option~f64~~
         +evidence: HashMap~usize, EvidenceKind~
         +pan
         +zoom
         +hovered
         +selected
+        +branches: Vec~WhatIfBranch~
+        +compare_branch: Option~usize~
+        +backward_inference_available: bool
         +inference_error: Option~String~
+        +on_commit_evidence: Option~CommitEvidenceCallback~
         +focus_handle: FocusHandle
         +new(body, cx) GraphWidget
         +repropagate()
@@ -134,8 +139,8 @@ classDiagram
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-VIZ-GRAPH
-verified_date: 2026-12-09
-verified_against: crates/hkask-graph-widget/src/block.rs (EvidenceKind, GraphBlockBody, NodeBody); crates/hkask-graph-widget/src/layout.rs (LayoutNode, LayeredLayout, compute_layout); crates/hkask-graph-widget/src/propagate.rs (recompute_marginals, fallible recompute_posteriors); crates/hkask-graph-widget/src/view.rs (GraphWidget::repropagate, comparison_rows, inference_error)
+verified_date: 2026-12-26
+verified_against: crates/hkask-graph-widget/src/block.rs:18-95 (EvidenceKind, GraphBlockBody, NodeBody, DependencyBody); crates/hkask-graph-widget/src/layout.rs:24-66 (LayoutNode, LayeredLayout, compute_layout); crates/hkask-graph-widget/src/propagate.rs:71-120 (recompute_marginals, is_polytree, fallible recompute_posteriors); crates/hkask-graph-widget/src/view.rs:163-240 (GraphWidget, WhatIfBranch, CommitEvidenceCallback, repropagate, inference_error)
 status: VERIFIED
 -->
 
@@ -168,7 +173,7 @@ column layout (Backlog → Ready → In Progress → Review → Done) inside one
 bounded `overflow_scroll` container with a tracked `ScrollHandle`, so a tall
 board or an open detail panel scrolls to the last card instead of clipping it
 (`crates/hkask-kanban-widget/src/view.rs:114-164`, `:873-878`, pinned by
-`tall_board_scrolls_to_the_last_card` at `:1327-1353`). It is a
+`tall_board_scrolls_to_the_last_card` at `:1332-1358`). It is a
 passive renderer: the data comes from the parsed `KanbanBlockBody` (JSON
 already in the chat stream, mirroring the combined `kanban_board_list` +
 `kanban_task_list` tool responses), not from live MCP fetches. Task moves
@@ -231,6 +236,7 @@ classDiagram
     }
     class KanbanMoveController {
         +dispatch_in_flight: Option~String~
+        +dispatch_generation: u64
         +optimistic_move: Option~OptimisticMove~
         +dispatch_error: Option~String~
         +pending_move: Option~PendingMove~
@@ -268,8 +274,8 @@ classDiagram
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-VIZ-KANBAN
-verified_date: 2026-12-09
-verified_against: crates/hkask-kanban-widget/src/block.rs (KanbanBlockBody L22, ColumnBody L51, TaskBody L67 — activity L85, no gas fields; CommentBody L116, VerificationBody L130, TaskActivityBody L141, board_with_tasks L154); crates/hkask-kanban-widget/src/view.rs (KanbanWidget L102-131 — no disagree_draft, render_dispatch_status L238, group_tasks_into_columns L798); crates/hkask-kanban-widget/src/move_controller.rs (fields L58-77, stage_move L123, confirm_move L144, cancel_move L159, dispatch_move L173, cancel_dispatch L259)
+verified_date: 2026-12-26
+verified_against: crates/hkask-kanban-widget/src/block.rs (KanbanBlockBody L22, ColumnBody L51, TaskBody L67 — activity L85, no gas fields; CommentBody L116, VerificationBody L130, TaskActivityBody L141, board_with_tasks L154); crates/hkask-kanban-widget/src/view.rs (KanbanWidget L102-131 — no disagree_draft, render_dispatch_status L236, group_tasks_into_columns L798); crates/hkask-kanban-widget/src/move_controller.rs (fields L58-77 including dispatch_generation L64, stage_move L123, confirm_move L144, cancel_move L159, dispatch_move L173, cancel_dispatch L259)
 status: VERIFIED
 -->
 
@@ -284,7 +290,7 @@ verification, latest activity) passively from the block body.
 
 ## Scenarios Widget
 
-`hkask-scenarios-widget` renders ```` ```scenarios ```` fenced blocks as a
+`hkask-viz-core::scenarios` (folded from `hkask-scenarios-widget` in `a4ed1f8172`) renders ```` ```scenarios ```` fenced blocks as a
 forecasting dashboard: pipeline overview, calibration summary, event matrix,
 event-tree list, and recent forecasts. The event-tree DAG itself (`viz:
 "event_tree"`) is rendered separately by `hkask-graph-widget`.
@@ -385,8 +391,8 @@ classDiagram
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-VIZ-SCENARIOS
-verified_date: 2026-12-09
-verified_against: crates/hkask-scenarios-widget/src/block.rs (ScenariosBlockBody L28, PipelineOverview L46, RecentForecast L60, CalibrationSummary L76, EventTreeSummary L96, EventNode L110); crates/hkask-scenarios-widget/src/view.rs (ScenariosWidget L53, ScaffoldingPrompt L495, scaffolding_for_state L501, SC-18 pin scenarios_widget_has_no_rung_dispatch_surface L684)
+verified_date: 2026-12-27
+verified_against: crates/hkask-viz-core/src/scenarios/block.rs (ScenariosBlockBody L28, PipelineOverview L46, RecentForecast L60, CalibrationSummary L76, EventTreeSummary L96, EventNode L110); crates/hkask-viz-core/src/scenarios/view.rs (ScenariosWidget L72, ScaffoldingPrompt L514, scaffolding_for_state L520, SC-18 pin scenarios_widget_has_no_rung_dispatch_surface L721)
 status: VERIFIED
 -->
 
@@ -430,10 +436,13 @@ between them.
 
 Column ordering is strict: a move must go to an adjacent column in the
 board's configured order (`Board::can_transition`, enforced by
-`KanbanService::task_move`). Skipping columns is prohibited. The
-one exception is `KanbanService::task_reopen`, which moves Done→InProgress
-directly (skipping Review) as an explicit rework escape hatch — the only
-sanctioned multi-step transition.
+`KanbanService::task_move`). Skipping columns is prohibited. On
+verification-gated boards (`done_requires_verification` or the reserved
+`"Gemba walk"` board), `Review` → `Done` is reachable only through
+`KanbanService::task_verify`, never an ordinary `task_move`. The
+one exception to single-step adjacency is `KanbanService::task_reopen`, which
+moves Done→InProgress directly (skipping Review) as an explicit rework escape
+hatch — the only sanctioned multi-step transition.
 
 
 ```mermaid
@@ -446,15 +455,15 @@ stateDiagram-v2
     InProgress --> Ready : regress
     InProgress --> Review : advance
     Review --> InProgress : regress
-    Review --> Done : advance or verify
+    Review --> Done : advance (ungated) or task_verify
     Done --> InProgress : task_reopen
     Done --> [*] : kanban_task_delete (owner-only, any status)
 ```
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-STATE-TASK-STATUS
-verified_date: 2026-12-09
-verified_against: kask/crates/hkask-types/src/kanban_status.rs:24; kask/crates/hkask-kata-kanban/src/kanban/types/board.rs:97; kask/crates/hkask-kata-kanban/src/kanban/service_impl/service.rs:870,1259
+verified_date: 2026-12-26
+verified_against: kask/crates/hkask-types/src/kanban_status.rs:24; kask/crates/hkask-kata-kanban/src/kanban/types/board.rs:98; kask/crates/hkask-kata-kanban/src/kanban/service_impl/service.rs:1161 (task_move + done_requires_verification gate L1186),1410 (task_verify),1641 (task_reopen)
 status: VERIFIED
 -->
 
@@ -497,8 +506,8 @@ stateDiagram-v2
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-STATE-KANBAN-MOVE
-verified_date: 2026-12-09
-verified_against: crates/hkask-kanban-widget/src/move_controller.rs (dispatch_in_flight L62, optimistic_move L69, dispatch_error L73, pending_move L77, accessors L99-122, stage_move L124, confirm_move L145, cancel_move L160, dispatch_move L174, cancel_dispatch L260); crates/hkask-kanban-widget/src/view.rs (KanbanWidget L98, render_dispatch_status L231, dispatch_error banner L315); evaluate_move removed with the D21 conversation-injector seam (commit fa95c2b8c7) — no evaluate path remains in crates/hkask-kanban-widget/src/
+verified_date: 2026-12-26
+verified_against: crates/hkask-kanban-widget/src/move_controller.rs (dispatch_in_flight L61, dispatch_generation L64, optimistic_move L68, dispatch_error L72, pending_move L76, accessors L99-118, stage_move L123, confirm_move L144, cancel_move L159, dispatch_move L173, cancel_dispatch L259); crates/hkask-kanban-widget/src/view.rs (KanbanWidget L102, render_dispatch_status L236, dispatch_error banner L322); evaluate_move removed with the D21 conversation-injector seam (commit fa95c2b8c7) — no evaluate path remains in crates/hkask-kanban-widget/src/
 status: VERIFIED
 -->
 
@@ -528,8 +537,8 @@ flowchart TD
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-STATE-GOAL-LIFECYCLE
-verified_date: 2026-12-09
-verified_against: kask/crates/hkask-kata-kanban/src/kanban/types/goal.rs; kask/crates/hkask-kata-kanban/src/kanban/service_impl/goals.rs; crates/agent/src/tools/goal_tools.rs; kask/crates/kask_bridge/src/goals.rs:18-58,266-347 (per-stage bounded retry/backoff and drainer)
+verified_date: 2026-12-26
+verified_against: kask/crates/hkask-kata-kanban/src/kanban/types/goal.rs; kask/crates/hkask-kata-kanban/src/kanban/service_impl/goals.rs:321,497,535,586,623,746; crates/agent/src/tools/goal_tools.rs:128-174; kask/crates/kask_bridge/src/goals.rs:18-119,265-378,456-472 (per-stage bounded retry/backoff, drainer, projection)
 status: VERIFIED
 -->
 ## See also

@@ -597,43 +597,58 @@ pub fn run(spec: &EditSpec) -> Result<()> {
     }
     copy_new_file(input, output)?;
 
-    let mut per_layer = Vec::new();
-    let mut weights_touched: u64 = 0;
-    for &layer in &spec.layers {
-        let name = format!("blk.{layer}.{}.weight", spec.tensor);
-        let t = meta
-            .tensor(&name)
-            .with_context(|| format!("tensor {name} not found"))?;
-        let n_elem = t.nelements() as usize;
-        let raw = gguf_writer::read_tensor_bytes(input, &meta, t)?;
-        anyhow::ensure!(
-            raw.len() == t.nbytes()? as usize,
-            "tensor byte length mismatch"
-        );
+    let patch_result = (|| -> Result<(Vec<LayerFidelity>, u64)> {
+        let mut per_layer = Vec::new();
+        let mut weights_touched: u64 = 0;
+        for &layer in &spec.layers {
+            let name = format!("blk.{layer}.{}.weight", spec.tensor);
+            let t = meta
+                .tensor(&name)
+                .with_context(|| format!("tensor {name} not found"))?;
+            let n_elem = t.nelements() as usize;
+            let raw = gguf_writer::read_tensor_bytes(input, &meta, t)?;
+            anyhow::ensure!(
+                raw.len() == t.nbytes()? as usize,
+                "tensor byte length mismatch"
+            );
 
-        let (patched, stats) = gguf_writer::subtract_dense_columns(
-            &raw,
-            t.ggml_type,
-            n_elem,
-            ne0,
-            ne1,
-            &k_trigger,
-            spec.alpha,
-            &dir,
-        )?;
-        gguf_writer::write_tensor_bytes(output, &meta, t, &patched)?;
-        weights_touched += stats.weights_touched;
-        per_layer.push(LayerFidelity {
-            layer,
-            tensor_type: gguf::type_name(t.ggml_type).into(),
-            blocks_touched: stats.blocks_touched,
-            blocks_rescaled: stats.blocks_rescaled,
-            unedited_elements_changed: stats.unedited_elements_changed,
-            edit_delta_l2: stats.edit_delta_l2,
-            roundtrip_rel_l2: stats.roundtrip_rel_l2,
-            roundtrip_max_abs: stats.roundtrip_max_abs,
-        });
-    }
+            let (patched, stats) = gguf_writer::subtract_dense_columns(
+                &raw,
+                t.ggml_type,
+                n_elem,
+                ne0,
+                ne1,
+                &k_trigger,
+                spec.alpha,
+                &dir,
+            )?;
+            gguf_writer::write_tensor_bytes(output, &meta, t, &patched)?;
+            weights_touched += stats.weights_touched;
+            per_layer.push(LayerFidelity {
+                layer,
+                tensor_type: gguf::type_name(t.ggml_type).into(),
+                blocks_touched: stats.blocks_touched,
+                blocks_rescaled: stats.blocks_rescaled,
+                unedited_elements_changed: stats.unedited_elements_changed,
+                edit_delta_l2: stats.edit_delta_l2,
+                roundtrip_rel_l2: stats.roundtrip_rel_l2,
+                roundtrip_max_abs: stats.roundtrip_max_abs,
+            });
+        }
+        Ok((per_layer, weights_touched))
+    })();
+    let (per_layer, weights_touched) = match patch_result {
+        Ok(res) => res,
+        Err(error) => {
+            if let Err(cleanup_err) = std::fs::remove_file(output) {
+                log::warn!(
+                    "could not remove partial edit output {}: {cleanup_err}",
+                    output.display()
+                );
+            }
+            return Err(error);
+        }
+    };
 
     let receipt = EditReceipt {
         ts: std::time::SystemTime::now()
@@ -692,7 +707,16 @@ pub(crate) fn whiten_trigger(k: &[f32], covdiag: &[f32]) -> Vec<f32> {
     debug_assert_eq!(k.len(), covdiag.len());
     k.iter()
         .zip(covdiag)
-        .map(|(&k, &v)| k / (v.max(0.0) + WHITEN_EPS).sqrt())
+        .map(|(&k, &v)| {
+            // Propagate non-finite covariance entries as NaN so
+            // `ensure_finite_trigger` refuses them rather than `f32::NAN.max(0.0)`
+            // silently turning NaN into 0.0 (1000x amplification).
+            if !v.is_finite() {
+                f32::NAN
+            } else {
+                k / (v.max(0.0) + WHITEN_EPS).sqrt()
+            }
+        })
         .collect()
 }
 
@@ -701,9 +725,10 @@ pub(crate) fn whiten_trigger(k: &[f32], covdiag: &[f32]) -> Vec<f32> {
 pub(crate) fn read_f32_file(path: &str, dim: usize) -> Result<Vec<f32>> {
     let bytes = std::fs::read(path).with_context(|| format!("read f32 file {path}"))?;
     anyhow::ensure!(
-        bytes.len() >= dim * 4,
-        "f32 file {path} too small: {} bytes for dim {dim}",
-        bytes.len()
+        bytes.len() == dim * 4,
+        "f32 file {path} length mismatch: {} bytes, expected exactly {} for dim {dim}",
+        bytes.len(),
+        dim * 4
     );
     let mut out = Vec::with_capacity(dim);
     for i in 0..dim {
@@ -790,6 +815,10 @@ mod tests {
         assert!((eff[0] - 1.0 / (0.25 + WHITEN_EPS).sqrt()).abs() < 1e-6);
         assert!((eff[1] - 2.0 / (1.0 + WHITEN_EPS).sqrt()).abs() < 1e-6);
         assert!((eff[2] - 3.0 / WHITEN_EPS.sqrt()).abs() < 1e-3);
+
+        // GI-028: NaN covariance must propagate as NaN so ensure_finite_trigger rejects it.
+        let bad = whiten_trigger(&[1.0, 2.0], &[f32::NAN, 1.0]);
+        assert!(ensure_finite_trigger(&bad).is_err());
     }
 
     /// Corrective phase S2 — DME-2 red/green on the reference surfaces:

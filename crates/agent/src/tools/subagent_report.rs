@@ -147,13 +147,23 @@ fn parse_evidence(value: &serde_json::Value) -> Option<SubagentEvidence> {
 }
 
 /// The JSON text between the last sentinel's ```json fence and its closing
-/// fence. Returns `None` when the sentinel or a complete fence is absent.
+/// fence. Scans for a line whose trimmed content is ```` ``` ```` so backtick
+/// fences embedded inside JSON string values do not truncate the report (GI-223).
 fn extract_report_json(raw: &str) -> Option<&str> {
     let sentinel_at = raw.rfind(REPORT_SENTINEL)?;
     let after_sentinel = &raw[sentinel_at + REPORT_SENTINEL.len()..];
     let fence_at = after_sentinel.find("```json")?;
     let after_fence = &after_sentinel[fence_at + "```json".len()..];
-    let close_at = after_fence.find("```")?;
+    let mut offset = 0usize;
+    let mut close_at = None;
+    for line in after_fence.split_inclusive('\n') {
+        if line.trim() == "```" {
+            close_at = Some(offset);
+            break;
+        }
+        offset += line.len();
+    }
+    let close_at = close_at.or_else(|| after_fence.rfind("```"))?;
     Some(after_fence[..close_at].trim())
 }
 

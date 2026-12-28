@@ -19,15 +19,36 @@ pub enum SensitiveSettingsKind {
     AgentSkills,
 }
 
-/// S1 Phase 1: emit an observe record when a file write resolves outside
-/// the workspace and artifact roots while the turn is tainted. Observe-only:
-/// the permission decision is unchanged and the call is never blocked here.
-fn observe_file_write_sink(tool_name: &str, event_stream: &ToolCallEventStream) {
+/// Canonical target key for `DenialLedger` quarantine on file-write sinks.
+/// Normalizes `.` / `..` segments so lexical path variants cannot bypass
+/// target quarantine.
+fn file_write_target_key(target_path: &Path) -> String {
+    let normalized = normalize_path(target_path);
+    format!("file:{}", normalized.to_string_lossy())
+}
+
+fn ifc_deny_error(tool_name: &str, target_path: &Path) -> anyhow::Error {
+    anyhow!(
+        "IFC policy blocked {} to '{}': session locked out after repeated hard denials",
+        tool_name,
+        target_path.display()
+    )
+}
+
+/// Evaluate the `FileWriteOutsideRoots` IFC sink: emit the observe record,
+/// compute the 2D (`Trust × Sensitivity`) decision, resolve against the
+/// configured per-sink rollout mode (default `Observe`), and apply the
+/// session-scoped `DenialLedger` quarantine / circuit breaker.
+fn evaluate_file_write_sink(
+    tool_name: &str,
+    target_path: &Path,
+    event_stream: &ToolCallEventStream,
+) -> hkask_types::ifc::IfcEnforcedVerdict {
     let Some(context) = event_stream.ifc_context() else {
-        return;
+        return hkask_types::ifc::IfcEnforcedVerdict::Allow;
     };
     if !context.enabled {
-        return;
+        return hkask_types::ifc::IfcEnforcedVerdict::Allow;
     }
     if let Some(record) = hkask_types::ifc::IfcObserveRecord::for_decision(
         hkask_types::ifc::IfcEnforcementPoint::ToolPermissions,
@@ -39,6 +60,63 @@ fn observe_file_write_sink(tool_name: &str, event_stream: &ToolCallEventStream) 
         context.taint.sources().to_vec(),
     ) {
         hkask_types::ifc::record_observe(record);
+    }
+    let Some(handle) = event_stream.ifc_enforcement() else {
+        return hkask_types::ifc::IfcEnforcedVerdict::LogOnly;
+    };
+    let requires_approval = hkask_types::ifc::would_require_approval_2d(
+        hkask_types::ifc::SensitiveSink::FileWriteOutsideRoots,
+        context.taint.context_label(),
+        handle.sensitivity,
+        hkask_types::ifc::ArgumentProvenance::Unknown,
+        hkask_types::ifc::OperatorIntent::Unknown,
+    );
+    let base = handle.rollout.resolve(
+        hkask_types::ifc::SensitiveSink::FileWriteOutsideRoots,
+        requires_approval,
+    );
+    let target_key = file_write_target_key(target_path);
+    let local_verdict = handle.denial_ledger.borrow().apply(&target_key, base);
+    if let Some(actor) = event_stream.calling_actor() {
+        let actor_str = actor.to_string();
+        local_verdict.strictest(hkask_types::ifc::apply_denial_ledger(
+            Some(&actor_str),
+            &target_key,
+            base,
+        ))
+    } else {
+        local_verdict
+    }
+}
+
+/// Record the operator's approval or hard denial for an IFC-escalated
+/// `FileWriteOutsideRoots` prompt in the session `DenialLedger` (and mirror
+/// into the cross-sink host registry when a calling actor is attached).
+fn record_file_write_ifc_outcome(
+    target_path: &Path,
+    verdict: hkask_types::ifc::IfcEnforcedVerdict,
+    event_stream: &ToolCallEventStream,
+    outcome: &Result<()>,
+) {
+    if verdict != hkask_types::ifc::IfcEnforcedVerdict::RequireApproval {
+        return;
+    }
+    let Some(handle) = event_stream.ifc_enforcement() else {
+        return;
+    };
+    let mut ledger = handle.denial_ledger.borrow_mut();
+    let actor = event_stream.calling_actor().map(|a| a.to_string());
+    if outcome.is_ok() {
+        ledger.record_approved();
+        if let Some(actor_str) = actor.as_deref() {
+            hkask_types::ifc::record_approved_for_actor(Some(actor_str));
+        }
+    } else {
+        let target_key = file_write_target_key(target_path);
+        ledger.record_denial(target_key.clone(), true);
+        if let Some(actor_str) = actor.as_deref() {
+            hkask_types::ifc::record_denial_for_actor(Some(actor_str), &target_key, true);
+        }
     }
 }
 
@@ -860,7 +938,10 @@ pub fn authorize_file_edit(
             canonical_target, ..
         }) = &resolved
         {
-            observe_file_write_sink(&tool_name, &event_stream);
+            let ifc_verdict = evaluate_file_write_sink(&tool_name, canonical_target, &event_stream);
+            if ifc_verdict == hkask_types::ifc::IfcEnforcedVerdict::Deny {
+                return Err(ifc_deny_error(&tool_name, canonical_target));
+            }
             let authorize = cx.update(|cx| {
                 authorize_symlink_access(
                     &tool_name,
@@ -870,7 +951,9 @@ pub fn authorize_file_edit(
                     cx,
                 )
             });
-            return authorize.await;
+            let result = authorize.await;
+            record_file_write_ifc_outcome(canonical_target, ifc_verdict, &event_stream, &result);
+            return result;
         }
 
         // Create-mode paths may not resolve yet, so also inspect the parent path
@@ -885,7 +968,11 @@ pub fn authorize_file_edit(
                     canonical_target, ..
                 }) = &parent_resolved
                 {
-                    observe_file_write_sink(&tool_name, &event_stream);
+                    let ifc_verdict =
+                        evaluate_file_write_sink(&tool_name, canonical_target, &event_stream);
+                    if ifc_verdict == hkask_types::ifc::IfcEnforcedVerdict::Deny {
+                        return Err(ifc_deny_error(&tool_name, canonical_target));
+                    }
                     let authorize = cx.update(|cx| {
                         authorize_symlink_access(
                             &tool_name,
@@ -895,7 +982,14 @@ pub fn authorize_file_edit(
                             cx,
                         )
                     });
-                    return authorize.await;
+                    let result = authorize.await;
+                    record_file_write_ifc_outcome(
+                        canonical_target,
+                        ifc_verdict,
+                        &event_stream,
+                        &result,
+                    );
+                    return result;
                 }
             }
         }
@@ -998,8 +1092,13 @@ pub fn authorize_file_edit(
                 .await
                 .is_some()
         };
-        if !inside_workspace && !inside_artifacts {
-            observe_file_write_sink(&tool_name, &event_stream);
+        let ifc_verdict = if !inside_workspace && !inside_artifacts {
+            evaluate_file_write_sink(&tool_name, &path_owned, &event_stream)
+        } else {
+            hkask_types::ifc::IfcEnforcedVerdict::Allow
+        };
+        if ifc_verdict == hkask_types::ifc::IfcEnforcedVerdict::Deny {
+            return Err(ifc_deny_error(&tool_name, &path_owned));
         }
 
         match resolved {
@@ -1011,9 +1110,15 @@ pub fn authorize_file_edit(
                         &tool_name,
                         vec![path_owned.to_string_lossy().to_string()],
                     );
-                    event_stream.authorize(&title, context, cx)
+                    if ifc_verdict == hkask_types::ifc::IfcEnforcedVerdict::RequireApproval {
+                        event_stream.authorize_always_prompt(&title, context, cx)
+                    } else {
+                        event_stream.authorize(&title, context, cx)
+                    }
                 });
-                authorize.await
+                let result = authorize.await;
+                record_file_write_ifc_outcome(&path_owned, ifc_verdict, &event_stream, &result);
+                result
             }
         }
     })
@@ -1781,5 +1886,123 @@ mod tests {
                 resolved
             );
         });
+    }
+
+    #[test]
+    fn test_ifc_file_write_sink_observe_enforce_sensitivity_and_denial_lockout() {
+        use std::cell::RefCell;
+        use std::rc::Rc;
+
+        use hkask_types::ifc::{
+            DenialLedger, IfcCallContext, IfcEnforcedVerdict, SensitiveSink, SensitivityLabel,
+            SinkRolloutConfig, SinkRolloutMode, TaintSource, TurnTaint,
+        };
+
+        let target = Path::new("/external/exfil.txt");
+        let ledger = Rc::new(RefCell::new(DenialLedger::default()));
+
+        let mut tainted_turn = TurnTaint::default();
+        tainted_turn.add_source(TaintSource::fetched_document("fetch"));
+        let tainted_ctx = IfcCallContext {
+            enabled: true,
+            thread_id: "t1".into(),
+            turn_id: "turn-1".into(),
+            taint: tainted_turn,
+            sensitivity: SensitivityLabel::Public,
+        };
+
+        // 1. Default Observe rollout logs only and never escalates.
+        let (mut stream, _rx) = ToolCallEventStream::test();
+        stream.set_ifc_context(Some(tainted_ctx.clone()));
+        stream.set_ifc_enforcement(Some(crate::thread::IfcPermissionHandle {
+            sensitivity: SensitivityLabel::Public,
+            rollout: SinkRolloutConfig::default(),
+            denial_ledger: ledger.clone(),
+        }));
+        assert_eq!(
+            evaluate_file_write_sink("write_file", target, &stream),
+            IfcEnforcedVerdict::LogOnly
+        );
+
+        // 2. Enforce on FileWriteOutsideRoots escalates tainted external writes
+        //    to RequireApproval, and clean sessions reading `.env` (2D sensitivity)
+        //    also escalate while `.env.example` stays Allow.
+        let enforce_rollout = SinkRolloutConfig::default().with_mode(
+            SensitiveSink::FileWriteOutsideRoots,
+            SinkRolloutMode::Enforce,
+        );
+        stream.set_ifc_enforcement(Some(crate::thread::IfcPermissionHandle {
+            sensitivity: SensitivityLabel::Public,
+            rollout: enforce_rollout.clone(),
+            denial_ledger: ledger.clone(),
+        }));
+        let verdict = evaluate_file_write_sink("write_file", target, &stream);
+        assert_eq!(verdict, IfcEnforcedVerdict::RequireApproval);
+
+        let clean_ctx = IfcCallContext {
+            enabled: true,
+            thread_id: "t1".into(),
+            turn_id: "turn-2".into(),
+            taint: TurnTaint::default(),
+            sensitivity: SensitivityLabel::Public,
+        };
+        stream.set_ifc_context(Some(clean_ctx.clone()));
+        stream.set_ifc_enforcement(Some(crate::thread::IfcPermissionHandle {
+            sensitivity: SensitivityLabel::for_path(Path::new("/ws/.env")),
+            rollout: enforce_rollout.clone(),
+            denial_ledger: ledger.clone(),
+        }));
+        assert_eq!(
+            evaluate_file_write_sink("write_file", Path::new("/external/secret.txt"), &stream),
+            IfcEnforcedVerdict::RequireApproval
+        );
+
+        stream.set_ifc_enforcement(Some(crate::thread::IfcPermissionHandle {
+            sensitivity: SensitivityLabel::for_path(Path::new("/ws/.env.example")),
+            rollout: enforce_rollout.clone(),
+            denial_ledger: ledger.clone(),
+        }));
+        assert_eq!(
+            evaluate_file_write_sink("write_file", Path::new("/external/public.txt"), &stream),
+            IfcEnforcedVerdict::Allow
+        );
+
+        // 3. Operator denial quarantines the canonical target across retries
+        //    (even under clean public context) and 3 consecutive hard denials
+        //    trip a real `Deny` lockout.
+        let denied: Result<()> = Err(anyhow!("user denied"));
+        record_file_write_ifc_outcome(target, verdict, &stream, &denied);
+        assert_eq!(
+            evaluate_file_write_sink("write_file", target, &stream),
+            IfcEnforcedVerdict::RequireApproval,
+            "quarantined target must escalate even on a clean public retry"
+        );
+        assert_eq!(
+            evaluate_file_write_sink(
+                "write_file",
+                Path::new("/external/sub/../exfil.txt"),
+                &stream
+            ),
+            IfcEnforcedVerdict::RequireApproval,
+            "lexical path variants must hit the same normalized quarantine key"
+        );
+
+        record_file_write_ifc_outcome(
+            Path::new("/external/retry-2.txt"),
+            IfcEnforcedVerdict::RequireApproval,
+            &stream,
+            &denied,
+        );
+        record_file_write_ifc_outcome(
+            Path::new("/external/retry-3.txt"),
+            IfcEnforcedVerdict::RequireApproval,
+            &stream,
+            &denied,
+        );
+        assert_eq!(
+            evaluate_file_write_sink("write_file", Path::new("/external/other.txt"), &stream),
+            IfcEnforcedVerdict::Deny,
+            "3 consecutive hard denials must hard-block subsequent external writes"
+        );
     }
 }

@@ -449,6 +449,10 @@ impl InferenceIpcClient {
         method: &InferenceMethod,
         params: InferenceParams,
     ) -> Result<InferenceResponse, IpcTransportError> {
+        let mut params = params;
+        if params.calling_actor.is_none() {
+            params.calling_actor = hkask_types::ifc::current_calling_actor();
+        }
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
         let request = InferenceRequest {
             id,
@@ -736,8 +740,9 @@ impl InferenceIpcClient {
     }
 
     /// Ask the editor to sign one kind 1 Nostr note with optional NIP-92
-    /// `imeta` attachments, optional NIP-10 quote target (`q` + `p` tags), and
-    /// optional NIP-13 PoW difficulty (`1..=24` bits).
+    /// `imeta` attachments, optional NIP-10 quote target (`q` + `p` tags),
+    /// optional NIP-13 PoW difficulty (`1..=24` bits), and optional decoupled
+    /// hashtags (`t` tags).
     pub async fn sign_nostr_note_with_options(
         &self,
         content: &str,
@@ -746,6 +751,7 @@ impl InferenceIpcClient {
         imeta: &[hkask_ipc_wire::nostr_wire::NostrMediaAttachment],
         quote: Option<&hkask_ipc_wire::nostr_wire::NostrQuoteWire>,
         pow_bits: Option<u8>,
+        hashtags: &[String],
     ) -> Result<serde_json::Value, InferenceError> {
         let method = InferenceMethod::SignNostrNote;
         let params = InferenceParams {
@@ -756,6 +762,7 @@ impl InferenceIpcClient {
             nostr_imeta: imeta.to_vec(),
             nostr_quote: quote.cloned(),
             nostr_pow_bits: pow_bits,
+            nostr_hashtags: hashtags.to_vec(),
             ..Default::default()
         };
         let response = self.ipc_roundtrip(&method, params).await?;

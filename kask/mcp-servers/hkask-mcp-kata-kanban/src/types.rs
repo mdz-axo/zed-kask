@@ -62,6 +62,7 @@ fn goal_verdict_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
 // ── Board tools ────────────────────────────────────────────────────────────
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct BoardCreateRequest {
     /// Board name (required). Trimmed at the service boundary and rejected
     /// when empty after trimming or longer than 128 characters
@@ -102,11 +103,13 @@ pub struct ColumnInfo {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct BoardListRequest {}
 
 /// Request for `kanban_board_gate_summary` — no fields. The summary is a
 /// read over every board the caller owns.
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct BoardGateSummaryRequest {}
 
 /// Per-status task counts for one board — the ALG-3 gate's input, computed
@@ -254,6 +257,7 @@ pub struct CriterionJudgmentInput {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct GoalJudgeRequest {
     pub goal_id: String,
     /// The verdict: "done" | "continue" | "blocked".
@@ -399,6 +403,7 @@ pub struct CriterionCitationInput {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct TaskCreateRequest {
     pub board_id: String,
     pub title: String,
@@ -422,6 +427,7 @@ pub(crate) struct TaskCreateResponse {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct TaskListRequest {
     pub board_id: String,
     #[serde(default)]
@@ -544,6 +550,7 @@ pub struct TaskInfo {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct TaskMoveRequest {
     pub task_id: String,
     #[schemars(schema_with = "task_status_schema")]
@@ -559,6 +566,7 @@ pub(crate) struct TaskMoveResponse {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct TaskAssignRequest {
     pub task_id: String,
 }
@@ -570,6 +578,7 @@ pub(crate) struct TaskAssignResponse {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct TaskVerifyRequest {
     pub task_id: String,
     pub evidence: String,
@@ -586,6 +595,7 @@ pub(crate) struct TaskVerifyResponse {
 // ── Comments ────────────────────────────────────────────────────────────────
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct TaskCommentRequest {
     pub task_id: String,
     pub body: String,
@@ -601,6 +611,7 @@ pub(crate) struct TaskCommentResponse {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct TaskCommentsSinceRequest {
     pub task_id: String,
     /// Return only comments at or after this index (0-based).
@@ -620,6 +631,7 @@ pub(crate) struct TaskCommentsSinceResponse {
 // ── Deliverables ────────────────────────────────────────────────────────────
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct TaskAddDeliverableRequest {
     pub task_id: String,
     /// File path or URL pointing to work output.
@@ -635,6 +647,7 @@ pub(crate) struct TaskAddDeliverableResponse {
 // ── Reopen ──────────────────────────────────────────────────────────────────
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct TaskReopenRequest {
     pub task_id: String,
 }
@@ -666,6 +679,7 @@ pub struct KataExperimentInfo {
 /// task with no kata state requires `target_condition` (the kata's step-3
 /// artifact cannot be skipped).
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct TaskKataRecordRequest {
     pub task_id: String,
     /// Set the target condition (the measurable target the routine
@@ -713,6 +727,7 @@ pub(crate) struct TaskKataRecordResponse {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct TaskKataPromptRequest {
     pub task_id: String,
     /// Which kata to generate: "coaching" (5-question Coaching Kata
@@ -744,6 +759,7 @@ pub(crate) struct TaskSpawnResponse {
 // ── Board delete ────────────────────────────────────────────────────────
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct BoardDeleteRequest {
     pub board_id: String,
 }
@@ -758,6 +774,7 @@ pub(crate) struct BoardDeleteResponse {
 // ── Board update (rename) ────────────────────────────────────────────────
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct BoardUpdateRequest {
     pub board_id: String,
     /// New board name. Trimmed at the service boundary and required
@@ -777,6 +794,7 @@ pub(crate) struct BoardUpdateResponse {
 // ── Task delete ────────────────────────────────────────────────────────────
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct TaskDeleteRequest {
     pub task_id: String,
 }
@@ -789,6 +807,7 @@ pub(crate) struct TaskDeleteResponse {
 // ── Task unassign ──────────────────────────────────────────────────────────
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct TaskUnassignRequest {
     pub task_id: String,
 }
@@ -801,6 +820,7 @@ pub(crate) struct TaskUnassignResponse {
 // ── Task update ────────────────────────────────────────────────────────────
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct TaskUpdateRequest {
     pub task_id: String,
     pub title: Option<String>,
@@ -834,6 +854,7 @@ pub(crate) struct TaskUpdateResponse {
 /// In Progress, honoring the In Progress WIP limit and skipping
 /// operator-reserved tasks (the count is disclosed in the response).
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct ClaimNextRequest {
     pub board_id: String,
     /// Replay protection: a retried call with the same key returns the
@@ -860,6 +881,7 @@ pub(crate) struct ClaimNextResponse {
 /// Request for `kanban_board_export` — render a board as mermaid kanban
 /// markdown (structure only: columns, task titles, task IDs).
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct BoardExportRequest {
     pub board_id: String,
 }
@@ -885,6 +907,7 @@ pub(crate) struct BoardExportResponse {
 /// Request for `kanban_board_import` — parse mermaid kanban markdown and
 /// create a new board with tasks in the parsed columns.
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct BoardImportRequest {
     /// Current-format Mermaid kanban markdown from `kanban_board_export`.
     /// Every section must be preceded by
@@ -921,6 +944,7 @@ fn default_board_mode_str() -> String {
 /// Request for `kanban_board_export_nip100` — export a local board and its
 /// eligible cards as unsigned Kanbanstr NIP-100 (`30301`/`30302`) events.
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct BoardExportNip100Request {
     pub board_id: String,
     /// Creator's 64-char lowercase hex Nostr public key (used for card `#a` coordinates).
@@ -941,6 +965,7 @@ pub struct BoardExportNip100Request {
 /// Request for `kanban_board_import_nip100` — verify and import signed NIP-100
 /// (`30301` Board + `30302` Card) JSON events as a `read_only_mirror` board.
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct BoardImportNip100Request {
     /// Raw NIP-01 JSON string of the signed `kind: 30301` board event.
     pub board_event_json: String,

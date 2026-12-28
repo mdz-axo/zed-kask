@@ -194,7 +194,13 @@ pub fn verify(args: VerifyArgs) -> Result<Value> {
             row.problem_id
         );
     }
+    let mut seen_probe_ids = std::collections::BTreeSet::new();
     for row in &probe {
+        anyhow::ensure!(
+            seen_probe_ids.insert(row.problem_id.as_str()),
+            "duplicate probe row problem_id {:?}",
+            row.problem_id
+        );
         let expected = prompt_row(row)?;
         let actual = by_id
             .get(row.problem_id.as_str())

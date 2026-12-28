@@ -18,11 +18,9 @@ anyhow.workspace = true
 acp_thread.workspace = true
 gpui.workspace = true
 hkask-types.workspace = true
-kask_bridge.workspace = true
 hkask_steer.workspace = true
 hkask-media.workspace = true
 hkask_tool_invoker.workspace = true
-hkask_viz_core.workspace = true
 hkask_media_widget.workspace = true
 log.workspace = true
 hkask_panel_ui.workspace = true
@@ -36,9 +34,6 @@ workspace.workspace = true
 [dev-dependencies]
 gpui = { workspace = true, features = ["test-support"] }
 hkask_tool_invoker = { workspace = true, features = ["test-support"] }
-# Feature-propagation-only dev-deps until `crates/remote` is removed in Phase 3:
-# pairing `project` and `workspace` `test-support` keeps `RemoteConnectionOptions::Mock`
-# match arms exhaustive under feature unification.
 project = { workspace = true, features = ["test-support"] }
 theme_settings.workspace = true
 theme.workspace = true

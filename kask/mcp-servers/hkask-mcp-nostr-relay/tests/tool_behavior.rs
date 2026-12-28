@@ -1770,3 +1770,119 @@ async fn zero_cache_days_disables_age_eviction() {
     assert!(pruned.disabled);
     assert_eq!(pruned.remaining, 1);
 }
+
+#[tokio::test]
+async fn nip09_deletion_removes_target_and_blocks_republication() {
+    let author = Keys::generate();
+    let fx = fixture(&[&author]).await;
+
+    let target = note(&author, Kind::TextNote, "delete me");
+    assert_eq!(publish(&fx.url(), &target).await.0, 1);
+
+    let before = invoke_tool!(
+        fx.server,
+        nostr_relay_query,
+        QueryRequest {
+            kinds: Some(vec![Kind::TextNote.as_u16()]),
+            ..QueryRequest::default()
+        }
+    );
+    assert_eq!(before["returned"], 1);
+
+    let first_deletion = EventBuilder::new(Kind::EventDeletion, "first deletion")
+        .tag(Tag::event(target.id))
+        .finalize(&author)
+        .expect("first deletion signs");
+    let second_deletion = EventBuilder::new(Kind::EventDeletion, "duplicate deletion")
+        .tag(Tag::event(target.id))
+        .finalize(&author)
+        .expect("second deletion signs");
+    assert_eq!(publish(&fx.url(), &first_deletion).await.0, 1);
+    assert_eq!(publish(&fx.url(), &second_deletion).await.0, 1);
+
+    let after_delete = invoke_tool!(
+        fx.server,
+        nostr_relay_query,
+        QueryRequest {
+            kinds: Some(vec![Kind::TextNote.as_u16()]),
+            ..QueryRequest::default()
+        }
+    );
+    assert_eq!(
+        after_delete["returned"], 0,
+        "NIP-09 deletion must remove the target note from the archive"
+    );
+
+    // Re-publishing the deleted target must not resurrect it.
+    let _ = publish(&fx.url(), &target).await;
+    let after_republish = invoke_tool!(
+        fx.server,
+        nostr_relay_query,
+        QueryRequest {
+            kinds: Some(vec![Kind::TextNote.as_u16()]),
+            ..QueryRequest::default()
+        }
+    );
+    assert_eq!(
+        after_republish["returned"], 0,
+        "a deleted event must stay blocked from republication"
+    );
+}
+
+#[tokio::test]
+async fn cache_query_reports_freshness_metadata_and_optional_raw_long_form_events() {
+    let author = Keys::generate();
+    let fx = fixture(&[]).await;
+    let long_body = "x".repeat(MAX_CONTENT_CHARS + 500);
+    let article = EventBuilder::new(Kind::LongFormTextNote, &long_body)
+        .tag(Tag::identifier("essay-1"))
+        .finalize(&author)
+        .expect("long-form article signs");
+
+    let empty = invoke_tool!(
+        fx.server,
+        nostr_relay_cache_query,
+        CacheQueryRequest::default()
+    );
+    assert_eq!(empty["cache"]["stored_events"], 0);
+    assert!(empty["cache"]["last_ingested_at"].is_null());
+
+    let ingest = invoke_tool!(
+        fx.server,
+        nostr_relay_cache_ingest,
+        CacheIngestRequest {
+            events: vec![raw_input(&article)],
+        }
+    );
+    assert_eq!(ingest["stored"], 1);
+    assert!(ingest["cache"]["last_ingested_at"].as_u64().is_some());
+
+    let cached_raw = invoke_tool!(
+        fx.server,
+        nostr_relay_cache_query,
+        CacheQueryRequest {
+            kinds: Some(vec![Kind::LongFormTextNote.as_u16()]),
+            include_raw_events: Some(true),
+            limit: Some(5),
+            ..CacheQueryRequest::default()
+        }
+    );
+    assert_eq!(cached_raw["cache"]["stored_events"], 1);
+    assert!(cached_raw["cache"]["last_ingested_at"].as_u64().is_some());
+    assert_eq!(cached_raw["events"][0]["content_truncated"], true);
+    assert_eq!(
+        cached_raw["raw_events"][0]["content"].as_str(),
+        Some(long_body.as_str())
+    );
+
+    let err = fx
+        .server
+        .nostr_relay_cache_query(Parameters(CacheQueryRequest {
+            include_raw_events: Some(true),
+            limit: Some(25),
+            ..CacheQueryRequest::default()
+        }))
+        .await
+        .expect_err("limit over MAX_RAW_CACHE_QUERY_EVENTS must be refused");
+    assert_eq!(err.kind, hkask_types::McpErrorKind::InvalidArgument);
+}

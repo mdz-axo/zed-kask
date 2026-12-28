@@ -32,7 +32,8 @@ pub use sign::{
     WON_ESCALATION_KIND, WON_OFFER_KIND, WON_RUBRIC_RESULT_KIND, WON_SUBMISSION_KIND,
     ZAP_REQUEST_KIND, sign_article, sign_blossom_upload_auth, sign_deletion, sign_dm_relays,
     sign_event, sign_follows, sign_highlight, sign_list_with_preserved, sign_nip34_git,
-    sign_nip100_kanban, sign_note_with_imeta_quote_and_pow, sign_nutzap, sign_nutzap_info,
-    sign_profile, sign_reaction, sign_relay_list, sign_reply_with_pow, sign_repost, sign_won_event,
+    sign_nip100_kanban, sign_note_with_imeta_quote_and_pow,
+    sign_note_with_imeta_quote_pow_and_hashtags, sign_nutzap, sign_nutzap_info, sign_profile,
+    sign_reaction, sign_relay_list, sign_reply_with_pow, sign_repost, sign_won_event,
     sign_zap_request,
 };

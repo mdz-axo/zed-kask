@@ -859,21 +859,44 @@ pub(crate) fn verify_grounding_gate(
         ));
     }
     let rows_path = resolve_rows_path(manifest_path, &manifest.artifacts.grounding_rows.path)?;
-    let rows_bytes = read_text_capped(&rows_path.to_string_lossy(), "grounding_rows_jsonl")?;
-    if sha256_bytes(rows_bytes.as_bytes()) != manifest.artifacts.grounding_rows.sha256 {
-        return Err(invalid(
-            "Grounding rows do not match the manifest SHA-256; the bundle was modified \
-             after it was written",
-        ));
-    }
+    // Stream grounding-rows.jsonl so large bundles are never blocked by
+    // `read_text_capped`, while still verifying the exact whole-file SHA-256.
+    let rows_file = std::fs::File::open(crate::path_safety::contain_for_read(
+        &rows_path.to_string_lossy(),
+    )?)
+    .map_err(|error| {
+        hkask_mcp_server::server::map_io_error(error, "Cannot open grounding-rows.jsonl")
+    })?;
+    let mut reader = std::io::BufReader::new(rows_file);
+    let mut hasher = <sha2::Sha256 as sha2::Digest>::new();
     let mut artifact_rows = Vec::new();
-    for line in rows_bytes.lines().filter(|line| !line.trim().is_empty()) {
-        let row: QaGroundingRow = serde_json::from_str(line).map_err(|error| {
+    let mut line_buf = String::new();
+    loop {
+        line_buf.clear();
+        let read = std::io::BufRead::read_line(&mut reader, &mut line_buf).map_err(|error| {
+            hkask_mcp_server::server::map_io_error(error, "Cannot read grounding-rows.jsonl")
+        })?;
+        if read == 0 {
+            break;
+        }
+        sha2::Digest::update(&mut hasher, line_buf.as_bytes());
+        let trimmed = line_buf.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let row: QaGroundingRow = serde_json::from_str(trimmed).map_err(|error| {
             invalid(format!(
                 "Grounding row is not a valid {QA_GROUNDING_PROTOCOL} record: {error}"
             ))
         })?;
         artifact_rows.push(row);
+    }
+    let rows_digest = format!("{:x}", sha2::Digest::finalize(hasher));
+    if rows_digest != manifest.artifacts.grounding_rows.sha256 {
+        return Err(invalid(
+            "Grounding rows do not match the manifest SHA-256; the bundle was modified \
+             after it was written",
+        ));
     }
     if artifact_rows.len() != manifest.artifacts.grounding_rows.rows {
         return Err(invalid(format!(

@@ -171,7 +171,9 @@ pub async fn verify_resolved_dns(
 ) -> Result<(), ZapClientError> {
     let host = url
         .host_str()
-        .ok_or(ZapClientError::SsrfBlocked("missing host"))?;
+        .ok_or(ZapClientError::SsrfBlocked("missing host"))?
+        .trim_start_matches('[')
+        .trim_end_matches(']');
     let port = url.port_or_known_default().unwrap_or(443);
     let addrs = tokio::net::lookup_host((host, port))
         .await

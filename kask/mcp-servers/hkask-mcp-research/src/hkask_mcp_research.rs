@@ -338,9 +338,13 @@ impl ResearchServer {
             );
 
             // A run-scoped search bypasses the response-cache read so the
-            // run ledger records what THIS request returned; the recording
-            // happens on the fresh path below.
+            // run ledger records what THIS request returned; a private-provenance
+            // call also bypasses the shared cache read so it never reuses public
+            // cloud-reranked results (GI-202).
+            let private_call = hkask_mcp_server::current_call_provenance()
+                == hkask_types::InferenceProvenance::PrivateInference;
             if req.run_id.is_none()
+                && !private_call
                 && let Some(cached) = self.cache.get(&ckey).await
             {
                 return Ok(cached);
@@ -1576,6 +1580,7 @@ impl ResearchServer {
                 "count": list.references.len(),
                 "references": list.references,
                 "notes": list.notes,
+                "content_trust": CONTENT_TRUST,
             }))
         })
         .await
@@ -1871,22 +1876,13 @@ mod tool_surface_tests {
         );
     }
 
-    /// expect: every tool that takes arguments publishes a closed schema
-    /// (`additionalProperties: false`), so a client can see before calling
-    /// that an unknown argument is refused. `web_ping` takes none.
-    #[test]
-    fn every_tool_schema_is_closed_to_unknown_arguments() {
-        // web_ping takes no arguments, so there is no schema to close.
-        let tools = ResearchServer::tool_router().list_all();
-        hkask_mcp_test_support::schema::assert_closed_schemas(&tools, &["web_ping"]);
-    }
-
     include!(concat!(env!("OUT_DIR"), "/tool_names.gen.rs"));
     hkask_mcp_server::tool_surface_pin!(
         ResearchServer::tool_router(),
         "tool_router",
         11,
         tool_surface_is_exactly_11_registered_tools,
+        except: ["web_ping"],
     );
 
     /// expect: the tools removed on 2026-11-12 (operator decisions) are not

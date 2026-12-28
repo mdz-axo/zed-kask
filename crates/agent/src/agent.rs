@@ -2358,6 +2358,7 @@ impl NativeAgent {
         let agent_id = session.thread.read(cx).agent_id().clone();
         let caller = crate::thread::native_thread_calling_actor(session_id, &agent_id);
         hkask_types::ifc::clear_call_context(&caller);
+        hkask_types::ifc::clear_denial_ledger(&caller);
         if let Some(hook) = THREAD_RELEASE_HOOK.get() {
             hook(caller, cx);
         }
@@ -4228,21 +4229,43 @@ pub(crate) fn affordance_injector() -> Option<Arc<dyn AffordanceInjector>> {
     crate::turn_hooks::dependencies().affordance_injector
 }
 
-/// The model-invocable skill catalog as fresh `(name, description)` pairs,
-/// read from the published `SkillIndex` at the turn's injection point so
-/// mid-session skill edits take effect without a restart. Skills with
-/// `disable_model_invocation` are excluded — they are user-only and must
-/// not be surfaced to the model.
-pub fn affordance_catalog(cx: &gpui::App) -> Vec<(String, String)> {
+/// The model-invocable skill catalog for `project` as fresh `(name, description)`
+/// pairs, read from the published `SkillIndex` at the turn's injection point so
+/// mid-session skill edits take effect without a restart. Scoped to the active
+/// project's global skills (local or remote) and its own worktrees so skills
+/// from other open projects are never leaked into this session. Skills with
+/// `disable_model_invocation` are excluded — they are user-only and must not be
+/// surfaced to the model.
+pub fn affordance_catalog_for_project(
+    project: &Entity<Project>,
+    cx: &gpui::App,
+) -> Vec<(String, String)> {
+    let project_ref = project.read(cx);
+    let is_remote = global_skills_are_remote(project_ref);
+    let active_worktrees: HashSet<SkillScopeId> = project_ref
+        .worktrees(cx)
+        .map(|wt| SkillScopeId(wt.read(cx).id().to_usize()))
+        .collect();
+    let project_id = project.entity_id();
+
     cx.try_global::<agent_skills::SkillIndex>()
         .map(|index| {
-            index
-                .global_skills
+            let globals: &[Skill] = if is_remote {
+                index
+                    .remote_global_skills
+                    .get(&project_id)
+                    .map(Vec::as_slice)
+                    .unwrap_or(&[])
+            } else {
+                &index.global_skills
+            };
+            globals
                 .iter()
                 .chain(
                     index
                         .project_skills
                         .iter()
+                        .filter(|group| active_worktrees.contains(&group.worktree_id))
                         .flat_map(|group| group.skills.iter()),
                 )
                 .filter(|skill| !skill.disable_model_invocation)
@@ -4948,8 +4971,21 @@ impl NativeThreadEnvironment {
                             .map_err(|e| anyhow!(e.to_string()))?,
                     "durable runtime does not match the resumed delegation"
                 );
+                let isolate_memory = delegation.contract.delegate.isolate_memory;
+                let prompt_variant = match delegation.contract.delegate.prompt_variant {
+                    hkask_kata_kanban::DelegationPromptVariant::Full => {
+                        crate::harness_profile::PromptVariant::Full
+                    }
+                    hkask_kata_kanban::DelegationPromptVariant::WithoutOntoAnchor => {
+                        crate::harness_profile::PromptVariant::WithoutOntoAnchor
+                    }
+                    hkask_kata_kanban::DelegationPromptVariant::SelectiveOntoAnchor => {
+                        crate::harness_profile::PromptVariant::SelectiveOntoAnchor
+                    }
+                };
                 subagent_thread.update(cx, |thread, cx| {
                     thread.replace_delegation_authority(authority, cx);
+                    thread.restore_delegation_session_settings(isolate_memory, prompt_variant);
                     thread.set_approved_delegation(delegation);
                     thread.set_delegation_runtime(runtime);
                 });
@@ -6146,12 +6182,24 @@ recorder_hook!(OPERATOR_FEEDBACK_RECORDER, OperatorFeedbackRecorder);
 pub type NativeFirstTurnRecorder = Arc<dyn Fn(bool, bool) + Send + Sync>;
 recorder_hook!(NATIVE_FIRST_TURN_RECORDER, NativeFirstTurnRecorder);
 
+/// Neuro-symbolic oracle receipt recorder:
+/// `(region, oracle, passed, translation_gap, shortcut_risk, note)`.
+/// Fired by `onto_anchor`, `lisp_eval`, and `lean_check` tool completions;
+/// wired in `main.rs` to `RegulationLedger::record_neurosymbolic_receipt`.
+pub type NeurosymbolicReceiptRecorder =
+    Arc<dyn Fn(&str, &str, bool, bool, bool, Option<&str>) + Send + Sync>;
+recorder_hook!(NEUROSYMBOLIC_RECEIPT_RECORDER, NeurosymbolicReceiptRecorder);
+
 pub fn set_mcp_tool_outcome_recorder(recorder: McpToolOutcomeRecorder) {
     MCP_TOOL_OUTCOME_RECORDER.set(recorder);
 }
 
 pub fn set_native_first_turn_recorder(recorder: NativeFirstTurnRecorder) {
     NATIVE_FIRST_TURN_RECORDER.set(recorder);
+}
+
+pub fn set_neurosymbolic_receipt_recorder(recorder: NeurosymbolicReceiptRecorder) {
+    NEUROSYMBOLIC_RECEIPT_RECORDER.set(recorder);
 }
 
 pub fn set_skill_outcome_recorder(recorder: SkillOutcomeRecorder) {
@@ -6186,6 +6234,24 @@ pub fn record_agent_turn_native_first(substantive: bool, native_first: bool) {
     match NATIVE_FIRST_TURN_RECORDER.get() {
         Some(record) => record(substantive, native_first),
         None => log::debug!("agent turn summary (substantive={substantive}) not recorded: unwired"),
+    }
+}
+
+/// Telemetry recorders are best-effort: an unwired hook (tests, non-kask
+/// embedders) drops the receipt with a debug log, never failing the tool call.
+pub fn record_neurosymbolic_receipt(
+    region: &str,
+    oracle: &str,
+    passed: bool,
+    translation_gap: bool,
+    shortcut_risk: bool,
+    note: Option<&str>,
+) {
+    match NEUROSYMBOLIC_RECEIPT_RECORDER.get() {
+        Some(record) => record(region, oracle, passed, translation_gap, shortcut_risk, note),
+        None => log::debug!(
+            "neuro-symbolic receipt ({region}/{oracle}, passed={passed}) not recorded: unwired"
+        ),
     }
 }
 
@@ -7038,14 +7104,28 @@ mod internal_tests {
         assert!(Arc::ptr_eq(&dispatched, &injector));
     }
 
-    /// D94 — the catalog read is fresh from the published `SkillIndex` and
-    /// excludes `disable_model_invocation` skills (user-only skills must
-    /// not be surfaced to the model).
+    /// D94 / GI-158 — the catalog read is fresh from the published `SkillIndex`,
+    /// scoped to the active project's worktrees (never leaking another project's
+    /// skills), and excludes `disable_model_invocation` skills.
     #[gpui::test]
     async fn affordance_catalog_reads_published_skills_and_excludes_user_only(
         cx: &mut gpui::TestAppContext,
     ) {
+        init_test(cx);
+        let fs = FakeFs::new(cx.executor());
+        let project = Project::test(fs, [path!("/project-a").as_ref()], cx).await;
         cx.update(|cx| {
+            let active_wt_id = SkillScopeId(
+                project
+                    .read(cx)
+                    .worktrees(cx)
+                    .next()
+                    .expect("worktree")
+                    .read(cx)
+                    .id()
+                    .to_usize(),
+            );
+            let other_wt_id = SkillScopeId(active_wt_id.0 + 999);
             let invocable = agent_skills::parse_skill_frontmatter(
                 std::path::Path::new("/skills/invocable/SKILL.md"),
                 "---\nname: invocable\ndescription: surfaced\n---\n",
@@ -7058,15 +7138,47 @@ mod internal_tests {
                 agent_skills::SkillSource::Global,
             )
             .expect("user-only skill parses");
+            let own_project = agent_skills::parse_skill_frontmatter(
+                std::path::Path::new("/project-a/.agents/skills/local-a/SKILL.md"),
+                "---\nname: local-a\ndescription: project a skill\n---\n",
+                agent_skills::SkillSource::ProjectLocal {
+                    worktree_id: active_wt_id,
+                    worktree_root_name: "project-a".into(),
+                },
+            )
+            .expect("own project skill parses");
+            let other_project = agent_skills::parse_skill_frontmatter(
+                std::path::Path::new("/project-b/.agents/skills/local-b/SKILL.md"),
+                "---\nname: local-b\ndescription: project b skill\n---\n",
+                agent_skills::SkillSource::ProjectLocal {
+                    worktree_id: other_wt_id,
+                    worktree_root_name: "project-b".into(),
+                },
+            )
+            .expect("other project skill parses");
             cx.set_global(agent_skills::SkillIndex::from_agent(
                 vec![invocable, user_only],
-                Vec::new(),
+                vec![
+                    ProjectSkillGroup {
+                        worktree_id: active_wt_id,
+                        worktree_root_name: "project-a".into(),
+                        skills: vec![own_project],
+                    },
+                    ProjectSkillGroup {
+                        worktree_id: other_wt_id,
+                        worktree_root_name: "project-b".into(),
+                        skills: vec![other_project],
+                    },
+                ],
             ));
-            let catalog = affordance_catalog(cx);
+            let catalog = affordance_catalog_for_project(&project, cx);
             assert_eq!(
                 catalog,
-                vec![("invocable".to_string(), "surfaced".to_string())],
-                "user-only skills must not be surfaced"
+                vec![
+                    ("invocable".to_string(), "surfaced".to_string()),
+                    ("local-a".to_string(), "project a skill".to_string()),
+                ],
+                "user-only skills and other projects' skills must not be surfaced"
             );
         });
     }

@@ -74,10 +74,11 @@ impl MediaResilience {
         )
     }
 
-    fn check(&self, provider: &'static str) -> Result<(), InferenceError> {
+    fn check(&self, provider: &'static str) -> Result<HalfOpenGuard<'_>, InferenceError> {
         let mut breakers = self.breakers.lock().unwrap_or_else(|e| e.into_inner());
         let state = breakers.entry(provider).or_default();
         let now = Instant::now();
+        let mut acquired_half_open = false;
         if let Some(open_until) = state.open_until {
             if open_until > now {
                 return Err(InferenceError::CircuitOpen(format!(
@@ -91,8 +92,13 @@ impl MediaResilience {
                 )));
             }
             state.half_open_in_flight = true;
+            acquired_half_open = true;
         }
-        Ok(())
+        Ok(HalfOpenGuard {
+            breakers: &self.breakers,
+            provider,
+            active: acquired_half_open,
+        })
     }
 
     fn record_success(&self, provider: &'static str) {
@@ -128,29 +134,59 @@ impl MediaResilience {
         params: &MediaGenerateParams,
     ) -> Result<Value, InferenceError> {
         let provider_id = provider.id();
-        self.check(provider_id)?;
         let mut attempt = 0u32;
         loop {
+            let mut half_open_guard = self.check(provider_id)?;
             attempt += 1;
             match provider.execute(op, params).await {
                 Ok(value) => {
+                    half_open_guard.disarm();
                     self.record_success(provider_id);
                     return Ok(value);
                 }
                 Err(error) if Self::is_transient(&error) => {
+                    half_open_guard.disarm();
                     self.record_failure(provider_id);
                     if attempt >= self.config.max_attempts {
                         return Err(error);
                     }
+                    // Fail fast without sleeping if this failure just opened the breaker.
+                    drop(self.check(provider_id)?);
                     tokio::time::sleep(self.backoff_delay(attempt)).await;
                 }
                 Err(error) => {
                     // The provider answered; the request was rejected. That is
                     // not an availability failure, so it must not open the
                     // breaker — but it is also not retried.
+                    half_open_guard.disarm();
                     self.record_success(provider_id);
                     return Err(error);
                 }
+            }
+        }
+    }
+}
+
+/// Releases `half_open_in_flight` if a half-open probe future is cancelled or
+/// dropped before `record_success`/`record_failure` runs (GI-185).
+struct HalfOpenGuard<'a> {
+    breakers: &'a std::sync::Mutex<std::collections::HashMap<&'static str, BreakerState>>,
+    provider: &'static str,
+    active: bool,
+}
+
+impl HalfOpenGuard<'_> {
+    fn disarm(&mut self) {
+        self.active = false;
+    }
+}
+
+impl Drop for HalfOpenGuard<'_> {
+    fn drop(&mut self) {
+        if self.active {
+            let mut breakers = self.breakers.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(state) = breakers.get_mut(self.provider) {
+                state.half_open_in_flight = false;
             }
         }
     }

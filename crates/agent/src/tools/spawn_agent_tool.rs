@@ -787,26 +787,38 @@ impl AgentTool for SpawnAgentTool {
                 });
             }
             let durable_runtime = match (&execution, &approved_delegation) {
-                (Some(execution), Some(approved)) => {
-                    let mut runtime_execution = execution.clone();
+                (Some(exec), Some(approved)) => {
+                    let mut runtime_execution = exec.clone();
                     runtime_execution.state = DelegationExecutionState::Executing;
                     runtime_execution.run_started_at = Some(Utc::now());
-                    Some(
-                        crate::delegation_boundary::DelegationRuntime::new(
-                            runtime_execution,
-                            approved.clone(),
-                        )
-                        .map_err(|error| SpawnAgentToolOutput::Error {
-                            session_id: None,
-                            error,
-                            session_info: None,
-                        })?,
-                    )
+                    match crate::delegation_boundary::DelegationRuntime::new(
+                        runtime_execution,
+                        approved.clone(),
+                    ) {
+                        Ok(runtime) => Some(runtime),
+                        Err(error) => {
+                            if let Some(database) = &database {
+                                let _ = database
+                                    .delete_delegation_execution(exec.execution_key.clone())
+                                    .await;
+                            }
+                            return Err(SpawnAgentToolOutput::Error {
+                                session_id: None,
+                                error,
+                                session_info: None,
+                            });
+                        }
+                    }
                 }
                 _ => None,
             };
             let subagent = match (session_id, model) {
                 (Some(_), Some(_)) => {
+                    if let (Some(database), Some(exec)) = (&database, &execution) {
+                        let _ = database
+                            .delete_delegation_execution(exec.execution_key.clone())
+                            .await;
+                    }
                     return Err(SpawnAgentToolOutput::Error {
                         session_id: None,
                         error: "model cannot be changed when resuming a subagent session".into(),
@@ -827,12 +839,22 @@ impl AgentTool for SpawnAgentTool {
                         cx,
                     )
                 }),
-            }
-            .map_err(|err| SpawnAgentToolOutput::Error {
-                session_id: None,
-                error: err.to_string(),
-                session_info: None,
-            })?;
+            };
+            let subagent = match subagent {
+                Ok(subagent) => subagent,
+                Err(err) => {
+                    if let (Some(database), Some(exec)) = (&database, &execution) {
+                        let _ = database
+                            .delete_delegation_execution(exec.execution_key.clone())
+                            .await;
+                    }
+                    return Err(SpawnAgentToolOutput::Error {
+                        session_id: None,
+                        error: err.to_string(),
+                        session_info: None,
+                    });
+                }
+            };
             let session_info = cx.update(|cx| {
                 let session_info = SubagentSessionInfo {
                     session_id: subagent.id(),

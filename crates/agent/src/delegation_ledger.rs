@@ -894,7 +894,7 @@ impl ThreadsDatabase {
                     let mut budget_event = dispatch_event.clone();
                     budget_event.event_id = format!(
                         "ledger:{}:action_budget:{}",
-                        execution.contract_digest, execution.actions
+                        execution.execution_key, execution.actions
                     );
                     budget_event.kind = DelegationEventKind::BudgetExhausted;
                     budget_event.payload = serde_json::json!({
@@ -1119,7 +1119,7 @@ impl ThreadsDatabase {
                         let event = DelegationLedgerEvent::new(
                             format!(
                                 "ledger:{}:retry_budget:{}",
-                                execution.contract_digest, execution.retries
+                                execution.execution_key, execution.retries
                             ),
                             now,
                             DelegationActor {

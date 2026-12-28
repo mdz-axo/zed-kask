@@ -274,6 +274,13 @@ impl MediaServer {
             }
             let evidence = single_speaker_evidence(driver, &transcript_id, start_word, end_word)?;
             crate::admit_media_source(&bundle.audio_path).await?;
+            let snapshot = crate::tools::processing::capture_remote_ffmpeg_input(
+                &self.gallery_store,
+                &bundle.audio_path,
+            )
+            .await?;
+            let localized_audio =
+                crate::tools::processing::ffmpeg_input_path(&bundle.audio_path, &snapshot);
             let encoder = self
                 .voice
                 .encoder()
@@ -282,7 +289,7 @@ impl MediaServer {
             let embedded = encoder
                 .embed_span(
                     &self.ffmpeg,
-                    std::path::Path::new(&bundle.audio_path),
+                    std::path::Path::new(&localized_audio),
                     start_ms,
                     end_ms,
                 )
@@ -383,13 +390,20 @@ impl MediaServer {
                 ));
             };
             crate::admit_media_source(&bundle.audio_path).await?;
+            let snapshot = crate::tools::processing::capture_remote_ffmpeg_input(
+                &self.gallery_store,
+                &bundle.audio_path,
+            )
+            .await?;
+            let localized_audio =
+                crate::tools::processing::ffmpeg_input_path(&bundle.audio_path, &snapshot);
             let encoder = self
                 .voice
                 .encoder()
                 .await
                 .map_err(map_voice_encoder_error)?;
             let (profiles, incompatible) = comparable_profiles(profiles, encoder.fingerprint());
-            let media_path = std::path::Path::new(&bundle.audio_path);
+            let media_path = std::path::Path::new(&localized_audio);
             let mut span_results = Vec::new();
             let mut identified = 0;
             let mut unknown = 0;

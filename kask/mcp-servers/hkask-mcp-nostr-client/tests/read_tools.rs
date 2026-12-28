@@ -1228,19 +1228,27 @@ async fn fetch_events_with_search_consults_operators_kind_10007_search_relays() 
 
 /// expect: explicit `relays` scopes `nostr_fetch_events` exclusively to those
 /// relays (role `"scoped"`), skips local/seed relays, allows browsing without
-/// naming an author/id/reference/search, and rejects combining `relays` with
-/// `use_outbox: true`.
+/// naming an author/id/reference/search, and supports combining `relays` with
+/// `use_outbox: true` to extend the scoped session with authors' NIP-65 write
+/// relays without contacting local or seed relays.
 #[tokio::test]
 async fn fetch_events_with_scoped_relays_reads_only_requested_house_without_author_filter() {
     let author = Keys::generate();
     let seed = TestRelay::start().await.expect("seed relay starts");
     let house = TestRelay::start().await.expect("house relay starts");
+    let outbox = TestRelay::start().await.expect("outbox relay starts");
 
     let seed_note = event_at(&author, 1, 100, "public square note", &[]);
     let house_note = event_at(&author, 1, 200, "niche house note", &[]);
+    let outbox_note = event_at(&author, 1, 300, "author outbox note", &[]);
     let house_note_id = house_note.id.to_hex();
+    let outbox_note_id = outbox_note.id.to_hex();
+    let outbox_url = outbox.url().to_string();
+    let relay_list = event_at(&author, 10002, 150, "", &[&["r", &outbox_url, "write"]]);
     seed.store(seed_note).await.expect("seed note stored");
     house.store(house_note).await.expect("house note stored");
+    house.store(relay_list).await.expect("relay list stored");
+    outbox.store(outbox_note).await.expect("outbox note stored");
 
     let house_url = house.url().to_string();
     let fx = reader(None, &[seed.url().to_string()], None);
@@ -1275,18 +1283,53 @@ async fn fetch_events_with_scoped_relays_reads_only_requested_house_without_auth
         "relay_scope must report scoped relay read, got: {scope}"
     );
 
-    // Combining scoped `relays` with `use_outbox: true` is refused.
-    let err = fx
-        .server
-        .nostr_fetch_events(Parameters(FetchEventsRequest {
+    // Combining scoped `relays` with `use_outbox: true` resolves NIP-65 write
+    // relays from the scoped session and queries both without touching seeds.
+    let combined = invoke_tool!(
+        fx.server,
+        nostr_fetch_events,
+        FetchEventsRequest {
             authors: Some(vec![npub(&author)]),
+            kinds: Some(vec![1]),
+            limit: Some(10),
             use_outbox: Some(true),
-            relays: Some(vec![house_url]),
+            relays: Some(vec![house_url.clone()]),
             ..FetchEventsRequest::default()
-        }))
-        .await
-        .expect_err("relays + use_outbox must be refused");
-    assert_eq!(err.kind, McpErrorKind::InvalidArgument, "{err}");
+        }
+    );
+    assert_eq!(combined["returned"], 2, "combined: {combined}");
+    let ids: Vec<&str> = combined["events"]
+        .as_array()
+        .expect("events array")
+        .iter()
+        .filter_map(|e| e["id"].as_str())
+        .collect();
+    assert!(ids.contains(&house_note_id.as_str()), "ids: {ids:?}");
+    assert!(ids.contains(&outbox_note_id.as_str()), "ids: {ids:?}");
+
+    let combined_relays = combined["relays"].as_array().expect("relays array");
+    assert_eq!(
+        combined_relays.len(),
+        2,
+        "seed relay must still be skipped: {combined_relays:?}"
+    );
+    assert!(
+        combined_relays
+            .iter()
+            .any(|r| r["address"] == house_url && r["role"] == "scoped")
+    );
+    assert!(
+        combined_relays
+            .iter()
+            .any(|r| r["address"] == outbox_url && r["role"] == "outbox")
+    );
+    let combined_scope = combined["relay_scope"]
+        .as_str()
+        .expect("relay_scope string");
+    assert!(
+        combined_scope.contains("scoped") && combined_scope.contains("outbox"),
+        "relay_scope must mention scoped + outbox, got: {combined_scope}"
+    );
 }
 
 #[tokio::test]

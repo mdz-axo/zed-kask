@@ -226,11 +226,17 @@ impl MediaViewer {
                 Ok(transcripts_detached) => {
                     this.update(cx, |this, cx| {
                         this.confirm_delete.disarm();
+                        // Supersede any listing admitted before deletion, and
+                        // refresh transcripts so detached transcripts reappear
+                        // in the Library immediately. Set status *after*
+                        // reload_gallery so the reload doesn't wipe it (GI-129).
+                        this.reload_gallery(cx);
+                        this.transcript_listing_request.invalidate();
+                        this.load_transcript_listing(cx);
                         this.status = Some(format!(
                             "Asset removed from the gallery index; {transcripts_detached} transcript link(s) detached."
                         ));
-                        // Supersede any listing admitted before deletion.
-                        this.reload_gallery(cx);
+                        cx.notify();
                     })
                     .log_err();
                 }

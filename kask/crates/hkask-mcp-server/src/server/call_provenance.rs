@@ -26,6 +26,21 @@ pub use hkask_types::META_INFERENCE_PROVENANCE;
 
 tokio::task_local! {
     static CALL_PROVENANCE: InferenceProvenance;
+    static CALL_ACTOR: Option<String>;
+}
+
+/// Read the calling actor (`WebID::to_string()`) stamped by the parent in
+/// `_meta.calling_actor` for the current MCP tool call, if present.
+pub fn current_calling_actor() -> Option<String> {
+    CALL_ACTOR.try_with(Clone::clone).ok().flatten()
+}
+
+pub fn request_meta_calling_actor(meta: Option<&rmcp::model::RequestMetaObject>) -> Option<String> {
+    let meta = meta?;
+    match meta.0.0.get(hkask_types::ifc::META_CALLING_ACTOR) {
+        Some(serde_json::Value::String(value)) if !value.trim().is_empty() => Some(value.clone()),
+        _ => None,
+    }
 }
 
 /// The current tool call's provenance — the fail-closed PUBLIC default
@@ -101,7 +116,9 @@ where
         >;
         let fut: ScopedFuture<'_> = match request {
             rmcp::model::ClientRequest::CallToolRequest(call) => {
+                hkask_types::ifc::register_calling_actor_provider(current_calling_actor);
                 let provenance = request_meta_provenance(call.params.meta.as_ref());
+                let calling_actor = request_meta_calling_actor(call.params.meta.as_ref());
                 // CU-27: the response passes through kind_rmcp_decode_rejection
                 // so rmcp's pre-handler argument-decode rejection carries
                 // structuredContent {error, kind: invalid_argument} on the
@@ -109,12 +126,15 @@ where
                 // from the text (error_kind_from_display), made visible to
                 // every structuredContent.kind consumer.
                 Box::pin(async move {
-                    CALL_PROVENANCE
+                    CALL_ACTOR
                         .scope(
-                            provenance,
-                            self.0.handle_request(
-                                rmcp::model::ClientRequest::CallToolRequest(call),
-                                context,
+                            calling_actor,
+                            CALL_PROVENANCE.scope(
+                                provenance,
+                                self.0.handle_request(
+                                    rmcp::model::ClientRequest::CallToolRequest(call),
+                                    context,
+                                ),
                             ),
                         )
                         .await
@@ -361,6 +381,29 @@ mod tests {
         assert_eq!(
             request_meta_provenance(params.meta.as_ref()),
             InferenceProvenance::PrivateInference
+        );
+    }
+
+    #[test]
+    fn request_meta_calling_actor_extracts_nonblank_actor_and_ignores_absent_or_blank() {
+        assert_eq!(request_meta_calling_actor(None), None);
+        let blank: CallToolRequestParams = serde_json::from_value(serde_json::json!({
+            "name": "nostr_publish_note",
+            "arguments": {},
+            "_meta": {"calling_actor": "   "}
+        }))
+        .expect("params parse");
+        assert_eq!(request_meta_calling_actor(blank.meta.as_ref()), None);
+
+        let present: CallToolRequestParams = serde_json::from_value(serde_json::json!({
+            "name": "nostr_publish_note",
+            "arguments": {},
+            "_meta": {"calling_actor": "did:hkask:native-thread:zed:sess-1"}
+        }))
+        .expect("params parse");
+        assert_eq!(
+            request_meta_calling_actor(present.meta.as_ref()).as_deref(),
+            Some("did:hkask:native-thread:zed:sess-1")
         );
     }
 }

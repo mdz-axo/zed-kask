@@ -145,52 +145,47 @@ fn verified_repository_event(event: &Event) -> Result<hkask_nostr_core::Event, M
     })
 }
 
-#[tool_router(router = repository_router, vis = "pub(super)")]
 impl NostrClientServer {
-    #[tool(
-        description = "Resolve a NIP-34 nostr:// repository URL (naddr, npub, or NIP-05 owner, with optional relay hint) to one full 30617 coordinate and its newest verified owner announcement. Contacts the network: NIP-05 uses the existing SSRF-checked HTTPS nostr.json path; up to 8 relay hints are validated and queried as scoped relays, or the local and seed relays are read when no hint is present. Every announcement's id and signature are verified before reduction. Returns clone URLs, advertised relays, maintainers, earliest unique commit, upstream, event provenance, and relay outcomes as untrusted text and metadata. Malformed, unavailable, missing, and mismatched identities fail by name. Changes nothing and never runs clone or a remote helper."
-    )]
-    pub async fn nostr_resolve_git_repository(
+    pub async fn resolve_git_repository_value(
         &self,
-        Parameters(request): Parameters<ResolveGitRepositoryRequest>,
-    ) -> Result<String, McpToolError> {
-        execute_tool(self, "nostr_resolve_git_repository", async {
-            if request.repository.chars().count() > MAX_IDENTIFIER_CHARS {
-                return Err(invalid_repository(format!(
-                    "longer than {MAX_IDENTIFIER_CHARS} characters"
-                )));
-            }
-            let pointer = resolve_pointer(request.repository.trim()).await?;
-            let coordinate = pointer.coordinate()?;
-            let has_hints = !pointer.relay_hints.is_empty();
-            let session = if has_hints {
-                Session::open_scoped(&pointer.relay_hints).await
-            } else {
-                self.open_session().await?
-            };
-            let (filter, mut repository) = repository_read_model(&pointer, &coordinate)?;
-            let reading = session.read(&[filter], MAX_REPOSITORY_ANNOUNCEMENTS).await;
-            require_an_answer(&reading)?;
-            for (event, _) in &reading.events {
-                let verified = verified_repository_event(event)?;
-                repository.apply(&verified).map_err(|error| {
-                    McpToolError::unavailable(format!(
-                        "repository announcement reduction failed: {error}"
-                    ))
-                })?;
-            }
-            let announcement = repository.announcement().ok_or_else(|| {
-                McpToolError::not_found(format!(
-                    "no verified kind 30617 announcement found for {coordinate}"
+        request: ResolveGitRepositoryRequest,
+    ) -> Result<Value, McpToolError> {
+        if request.repository.chars().count() > MAX_IDENTIFIER_CHARS {
+            return Err(invalid_repository(format!(
+                "longer than {MAX_IDENTIFIER_CHARS} characters"
+            )));
+        }
+        let pointer = resolve_pointer(request.repository.trim()).await?;
+        let coordinate = pointer.coordinate()?;
+        let has_hints = !pointer.relay_hints.is_empty();
+        let session = if has_hints {
+            Session::open_scoped(&pointer.relay_hints).await
+        } else {
+            self.open_session().await?
+        };
+        let (filter, mut repository) = repository_read_model(&pointer, &coordinate)?;
+        let reading = session.read(&[filter], MAX_REPOSITORY_ANNOUNCEMENTS).await;
+        require_an_answer(&reading)?;
+        for (event, _) in &reading.events {
+            let verified = verified_repository_event(event)?;
+            repository.apply(&verified).map_err(|error| {
+                McpToolError::unavailable(format!(
+                    "repository announcement reduction failed: {error}"
                 ))
             })?;
-            let served_by = reading
-                .events
-                .iter()
-                .find(|(event, _)| event.id.as_bytes() == &announcement.event_id)
-                .map(|(_, sources)| sources.clone())
-                .unwrap_or_default();
-            let body = json!({
+        }
+        let announcement = repository.announcement().ok_or_else(|| {
+            McpToolError::not_found(format!(
+                "no verified kind 30617 announcement found for {coordinate}"
+            ))
+        })?;
+        let served_by = reading
+            .events
+            .iter()
+            .find(|(event, _)| event.id.as_bytes() == &announcement.event_id)
+            .map(|(_, sources)| sources.clone())
+            .unwrap_or_default();
+        let body = json!({
                 "coordinate": coordinate.as_str(),
                 "owner_pubkey": pointer.owner.to_hex(),
                 "owner_resolution": pointer.owner_resolution,
@@ -212,10 +207,26 @@ impl NostrClientServer {
                     "upstream": announcement.upstream,
                     "served_by": served_by,
                 },
-                "clone_executed": false,
-            });
-            Ok(with_sources(body, &session, &reading))
-        })
+            "clone_executed": false,
+        });
+        Ok(with_sources(body, &session, &reading))
+    }
+}
+
+#[tool_router(router = repository_router, vis = "pub(super)")]
+impl NostrClientServer {
+    #[tool(
+        description = "Resolve a NIP-34 nostr:// repository URL (naddr, npub, or NIP-05 owner, with optional relay hint) to one full 30617 coordinate and its newest verified owner announcement. Contacts the network: NIP-05 uses the existing SSRF-checked HTTPS nostr.json path; up to 8 relay hints are validated and queried as scoped relays, or the local and seed relays are read when no hint is present. Every announcement's id and signature are verified before reduction. Returns clone URLs, advertised relays, maintainers, earliest unique commit, upstream, event provenance, and relay outcomes as untrusted text and metadata. Malformed, unavailable, missing, and mismatched identities fail by name. Changes nothing and never runs clone or a remote helper."
+    )]
+    pub async fn nostr_resolve_git_repository(
+        &self,
+        Parameters(request): Parameters<ResolveGitRepositoryRequest>,
+    ) -> Result<String, McpToolError> {
+        execute_tool(
+            self,
+            "nostr_resolve_git_repository",
+            self.resolve_git_repository_value(request),
+        )
         .await
     }
 }

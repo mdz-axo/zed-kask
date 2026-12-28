@@ -42,6 +42,8 @@ pub struct WonSettlementProposal {
     pub max_fee_sats: u64,
     pub destination_summary: String,
     pub destination_hash: String,
+    pub condition_id: Option<String>,
+    pub commit_id: Option<String>,
 }
 
 fn wire_network(network: hkask_won::Network) -> &'static str {
@@ -82,6 +84,8 @@ pub fn verify_won_settlement(
         max_fee_sats: condition.commission.settlement.network_fee_cap,
         destination_summary,
         destination_hash,
+        condition_id: Some(commit.condition_hash.clone()),
+        commit_id: None,
     })
 }
 
@@ -117,8 +121,8 @@ pub fn approval_request(
         is_restore: false,
         won_tx_hex: Some(proposal.tx_hex.clone()),
         won_psbt: None,
-        won_condition_id: None,
-        won_commit_id: None,
+        won_condition_id: proposal.condition_id.clone(),
+        won_commit_id: proposal.commit_id.clone(),
     }
 }
 

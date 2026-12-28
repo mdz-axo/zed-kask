@@ -454,7 +454,25 @@ verification code.
         {"gate":"VC-2","case":"cache-mismatch-fails","env":{"metrics":{"nodes_before":3,"edges_before":2,"nodes_after":2,"edges_after":1,"code_graph_status":"not_run","code_nodes_before":0,"code_edges_before":0,"code_nodes_after":0,"code_edges_after":0},"receipt_metrics":{"workflow_nodes_before":3,"workflow_edges_before":2,"workflow_nodes_after":2,"workflow_edges_after":1,"code_graph_status":"not_run","code_nodes_before":0,"code_edges_before":0,"code_nodes_after":0,"code_edges_after":0},"context":{"cache_state_before":"cache-a","cache_state_after":"cache-b"}},"expected":false}
         {"gate":"VC-2","case":"missing-cache-fails","env":{"metrics":{"nodes_before":3,"edges_before":2,"nodes_after":2,"edges_after":1,"code_graph_status":"not_run","code_nodes_before":0,"code_edges_before":0,"code_nodes_after":0,"code_edges_after":0},"receipt_metrics":{"workflow_nodes_before":3,"workflow_edges_before":2,"workflow_nodes_after":2,"workflow_edges_after":1,"code_graph_status":"not_run","code_nodes_before":0,"code_edges_before":0,"code_nodes_after":0,"code_edges_after":0},"context":{}},"expected":false}
         ```
-    - All three calls must return true. Ignore a contradictory
+    - Proof-strength monotonicity and fail-first mutation gate (`VER-PROOF`, D):
+      verify that no compressed verification obligation downgrades its 5-state
+      `ProofStrength` (`proved > bounded > sampled > unknown`; `violated` is
+      never a passing tier), and that at least one mutant was checked with zero
+      `survived` or `wrong_failure` verdicts (grounded in
+      `kask/lean/proof_strength_monotonic.lean` and
+      `hkask-mcp-test-support::break_gate`; advisory diff-scoped Rust mutation
+      check: `cargo mutants --in-diff <diff>`):
+      - form: `(begin (define rank (lambda (s) (cond ((string= s "proved") 3) ((string= s "bounded") 2) ((string= s "sampled") 1) ((string= s "unknown") 0) (t -1)))) (define pair-ok (lambda (p) (and (listp p) (stringp (assoc "before" p)) (stringp (assoc "after" p)) (let ((rb (rank (assoc "before" p))) (ra (rank (assoc "after" p)))) (and (>= rb 0) (>= ra 0) (>= ra rb)))))) (define pairs-ok (lambda (ps) (if (is_null ps) true (and (pair-ok (car ps)) (pairs-ok (cdr ps)))))) (define mut-ok (lambda (m) (and (listp m) (stringp (assoc "verdict" m)) (string= (assoc "verdict" m) "caught")))) (define muts-ok (lambda (ms) (if (is_null ms) true (and (mut-ok (car ms)) (muts-ok (cdr ms)))))) (and (listp obligations) (> (length obligations) 0) (pairs-ok obligations) (listp mutants) (> (length mutants) 0) (muts-ok mutants)))`
+      - env: `{ "obligations": [{"before": "proved|bounded|sampled|unknown", "after": "..."}], "mutants": [{"mutant": "...", "verdict": "caught|wrong_failure|survived"}] }`
+      - receipts:
+        ```lisp-receipts
+        {"gate":"VER-PROOF","case":"monotonic-and-all-mutants-caught","env":{"obligations":[{"before":"bounded","after":"proved"},{"before":"sampled","after":"sampled"}],"mutants":[{"mutant":"drop_cap_guard","verdict":"caught"}]},"expected":true}
+        {"gate":"VER-PROOF","case":"proved-downgraded-to-sampled-fails","env":{"obligations":[{"before":"proved","after":"sampled"}],"mutants":[{"mutant":"drop_cap_guard","verdict":"caught"}]},"expected":false}
+        {"gate":"VER-PROOF","case":"surviving-mutant-fails","env":{"obligations":[{"before":"bounded","after":"bounded"}],"mutants":[{"mutant":"drop_cap_guard","verdict":"survived"}]},"expected":false}
+        {"gate":"VER-PROOF","case":"wrong-failure-mutant-fails","env":{"obligations":[{"before":"bounded","after":"bounded"}],"mutants":[{"mutant":"drop_cap_guard","verdict":"wrong_failure"}]},"expected":false}
+        {"gate":"VER-PROOF","case":"empty-mutants-fails-closed","env":{"obligations":[{"before":"proved","after":"proved"}],"mutants":[]},"expected":false}
+        ```
+    - All calls must return true. Ignore a contradictory
       `preservation.measurement_context_equal` summary field. Any failure
       rejects/reverts the candidate regardless of speedup.
 11. Call `lisp_eval` for measured deltas. Compute workflow-graph and code-graph

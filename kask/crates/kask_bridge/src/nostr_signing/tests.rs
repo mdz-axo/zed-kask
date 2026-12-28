@@ -191,6 +191,7 @@ fn blossom_upload_and_imeta_note_sign_and_verify() {
         }],
         None,
         None,
+        Vec::new(),
     )
     .expect("imeta note admitted");
     let note_event =
@@ -224,6 +225,7 @@ async fn after_approval_the_two_slots_are_read_and_the_note_is_signed(
             imeta: Vec::new(),
             quote: None,
             pow_bits: None,
+            hashtags: Vec::new(),
         },
         "",
         &mut async_cx,
@@ -255,6 +257,7 @@ async fn after_approval_the_two_slots_are_read_and_the_note_is_signed(
             imeta: Vec::new(),
             quote: None,
             pow_bits: None,
+            hashtags: Vec::new(),
         },
         EXAMPLE_NPUB,
         &mut async_cx,
@@ -421,6 +424,7 @@ fn admit_note_refuses_loopback_imeta_url_when_publishing_to_public_relays() {
         vec![local_att.clone()],
         None,
         None,
+        Vec::new(),
     )
     .expect_err("loopback imeta URL must be refused when publishing to public relays");
     assert_eq!(public_err.code, "InvalidArgument");
@@ -435,6 +439,7 @@ fn admit_note_refuses_loopback_imeta_url_when_publishing_to_public_relays() {
             vec![local_att],
             None,
             None,
+            Vec::new(),
         )
         .is_ok()
     );
@@ -934,4 +939,100 @@ fn profile_approval_prompt_includes_banner_and_lud06() {
         detail.contains("lnurl1dp68gurn8ghj7mrww4exctnxd9shg6npvchxxmmd9akxuatjd3cz7"),
         "profile approval must display lud06: {detail}"
     );
+}
+
+#[test]
+fn ifc_nostr_verdict_overrides_autopublish_and_enforces_cross_sink_lockout() {
+    use hkask_types::WebID;
+    use hkask_types::ifc::{
+        IfcEnforcedVerdict, SensitiveSink, SensitivityLabel, SinkRolloutConfig, SinkRolloutMode,
+        TrustLabel, clear_denial_ledger, record_denial_for_actor,
+    };
+
+    let actor = WebID::for_agent_name("ifc-nostr-verdict-test");
+    clear_denial_ledger(&actor);
+    let actor_str = actor.to_string();
+
+    let observe = SinkRolloutConfig::default();
+    let enforce = SinkRolloutConfig::default().with_mode(
+        SensitiveSink::NostrPublicationOrSigning,
+        SinkRolloutMode::Enforce,
+    );
+
+    // Flag off or default Observe never overrides autopublish.
+    assert_eq!(
+        ifc_nostr_verdict(
+            false,
+            &enforce,
+            Some((TrustLabel::UntrustedExternal, SensitivityLabel::Sensitive)),
+            Some(&actor_str),
+            "nostr:note",
+        ),
+        IfcEnforcedVerdict::Allow
+    );
+    assert_eq!(
+        ifc_nostr_verdict(
+            true,
+            &observe,
+            Some((TrustLabel::UntrustedExternal, SensitivityLabel::Sensitive)),
+            Some(&actor_str),
+            "nostr:note",
+        ),
+        IfcEnforcedVerdict::LogOnly
+    );
+
+    // Enforce on a clean public turn (or no active context) keeps autopublish intact.
+    assert_eq!(
+        ifc_nostr_verdict(true, &enforce, None, Some(&actor_str), "nostr:note"),
+        IfcEnforcedVerdict::Allow
+    );
+    assert_eq!(
+        ifc_nostr_verdict(
+            true,
+            &enforce,
+            Some((TrustLabel::TrustedLocal, SensitivityLabel::Public)),
+            Some(&actor_str),
+            "nostr:note",
+        ),
+        IfcEnforcedVerdict::Allow
+    );
+
+    // Enforce on tainted turn (P-T) or clean sensitive turn (P-F) overrides autopublish.
+    assert_eq!(
+        ifc_nostr_verdict(
+            true,
+            &enforce,
+            Some((TrustLabel::UntrustedExternal, SensitivityLabel::Public)),
+            Some(&actor_str),
+            "nostr:note",
+        ),
+        IfcEnforcedVerdict::RequireApproval
+    );
+    assert_eq!(
+        ifc_nostr_verdict(
+            true,
+            &enforce,
+            Some((TrustLabel::TrustedLocal, SensitivityLabel::Sensitive)),
+            Some(&actor_str),
+            "nostr:note",
+        ),
+        IfcEnforcedVerdict::RequireApproval
+    );
+
+    // Three cross-sink hard denials trip hard `Deny` lockout on Nostr signing.
+    record_denial_for_actor(Some(&actor_str), "file:/external/a.txt", true);
+    record_denial_for_actor(Some(&actor_str), "wallet:cashu:mint", true);
+    record_denial_for_actor(Some(&actor_str), "nostr:note", true);
+    assert_eq!(
+        ifc_nostr_verdict(
+            true,
+            &enforce,
+            Some((TrustLabel::TrustedLocal, SensitivityLabel::Public)),
+            Some(&actor_str),
+            "nostr:highlight",
+        ),
+        IfcEnforcedVerdict::Deny
+    );
+
+    clear_denial_ledger(&actor);
 }

@@ -14,6 +14,7 @@ pub mod engine;
 pub mod git;
 pub mod hosting;
 pub mod nostr;
+pub(crate) mod ontology;
 pub mod requests;
 pub mod server;
 pub mod store;
@@ -46,12 +47,5 @@ mod tool_surface_tests {
                 "tool {name} is not under the git_nostr_ prefix"
             );
         }
-    }
-
-    #[test]
-    fn every_tool_schema_is_closed_to_unknown_arguments() {
-        let tools = crate::server::GitNostrServer::git_nostr_router().list_all();
-        assert_eq!(tools.len(), 24);
-        hkask_mcp_test_support::schema::assert_closed_schemas(&tools, &[]);
     }
 }

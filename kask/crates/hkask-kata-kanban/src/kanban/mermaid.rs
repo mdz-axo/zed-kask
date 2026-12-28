@@ -145,7 +145,10 @@ fn unescape_title(title: &str) -> String {
 /// source order is creation order (see the round-trip tests).
 pub fn export_board_to_mermaid(board: &Board, tasks: &[Task]) -> String {
     let mut out = String::from("```mermaid\nkanban\n");
-    out.push_str(&format!("%% kanban board: {}\n", board.name));
+    out.push_str(&format!(
+        "%% kanban board: {}\n",
+        escape_column_name(&board.name)
+    ));
     if board.done_requires_verification {
         out.push_str("%% kanban board done_requires_verification: true\n");
     }
@@ -221,7 +224,7 @@ pub fn parse_mermaid_kanban(markdown: &str) -> Result<ParsedBoard, MermaidParseE
                 if columns.is_empty() {
                     let board_name = board_name.trim();
                     if !board_name.is_empty() {
-                        name = Some(board_name.to_string());
+                        name = Some(unescape_title(board_name));
                     }
                 }
             } else if let Some(raw) = rest.strip_prefix("kanban board done_requires_verification:")

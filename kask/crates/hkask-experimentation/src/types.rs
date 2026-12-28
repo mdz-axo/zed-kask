@@ -680,6 +680,17 @@ pub struct ExperimentRecord {
     /// inquiry metadata, distinct from replay's `experiment_key`; it is not
     /// part of the sealed measurement contract.
     pub continues_experiment_id: Option<String>,
+    /// Expected maximum days between recorded progress events (variant, seal,
+    /// fitness, final evaluation, dispatch) before the health sensor flags the
+    /// experiment as stuck (card 47f4389c, Option B). `None` keeps the default
+    /// stale set point (`DEFAULT_EXPERIMENTATION_STALE_DAYS`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub expected_progress_interval_days: Option<u64>,
+    /// Declared operational block reason (card 47f4389c, Option B). A running
+    /// experiment with a block reason is excluded from `stuck_running` and
+    /// surfaced separately as decision/resource queue depth.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub block_reason: Option<ExperimentBlockReason>,
     /// The typed rubric bundle (P1, the agentic-scientist-v3 integration) —
     /// the machine-checkable eval contract declared before measurement.
     pub rubrics: Vec<Rubric>,
@@ -714,6 +725,67 @@ pub struct ExperimentSummary {
     pub linked_goal_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub continues_experiment_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub expected_progress_interval_days: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub block_reason: Option<ExperimentBlockReason>,
+}
+
+/// Declared operational block reason for a running experiment (card 47f4389c,
+/// operator ruling 2026-12-24 Option B).
+///
+/// An experiment blocked on an operator decision, resource/budget ceiling, or
+/// external dependency cannot make progress under current constraints; it is
+/// excluded from `experimentation_stuck_experiments` and surfaced separately as
+/// decision/resource queue depth.
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    PartialOrd,
+    Ord,
+    Hash,
+    Serialize,
+    Deserialize,
+    schemars::JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum ExperimentBlockReason {
+    /// Awaiting an operator decision, ruling, or authorization.
+    OperatorDecision,
+    /// Blocked on inference capacity, run budget, or an exclusive machine window.
+    ResourceBudget,
+    /// Blocked on an upstream experiment sealing or an uncommitted/external instrument.
+    ExternalDependency,
+}
+
+impl ExperimentBlockReason {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::OperatorDecision => "operator_decision",
+            Self::ResourceBudget => "resource_budget",
+            Self::ExternalDependency => "external_dependency",
+        }
+    }
+
+    pub fn from_db(raw: &str) -> Result<Self, ExperimentationError> {
+        match raw {
+            "operator_decision" => Ok(Self::OperatorDecision),
+            "resource_budget" => Ok(Self::ResourceBudget),
+            "external_dependency" => Ok(Self::ExternalDependency),
+            other => Err(ExperimentationError::Serialization(format!(
+                "unknown experiment block_reason: {other}"
+            ))),
+        }
+    }
+}
+
+impl std::fmt::Display for ExperimentBlockReason {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.as_str())
+    }
 }
 
 /// Variant roles (P4): the baseline is the pre-registered comparison
@@ -975,15 +1047,31 @@ pub struct ExperimentHealth {
     pub id: String,
     pub status: ExperimentStatus,
     pub created_at: String,
-    /// The latest activity timestamp: the experiment's creation, its newest
-    /// fitness record, or its newest final evaluation, whichever is latest.
-    /// Staleness reads this, not `created_at` — a long-running experiment
-    /// that is still recording measurements is progressing, not stuck.
+    /// The latest recorded progress timestamp: the experiment's creation, its
+    /// newest variant registration, its seal, its newest fitness record, its
+    /// newest final evaluation, or its newest dispatch receipt, whichever is
+    /// latest (card 47f4389c, Option B). Staleness reads this, not `created_at`.
     pub last_activity_at: String,
     pub max_runs: u64,
     /// Runs recorded so far: fitness records plus final evaluations plus
     /// dispatch receipts, the same sum the budget refusal uses.
     pub recorded_runs: u64,
+    /// Per-experiment expected progress interval in days. `None` falls back to
+    /// the sensor's default stale set point (`stale_days`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub expected_progress_interval_days: Option<u64>,
+    /// Declared block reason. When present, the experiment is excluded from
+    /// `stuck_running` and surfaced separately via `blocked_running`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub block_reason: Option<ExperimentBlockReason>,
+}
+
+/// One running experiment excluded from the stuck count because it carries a
+/// declared operational block reason (card 47f4389c, Option B).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct BlockedExperiment {
+    pub id: String,
+    pub block_reason: ExperimentBlockReason,
 }
 
 /// The registry's health snapshot: every experiment with its recorded-run
@@ -994,16 +1082,25 @@ pub struct ExperimentationHealthSnapshot {
 }
 
 impl ExperimentationHealthSnapshot {
-    /// Ids of running experiments that are stuck (§P8.9 step 1, D-3):
-    /// no recorded activity past `stale_days`, or with their whole declared
-    /// budget recorded but no verdict yet. An unparseable timestamp reads as
-    /// stuck — visible, never silent.
-    pub fn stuck_running(&self, stale_days: u64) -> Vec<String> {
-        let cutoff = chrono::Utc::now() - chrono::Duration::days(stale_days as i64);
+    /// Ids of running experiments that are stuck (§P8.9 step 1, D-3, card
+    /// 47f4389c Option B): unblocked running experiments with no recorded
+    /// progress past their expected interval (or `default_stale_days` when
+    /// undeclared), or with their whole declared budget recorded but no
+    /// verdict yet. Experiments carrying a declared `block_reason` are
+    /// excluded and surfaced separately via `blocked_running()`. An
+    /// unparseable timestamp reads as stuck — visible, never silent.
+    pub fn stuck_running(&self, default_stale_days: u64) -> Vec<String> {
+        let now = chrono::Utc::now();
         self.experiments
             .iter()
-            .filter(|experiment| experiment.status == ExperimentStatus::Running)
             .filter(|experiment| {
+                experiment.status == ExperimentStatus::Running && experiment.block_reason.is_none()
+            })
+            .filter(|experiment| {
+                let interval_days = experiment
+                    .expected_progress_interval_days
+                    .unwrap_or(default_stale_days);
+                let cutoff = now - chrono::Duration::days(interval_days as i64);
                 let stale = chrono::DateTime::parse_from_rfc3339(&experiment.last_activity_at)
                     .map(|stamp| stamp.with_timezone(&chrono::Utc) < cutoff)
                     .unwrap_or(true);
@@ -1013,6 +1110,34 @@ impl ExperimentationHealthSnapshot {
             .map(|experiment| experiment.id.clone())
             .collect()
     }
+
+    /// Running experiments excluded from `stuck_running` because they carry a
+    /// declared operational block reason, surfaced separately as
+    /// decision/resource queue depth (card 47f4389c, Option B).
+    pub fn blocked_running(&self) -> Vec<BlockedExperiment> {
+        self.experiments
+            .iter()
+            .filter(|experiment| experiment.status == ExperimentStatus::Running)
+            .filter_map(|experiment| {
+                experiment
+                    .block_reason
+                    .map(|block_reason| BlockedExperiment {
+                        id: experiment.id.clone(),
+                        block_reason,
+                    })
+            })
+            .collect()
+    }
+
+    /// Queue-depth counts of blocked running experiments grouped by
+    /// `ExperimentBlockReason`.
+    pub fn blocked_queue_depth(&self) -> std::collections::BTreeMap<ExperimentBlockReason, usize> {
+        let mut counts = std::collections::BTreeMap::new();
+        for blocked in self.blocked_running() {
+            *counts.entry(blocked.block_reason).or_insert(0) += 1;
+        }
+        counts
+    }
 }
 
 /// Registry failures, classified per-variant for MCP dispatch — never a
@@ -1021,6 +1146,8 @@ impl ExperimentationHealthSnapshot {
 pub enum ExperimentationError {
     #[error("experiment {0} not found")]
     ExperimentNotFound(String),
+    #[error("expected_progress_interval_days must be a positive integer within i64 range, got {0}")]
+    InvalidExpectedProgressInterval(u64),
     #[error("continued experiment {0} not found")]
     ContinuationNotFound(String),
     #[error("variant {0} not found")]

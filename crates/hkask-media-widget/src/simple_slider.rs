@@ -5,10 +5,13 @@
 //! element bounds during drag. Emits `Change` while dragging and `Release` on
 //! mouse-up, including mouse-up outside the narrow track.
 
+use std::cell::Cell;
+use std::rc::Rc;
+
 use gpui::{
-    App, AppContext, Context, EventEmitter, FocusHandle, Focusable, InteractiveElement,
-    IntoElement, MouseButton, ParentElement, Render, StatefulInteractiveElement, Styled, Window,
-    div, px, relative,
+    App, AppContext, Bounds, Context, EventEmitter, FocusHandle, Focusable, InteractiveElement,
+    IntoElement, MouseButton, ParentElement, Pixels, Render, StatefulInteractiveElement, Styled,
+    Window, canvas, div, px, relative,
 };
 use theme::ActiveTheme;
 
@@ -44,6 +47,8 @@ pub struct SimpleSlider {
     min: f32,
     max: f32,
     step: f32,
+    dragging: bool,
+    last_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
 }
 
 impl SimpleSlider {
@@ -54,6 +59,8 @@ impl SimpleSlider {
             min,
             max,
             step,
+            dragging: false,
+            last_bounds: Rc::new(Cell::new(None)),
         }
     }
 
@@ -93,8 +100,10 @@ impl Render for SimpleSlider {
         let fill_color = theme.colors().text_accent;
         let thumb_color = theme.colors().scrollbar_thumb_background;
         let entity = cx.entity().downgrade();
+        let entity_down = entity.clone();
         let entity_release = entity.clone();
         let entity_release_out = entity.clone();
+        let bounds_cell = self.last_bounds.clone();
 
         div()
             .id("simple-slider-track")
@@ -105,6 +114,35 @@ impl Render for SimpleSlider {
             .bg(track_color)
             .cursor_pointer()
             .relative()
+            .child(
+                canvas(
+                    move |bounds, _, _| {
+                        bounds_cell.set(Some(bounds));
+                    },
+                    |_, (), _, _| {},
+                )
+                .absolute()
+                .inset_0(),
+            )
+            .on_mouse_down(MouseButton::Left, move |event, _window, cx| {
+                let Some(entity) = entity_down.upgrade() else {
+                    return;
+                };
+                entity.update(cx, |slider, cx| {
+                    if let Some(bounds) = slider.last_bounds.get() {
+                        let track_left: f32 = bounds.left().into();
+                        let track_width: f32 = bounds.size.width.into();
+                        if track_width >= 1.0 {
+                            let click_x: f32 = event.position.x.into();
+                            let fraction = ((click_x - track_left) / track_width).clamp(0.0, 1.0);
+                            slider.value = slider.value_from_fraction(fraction);
+                        }
+                    }
+                    slider.dragging = true;
+                    cx.emit(SimpleSliderEvent::Change);
+                    cx.notify();
+                });
+            })
             .on_drag(SliderDrag, |_, _, _, cx| cx.new(|_| SliderDragGhost))
             .on_drag_move::<SliderDrag>(move |event, _window, cx| {
                 let Some(entity) = entity.upgrade() else {
@@ -120,6 +158,7 @@ impl Render for SimpleSlider {
                     let fraction = ((click_x - track_left) / track_width).clamp(0.0, 1.0);
                     let value = slider.value_from_fraction(fraction);
                     slider.value = value;
+                    slider.dragging = true;
                     cx.emit(SimpleSliderEvent::Change);
                     cx.notify();
                 });
@@ -129,6 +168,10 @@ impl Render for SimpleSlider {
                     return;
                 };
                 entity.update(cx, |slider, cx| {
+                    if !slider.dragging {
+                        return;
+                    }
+                    slider.dragging = false;
                     cx.emit(SimpleSliderEvent::Release(slider.value));
                     cx.notify();
                 });
@@ -138,6 +181,10 @@ impl Render for SimpleSlider {
                     return;
                 };
                 entity.update(cx, |slider, cx| {
+                    if !slider.dragging {
+                        return;
+                    }
+                    slider.dragging = false;
                     cx.emit(SimpleSliderEvent::Release(slider.value));
                     cx.notify();
                 });

@@ -458,7 +458,6 @@ fn parse_image_row(line: &str, config: &TriageConfig) -> Option<(usize, PageImag
     let mut signal = PageImageSignal::default();
     let min_side = width_pt.min(height_pt);
     if min_side >= config.min_image_size_pt {
-        signal.has_substantial = true;
         signal.largest = Some((width_pt, height_pt));
     }
     // A near-full-page raster: both dimensions meet the full-page threshold.

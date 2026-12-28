@@ -764,12 +764,12 @@ impl GalleryStore {
             .unwrap_or(&absolute);
         transaction.execute(
             "INSERT INTO gallery_images (id, gallery_id, relative_path, absolute_path, hash, width, height, format, size_bytes, added_at, media_type, metadata_stale)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, 1)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, CASE WHEN ?11 = 'image' THEN 1 ELSE 0 END)
              ON CONFLICT(gallery_id, absolute_path) DO UPDATE SET
                 relative_path = excluded.relative_path, hash = excluded.hash, width = excluded.width,
                 height = excluded.height, format = excluded.format, size_bytes = excluded.size_bytes,
                 media_type = excluded.media_type, missing = 0,
-                metadata_stale = gallery_images.metadata_stale OR gallery_images.hash != excluded.hash",
+                metadata_stale = CASE WHEN excluded.media_type = 'image' THEN (gallery_images.metadata_stale OR gallery_images.hash != excluded.hash) ELSE 0 END",
             params![asset_id, gallery.id, relative.to_string_lossy(), absolute.to_string_lossy(),
                 observation.hash, observation.width, observation.height, observation.format, observation.size_bytes,
                 now_rfc3339(), observation.media_type],
@@ -1331,8 +1331,12 @@ impl GalleryStore {
         let id = uuid::Uuid::new_v4().to_string();
         let now = now_rfc3339();
         self.driver.execute(
-            "INSERT OR IGNORE INTO face_registry (id, first_name, last_name, image_id, status, notes, created_at, updated_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?7)",
+            "INSERT INTO face_registry (id, first_name, last_name, image_id, status, notes, created_at, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?7)
+             ON CONFLICT(first_name, last_name, image_id) DO UPDATE SET
+                 status = excluded.status,
+                 notes = excluded.notes,
+                 updated_at = excluded.updated_at",
             &[
                 DbValue::Text(id),
                 DbValue::Text(first_name.to_string()),
@@ -1343,7 +1347,7 @@ impl GalleryStore {
                 DbValue::Text(now),
             ],
         )?;
-        // Read back the existing row when insert was ignored (duplicate) or the new one
+        // Read back the inserted or updated row.
         query_row(
             &*self.driver,
             "SELECT id, first_name, last_name, image_id, status, notes, created_at, updated_at

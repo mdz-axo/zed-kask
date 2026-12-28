@@ -3,12 +3,12 @@
 //!
 //! Reference model: `openinterpreter/openinterpreter` `codex-rs/execpolicy`
 //! (`PrefixPattern` / `PrefixRule`), implemented in pure Rust over
-//! `shell_command_parser::extract_commands` so compound shell commands
+//! `shell_command_parser::extract_command_argvs` so compound shell commands
 //! (`&&`, `;`, `|`) and quoted arguments cannot bypass prefix or destructive-`rm`
 //! policies.
 
 use crate::tool_permissions::normalize_path;
-use shell_command_parser::extract_commands;
+use shell_command_parser::extract_command_argvs;
 use std::path::Path;
 use util::shell::ShellKind;
 
@@ -113,20 +113,21 @@ impl CommandPolicy {
     ///    zero parse/tokenization failures occurred.
     /// 4. `None` when no rule decided the command (caller falls back to default).
     pub fn evaluate(&self, raw_command: &str, shell_kind: ShellKind) -> Option<PolicyDecision> {
-        let (commands, allow_enabled) = if shell_kind.supports_posix_chaining() {
-            match extract_commands(raw_command) {
-                Some(cmds) if !cmds.is_empty() => (cmds, true),
-                _ => (vec![raw_command.to_string()], false),
-            }
-        } else {
-            (vec![raw_command.to_string()], false)
-        };
+        let (argvs, allow_enabled): (Vec<Option<Vec<String>>>, bool) =
+            if shell_kind.supports_posix_chaining() {
+                match extract_command_argvs(raw_command) {
+                    Some(cmds) if !cmds.is_empty() => (cmds.into_iter().map(Some).collect(), true),
+                    _ => (vec![tokenize_posix_command(raw_command)], false),
+                }
+            } else {
+                (vec![tokenize_posix_command(raw_command)], false)
+            };
 
         let mut any_confirm = false;
         let mut all_allow = allow_enabled;
 
-        for cmd in &commands {
-            let Some(argv) = tokenize_posix_command(cmd) else {
+        for maybe_argv in argvs {
+            let Some(argv) = maybe_argv else {
                 // Unclosed quote or malformed escape: fail closed (never auto-allow).
                 all_allow = false;
                 any_confirm = true;
@@ -253,7 +254,13 @@ pub fn is_hardcoded_destructive_rm(command: &str) -> bool {
             .map(|s| s.trim_matches(|c| c == '"' || c == '\'').to_string())
             .collect(),
     };
+    is_hardcoded_destructive_rm_tokens(&tokens)
+}
 
+/// Token-level destructive-`rm` check that preserves exact argument boundaries
+/// (e.g. a quoted filename `"my / file"` stays one token rather than splitting
+/// into `["my", "/", "file"]`, GI-159).
+pub fn is_hardcoded_destructive_rm_tokens(tokens: &[String]) -> bool {
     let Some(rm_ix) = find_rm_command_index(&tokens) else {
         return false;
     };
@@ -550,5 +557,40 @@ mod tests {
                 "expected non-catastrophic command not to be blocked: {safe}"
             );
         }
+    }
+
+    #[test]
+    fn command_policy_matches_redirect_prefix_rules() {
+        let policy = CommandPolicy::new(vec![
+            PrefixRule::new(
+                PrefixPattern::new(vec![PatternToken::single("echo")]),
+                PolicyDecision::Allow,
+                None,
+            ),
+            PrefixRule::new(
+                PrefixPattern::new(vec![
+                    PatternToken::alts([">", ">>", "&>"]),
+                    PatternToken::single("/etc/passwd"),
+                ]),
+                PolicyDecision::Deny,
+                None,
+            ),
+        ]);
+        assert_eq!(
+            policy.evaluate("echo hi > /etc/passwd", ShellKind::Posix),
+            Some(PolicyDecision::Deny)
+        );
+        assert_eq!(
+            policy.evaluate("echo hi >> '/etc/passwd'", ShellKind::Posix),
+            Some(PolicyDecision::Deny)
+        );
+        assert_eq!(
+            policy.evaluate("echo hi &> /etc/passwd", ShellKind::Posix),
+            Some(PolicyDecision::Deny)
+        );
+        assert_eq!(
+            policy.evaluate("echo hi > /dev/null", ShellKind::Posix),
+            Some(PolicyDecision::Allow)
+        );
     }
 }

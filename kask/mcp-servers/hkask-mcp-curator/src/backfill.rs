@@ -274,11 +274,13 @@ pub(crate) async fn backfill_model_mismatched_rows(
     }
 
     // A real sweep reaches here only with an answered probe. Index the
-    // stored rows by (entity, passage) so a replacement can retire exactly
-    // the old rows after the new vector is durable — `all_embeddings_with_text`
-    // carries no ids, and deleting by passage would also delete the new row.
-    let mut passage_row_ids: std::collections::HashMap<(String, Option<String>), Vec<String>> =
-        std::collections::HashMap::new();
+    // stored rows by (entity, passage, model_name) so a replacement retires
+    // ONLY the stale-model rows and never deletes compatible or private-model
+    // embeddings sharing the same passage (GI-200).
+    let mut passage_row_ids: std::collections::HashMap<
+        (String, Option<String>, String),
+        Vec<String>,
+    > = std::collections::HashMap::new();
     for row in memory.embedding_store().list_passage_rows().map_err(|e| {
         map_memory_store_error(
             hkask_memory::MemoryStoreError::Embedding(e),
@@ -286,7 +288,7 @@ pub(crate) async fn backfill_model_mismatched_rows(
         )
     })? {
         passage_row_ids
-            .entry((row.entity_ref.to_string(), row.passage_text))
+            .entry((row.entity_ref.to_string(), row.passage_text, row.model))
             .or_default()
             .push(row.id);
     }
@@ -335,9 +337,9 @@ pub(crate) async fn backfill_model_mismatched_rows(
                         false
                     }
                     Ok(new_id) => {
-                        // Retire the old rows by id, never by passage: the
-                        // new row shares the passage and must survive.
-                        let key = (entity.clone(), Some(passage.clone()));
+                        // Retire the stale-model rows by id, never touching
+                        // compatible or private-model embeddings for this passage.
+                        let key = (entity.clone(), Some(passage.clone()), stored_model.clone());
                         let old_ids = passage_row_ids.get(&key).cloned().unwrap_or_default();
                         let mut retire_failed = false;
                         for old_id in old_ids {

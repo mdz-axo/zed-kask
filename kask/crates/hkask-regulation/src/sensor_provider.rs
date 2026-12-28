@@ -304,6 +304,13 @@ pub trait ContextServerHealthSource: Send + Sync {
     /// Total number of registered context servers (all states).
     /// `0` when no servers are registered.
     async fn total_count(&self) -> usize;
+
+    /// Atomic `(healthy, total)` fleet-health snapshot. Implementors backed by
+    /// a single lock should override this so callers never observe torn counts
+    /// across separate `healthy_count()` / `total_count()` reads.
+    async fn snapshot(&self) -> (usize, usize) {
+        (self.healthy_count().await, self.total_count().await)
+    }
 }
 
 /// Senses context-server health from the per-project `ContextServerStore`.
@@ -330,14 +337,13 @@ impl ContextServerHealthSensor {
 #[async_trait::async_trait]
 impl Sensor for ContextServerHealthSensor {
     async fn observe(&self) -> SensorOutcome {
-        let total = self.source.total_count().await;
+        let (healthy, total) = self.source.snapshot().await;
         // No servers registered — nothing to report. This is NoData (not a
         // signal with value 1.0, which would mask a broken source as
         // "healthy" — the `.rules` `unwrap_or(0)` trap).
         if total == 0 {
             return SensorOutcome::NoData(NoDataReason::NoObservationsAvailable);
         }
-        let healthy = self.source.healthy_count().await;
 
         // Health ratio: fraction of registered servers in a healthy state.
         // 1.0 = all Running, 0.0 = none Running.
@@ -614,6 +620,16 @@ pub trait ExperimentationHealthSource: Send + Sync {
         &self,
         stale_days: u32,
     ) -> Result<Vec<String>, ExperimentationHealthError>;
+
+    /// Running experiments excluded from `stuck_running_experiments` because
+    /// they carry a declared `block_reason`, returned as `(experiment_id,
+    /// block_reason)` pairs so decision/resource queue depth stays visible
+    /// separately from stuck count (card 47f4389c, Option B).
+    async fn blocked_running_experiments(
+        &self,
+    ) -> Result<Vec<(String, String)>, ExperimentationHealthError> {
+        Ok(Vec::new())
+    }
 }
 
 /// The stale-experiment set point (D-3, operator ruling 2026-09-30): an

@@ -220,6 +220,16 @@ pub(crate) fn sandboxing_enabled_for_project(project: &Project, cx: &App) -> boo
 }
 
 pub(crate) fn terminal_shell(project: &Project, cx: &App) -> String {
+    if !project.is_local() {
+        // Remote hosts (SSH / dev containers) may not have the local client's
+        // shell executable path installed; use a standard shell for the remote
+        // platform instead.
+        return if project.path_style(cx).is_windows() {
+            "powershell.exe".to_string()
+        } else {
+            "/bin/sh".to_string()
+        };
+    }
     #[cfg(target_os = "windows")]
     if sandboxing_enabled_for_project(project, cx) {
         // Git Bash runs in the native Windows sandbox starting with Git for Windows

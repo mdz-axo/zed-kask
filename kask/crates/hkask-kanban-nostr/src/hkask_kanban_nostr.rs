@@ -326,6 +326,8 @@ pub enum KanbanNostrError {
         content_truncated: bool,
         tags_truncated: bool,
     },
+    #[error("wire event id mismatch: claimed {claimed}, computed {computed}")]
+    EventIdMismatch { claimed: String, computed: String },
 }
 
 /// Encode a `Board` into an unsigned NIP-100 `kind: 30301` event.
@@ -534,10 +536,10 @@ fn verify_wire_event_id(event: &WireEvent) -> Result<(), KanbanNostrError> {
     );
     let computed_hex: String = computed.iter().map(|b| format!("{b:02x}")).collect();
     if computed_hex != event.id {
-        return Err(KanbanNostrError::InvalidBoardTitle(format!(
-            "wire event id mismatch: claimed {}, computed {computed_hex}",
-            event.id
-        )));
+        return Err(KanbanNostrError::EventIdMismatch {
+            claimed: event.id.clone(),
+            computed: computed_hex,
+        });
     }
     Ok(())
 }

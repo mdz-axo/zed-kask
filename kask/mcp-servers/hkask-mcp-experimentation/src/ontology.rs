@@ -5,12 +5,13 @@
 //! server's mapping onto those two axes:
 //!
 //! - **Process axis (PKO)** — the experiment registry IS a procedure: a
-//!   declaration, variant registrations, a sealed contract, fitness records,
-//!   a final evaluation, and a selection verdict. Those are
-//!   `pko:Procedure`, `pplan:Step`, `pko:StepExecution` and
+//!   declaration, variant registrations, a sealed contract, bounded dispatch
+//!   steps, fitness records, a final evaluation, and a selection verdict. Those
+//!   are `pko:Procedure`, `pplan:Step`, `pko:StepExecution` and
 //!   `pko:StepVerification` occurrences, not metaphors.
 //! - **State axis (DC+BIBO)** — the records the tools return are datasets
-//!   (measurements) and reports (the lineage/population readings).
+//!   (measurements and dispatch records) and reports (the lineage, population,
+//!   and dispatch-receipt readings).
 //!
 //! The vocabulary itself lives in the shared `hkask-bridge-ontology` crate;
 //! this module holds only the experimentation-specific tool→concept table.
@@ -67,8 +68,8 @@ pub(crate) fn tool_to_pko(tool_name: &str) -> Option<PkoConcept> {
 
 /// The state-axis (DC+BIBO) concept a registry tool's artifact occupies.
 ///
-/// Measurements and registry writes are datasets; the two read tools return
-/// compiled readings over many records, which are reports.
+/// Measurements and registry writes are datasets; the three read tools return
+/// compiled readings over stored records, which are reports.
 pub(crate) fn tool_to_dc(tool_name: &str) -> Option<DcConcept> {
     match tool_name {
         "experiment_propose"
@@ -86,7 +87,7 @@ pub(crate) fn tool_to_dc(tool_name: &str) -> Option<DcConcept> {
 // The shared dual-axis machinery (the both-axes combinator, the central
 // annotate stamp, and the both-directions totality tests) comes from the
 // framework crate's `dual_axis_annotate!` macro — one definition across
-// the eight stamped servers instead of a copy per server.
+// the stamped MCP servers instead of a copy per server.
 
 hkask_mcp_server::dual_axis_annotate!(
     tool_to_pko,

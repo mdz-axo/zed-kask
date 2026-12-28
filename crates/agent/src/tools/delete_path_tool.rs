@@ -191,6 +191,19 @@ impl AgentTool for DeletePathTool {
 
             if let Some(kask_path) = kask_artifacts_path {
                 // zed-kask: D28 — delete path under Kask visible artifacts dir.
+                // GI-219: if the requested path itself is a symlink, unlink the
+                // symlink rather than deleting its canonicalized target.
+                let expanded_raw =
+                    super::tool_permissions::expand_home_prefix(Path::new(&path))
+                        .unwrap_or_else(|| PathBuf::from(&path));
+                if std::fs::symlink_metadata(&expanded_raw)
+                    .is_ok_and(|meta| meta.file_type().is_symlink())
+                {
+                    fs.remove_file(&expanded_raw, fs::RemoveOptions::default())
+                        .await
+                        .map_err(|e| format!("Deleting {path}: {e}"))?;
+                    return Ok(format!("Deleted {path}"));
+                }
                 let metadata = fs
                     .metadata(&kask_path)
                     .await

@@ -124,7 +124,9 @@ impl TurnHook for AffordanceHook {
         if !enabled {
             return Ok(HookOutcome::Continue);
         }
-        let catalog = ctx.cx.update(|cx| crate::affordance_catalog(cx));
+        let catalog = ctx
+            .cx
+            .update(|cx| crate::affordance_catalog_for_project(ctx.project, cx));
         if catalog.is_empty() {
             return Ok(HookOutcome::Continue);
         }

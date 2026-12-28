@@ -363,7 +363,7 @@ fn try_steal_previous_scene(
         || !scene.underlines.is_empty()
         || !scene.surfaces.is_empty()
         || !scene.native_views.is_empty()
-        || !scene.animations.is_empty()
+        || scene.has_animations()
         || !scene.layers.frames.is_empty()
         || prev_scene.paint_operations.len() != batch.last_end_ops
         || prev_scene.quads.len() != batch.last_end_quads
@@ -376,7 +376,7 @@ fn try_steal_previous_scene(
         || !prev_scene.underlines.is_empty()
         || !prev_scene.surfaces.is_empty()
         || !prev_scene.native_views.is_empty()
-        || !prev_scene.animations.is_empty()
+        || prev_scene.has_animations()
         || !prev_scene.layers.frames.is_empty()
         || !prev_scene.composites_without_effects()
         || !prev_scene.fast_rounded_clip.scopes.is_empty()

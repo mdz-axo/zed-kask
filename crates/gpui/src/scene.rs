@@ -721,6 +721,14 @@ impl Scene {
     /// How long the window may wait between presents of this scene while only
     /// its animations need a frame: `None` when nothing in it animates, and
     /// zero when an animation wants every frame.
+    pub(crate) fn has_animations(&self) -> bool {
+        !self.animations.is_empty()
+            || self
+                .source_animations
+                .as_ref()
+                .is_some_and(|animations| !animations.is_empty())
+    }
+
     pub(crate) fn animation_for(&self, id: SpriteAnimationId) -> Option<SpriteAnimation> {
         self.source_animations
             .as_deref()
@@ -924,6 +932,14 @@ impl Scene {
     #[inline]
     pub fn insert_primitive(&mut self, primitive: impl Into<Primitive>) {
         let primitive = primitive.into();
+        debug_assert!(
+            !matches!(
+                primitive,
+                Primitive::MonochromeSprite(ref sprite)
+                    if sprite.animation != SpriteAnimationId::NONE
+            ),
+            "animated MonochromeSprite must be inserted via insert_animated_sprite*"
+        );
         if self.fast_quad_pieces.is_none() && !self.effects_active() {
             self.try_insert_primitive(primitive);
             return;
@@ -1360,7 +1376,7 @@ impl Scene {
             let plain = self.fast_top_level();
             if let PaintOperation::StartLayer(_) = operation
                 && plain
-                && prev_scene.animations.is_empty()
+                && !prev_scene.has_animations()
             {
                 quads.flush(self);
                 if let Some(len) =

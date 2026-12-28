@@ -496,8 +496,15 @@ impl NostrOperationsModal {
                 )
                 .await;
             this.update(cx, |this, cx| {
-                if let Err(error) = result {
-                    this.error = Some(error.to_string());
+                match result {
+                    Ok(output) => {
+                        if let Some(error) = parse_tool_error(&output) {
+                            this.error = Some(error.message);
+                        }
+                    }
+                    Err(error) => {
+                        this.error = Some(error.to_string());
+                    }
                 }
                 cx.notify();
             })
@@ -521,8 +528,15 @@ impl NostrOperationsModal {
                 )
                 .await;
             this.update(cx, |this, cx| {
-                if let Err(error) = result {
-                    this.error = Some(error.to_string());
+                match result {
+                    Ok(output) => {
+                        if let Some(error) = parse_tool_error(&output) {
+                            this.error = Some(error.message);
+                        }
+                    }
+                    Err(error) => {
+                        this.error = Some(error.to_string());
+                    }
                 }
                 cx.notify();
             })

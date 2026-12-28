@@ -1,7 +1,7 @@
 ---
 title: "Kanban Boards — Reference Models from Established Open-Source Implementations"
 audience: [architects, developers, agents]
-last_updated: 2026-12-04
+last_updated: 2026-12-26
 version: "1.5.2"
 status: "Active"
 domain: "Composition"
@@ -246,7 +246,7 @@ The **concept model and server implementation already satisfy** R1 (partially
   name longer than the 128-character cap (`validate_board_name`,
   `kask/crates/hkask-kata-kanban/src/kanban/service_impl/service.rs:310@KanbanService::validate_board_name`).
 - `task_create` verifies the board exists and returns `NotFound` otherwise
-  (`kask/crates/hkask-kata-kanban/src/kanban/service_impl/service.rs:913@KanbanService::task_create`) — R5 is enforced at the service
+  (`kask/crates/hkask-kata-kanban/src/kanban/service_impl/service.rs:971@KanbanService::task_create`) — R5 is enforced at the service
   seam, not just the schema; `task_create_rejects_unknown_board` pins this.
 - `kanban_task_create` requires a `board_id`
   (`kask/mcp-servers/hkask-mcp-kata-kanban/src/tools_tasks.rs:6@KanbanServer::kanban_task_create`),
@@ -347,7 +347,7 @@ created date), the way the thread picker shows timestamps.
   rename), ownership check mirroring `kanban_board_delete`
   (`hkask_mcp_kata_kanban.rs:366-377`), update the board h_mem **value**
   preserving the PKO procedure ontology (the update path task moves already
-  use, `service_impl/service.rs:1735-1741@mutate_task`), and emit a `board_renamed` REG span
+  use, `service_impl/service.rs:1799-1805@mutate_task`), and emit a `board_renamed` REG span
   mirroring `board_created` (`service_impl/service.rs:401-408@board_create`).
 - Tool: thin `kanban_board_update` wrapper.
 - **Replay safety (refined in v1.1.0):** rename is convergent by
@@ -460,7 +460,7 @@ name-validation tests finds none):
 - **T2 (R1)**: the panel's create gesture sends the trimmed name (red-first:
   `task_actions.rs:638-644` sends untrimmed today).
 - **T3 (R5)**: `task_create` with an unknown board returns `NotFound`
-  (`kask/crates/hkask-kata-kanban/src/kanban/service_impl/service.rs:913@KanbanService::task_create`) — correction (2026-09-18): this was already pinned
+  (`kask/crates/hkask-kata-kanban/src/kanban/service_impl/service.rs:971@KanbanService::task_create`) — correction (2026-09-18): this was already pinned
   by `task_create_rejects_unknown_board` in
   `kask/crates/hkask-kata-kanban/src/kanban/service_impl/tests.rs`;
   verified passing, no new test needed.

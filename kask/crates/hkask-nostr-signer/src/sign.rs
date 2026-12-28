@@ -737,27 +737,47 @@ pub struct QuoteTarget {
 
 /// Sign one kind 1 note with zero or more validated NIP-92 `imeta` media tags
 /// Sign one kind 1 note with optional NIP-92 `imeta` attachments, optional
-/// NIP-10 quote target (`q` + `p` tags), and optional NIP-13 PoW (`nonce` tag).
-pub fn sign_note_with_imeta_quote_and_pow(
+/// NIP-10 quote target (`q` + `p` tags), optional NIP-13 PoW (`nonce` tag),
+/// and optional decoupled hashtags (`t` tags).
+pub fn sign_note_with_imeta_quote_pow_and_hashtags(
     key: &SecretKey,
     created_at: u64,
     content: &str,
     attachments: &[ImetaAttachment],
     quote: Option<&QuoteTarget>,
     pow_bits: Option<u8>,
+    hashtags: &[String],
 ) -> Result<Event, SignError> {
     if attachments.len() > MAX_IMETA_ATTACHMENTS {
         return Err(SignError::InvalidAttachment {
             reason: "at most 4 media attachments may be signed onto one note",
         });
     }
+    if hashtags.len() > 16 {
+        return Err(SignError::InvalidReply {
+            reason: "at most 16 hashtags may be signed onto one note",
+        });
+    }
     let mut tags = Vec::with_capacity(
         attachments.len()
+            + hashtags.len()
             + if quote.is_some() { 2 } else { 0 }
             + if pow_bits.is_some() { 1 } else { 0 },
     );
     for attachment in attachments {
         tags.push(build_imeta_tag(attachment)?);
+    }
+    for raw in hashtags {
+        let tag = raw.trim().trim_start_matches('#').to_ascii_lowercase();
+        if tag.is_empty()
+            || tag.chars().count() > 64
+            || tag.chars().any(|c| c.is_whitespace() || c.is_control())
+        {
+            return Err(SignError::InvalidReply {
+                reason: "hashtags must be 1..=64 non-whitespace characters",
+            });
+        }
+        tags.push(vec!["t".to_string(), tag]);
     }
     if let Some(quote) = quote {
         if !is_lower_sha256_hex(&quote.event_id_hex) {
@@ -795,6 +815,26 @@ pub fn sign_note_with_imeta_quote_and_pow(
         tags.push(nonce_tag);
     }
     sign_verified_parts(key, NOTE_KIND, created_at, tags, content)
+}
+
+/// NIP-10 quote target (`q` + `p` tags), and optional NIP-13 PoW (`nonce` tag).
+pub fn sign_note_with_imeta_quote_and_pow(
+    key: &SecretKey,
+    created_at: u64,
+    content: &str,
+    attachments: &[ImetaAttachment],
+    quote: Option<&QuoteTarget>,
+    pow_bits: Option<u8>,
+) -> Result<Event, SignError> {
+    sign_note_with_imeta_quote_pow_and_hashtags(
+        key,
+        created_at,
+        content,
+        attachments,
+        quote,
+        pow_bits,
+        &[],
+    )
 }
 
 /// Sign a NIP-25 `kind: 7` reaction (<https://nostr-nips.com/nip-25>) targeting
@@ -1475,7 +1515,15 @@ pub fn sign_zap_request(
 
     let mut relay_tag = Vec::with_capacity(1 + relays.len());
     relay_tag.push("relays".to_string());
-    relay_tag.extend(relays.iter().cloned());
+    for raw in relays {
+        let url = raw.trim();
+        if !is_public_wss_url(url) || url.len() > 256 {
+            return Err(SignError::InvalidZap {
+                reason: "every zap request relay URL must be a public wss:// URL",
+            });
+        }
+        relay_tag.push(url.to_string());
+    }
 
     let mut tags = vec![
         relay_tag,
@@ -1509,9 +1557,10 @@ pub fn sign_nutzap(
             reason: "recipient_pubkey_hex must be 64 lowercase hex characters",
         });
     }
-    if !is_clean_http_url(mint_url) {
+    let mint_url = mint_url.trim();
+    if !is_public_https_url(mint_url) || mint_url.len() > 256 {
         return Err(SignError::InvalidZap {
-            reason: "mint_url must be a clean http(s) URL",
+            reason: "mint_url must be a public https:// URL",
         });
     }
     if proofs_json.is_empty() {
@@ -2000,6 +2049,40 @@ mod tests {
                 &[],
                 Some(&bad_quote),
                 None,
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn note_with_decoupled_hashtags_emits_normalized_t_tags() {
+        let key = SecretKey::from_bytes(&[9u8; 32]).expect("valid test key");
+        let event = sign_note_with_imeta_quote_pow_and_hashtags(
+            &key,
+            1_700_000_000,
+            "Clean prose without inline hash clutter.",
+            &[],
+            None,
+            None,
+            &["#Nostr".to_string(), "jumble".to_string()],
+        )
+        .expect("note with decoupled hashtags signs");
+        assert_eq!(
+            event.tags(),
+            &[
+                vec!["t".to_string(), "nostr".to_string()],
+                vec!["t".to_string(), "jumble".to_string()],
+            ]
+        );
+        assert!(
+            sign_note_with_imeta_quote_pow_and_hashtags(
+                &key,
+                1_700_000_000,
+                "bad tag",
+                &[],
+                None,
+                None,
+                &["two words".to_string()],
             )
             .is_err()
         );

@@ -93,12 +93,17 @@ pub fn extraction_to_build_input(input: ExtractionInput) -> BuildInput {
         })
         .collect();
 
+    let default_chapter = input.chapter_or_section_id.clone();
+
     let facts = input
         .fact_updates
         .into_iter()
         .map(|mut fact| {
             if fact.source_path.is_none() {
                 fact.source_path = default_path.clone();
+            }
+            if fact.chapter_or_section_id.is_none() {
+                fact.chapter_or_section_id = default_chapter.clone();
             }
             fact
         })
@@ -110,6 +115,9 @@ pub fn extraction_to_build_input(input: ExtractionInput) -> BuildInput {
         .map(|mut thread| {
             if thread.source_path.is_none() {
                 thread.source_path = default_path.clone();
+            }
+            if thread.chapter_or_section_id.is_none() {
+                thread.chapter_or_section_id = default_chapter.clone();
             }
             thread
         })
@@ -124,6 +132,7 @@ pub fn extraction_to_build_input(input: ExtractionInput) -> BuildInput {
         timeline,
         facts,
         threads,
+        work: None,
         decisions: input.decisions,
     }
 }
@@ -178,6 +187,7 @@ pub fn assertions_to_build_input(batch: AssertionBatch) -> (BuildInput, Vec<Stri
         timeline: Vec::new(),
         facts: Vec::new(),
         threads: Vec::new(),
+        work: None,
         decisions: Vec::new(),
     };
     (input, warnings)

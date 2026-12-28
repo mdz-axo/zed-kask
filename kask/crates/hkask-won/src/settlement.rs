@@ -342,6 +342,9 @@ fn verify_partial_signature(
         .partial_sigs
         .get(pubkey)
         .ok_or_else(|| WonError::settlement("missing partial signature"))?;
+    if signature.sighash_type != EcdsaSighashType::All {
+        return Err(WonError::settlement("sighash type"));
+    }
     let mut cache = SighashCache::new(&psbt.unsigned_tx);
     let sighash = cache
         .p2wsh_signature_hash(

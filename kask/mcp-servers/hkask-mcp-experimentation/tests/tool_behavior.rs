@@ -74,8 +74,43 @@ fn proposal(layer: &str) -> ExperimentProposeRequest {
         design_spec: None,
         linked_goal_id: None,
         continues_experiment_id: None,
+        expected_progress_interval_days: None,
+        block_reason: None,
         experiment_key: None,
     }
+}
+
+#[tokio::test]
+async fn population_query_surfaces_blocked_queue_depth_and_expected_interval() {
+    let server = make_server();
+    let mut req = proposal("skill");
+    req.expected_progress_interval_days = Some(30);
+    req.block_reason = Some(hkask_experimentation::types::ExperimentBlockReason::ResourceBudget);
+    let proposed = invoke_tool!(server, experiment_propose, req);
+    let exp_id = proposed["experiment"]["id"].as_str().expect("id");
+    assert_eq!(
+        proposed["experiment"]["expected_progress_interval_days"],
+        30
+    );
+    assert_eq!(proposed["experiment"]["block_reason"], "resource_budget");
+
+    // Register a variant so the experiment enters Running and counts toward
+    // the blocked running queue depth.
+    register_variant(&server, exp_id, "baseline", None).await;
+
+    let pop = invoke_tool!(
+        server,
+        population_query,
+        PopulationQueryRequest {
+            layer: None,
+            status: None,
+            created_since: None,
+            limit: None,
+        }
+    );
+    assert_eq!(pop["blocked_queue_depth"]["resource_budget"], 1);
+    assert_eq!(pop["experiments"][0]["expected_progress_interval_days"], 30);
+    assert_eq!(pop["experiments"][0]["block_reason"], "resource_budget");
 }
 
 async fn propose(server: &ExperimentationServer, layer: &str) -> serde_json::Value {
@@ -1113,6 +1148,8 @@ fn design_proposal(design_spec: serde_json::Value) -> ExperimentProposeRequest {
         budget: AnyJsonValue(serde_json::json!({"max_runs": 24})),
         linked_goal_id: None,
         continues_experiment_id: None,
+        expected_progress_interval_days: None,
+        block_reason: None,
         design_spec: Some(AnyJsonValue(design_spec)),
         experiment_key: None,
     }

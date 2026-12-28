@@ -118,6 +118,9 @@ pub struct KanbanWidget {
     /// `dispatch_in_flight`, `dispatch_error`, and `optimistic_move`. The
     /// widget delegates move lifecycle calls to it.
     pub(crate) move_controller: crate::move_controller::KanbanMoveController,
+    /// Deferred column snapshot received while a move was in flight; applied as
+    /// soon as the move settles or is canceled (GI-236).
+    pub(crate) deferred_columns: Option<Vec<KanbanColumn>>,
     /// Task ids whose description is expanded ("See more" toggled). Per-card
     /// expand state so a long description can be revealed without affecting
     /// other cards.
@@ -159,6 +162,7 @@ impl KanbanWidget {
             focus_handle: cx.focus_handle(),
             scroll_handle: gpui::ScrollHandle::new(),
             move_controller: crate::move_controller::KanbanMoveController::new(),
+            deferred_columns: None,
             expanded_descriptions: HashSet::new(),
             detail_open: None,
         }
@@ -179,6 +183,9 @@ impl KanbanWidget {
 
         if !self.move_controller.in_flight_any() {
             self.columns = group_tasks_into_columns(tasks, &column_meta);
+            self.deferred_columns = None;
+        } else {
+            self.deferred_columns = Some(group_tasks_into_columns(tasks, &column_meta));
         }
 
         self.board_name = board_name;
@@ -264,6 +271,12 @@ impl KanbanWidget {
                                     &this.provenance,
                                     cx,
                                 );
+                                if !this.move_controller.in_flight_any()
+                                    && let Some(deferred) = this.deferred_columns.take()
+                                {
+                                    this.columns = deferred;
+                                    cx.notify();
+                                }
                             }))
                             .child(
                                 Label::new("Confirm")
@@ -277,6 +290,12 @@ impl KanbanWidget {
                             .cursor_pointer()
                             .on_click(cx.listener(|this, _event, _window, cx| {
                                 this.move_controller.cancel_move(cx);
+                                if !this.move_controller.in_flight_any()
+                                    && let Some(deferred) = this.deferred_columns.take()
+                                {
+                                    this.columns = deferred;
+                                    cx.notify();
+                                }
                             }))
                             .child(
                                 Label::new("Cancel")
@@ -310,6 +329,12 @@ impl KanbanWidget {
                                     &this.column_meta,
                                     cx,
                                 );
+                                if !this.move_controller.in_flight_any()
+                                    && let Some(deferred) = this.deferred_columns.take()
+                                {
+                                    this.columns = deferred;
+                                    cx.notify();
+                                }
                             }))
                             .child(
                                 Label::new("Cancel")
@@ -533,6 +558,7 @@ impl KanbanWidget {
                         .id(format!("kanban-desc-toggle-{task_id}"))
                         .cursor_pointer()
                         .on_click(cx.listener(move |this, _event, _window, cx| {
+                            cx.stop_propagation();
                             if this.expanded_descriptions.contains(&task_id) {
                                 this.expanded_descriptions.remove(&task_id);
                             } else {
@@ -609,6 +635,7 @@ impl KanbanWidget {
             chip = chip
                 .cursor_pointer()
                 .on_click(cx.listener(move |this, _event, _window, cx| {
+                    cx.stop_propagation();
                     this.stage_move(
                         task_id.clone(),
                         task_title.clone(),

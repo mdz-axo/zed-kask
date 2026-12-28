@@ -1335,6 +1335,10 @@ async fn reconcile_leaves_pending_row_without_saga_refs_untouched() {
         .await
         .expect("add melt quote");
 
+    let now_secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("system clock after epoch")
+        .as_secs();
     let row = LedgerRow {
         id: "ledger-pending-no-saga".to_string(),
         idempotency_key: "idem-pending-no-saga".to_string(),
@@ -1349,8 +1353,8 @@ async fn reconcile_leaves_pending_row_without_saga_refs_untouched() {
         target_summary: "in-flight payment".to_string(),
         nostr_event_id: None,
         approval_id: None,
-        created_at: 1,
-        updated_at: 1,
+        created_at: now_secs,
+        updated_at: now_secs,
         saga_id: None,
         quote_id: Some(quote_id),
         preimage: None,

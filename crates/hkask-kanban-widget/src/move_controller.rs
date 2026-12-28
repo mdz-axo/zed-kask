@@ -242,6 +242,11 @@ impl KanbanMoveController {
                     // The optimistic move already reflected the new status.
                     this.move_controller.optimistic_move = None;
                 }
+                if !this.move_controller.in_flight_any()
+                    && let Some(deferred) = this.deferred_columns.take()
+                {
+                    this.columns = deferred;
+                }
                 cx.notify();
             })
             .log_err();

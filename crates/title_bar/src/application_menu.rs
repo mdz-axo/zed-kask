@@ -570,4 +570,234 @@ mod tests {
             menu_entry(&app_menu.entries, "View").handle.is_deployed()
         }));
     }
+
+    #[gpui::test]
+    fn test_menu_in_platform_titlebar_survives_partial_redraw(cx: &mut TestAppContext) {
+        use gpui::{Context, Entity, Render, Window, div, prelude::*};
+        use platform_title_bar::PlatformTitleBar;
+
+        struct SiblingView {
+            ticks: usize,
+            focus_handle: gpui::FocusHandle,
+        }
+
+        impl Render for SiblingView {
+            fn render(
+                &mut self,
+                _window: &mut Window,
+                _cx: &mut Context<Self>,
+            ) -> impl IntoElement {
+                div()
+                    .id("sibling")
+                    .track_focus(&self.focus_handle)
+                    .child(format!("tick {}", self.ticks))
+            }
+        }
+
+        struct TitleBarWrapper {
+            platform_titlebar: Entity<PlatformTitleBar>,
+            app_menu: Entity<ApplicationMenu>,
+        }
+
+        impl Render for TitleBarWrapper {
+            fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+                let bar = self.platform_titlebar.update(cx, |this, cx| {
+                    this.render_with_children(
+                        [self.app_menu.clone().into_any_element()],
+                        window,
+                        cx,
+                    )
+                    .into_any_element()
+                });
+                div().w_full().child(bar)
+            }
+        }
+
+        struct RootView {
+            title_bar: Entity<TitleBarWrapper>,
+            sibling: Entity<SiblingView>,
+            focus_handle: gpui::FocusHandle,
+        }
+
+        impl Render for RootView {
+            fn render(
+                &mut self,
+                _window: &mut Window,
+                _cx: &mut Context<Self>,
+            ) -> impl IntoElement {
+                div()
+                    .size_full()
+                    .flex()
+                    .flex_col()
+                    .track_focus(&self.focus_handle)
+                    .child(self.title_bar.clone())
+                    .child(
+                        self.sibling
+                            .clone()
+                            .cached(gpui::StyleRefinement::default().size_full()),
+                    )
+            }
+        }
+
+        init_test(cx);
+        cx.update(|cx| {
+            theme_settings::init(theme::LoadThemes::JustBase, cx);
+            cx.set_menus(vec![
+                Menu::new("z-k").items([MenuItem::action(
+                    "Settings",
+                    OpenApplicationMenu(String::new()),
+                )]),
+                view_menu(true),
+            ]);
+        });
+
+        let window = cx.add_window(|window, cx| {
+            let platform_titlebar = cx
+                .new(|cx| PlatformTitleBar::new("test-title-bar", cx).without_system_window_tabs());
+            let app_menu = cx.new(|cx| ApplicationMenu::new(window, cx));
+            let title_bar = cx.new(|_| TitleBarWrapper {
+                platform_titlebar,
+                app_menu,
+            });
+            let sibling = cx.new(|cx| SiblingView {
+                ticks: 0,
+                focus_handle: cx.focus_handle(),
+            });
+            let focus_handle = cx.focus_handle();
+            let sibling_focus = sibling.read(cx).focus_handle.clone();
+            window.focus(&sibling_focus, cx);
+            cx.on_focus_lost(window, |this: &mut RootView, window, cx| {
+                let target = window
+                    .focus_lost_restore_target(cx)
+                    .unwrap_or_else(|| this.focus_handle.clone());
+                window.focus(&target, cx);
+            })
+            .detach();
+            RootView {
+                title_bar,
+                sibling,
+                focus_handle,
+            }
+        });
+
+        for _ in 0..3 {
+            cx.simulate_display_frame(window.into());
+            cx.run_until_parked();
+        }
+
+        let (platform_titlebar, app_menu, sibling) = window
+            .read_with(cx, |root, cx| {
+                let tb = root.title_bar.read(cx);
+                (
+                    tb.platform_titlebar.clone(),
+                    tb.app_menu.clone(),
+                    root.sibling.clone(),
+                )
+            })
+            .unwrap();
+
+        let zk_handle = window
+            .update(cx, |_, window, cx| {
+                let handle =
+                    app_menu.read_with(cx, |m, _| menu_entry(&m.entries, "z-k").handle.clone());
+                handle.show(window, cx);
+                handle
+            })
+            .unwrap();
+
+        for _ in 0..4 {
+            cx.simulate_display_frame(window.into());
+            cx.run_until_parked();
+        }
+        assert!(zk_handle.is_deployed(), "menu should open initially");
+        assert!(
+            window
+                .update(cx, |_, window, cx| zk_handle.is_focused(window, cx))
+                .unwrap(),
+            "menu should be focused initially"
+        );
+
+        // 0. Notify cached SiblingView while TitleBarWrapper -> PlatformTitleBar -> ApplicationMenu is clean!
+        for tick in 1..=3 {
+            sibling.update(cx, |s, cx| {
+                s.ticks = tick;
+                cx.notify();
+            });
+            cx.simulate_display_frame(window.into());
+            cx.run_until_parked();
+            assert!(
+                zk_handle.is_deployed(),
+                "0: menu closed on cached sibling tick {tick}"
+            );
+            assert!(
+                window
+                    .update(cx, |_, window, cx| zk_handle.is_focused(window, cx))
+                    .unwrap(),
+                "0: menu lost focus on cached sibling tick {tick}"
+            );
+        }
+
+        // 1. Notify PlatformTitleBar alone
+        platform_titlebar.update(cx, |_, cx| cx.notify());
+        cx.simulate_display_frame(window.into());
+        cx.run_until_parked();
+        assert!(
+            zk_handle.is_deployed(),
+            "1: closed after platform_titlebar notify"
+        );
+
+        // 2. Notify ApplicationMenu alone
+        app_menu.update(cx, |_, cx| cx.notify());
+        cx.simulate_display_frame(window.into());
+        cx.run_until_parked();
+        assert!(zk_handle.is_deployed(), "2: closed after app_menu notify");
+        assert!(
+            window
+                .update(cx, |_, window, cx| zk_handle.is_focused(window, cx))
+                .unwrap(),
+            "2: lost focus after app_menu notify"
+        );
+
+        // 3. MouseMove over the titlebar & menu area
+        for y in [10., 40., 60., 80.] {
+            window
+                .update(cx, |_, window, cx| {
+                    window.dispatch_event(
+                        gpui::PlatformInput::MouseMove(gpui::MouseMoveEvent {
+                            position: gpui::point(gpui::px(20.), gpui::px(y)),
+                            ..Default::default()
+                        }),
+                        cx,
+                    );
+                })
+                .unwrap();
+            cx.simulate_display_frame(window.into());
+            cx.run_until_parked();
+            assert!(zk_handle.is_deployed(), "3: closed after MouseMove y={y}");
+            assert!(
+                window
+                    .update(cx, |_, window, cx| zk_handle.is_focused(window, cx))
+                    .unwrap(),
+                "3: lost focus after MouseMove y={y}"
+            );
+        }
+
+        // 4. Trigger a partial redraw where PlatformTitleBar is dirty (via GlobalTheme
+        // which PlatformTitleBar::render reads) while TitleBarWrapper is clean (spliced).
+        cx.update(|cx| {
+            cx.update_global::<theme::GlobalTheme, _>(|_, _| {});
+        });
+        cx.simulate_display_frame(window.into());
+        cx.run_until_parked();
+        assert!(
+            zk_handle.is_deployed(),
+            "4: menu closed when PlatformTitleBar re-rendered without TitleBarWrapper!"
+        );
+        assert!(
+            window
+                .update(cx, |_, window, cx| zk_handle.is_focused(window, cx))
+                .unwrap(),
+            "4: menu lost focus when PlatformTitleBar re-rendered without TitleBarWrapper!"
+        );
+    }
 }

@@ -34,7 +34,7 @@ to make every documented claim verifiable against the current tree.
 ## Initial and target condition
 
 - **Initial condition:** the current `kask/docs/` inventory and count, governing documentation specs, the code surfaces each selected docs-set describes, and the existing claims/links/citations to classify.
-- **Target condition:** the tree remains below 80 files, every fold/delete names a successor, and the script-emitted Phase 6 receipt (`env_path`) satisfies `scripts_failed == 0`, `broken_links == 0`, `deleted_surface_hits == 0`, `unlisted_readme_files == 0`, and `exemplar_ok == true` (verified by a decoupled examiner given the verbatim user request and scope list). Multi-slice passes bind `KI-3` `target_attained` to a frozen `kanban_goal_create` goal rather than a single slice.
+- **Target condition:** the tree remains below 80 files, every fold/delete names a successor, and the script-emitted Phase 6 receipt (`env_path`) satisfies `scripts_run == scripts_required`, `scripts_skipped == 0`, `scripts_failed == 0`, `scope_files_total > 0`, `scope_files_accounted == scope_files_total`, `diataxis_files_accounted == diataxis_files_total`, `stale_diagrams == 0`, `broken_links == 0`, `deleted_surface_hits == 0`, `unlisted_readme_files == 0`, and `exemplar_ok == true` (verified by a decoupled examiner given the verbatim user request and Phase 0 scope list). Any skipped script or unaccounted scope file fails closed (`unverified`/`partial`, never `target_attained`). Multi-slice passes bind `KI-3` `target_attained` to a frozen `kanban_goal_create` goal rather than a single slice.
 
 ## When to Use
 
@@ -186,7 +186,11 @@ cohort of documents:
 1. Every Mermaid diagram is verified against current structure before it
    is committed: node names exist, counts match, flows match the code path.
 2. Each diagram carries a `DIAGRAM_ALIGNMENT` metadata block (unique id,
-   `verified_date`, `verified_against` citing code files, `status`).
+   `verified_date`, `verified_against` citing code files, `status`). Run
+   `kask/scripts/check-diagram-git-churn.sh` to detect every diagram whose
+   cited code paths have commits after `verified_date` or whose cited paths
+   no longer exist; re-verify each flagged diagram against live code before
+   bumping `verified_date`.
 3. If a diagram's subject was deleted, drop it and note the deletion in the
    registry (`kask/docs/DIAGRAMS_INDEX.md`).
 4. When a recomposed doc needs a diagram that does not yet exist, or an
@@ -222,9 +226,11 @@ these gates, by the Phase 3.5 decoupled examiner, and by the operator.
 Phase 0's tree count, Phase 4's structural verification, Phase 5's portal
 coverage and counts, and the Phase 6 mechanical gates are D.
 
-Run all 11 canonical scripts through one non-masking runner that writes a JSON
+Run all 12 canonical scripts through one non-masking runner that writes a JSON
 receipt (`/tmp/doc-update-phase6-env.json`) consumed by `lisp_eval` via
-`env_path` — never hand-type gate booleans or counts:
+`env_path` — never hand-type gate booleans or counts, and never skip slow
+citation scripts (skipping any required script sets `scripts_skipped > 0` and
+fails closed):
 
 - `kask/scripts/check-docs-count-gate.sh`
 - `kask/scripts/check-docs-frontmatter.sh`
@@ -232,44 +238,64 @@ receipt (`/tmp/doc-update-phase6-env.json`) consumed by `lisp_eval` via
 - `kask/scripts/check-docs-citation-drift.sh` (CI-wired `@sym` & shifted-region drift gate; subsumes the advisory `check-docs-citation-anchors.sh`)
 - `kask/scripts/check-code-docs-citations.sh` (CI-wired code→docs gate)
 - `kask/scripts/check-diagram-registry-parity.sh` (fences == records == index rows + per-ID `verified_date` parity)
+- `kask/scripts/check-diagram-git-churn.sh` (deterministic git-churn staleness check comparing `verified_date` against commits touching `verified_against` code paths)
 - `kask/scripts/check-mcp-readme-counts.sh`, `check-mcp-servers.sh`, `check-mcp-registration.sh`
 - `kask/scripts/check-d-seam-audit-ledger.sh`
 - `kask/scripts/check-template-contracts.sh`
 
-Emit the mechanical receipt into `/tmp/doc-update-phase6-env.json` (plus the
-relative-link sweep, portal-coverage count, deleted-surface hit count, and
-the Phase 3.5 examiner verdict `exemplar_ok`), then pass `env_path:
-"/tmp/doc-update-phase6-env.json"` to `lisp_eval`:
+Emit the mechanical receipt into `/tmp/doc-update-phase6-env.json` with:
+- runner totals (`scripts_required`, `scripts_run`, `scripts_skipped`, `scripts_failed`),
+- tool-derived scope coverage against the Phase 0 frozen scope list (`scope_files_total`, `scope_files_accounted`, `diataxis_files_total`, `diataxis_files_accounted`),
+- diagram git-churn count (`stale_diagrams` from `check-diagram-git-churn.sh --count-only`, scoped to the pass's docs root),
+- relative-link sweep (`broken_links`), deleted-surface hit count (`deleted_surface_hits`), portal-coverage count (`unlisted_readme_files`), and
+- the Phase 3.5 decoupled examiner verdict (`exemplar_ok`, scoped to the verbatim user request and Phase 0 scope list — never self-checked).
+
+Then pass `env_path: "/tmp/doc-update-phase6-env.json"` to `lisp_eval`:
 
 ```lisp
-(and (numberp scripts_failed) (= scripts_failed 0)
+(and (numberp scripts_required) (>= scripts_required 12)
+     (numberp scripts_run) (= scripts_run scripts_required)
+     (numberp scripts_skipped) (= scripts_skipped 0)
+     (numberp scripts_failed) (= scripts_failed 0)
+     (numberp scope_files_total) (> scope_files_total 0)
+     (numberp scope_files_accounted) (= scope_files_accounted scope_files_total)
+     (numberp diataxis_files_total) (>= diataxis_files_total 0) (<= diataxis_files_total scope_files_total)
+     (numberp diataxis_files_accounted) (= diataxis_files_accounted diataxis_files_total)
+     (numberp stale_diagrams) (= stale_diagrams 0)
      (numberp broken_links) (= broken_links 0)
      (numberp deleted_surface_hits) (= deleted_surface_hits 0)
      (numberp unlisted_readme_files) (= unlisted_readme_files 0)
      (eq exemplar_ok true))
 ```
 
-env (`env_path: "/tmp/doc-update-phase6-env.json"`): `{ "scripts_failed": <int from runner>, "broken_links": <int from link sweep>, "deleted_surface_hits": <int from rg sweep>, "unlisted_readme_files": <int from README sweep>, "exemplar_ok": <true|false from Phase 3.5 examiner> }`
+env (`env_path: "/tmp/doc-update-phase6-env.json"`): `{ "scripts_required": <int>, "scripts_run": <int>, "scripts_skipped": <int>, "scripts_failed": <int>, "scope_files_total": <int from Phase 0 find>, "scope_files_accounted": <int inspected/updated>, "diataxis_files_total": <int in Phase 0 scope>, "diataxis_files_accounted": <int diataxis inspected/updated>, "stale_diagrams": <int from check-diagram-git-churn.sh>, "broken_links": <int from link sweep>, "deleted_surface_hits": <int from rg sweep>, "unlisted_readme_files": <int from README sweep>, "exemplar_ok": <true|false from Phase 3.5 examiner> }`
 
 ```lisp-receipts
-{"gate":"phase-6-convergence","case":"all-green","env":{"scripts_failed":0,"broken_links":0,"deleted_surface_hits":0,"unlisted_readme_files":0,"exemplar_ok":true},"expected":true}
-{"gate":"phase-6-convergence","case":"script-failed","env":{"scripts_failed":1,"broken_links":0,"deleted_surface_hits":0,"unlisted_readme_files":0,"exemplar_ok":true},"expected":false}
-{"gate":"phase-6-convergence","case":"broken-link","env":{"scripts_failed":0,"broken_links":2,"deleted_surface_hits":0,"unlisted_readme_files":0,"exemplar_ok":true},"expected":false}
-{"gate":"phase-6-convergence","case":"deleted-surface-hit","env":{"scripts_failed":0,"broken_links":0,"deleted_surface_hits":1,"unlisted_readme_files":0,"exemplar_ok":true},"expected":false}
-{"gate":"phase-6-convergence","case":"unlisted-readme-file","env":{"scripts_failed":0,"broken_links":0,"deleted_surface_hits":0,"unlisted_readme_files":3,"exemplar_ok":true},"expected":false}
-{"gate":"phase-6-convergence","case":"exemplar-check-failed","env":{"scripts_failed":0,"broken_links":0,"deleted_surface_hits":0,"unlisted_readme_files":0,"exemplar_ok":false},"expected":false}
-{"gate":"phase-6-convergence","case":"string-zero-rejected","env":{"scripts_failed":"0","broken_links":0,"deleted_surface_hits":0,"unlisted_readme_files":0,"exemplar_ok":true},"expected":false}
-{"gate":"phase-6-convergence","case":"null-gate-rejected","env":{"scripts_failed":0,"broken_links":null,"deleted_surface_hits":0,"unlisted_readme_files":0,"exemplar_ok":true},"expected":false}
+{"gate":"phase-6-convergence","case":"all-green","env":{"scripts_required":12,"scripts_run":12,"scripts_skipped":0,"scripts_failed":0,"scope_files_total":75,"scope_files_accounted":75,"diataxis_files_total":16,"diataxis_files_accounted":16,"stale_diagrams":0,"broken_links":0,"deleted_surface_hits":0,"unlisted_readme_files":0,"exemplar_ok":true},"expected":true}
+{"gate":"phase-6-convergence","case":"script-failed","env":{"scripts_required":12,"scripts_run":12,"scripts_skipped":0,"scripts_failed":1,"scope_files_total":75,"scope_files_accounted":75,"diataxis_files_total":16,"diataxis_files_accounted":16,"stale_diagrams":0,"broken_links":0,"deleted_surface_hits":0,"unlisted_readme_files":0,"exemplar_ok":true},"expected":false}
+{"gate":"phase-6-convergence","case":"script-skipped","env":{"scripts_required":12,"scripts_run":10,"scripts_skipped":2,"scripts_failed":0,"scope_files_total":75,"scope_files_accounted":75,"diataxis_files_total":16,"diataxis_files_accounted":16,"stale_diagrams":0,"broken_links":0,"deleted_surface_hits":0,"unlisted_readme_files":0,"exemplar_ok":true},"expected":false}
+{"gate":"phase-6-convergence","case":"under-required-scripts","env":{"scripts_required":1,"scripts_run":1,"scripts_skipped":0,"scripts_failed":0,"scope_files_total":75,"scope_files_accounted":75,"diataxis_files_total":16,"diataxis_files_accounted":16,"stale_diagrams":0,"broken_links":0,"deleted_surface_hits":0,"unlisted_readme_files":0,"exemplar_ok":true},"expected":false}
+{"gate":"phase-6-convergence","case":"partial-scope","env":{"scripts_required":12,"scripts_run":12,"scripts_skipped":0,"scripts_failed":0,"scope_files_total":75,"scope_files_accounted":6,"diataxis_files_total":16,"diataxis_files_accounted":16,"stale_diagrams":0,"broken_links":0,"deleted_surface_hits":0,"unlisted_readme_files":0,"exemplar_ok":true},"expected":false}
+{"gate":"phase-6-convergence","case":"diataxis-exceeds-scope","env":{"scripts_required":12,"scripts_run":12,"scripts_skipped":0,"scripts_failed":0,"scope_files_total":10,"scope_files_accounted":10,"diataxis_files_total":16,"diataxis_files_accounted":16,"stale_diagrams":0,"broken_links":0,"deleted_surface_hits":0,"unlisted_readme_files":0,"exemplar_ok":true},"expected":false}
+{"gate":"phase-6-convergence","case":"partial-diataxis","env":{"scripts_required":12,"scripts_run":12,"scripts_skipped":0,"scripts_failed":0,"scope_files_total":75,"scope_files_accounted":75,"diataxis_files_total":16,"diataxis_files_accounted":0,"stale_diagrams":0,"broken_links":0,"deleted_surface_hits":0,"unlisted_readme_files":0,"exemplar_ok":true},"expected":false}
+{"gate":"phase-6-convergence","case":"stale-diagram","env":{"scripts_required":12,"scripts_run":12,"scripts_skipped":0,"scripts_failed":0,"scope_files_total":75,"scope_files_accounted":75,"diataxis_files_total":16,"diataxis_files_accounted":16,"stale_diagrams":53,"broken_links":0,"deleted_surface_hits":0,"unlisted_readme_files":0,"exemplar_ok":true},"expected":false}
+{"gate":"phase-6-convergence","case":"broken-link","env":{"scripts_required":12,"scripts_run":12,"scripts_skipped":0,"scripts_failed":0,"scope_files_total":75,"scope_files_accounted":75,"diataxis_files_total":16,"diataxis_files_accounted":16,"stale_diagrams":0,"broken_links":2,"deleted_surface_hits":0,"unlisted_readme_files":0,"exemplar_ok":true},"expected":false}
+{"gate":"phase-6-convergence","case":"deleted-surface-hit","env":{"scripts_required":12,"scripts_run":12,"scripts_skipped":0,"scripts_failed":0,"scope_files_total":75,"scope_files_accounted":75,"diataxis_files_total":16,"diataxis_files_accounted":16,"stale_diagrams":0,"broken_links":0,"deleted_surface_hits":1,"unlisted_readme_files":0,"exemplar_ok":true},"expected":false}
+{"gate":"phase-6-convergence","case":"unlisted-readme-file","env":{"scripts_required":12,"scripts_run":12,"scripts_skipped":0,"scripts_failed":0,"scope_files_total":75,"scope_files_accounted":75,"diataxis_files_total":16,"diataxis_files_accounted":16,"stale_diagrams":0,"broken_links":0,"deleted_surface_hits":0,"unlisted_readme_files":3,"exemplar_ok":true},"expected":false}
+{"gate":"phase-6-convergence","case":"exemplar-check-failed","env":{"scripts_required":12,"scripts_run":12,"scripts_skipped":0,"scripts_failed":0,"scope_files_total":75,"scope_files_accounted":75,"diataxis_files_total":16,"diataxis_files_accounted":16,"stale_diagrams":0,"broken_links":0,"deleted_surface_hits":0,"unlisted_readme_files":0,"exemplar_ok":false},"expected":false}
+{"gate":"phase-6-convergence","case":"string-zero-rejected","env":{"scripts_required":12,"scripts_run":12,"scripts_skipped":0,"scripts_failed":"0","scope_files_total":75,"scope_files_accounted":75,"diataxis_files_total":16,"diataxis_files_accounted":16,"stale_diagrams":0,"broken_links":0,"deleted_surface_hits":0,"unlisted_readme_files":0,"exemplar_ok":true},"expected":false}
+{"gate":"phase-6-convergence","case":"null-gate-rejected","env":{"scripts_required":12,"scripts_run":12,"scripts_skipped":0,"scripts_failed":0,"scope_files_total":75,"scope_files_accounted":75,"diataxis_files_total":16,"diataxis_files_accounted":16,"stale_diagrams":0,"broken_links":null,"deleted_surface_hits":0,"unlisted_readme_files":0,"exemplar_ok":true},"expected":false}
 ```
 
-**Bounded PDCA Act (`kata-improvement` `KI-3`):** Log each cycle (`Plan` focus obstacle + prediction → `Do` edits → decoupled `Check` D+P results → `KI-3` verdict). For multi-slice passes, `KI-3` tracks progress against the full goal (`kanban_goal_create`), never a narrowed slice. If convergence is `false`, re-enter the failing phase for the next cycle (max **3 cycles** per slice). On `stop_bound`, stop and report every remaining failure honestly rather than iterating indefinitely.
+**Bounded PDCA Act (`kata-improvement` `KI-3`):** Log each cycle (`Plan` focus obstacle + prediction → `Do` edits → decoupled `Check` D+P results → `KI-3` verdict). For multi-slice passes, `KI-3` tracks progress against the full goal (`kanban_goal_create`), never a narrowed slice. If any required script is skipped or any gate fails, `phase-6-convergence` is `false` — record an explicit `unverified` or `partial` verdict rather than `target_attained` and re-enter the failing phase for the next cycle (max **3 cycles** per slice). On `stop_bound`, stop and report every remaining failure honestly rather than iterating indefinitely.
 
 ## Regression case
 
 All receipts evaluated live by `kask/scripts/check-skill-lisp-forms.sh`:
 
 - `DU-1`: Phase 0 triage cap (`<80`) and zero successorless folds.
-- `phase-6-convergence`: `scripts_failed == 0`, `broken_links == 0`, `deleted_surface_hits == 0`, `unlisted_readme_files == 0`, and `exemplar_ok == true` → `true`; any nonzero count, false examiner verdict, string-typed number, or null → `false`.
+- `phase-6-convergence`: `scripts_run == scripts_required > 0`, `scripts_skipped == 0`, `scripts_failed == 0`, `scope_files_accounted == scope_files_total > 0`, `diataxis_files_accounted == diataxis_files_total`, `stale_diagrams == 0`, `broken_links == 0`, `deleted_surface_hits == 0`, `unlisted_readme_files == 0`, and `exemplar_ok == true` → `true`; any skipped or failed script, partial scope or diataxis coverage, stale diagram, nonzero link/surface/README count, false examiner verdict, string-typed number, or null → `false`.
+- `bash kask/scripts/check-diagram-git-churn-selftest.sh`: verifies the diagram git-churn gate passes fresh/re-verified diagrams, fails on post-verification code churn or missing `verified_against` paths, and ignores the `DIAG-<AREA>-<NNN>` format placeholder.
 
 The skill's forms are executed at use time, never anchored in code.
 

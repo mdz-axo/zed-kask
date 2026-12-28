@@ -1710,6 +1710,7 @@ fn drawn_alike(a: &Row, b: &Row) -> bool {
         tiles.first().map_or(0, |(_, hash)| *hash)
     }
     a.part.scene.paint_operations.len() == b.part.scene.paint_operations.len()
+        && a.part.scene.animations.len() == b.part.scene.animations.len()
         && a.overlay.len() == b.overlay.len()
         && hash(a) == hash(b)
 }
@@ -2834,9 +2835,7 @@ pub(crate) fn end_paint_rows(window: &mut Window, cx: &mut App, id: Option<&Glob
                 .map(|(_, row)| Row::whole_part(row).scene)
                 .collect();
             drop(record);
-            for scene in kept {
-                paint::draw_into_frame(window, &scene.paint_operations, frame.translation);
-            }
+            paint::draw_into_frame(window, kept.iter().map(Rc::as_ref), frame.translation);
         }
         clear_rows(window, id, &frame);
         policy::defer_unbaked(window, id);
@@ -2874,6 +2873,16 @@ pub(crate) fn end_paint_rows(window: &mut Window, cx: &mut App, id: Option<&Glob
         .scene
         .as_mut()
         .map(|scene| mem::take(&mut scene.paint_operations))
+        .unwrap_or_default();
+    let paint_animations = paint
+        .scene
+        .as_mut()
+        .map(|scene| {
+            scene
+                .source_animations
+                .take()
+                .unwrap_or_else(|| mem::take(&mut scene.animations))
+        })
         .unwrap_or_default();
     let rendered_operations = operations.len();
 
@@ -2938,9 +2947,20 @@ pub(crate) fn end_paint_rows(window: &mut Window, cx: &mut App, id: Option<&Glob
             .iter_mut()
             .map(|operation| mem::replace(operation, PaintOperation::EndLayer))
             .collect();
+        let mut row_animations = Vec::new();
         for operation in &mut row_operations {
             match operation {
-                PaintOperation::Primitive(primitive) => move_primitive(primitive, to_content),
+                PaintOperation::Primitive(primitive) => {
+                    if let Primitive::MonochromeSprite(sprite) = primitive
+                        && let Some(animation) = paint_animations.get(sprite.animation.0 as usize)
+                    {
+                        sprite.animation = crate::SpriteAnimationId(row_animations.len() as u32);
+                        row_animations.push(crate::fast::layers::scene::translate_animation(
+                            *animation, to_content,
+                        ));
+                    }
+                    move_primitive(primitive, to_content);
+                }
                 PaintOperation::StartLayer(bounds) => bounds.origin = bounds.origin + to_content,
                 PaintOperation::EndLayer => {}
                 PaintOperation::FastRoundedClip(clip) => *clip = clip.translated(to_content),
@@ -2958,6 +2978,7 @@ pub(crate) fn end_paint_rows(window: &mut Window, cx: &mut App, id: Option<&Glob
                 Some((tiles, overlay)) => {
                     let mut whole = Scene::default();
                     whole.paint_operations = row_operations;
+                    whole.animations = row_animations.clone();
                     (tiles, Rc::from(overlay), Some(Rc::new(whole)))
                 }
                 None => (row_operations, Rc::from([]), None),
@@ -2965,6 +2986,7 @@ pub(crate) fn end_paint_rows(window: &mut Window, cx: &mut App, id: Option<&Glob
         let (tile_hashes, reach) = part_tile_hashes(&row_operations, paint::TILE_SIZE);
         let mut scene = Scene::default();
         scene.paint_operations = row_operations;
+        scene.animations = row_animations;
         let (prepaint, hitboxes, layout_keys, layout_states, read, prepaint_writes) =
             match row_prepaints.iter_mut().rev().find(|p| p.row == span.row) {
                 Some(prepainted) => {

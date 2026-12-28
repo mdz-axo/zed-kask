@@ -1446,6 +1446,8 @@ mod tests {
             "read_file",
             "rename_symbol",
             "thinking",
+            // Tool-less quarantined extractor over opaque ValueStore handles; bounded by turn bit budget.
+            "quarantined_extract",
             // Deterministic planner over an unfolded plan; no permission checks.
             "unfold_plan",
             // streaming_edit_file uses "edit_file" for permission lookups,

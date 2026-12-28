@@ -257,7 +257,20 @@ impl AgentTool for MovePathTool {
 
             if kask_source_path.is_some() || kask_destination_path.is_some() {
                 // zed-kask: D28 — move involving Kask visible artifacts directory.
-                let source = if let Some(path) = kask_source_path.or(global_source_path) {
+                // GI-219: if the requested Kask source path itself is a symlink,
+                // move the symlink rather than its canonicalized target.
+                let source = if let Some(path) = kask_source_path {
+                    let expanded_raw =
+                        super::tool_permissions::expand_home_prefix(Path::new(&input.source_path))
+                            .unwrap_or_else(|| std::path::PathBuf::from(&input.source_path));
+                    if std::fs::symlink_metadata(&expanded_raw)
+                        .is_ok_and(|meta| meta.file_type().is_symlink())
+                    {
+                        expanded_raw
+                    } else {
+                        path
+                    }
+                } else if let Some(path) = global_source_path {
                     path
                 } else {
                     project.read_with(cx, |project, cx| {

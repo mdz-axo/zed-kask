@@ -103,6 +103,15 @@ where
 #[macro_export]
 macro_rules! tool_surface_pin {
     ($router:expr, $router_name:literal, $expected:literal, $test_name:ident $(,)?) => {
+        $crate::tool_surface_pin!(
+            $router,
+            $router_name,
+            $expected,
+            $test_name,
+            except: [],
+        );
+    };
+    ($router:expr, $router_name:literal, $expected:literal, $test_name:ident, except: [$($except:literal),* $(,)?] $(,)?) => {
         #[test]
         fn $test_name() {
             let n = $router.list_all().len();
@@ -184,6 +193,14 @@ macro_rules! tool_surface_pin {
         fn no_boolean_schema_positions_in_live_router() {
             $crate::__assert_no_boolean_schema_positions(&$router.list_all());
         }
+
+        /// Every registered tool's live input schema must reject unknown
+        /// arguments (`additionalProperties: false`), except explicitly listed
+        /// zero-argument tools.
+        #[test]
+        fn every_tool_schema_is_closed_to_unknown_arguments() {
+            $crate::__assert_closed_schemas(&$router.list_all(), &[$($except),*]);
+        }
     };
 }
 
@@ -191,13 +208,13 @@ macro_rules! tool_surface_pin {
 /// mapping table — the P5.4 scaffold every `ontology.rs` repeats
 /// (the `tool_surface_pin!` precedent).
 ///
-/// Eight servers carry the same invariant code: the `tool_to_dual_axis`
+/// Every built-in server carries the same invariant code: the `tool_to_dual_axis`
 /// combinator, the `annotate` stamp, and the both-directions totality
 /// test. Repeating it per server formed ~19 duplication clusters
 /// (measured by the ratchet after the A-3 rollout) — this macro collapses
 /// them to one definition. Each server keeps only what is genuinely
 /// its own: the two mapping tables (`tool_to_pko`, `tool_to_dc`) and
-/// the tool-name predicate for the reverse scan.
+/// the tool-name prefixes for the reverse scan.
 ///
 /// Emits, at the invocation site (the server's `ontology` module):
 /// - `tool_to_dual_axis` — the both-axes combinator (a caller never
@@ -216,11 +233,10 @@ macro_rules! tool_surface_pin {
 /// module-local `include!` of the generated list, or a re-export via
 /// `use super::*`).
 ///
-/// `$predicate` is a **function path** taking a `&str` (a quoted
-/// chunk from this file) and returning `bool` — e.g. a closure-like
-/// helper or a plain `fn(&str) -> bool` defined in the invoking
-/// module. A path, never an expression — the same macro-hygiene rule
-/// as `mcp_server!`'s annotate override.
+/// `$prefixes` is a `&[&str]` slice of tool-name prefixes used by the
+/// generated `is_tool_name` reverse-scan predicate over `src/ontology.rs`;
+/// `$extra_rejects` is a `&[&str]` slice of non-tool quoted literals in
+/// that file to exclude (pass `&[]` when there are none).
 ///
 /// `$pko_ty` and `$dc_ty` are the concept types (`PkoConcept`,
 /// `DcConcept` — both `&'static str` aliases from
@@ -552,6 +568,24 @@ pub fn __assert_no_boolean_schema_positions(tools: &[rmcp::model::Tool]) {
         assert!(
             violations.is_empty(),
             "{} live schema contains bare-boolean positions: {violations:?}",
+            tool.name
+        );
+    }
+}
+
+/// Shared assertion backing `tool_surface_pin!`'s
+/// `every_tool_schema_is_closed_to_unknown_arguments` test.
+#[doc(hidden)]
+pub fn __assert_closed_schemas(tools: &[rmcp::model::Tool], except: &[&str]) {
+    for tool in tools {
+        if except.contains(&tool.name.as_ref()) {
+            continue;
+        }
+        let schema = serde_json::to_value(&tool.input_schema).expect("router schema serializes");
+        assert_eq!(
+            schema["additionalProperties"],
+            serde_json::json!(false),
+            "{} must refuse unknown arguments in its schema",
             tool.name
         );
     }

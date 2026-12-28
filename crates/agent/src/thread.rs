@@ -5,9 +5,10 @@ use crate::{
     FindReferencesTool, GetCodeActionsTool, GoToDefinitionTool, GoalCloseTool, GoalCorrectTool,
     GrepTool, InjectedContextMessage, LeanCheckTool, LispEvalTool, ListAgentsAndModelsTool,
     ListDirectoryTool, ListMcpToolsTool, MovePathTool, OntoAnchorTool, ProjectSnapshot,
-    ReadFileTool, RenameTool, RenderTemplateTool, SandboxedTerminalTool, SpawnAgentTool,
-    SystemPromptTemplate, Template, Templates, TerminalTool, ToolPermissionDecision,
-    UnfoldPlanTool, WebSearchTool, WriteFileTool, decide_permission_from_settings,
+    QuarantinedExtractTool, ReadFileTool, RenameTool, RenderTemplateTool, SandboxedTerminalTool,
+    SpawnAgentTool, SystemPromptTemplate, Template, Templates, TerminalTool,
+    ToolPermissionDecision, UnfoldPlanTool, WebSearchTool, WriteFileTool,
+    decide_permission_from_settings,
 };
 use acp_thread::{AgentModelId, ClientUserMessageId, MentionUri, ProcessOutput};
 use action_log::ActionLog;
@@ -2603,7 +2604,25 @@ impl Thread {
         if db_thread.private_inference_marked {
             kask.set_private_inference(true);
         }
+        // GI-084: restore the full provenance map, then deterministically set
+        // `latest_provenance` from the last user turn in transcript order rather
+        // than `HashMap::values().last()`'s arbitrary iteration order.
+        let latest_restored_provenance =
+            db_thread
+                .messages
+                .iter()
+                .rev()
+                .find_map(|message| match message.as_ref() {
+                    Message::User(user) => db_thread
+                        .request_provenance
+                        .get(&user.id)
+                        .map(|prov| (user.id.clone(), prov.clone())),
+                    _ => None,
+                });
         kask.restore_request_provenance(db_thread.request_provenance);
+        if let Some((latest_id, latest_prov)) = latest_restored_provenance {
+            kask.record_request_provenance(Some(&latest_id), latest_prov);
+        }
         kask.set_private_history_seen(db_thread.private_history_seen);
         rehydrate_spillover_vault_from_db_messages(&kask, &db_thread.messages);
         let model = if kask.is_private_inference() {
@@ -3435,6 +3454,7 @@ impl Thread {
         self.add_tool(LispEvalTool);
         self.add_tool(LeanCheckTool::new(self.project.clone()));
         self.add_tool(OntoAnchorTool);
+        self.add_tool(QuarantinedExtractTool);
         self.add_tool(RenderTemplateTool);
         self.add_tool(UnfoldPlanTool);
 
@@ -4652,12 +4672,14 @@ impl Thread {
         let title_missing = this.read_with(cx, |this, _| this.title.is_none())?;
         let auto_generate_titles =
             cx.update(|cx| AgentSettings::get_global(cx).auto_generate_thread_titles);
+        let project = this.read_with(cx, |this, _| this.project.clone())?;
         let turn_hooks = this.read_with(cx, |this, _| this.kask.turn_hooks().clone())?;
         let mut injected_messages = Vec::new();
         {
             let mut hook_context = crate::turn_hooks::ModelRequestContext {
                 thread_id,
                 agent_id: &agent_id,
+                project: &project,
                 user_prompt: &user_prompt,
                 private_context,
                 compact_profile,
@@ -5989,12 +6011,38 @@ impl Thread {
         // Pre-execution schema validation & bounded syntactic repair: every
         // complete tool invocation is validated against `tool.input_schema()`
         // BEFORE `run_tool` executes the tool or sets `InProgress`.
+        // When the N1 IFC provenance prototype is active for `terminal`,
+        // `input` may carry `{"$ifc_value": id}` reference objects in place of
+        // string fields; validate against the resolved form while keeping the
+        // original `input` so `run_tool`'s transform still records narrowed
+        // provenance at dispatch.
+        let prototype_terminal_validation =
+            self.kask.ifc_provenance_prototype() && tool_use.name.as_ref() == "terminal";
+        let validation_input = if prototype_terminal_validation {
+            let store = self.kask.ifc_value_store_snapshot();
+            crate::ifc_provenance_prototype::resolve_terminal_input(&input, &store).0
+        } else {
+            input.clone()
+        };
         match crate::tool_input_validation::validate_and_repair_tool_input(
             tool_use.name.as_ref(),
             &tool.input_schema(),
-            input.clone(),
+            validation_input,
         ) {
-            Ok(repaired) => {
+            Ok(mut repaired) => {
+                if prototype_terminal_validation
+                    && let (Some(orig_obj), Some(rep_obj)) =
+                        (input.as_object(), repaired.as_object_mut())
+                {
+                    for (key, orig_val) in orig_obj {
+                        if orig_val
+                            .as_object()
+                            .is_some_and(|obj| obj.contains_key("$ifc_value"))
+                        {
+                            rep_obj.insert(key.clone(), orig_val.clone());
+                        }
+                    }
+                }
                 input = repaired;
             }
             Err(validation_error) => {
@@ -6157,6 +6205,27 @@ impl Thread {
         self.kask
             .ifc_attach_tool_origin(tool_use.id.clone(), origin);
         self.kask.ifc_attach_tool_result(tool_use.id.clone(), mark);
+
+        // Live 2D confidentiality sensitivity propagation for local file reads
+        // and blind OS-pipe terminal commands touching secret paths.
+        if matches!(
+            tool_use.name.as_ref(),
+            "read_file" | "copy_path" | "move_path"
+        ) && let language_model::LanguageModelToolUseInput::Json(input) = &tool_use.input
+            && let Some(path) = input
+                .get("path")
+                .or_else(|| input.get("source_path"))
+                .and_then(|v| v.as_str())
+        {
+            let sensitivity = hkask_types::ifc::SensitivityLabel::for_path(Path::new(path));
+            self.kask.ifc_join_turn_sensitivity(sensitivity);
+        } else if tool_use.name.as_ref() == "terminal"
+            && let language_model::LanguageModelToolUseInput::Json(input) = &tool_use.input
+            && let Some(command) = input.get("command").and_then(|v| v.as_str())
+        {
+            let sensitivity = hkask_types::ifc::SensitivityLabel::for_shell_command(command);
+            self.kask.ifc_join_turn_sensitivity(sensitivity);
+        }
     }
 
     fn run_tool(
@@ -6284,6 +6353,11 @@ impl Thread {
             hkask_types::ifc::clear_call_context(&ifc_caller);
         }
         tool_event_stream.set_ifc_context(ifc_context.enabled.then_some(ifc_context.clone()));
+        tool_event_stream.set_ifc_enforcement(ifc_context.enabled.then(|| IfcPermissionHandle {
+            sensitivity: self.kask.ifc_turn_sensitivity(),
+            rollout: ifc_sink_rollout_from_settings(cx),
+            denial_ledger: self.kask.ifc_denial_ledger_handle(),
+        }));
         let prototype_terminal =
             self.kask.ifc_provenance_prototype() && tool_name.as_ref() == "terminal";
         if is_builtin_tool
@@ -6359,15 +6433,21 @@ impl Thread {
             let gate_stream = tool_event_stream.clone();
             let tool_name_for_gate = tool_name.to_string();
             let tool_use_id_for_gate = tool_use_id.to_string();
-            let input_for_gate = input_for_tracking.clone();
             let barrier = self.kask.elicitation_barrier();
             cx.spawn(async move |_this, cx| {
+                // Wait for the complete final JSON input before authorizing so
+                // streaming tool calls cannot fail on an incomplete first chunk
+                // or diverge between the authorized path and the executed input.
+                let final_input = match tool_input.recv().await {
+                    Ok(value) => value,
+                    Err(error) => return Err(AgentToolOutput::from(error)),
+                };
                 let permit = match crate::delegation_runtime::authorize_tool_action(
                     thread,
                     runtime,
                     tool_name_for_gate.clone(),
                     tool_use_id_for_gate.clone(),
-                    input_for_gate,
+                    final_input.clone(),
                     roots,
                     gate_stream,
                     cx,
@@ -6384,7 +6464,7 @@ impl Thread {
                     barrier.wait_while_held().await;
                 }
                 let result = cx
-                    .update(|cx| tool.run(tool_input, tool_event_stream, cx))
+                    .update(|cx| tool.run(ToolInput::ready(final_input), tool_event_stream, cx))
                     .await;
                 let (is_error, raw_output) = match &result {
                     Ok(output) => (false, output.raw_output.clone()),
@@ -7450,6 +7530,18 @@ impl Thread {
         self.subagent_context.as_ref()?.approved_delegation.as_ref()
     }
 
+    pub(crate) fn restore_delegation_session_settings(
+        &mut self,
+        memory_isolated: bool,
+        prompt_variant: crate::harness_profile::PromptVariant,
+    ) {
+        self.memory_isolated = memory_isolated;
+        if self.prompt_variant != prompt_variant {
+            self.prompt_variant = prompt_variant;
+            self.kask.bust_system_prompt_cache();
+        }
+    }
+
     pub(crate) fn set_approved_delegation(
         &mut self,
         delegation: hkask_kata_kanban::ApprovedDelegation,
@@ -7674,12 +7766,12 @@ impl Thread {
         // every render when the open-file set is stable.
         let open_paths = self.collect_open_file_paths(cx);
         let mentioned_paths = self.collect_mentioned_paths();
-        let filter_digest = filter_inputs_digest(&open_paths, &mentioned_paths);
+        let context = self.project_context.read(cx);
+        let filter_digest = filter_inputs_digest(context, &open_paths, &mentioned_paths);
         let filtered_project_context =
             if let Some(cached) = self.kask.cached_filtered_context(&filter_digest) {
                 cached.clone()
             } else {
-                let context = self.project_context.read(cx);
                 let all_paths: Vec<&str> = open_paths
                     .iter()
                     .map(|s| s.as_str())
@@ -7973,14 +8065,12 @@ impl Thread {
         Some(end_index)
     }
 
-    fn compaction_model(&self, cx: &App) -> Result<LanguageModel> {
-        // zed-kask: D100 (Seam A) — a privacy-marked thread compacts only
-        // on its own local model: the classifier model is a cloud setting
-        // by default, so it is refused wholesale; the thread's own —
-        // gate-enforced local — model is the only compaction model a marked
-        // thread may use (the falsifier is any private-thread content
-        // reaching a public provider, and compaction dispatches thread
-        // content).
+    /// Resolve the non-thinking classifier model for host auxiliary tasks
+    /// (compaction, `quarantined_extract`):
+    /// - Privacy-marked threads (D100): use only the thread's admitted local model.
+    /// - Public threads: use `kask.models.classifier_model` (defaulting to
+    ///   `settings::DEFAULT_CLASSIFIER_MODEL`), never the thread's chat model.
+    pub(crate) fn classifier_model_for_non_thinking_task(&self, cx: &App) -> Result<LanguageModel> {
         if self.kask.is_private_inference() {
             return self
                 .model()
@@ -7988,15 +8078,15 @@ impl Thread {
                 .cloned()
                 .ok_or_else(|| anyhow!(NoModelConfiguredError));
         }
-        // zed-kask: the compaction model is the classifier model from
-        // Settings > Kask > Models, never the thread model. The thread model
-        // may not allow thinking to be turned off, and the operator should
-        // not have to reason about thinking settings to compact.
         let Some(qualified) = classifier_model_setting(cx) else {
             return Err(CompactionClassifierNotConfigured.into());
         };
         resolve_classifier_model(cx, &qualified)
             .ok_or_else(|| CompactionClassifierUnavailable { model: qualified }.into())
+    }
+
+    fn compaction_model(&self, cx: &App) -> Result<LanguageModel> {
+        self.classifier_model_for_non_thinking_task(cx)
     }
 
     fn build_compaction_request(
@@ -8381,12 +8471,20 @@ fn set_cache_breakpoints(messages: &mut [LanguageModelRequestMessage]) {
 /// in upstream Zed.
 ///
 /// Glob matching uses `globset` for correctness with patterns like `**/*.rs`.
-/// Compute a cheap SHA-256 digest of the conditional-rules filtering
-/// inputs (open-file paths + mentioned paths). Used to avoid re-cloning
-/// and re-filtering `ProjectContext` when the inputs haven't changed.
-fn filter_inputs_digest(open_paths: &[String], mentioned_paths: &[String]) -> [u8; 32] {
+/// Compute a SHA-256 digest of the filtering inputs (current `ProjectContext`,
+/// open-file paths, and mentioned paths). Including `context` ensures mid-session
+/// rule, skill, or worktree updates invalidate the cached filtered context.
+fn filter_inputs_digest(
+    context: &ProjectContext,
+    open_paths: &[String],
+    mentioned_paths: &[String],
+) -> [u8; 32] {
     let mut hasher = Sha256::new();
-    hasher.update(b"open_paths:");
+    hasher.update(b"project_context:");
+    if let Ok(encoded) = serde_json::to_vec(context) {
+        hasher.update(&encoded);
+    }
+    hasher.update(b"\nopen_paths:");
     for path in open_paths {
         hasher.update(path.as_bytes());
         hasher.update(b"\n");
@@ -9891,6 +9989,9 @@ pub struct ToolCallEventStream {
     /// permission layer can emit observe records without reading the leased
     /// Thread (same capture discipline as `calling_actor` / D68).
     ifc_context: Option<hkask_types::ifc::IfcCallContext>,
+    /// Turn sensitivity, per-sink rollout config, and shared session denial
+    /// ledger captured at dispatch for tool-permission IFC enforcement.
+    ifc_enforcement: Option<IfcPermissionHandle>,
     elicitation_barrier: crate::kask_thread_state::ElicitationHoldBarrier,
     pending_elicitation_reservation: std::sync::Arc<
         std::sync::Mutex<Option<crate::kask_thread_state::PendingElicitationReservation>>,
@@ -10030,6 +10131,42 @@ fn ifc_provenance_prototype_from_settings(cx: &App) -> bool {
                 .ifc_provenance_prototype
         })
         .unwrap_or(false)
+}
+
+/// Turn sensitivity, rollout config, and session denial ledger captured at
+/// dispatch for tool-permission IFC checks.
+#[derive(Clone)]
+pub(crate) struct IfcPermissionHandle {
+    pub(crate) sensitivity: hkask_types::ifc::SensitivityLabel,
+    pub(crate) rollout: hkask_types::ifc::SinkRolloutConfig,
+    pub(crate) denial_ledger: Rc<RefCell<hkask_types::ifc::DenialLedger>>,
+}
+
+/// Read `kask.security.ifc_sink_rollout` from merged settings. Missing or
+/// unconfigured sinks default to `Observe`.
+fn ifc_sink_rollout_from_settings(cx: &App) -> hkask_types::ifc::SinkRolloutConfig {
+    let Some(entries) = cx
+        .try_global::<settings::SettingsStore>()
+        .and_then(|store| {
+            store
+                .merged_settings()
+                .kask
+                .as_ref()?
+                .security
+                .as_ref()?
+                .ifc_sink_rollout
+                .clone()
+        })
+    else {
+        return hkask_types::ifc::SinkRolloutConfig::default();
+    };
+    let (config, warnings) = hkask_types::ifc::SinkRolloutConfig::parse_entries(
+        entries.iter().map(|(k, v)| (k.as_str(), v.as_str())),
+    );
+    for warning in warnings {
+        log::warn!("{warning}");
+    }
+    config
 }
 
 impl ToolCallEventStream {
@@ -10176,6 +10313,7 @@ impl ToolCallEventStream {
             calling_agent_id,
             calling_provenance,
             ifc_context: None,
+            ifc_enforcement: None,
             elicitation_barrier: crate::kask_thread_state::ElicitationHoldBarrier::new(),
             pending_elicitation_reservation: std::sync::Arc::new(std::sync::Mutex::new(None)),
             spillover_vault: hkask_condenser::spillover::SpilloverVault::new(),
@@ -10194,10 +10332,18 @@ impl ToolCallEventStream {
         self.ifc_context = context;
     }
 
+    pub(crate) fn set_ifc_enforcement(&mut self, handle: Option<IfcPermissionHandle>) {
+        self.ifc_enforcement = handle;
+    }
+
     /// S1 Phase 1: the IFC context captured at dispatch, for the tool
     /// permission layer's observe records. `None` when the flag is off.
     pub fn ifc_context(&self) -> Option<&hkask_types::ifc::IfcCallContext> {
         self.ifc_context.as_ref()
+    }
+
+    pub(crate) fn ifc_enforcement(&self) -> Option<&IfcPermissionHandle> {
+        self.ifc_enforcement.as_ref()
     }
 
     pub(crate) fn set_spillover_vault(

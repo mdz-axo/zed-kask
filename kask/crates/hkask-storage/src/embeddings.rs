@@ -77,6 +77,7 @@ pub struct PassageRow {
     pub id: String,
     pub entity_ref: EntityRef,
     pub passage_text: Option<String>,
+    pub model: String,
 }
 /// KNN over-fetch factor for the model gate: each search fetches
 /// `limit × this` candidates so matching-model rows can still fill `limit`
@@ -850,12 +851,14 @@ impl EmbeddingStore {
             .pool
             .get()
             .map_err(|e| InfrastructureError::database(e.to_string()))?;
-        let mut stmt = conn.prepare("SELECT id, entity_ref, passage_text FROM embeddings")?;
+        let mut stmt =
+            conn.prepare("SELECT id, entity_ref, passage_text, model FROM embeddings")?;
         let rows = stmt.query_map([], |row| {
             Ok(PassageRow {
                 id: row.get(0)?,
                 entity_ref: row.get(1)?,
                 passage_text: row.get(2)?,
+                model: row.get(3)?,
             })
         })?;
         let mut out = Vec::new();

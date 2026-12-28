@@ -282,6 +282,14 @@ impl AssertionsService {
                 }
                 if let Some(arr) = assertions {
                     for assertion in arr {
+                        if !assertion.is_object() {
+                            tracing::warn!(
+                                target: "hkask.mcp.docproc.assertions",
+                                entity = %entity_ref,
+                                "skipping non-object assertion row from LLM output"
+                            );
+                            continue;
+                        }
                         let subject = assertion
                             .get("subject")
                             .and_then(|v| v.as_str())

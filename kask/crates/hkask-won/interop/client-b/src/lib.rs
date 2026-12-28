@@ -267,14 +267,20 @@ fn check_settlement(tx: &Transaction, row: &str, ctx: &SettlementContext) -> Res
     if signers != sorted_signers {
         bail!("signature order");
     }
-    let mut expected_pair = match row {
-        "satisfied" => vec![ctx.submitter_pub, ctx.evaluator_pub],
-        "rejected" => vec![ctx.offeror_pub, ctx.evaluator_pub],
-        "timeout" => vec![ctx.offeror_pub, ctx.submitter_pub],
+    let allowed_pairs: Vec<Vec<BtcPublicKey>> = match row {
+        "satisfied" => vec![
+            vec![ctx.submitter_pub, ctx.evaluator_pub],
+            vec![ctx.offeror_pub, ctx.submitter_pub],
+        ],
+        "rejected" => vec![vec![ctx.offeror_pub, ctx.evaluator_pub]],
+        "timeout" => vec![vec![ctx.offeror_pub, ctx.submitter_pub]],
         _ => bail!("unknown row"),
     };
-    expected_pair.sort_by_key(|key| key.to_bytes());
-    if signers != expected_pair {
+    let matches_any = allowed_pairs.into_iter().any(|mut pair| {
+        pair.sort_by_key(|key| key.to_bytes());
+        signers == pair
+    });
+    if !matches_any {
         bail!("wrong signer set");
     }
     Ok(())
@@ -825,13 +831,19 @@ pub fn verify(dir: &Path) -> Result<()> {
         )?
         .require_network(network)?,
     };
+    let funding_vout: u32 = commit_content["funding"]["output"]
+        .as_u64()
+        .map(u32::try_from)
+        .transpose()
+        .context("funding output index overflows u32")?
+        .unwrap_or(0);
     let ctx = SettlementContext {
         outpoint: OutPoint {
             txid: txset["funding_txid"]
                 .as_str()
                 .context("required value")?
                 .parse()?,
-            vout: 0,
+            vout: funding_vout,
         },
         witness_script,
         sorted_pubkeys,
@@ -866,10 +878,14 @@ pub fn verify(dir: &Path) -> Result<()> {
             {
                 bail!("funding txid");
             }
-            if funding_tx.output[0].value != Amount::from_sat(ctx.escrow_total) {
+            let funding_output = funding_tx
+                .output
+                .get(funding_vout as usize)
+                .context("funding output index out of bounds")?;
+            if funding_output.value != Amount::from_sat(ctx.escrow_total) {
                 bail!("funding value");
             }
-            if funding_tx.output[0].script_pubkey != ctx.witness_script.to_p2wsh() {
+            if funding_output.script_pubkey != ctx.witness_script.to_p2wsh() {
                 bail!("funding script");
             }
             if commit_content["funding"]["ref"]

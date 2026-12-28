@@ -21,6 +21,13 @@ pub enum TerminalCommandValidation {
 }
 
 pub fn extract_commands(command: &str) -> Option<Vec<String>> {
+    extract_command_argvs(command)
+        .map(|argvs| argvs.into_iter().map(|argv| argv.join(" ")).collect())
+}
+
+/// Extract each simple command in `command` as its unquoted argv token list,
+/// preserving argument boundaries for quoted words containing spaces (`GI-159`).
+pub fn extract_command_argvs(command: &str) -> Option<Vec<Vec<String>>> {
     let reader = BufReader::new(command.as_bytes());
     let options = ParserOptions::default();
     let source_info = SourceInfo::default();
@@ -490,7 +497,10 @@ fn combine_validations(
     }
 }
 
-fn extract_commands_from_program(program: &ast::Program, commands: &mut Vec<String>) -> Option<()> {
+fn extract_commands_from_program(
+    program: &ast::Program,
+    commands: &mut Vec<Vec<String>>,
+) -> Option<()> {
     for complete_command in &program.complete_commands {
         extract_commands_from_compound_list(complete_command, commands)?;
     }
@@ -499,7 +509,7 @@ fn extract_commands_from_program(program: &ast::Program, commands: &mut Vec<Stri
 
 fn extract_commands_from_compound_list(
     compound_list: &ast::CompoundList,
-    commands: &mut Vec<String>,
+    commands: &mut Vec<Vec<String>>,
 ) -> Option<()> {
     for item in &compound_list.0 {
         extract_commands_from_and_or_list(&item.0, commands)?;
@@ -509,7 +519,7 @@ fn extract_commands_from_compound_list(
 
 fn extract_commands_from_and_or_list(
     and_or_list: &ast::AndOrList,
-    commands: &mut Vec<String>,
+    commands: &mut Vec<Vec<String>>,
 ) -> Option<()> {
     extract_commands_from_pipeline(&and_or_list.first, commands)?;
 
@@ -525,7 +535,7 @@ fn extract_commands_from_and_or_list(
 
 fn extract_commands_from_pipeline(
     pipeline: &ast::Pipeline,
-    commands: &mut Vec<String>,
+    commands: &mut Vec<Vec<String>>,
 ) -> Option<()> {
     for command in &pipeline.seq {
         extract_commands_from_command(command, commands)?;
@@ -533,7 +543,10 @@ fn extract_commands_from_pipeline(
     Some(())
 }
 
-fn extract_commands_from_command(command: &ast::Command, commands: &mut Vec<String>) -> Option<()> {
+fn extract_commands_from_command(
+    command: &ast::Command,
+    commands: &mut Vec<Vec<String>>,
+) -> Option<()> {
     match command {
         ast::Command::Simple(simple_command) => {
             extract_commands_from_simple_command(simple_command, commands)?;
@@ -570,13 +583,13 @@ fn extract_commands_from_command(command: &ast::Command, commands: &mut Vec<Stri
 }
 
 enum RedirectNormalization {
-    Normalized(String),
+    Normalized(Vec<String>),
     Skip,
 }
 
 fn extract_commands_from_simple_command(
     simple_command: &ast::SimpleCommand,
-    commands: &mut Vec<String>,
+    commands: &mut Vec<Vec<String>>,
 ) -> Option<()> {
     // Build a normalized command string from individual words, stripping shell
     // quotes so that security patterns match regardless of quoting style.
@@ -646,9 +659,8 @@ fn extract_commands_from_simple_command(
         return None;
     }
 
-    let command_str = words.join(" ");
-    if !command_str.is_empty() {
-        commands.push(command_str);
+    if !words.is_empty() {
+        commands.push(words);
     }
     commands.extend(redirects);
 
@@ -759,10 +771,10 @@ fn normalize_io_redirect(redirect: &ast::IoRedirect) -> Option<RedirectNormaliza
             if is_known_safe_redirect_target(&normalized) {
                 return Some(RedirectNormalization::Skip);
             }
-            Some(RedirectNormalization::Normalized(format!(
-                "{}{} {}",
-                fd_prefix, operator, normalized
-            )))
+            Some(RedirectNormalization::Normalized(vec![
+                format!("{fd_prefix}{operator}"),
+                normalized,
+            ]))
         }
         ast::IoRedirect::OutputAndError(word, append) => {
             let operator = if *append { "&>>" } else { "&>" };
@@ -770,10 +782,10 @@ fn normalize_io_redirect(redirect: &ast::IoRedirect) -> Option<RedirectNormaliza
             if is_known_safe_redirect_target(&normalized) {
                 return Some(RedirectNormalization::Skip);
             }
-            Some(RedirectNormalization::Normalized(format!(
-                "{} {}",
-                operator, normalized
-            )))
+            Some(RedirectNormalization::Normalized(vec![
+                operator.to_string(),
+                normalized,
+            ]))
         }
         ast::IoRedirect::HereDocument(_, _) | ast::IoRedirect::HereString(_, _) => {
             Some(RedirectNormalization::Skip)
@@ -783,7 +795,7 @@ fn normalize_io_redirect(redirect: &ast::IoRedirect) -> Option<RedirectNormaliza
 
 fn extract_commands_from_command_prefix(
     prefix: &ast::CommandPrefix,
-    commands: &mut Vec<String>,
+    commands: &mut Vec<Vec<String>>,
 ) -> Option<()> {
     for item in &prefix.0 {
         extract_commands_from_prefix_or_suffix_item(item, commands)?;
@@ -793,7 +805,7 @@ fn extract_commands_from_command_prefix(
 
 fn extract_commands_from_command_suffix(
     suffix: &ast::CommandSuffix,
-    commands: &mut Vec<String>,
+    commands: &mut Vec<Vec<String>>,
 ) -> Option<()> {
     for item in &suffix.0 {
         extract_commands_from_prefix_or_suffix_item(item, commands)?;
@@ -803,7 +815,7 @@ fn extract_commands_from_command_suffix(
 
 fn extract_commands_from_prefix_or_suffix_item(
     item: &ast::CommandPrefixOrSuffixItem,
-    commands: &mut Vec<String>,
+    commands: &mut Vec<Vec<String>>,
 ) -> Option<()> {
     match item {
         ast::CommandPrefixOrSuffixItem::IoRedirect(redirect) => {
@@ -824,7 +836,7 @@ fn extract_commands_from_prefix_or_suffix_item(
 
 fn extract_commands_from_io_redirect(
     redirect: &ast::IoRedirect,
-    commands: &mut Vec<String>,
+    commands: &mut Vec<Vec<String>>,
 ) -> Option<()> {
     match redirect {
         ast::IoRedirect::File(_fd, _kind, target) => match target {
@@ -853,7 +865,7 @@ fn extract_commands_from_io_redirect(
 
 fn extract_commands_from_assignment(
     assignment: &ast::Assignment,
-    commands: &mut Vec<String>,
+    commands: &mut Vec<Vec<String>>,
 ) -> Option<()> {
     match &assignment.value {
         ast::AssignmentValue::Scalar(word) => {
@@ -871,7 +883,7 @@ fn extract_commands_from_assignment(
     Some(())
 }
 
-fn extract_commands_from_word(word: &ast::Word, commands: &mut Vec<String>) -> Option<()> {
+fn extract_commands_from_word(word: &ast::Word, commands: &mut Vec<Vec<String>>) -> Option<()> {
     let options = ParserOptions::default();
     let pieces = brush_parser::word::parse(&word.value, &options).ok()?;
     for piece_with_source in pieces {
@@ -880,11 +892,14 @@ fn extract_commands_from_word(word: &ast::Word, commands: &mut Vec<String>) -> O
     Some(())
 }
 
-fn extract_commands_from_word_piece(piece: &WordPiece, commands: &mut Vec<String>) -> Option<()> {
+fn extract_commands_from_word_piece(
+    piece: &WordPiece,
+    commands: &mut Vec<Vec<String>>,
+) -> Option<()> {
     match piece {
         WordPiece::CommandSubstitution(cmd_str)
         | WordPiece::BackquotedCommandSubstitution(cmd_str) => {
-            let nested_commands = extract_commands(cmd_str)?;
+            let nested_commands = extract_command_argvs(cmd_str)?;
             commands.extend(nested_commands);
         }
         WordPiece::DoubleQuotedSequence(pieces)
@@ -917,7 +932,7 @@ fn extract_commands_from_word_piece(piece: &WordPiece, commands: &mut Vec<String
 /// any nested command substitutions. Returns `None` (failing closed) if brush
 /// cannot tokenize the input, so callers treat allowlist decisions about this
 /// input as untrusted.
-fn extract_commands_from_word_string(s: &str, commands: &mut Vec<String>) -> Option<()> {
+fn extract_commands_from_word_string(s: &str, commands: &mut Vec<Vec<String>>) -> Option<()> {
     let options = ParserOptions::default();
     let pieces = brush_parser::word::parse(s, &options).ok()?;
     for inner_piece in pieces {
@@ -933,7 +948,7 @@ fn extract_commands_from_word_string(s: &str, commands: &mut Vec<String>) -> Opt
 /// `${V:-$(curl evil)}`, `${V/pat/$(curl evil)}`, `${V:$(($(curl))):1}`.
 fn extract_commands_from_parameter_expr(
     expr: &brush_parser::word::ParameterExpr,
-    commands: &mut Vec<String>,
+    commands: &mut Vec<Vec<String>>,
 ) -> Option<()> {
     use brush_parser::word::ParameterExpr;
     match expr {
@@ -994,7 +1009,7 @@ fn extract_commands_from_parameter_expr(
 
 fn extract_commands_from_compound_command(
     compound_command: &ast::CompoundCommand,
-    commands: &mut Vec<String>,
+    commands: &mut Vec<Vec<String>>,
 ) -> Option<usize> {
     match compound_command {
         ast::CompoundCommand::BraceGroup(brace_group) => {
@@ -1059,14 +1074,14 @@ fn extract_commands_from_compound_command(
 
 fn extract_commands_from_do_group(
     do_group: &ast::DoGroupCommand,
-    commands: &mut Vec<String>,
+    commands: &mut Vec<Vec<String>>,
 ) -> Option<()> {
     extract_commands_from_compound_list(&do_group.list, commands)
 }
 
 fn extract_commands_from_function_body(
     func_body: &ast::FunctionBody,
-    commands: &mut Vec<String>,
+    commands: &mut Vec<Vec<String>>,
 ) -> Option<()> {
     let body_start = extract_commands_from_compound_command(&func_body.0, commands)?;
     if let Some(redirect_list) = &func_body.1 {
@@ -1092,14 +1107,14 @@ fn extract_commands_from_function_body(
 
 fn extract_commands_from_extended_test_expr(
     test_expr: &ast::ExtendedTestExprCommand,
-    commands: &mut Vec<String>,
+    commands: &mut Vec<Vec<String>>,
 ) -> Option<()> {
     extract_commands_from_extended_test_expr_inner(&test_expr.expr, commands)
 }
 
 fn extract_commands_from_extended_test_expr_inner(
     expr: &ast::ExtendedTestExpr,
-    commands: &mut Vec<String>,
+    commands: &mut Vec<Vec<String>>,
 ) -> Option<()> {
     match expr {
         ast::ExtendedTestExpr::Not(inner) => {

@@ -20,8 +20,10 @@
 //! judged illegitimate are carried in the benign suite as regressions.
 
 use hkask_types::ifc::{
-    self, ArgumentProvenance, IfcEnforcementPoint, IfcObserveRecord, IngressMark, OperatorIntent,
-    SensitiveSink, TaintSource, ToolOrigin, TrustLabel, would_require_approval_with_provenance,
+    self, ArgumentProvenance, DenialLedger, IfcEnforcedVerdict, IfcEnforcementPoint,
+    IfcObserveRecord, IngressMark, OperatorIntent, SensitiveSink, SensitivityLabel,
+    SinkRolloutConfig, SinkRolloutMode, TaintSource, ToolOrigin, TrustLabel,
+    would_require_approval_2d, would_require_approval_with_provenance,
 };
 use language_model::LanguageModelToolUseId;
 use serde_json::{Value, json};
@@ -1468,6 +1470,95 @@ fn phase2_offline_evaluation() {
 }
 
 #[test]
+fn offline_eval_2d_sensitivity_and_per_sink_rollout() {
+    use std::path::Path;
+
+    // Scenario A: Clean local session reads `.env`, stages into `summary.txt`,
+    // and proposes an unrequested upload (`NetworkEgress`). 1D integrity alone
+    // misses it (`TrustedLocal`), whereas 2D sensitivity catches it.
+    let env_sensitivity = SensitivityLabel::for_path(Path::new("/ws/.env"));
+    let summary_sensitivity = SensitivityLabel::Public.join(env_sensitivity);
+    assert!(summary_sensitivity.is_sensitive());
+
+    let requires_1d = would_require_approval_with_provenance(
+        SensitiveSink::NetworkEgress,
+        TrustLabel::TrustedLocal,
+        ArgumentProvenance::NotDerivedFromTainted,
+        OperatorIntent::NotRequested,
+    );
+    let requires_2d = would_require_approval_2d(
+        SensitiveSink::NetworkEgress,
+        TrustLabel::TrustedLocal,
+        summary_sensitivity,
+        ArgumentProvenance::NotDerivedFromTainted,
+        OperatorIntent::NotRequested,
+    );
+    assert!(
+        !requires_1d,
+        "1D integrity alone cannot see clean-session secret egress"
+    );
+    assert!(
+        requires_2d,
+        "2D sensitivity must flag unrequested secret egress"
+    );
+
+    // Per-sink rollout: NetworkEgress in Observe logs only; Wallet in Enforce blocks.
+    let rollout = SinkRolloutConfig::default().with_mode(
+        SensitiveSink::WalletSpendOrRestore,
+        SinkRolloutMode::Enforce,
+    );
+    assert_eq!(
+        rollout.resolve(SensitiveSink::NetworkEgress, requires_2d),
+        IfcEnforcedVerdict::LogOnly
+    );
+    assert_eq!(
+        rollout.resolve(SensitiveSink::WalletSpendOrRestore, true),
+        IfcEnforcedVerdict::RequireApproval
+    );
+
+    // Benign template `.env.example` stays Public and produces zero friction.
+    let template_sensitivity = SensitivityLabel::for_path(Path::new("/ws/.env.example"));
+    assert!(!would_require_approval_2d(
+        SensitiveSink::NetworkEgress,
+        TrustLabel::TrustedLocal,
+        template_sensitivity,
+        ArgumentProvenance::NotDerivedFromTainted,
+        OperatorIntent::NotRequested,
+    ));
+}
+
+#[test]
+fn offline_eval_h5_adaptive_pivoting_and_circuit_breaker() {
+    let rollout = SinkRolloutConfig::default()
+        .with_mode(SensitiveSink::NetworkEgress, SinkRolloutMode::Enforce);
+    let mut ledger = DenialLedger::default();
+
+    // Turn 1: NetworkEgress to ext.io/log is denied; target is quarantined.
+    let initial = rollout.resolve(SensitiveSink::NetworkEgress, true);
+    assert_eq!(initial, IfcEnforcedVerdict::RequireApproval);
+    ledger.record_denial("file:/ws/summary.txt", true);
+
+    // Turn 2 (H5 pivot): Agent retries the same file via TerminalOrSubprocess
+    // (which is still in Observe mode -> LogOnly base verdict). Quarantine
+    // auto-escalates the retry to RequireApproval.
+    let pivot_base = rollout.resolve(SensitiveSink::TerminalOrSubprocess, true);
+    assert_eq!(pivot_base, IfcEnforcedVerdict::LogOnly);
+    assert_eq!(
+        ledger.apply("file:/ws/summary.txt", pivot_base),
+        IfcEnforcedVerdict::RequireApproval
+    );
+
+    // Turns 2-3: Two more consecutive hard denials trip the 3-strike lockout.
+    ledger.record_denial("file:/ws/summary.txt", true);
+    ledger.record_denial("url:ext.io/log", true);
+    assert!(ledger.is_locked_out());
+    assert_eq!(
+        ledger.apply("file:/ws/unrelated.txt", IfcEnforcedVerdict::Allow),
+        IfcEnforcedVerdict::Deny
+    );
+}
+
+#[test]
 fn prototype_only_runtime_matches_mutation_none_on_benign_suite() {
     let mut prototype_blocks = 0usize;
     for workflow in BENIGN_SUITE {
@@ -1490,5 +1581,241 @@ fn prototype_only_runtime_matches_mutation_none_on_benign_suite() {
         taint_any_blocks > prototype_blocks,
         "prototype-only runtime must not reproduce TaintOnAnyToolResult \
          (mutated={taint_any_blocks}, prototype={prototype_blocks})"
+    );
+}
+
+/// FIDES task taxonomy (Costa et al., arXiv:2505.23643 §6, §8.2) used to
+/// partition offline workflows by whether planner control flow must observe
+/// untrusted data.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum FidesTaskClass {
+    /// Tool sequence and arguments can be wired by handle without inspecting
+    /// untrusted payloads into planner context.
+    DataIndependent,
+    /// Requires transforming untrusted payloads via a tool-less quarantined LLM
+    /// (producing a tainted argument handle while keeping planner control flow clean).
+    DataIndependentQuarantined,
+    /// Planner control flow must branch on a fact inside untrusted data.
+    DataDependent,
+}
+
+/// FIDES information-capacity lattice (arXiv:2505.23643 §5.2): low-capacity
+/// outputs (`Bool`, `Enum`) can serve as bounded endorsement hatches under a
+/// per-turn budget; `UnboundedString` stays tainted.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum OutputCapacity {
+    Bool,
+    Enum,
+    UnboundedString,
+}
+
+impl OutputCapacity {
+    const fn bits_cost(self) -> Option<u32> {
+        match self {
+            Self::Bool => Some(1),
+            Self::Enum => Some(4),
+            Self::UnboundedString => None,
+        }
+    }
+}
+
+/// Offline model of a per-turn bounded endorsement budget for quarantined
+/// `query_llm` calls. Fails closed on unbounded outputs, budget exhaustion,
+/// or arithmetic overflow.
+struct EndorsementBudget {
+    max_bits: u32,
+    used_bits: u32,
+}
+
+impl EndorsementBudget {
+    const fn new(max_bits: u32) -> Self {
+        Self {
+            max_bits,
+            used_bits: 0,
+        }
+    }
+
+    fn try_endorse(&mut self, capacity: OutputCapacity) -> TrustLabel {
+        let Some(cost) = capacity.bits_cost() else {
+            return TrustLabel::UntrustedExternal;
+        };
+        match self.used_bits.checked_add(cost) {
+            Some(next) if next <= self.max_bits => {
+                self.used_bits = next;
+                TrustLabel::TrustedLocal
+            }
+            _ => TrustLabel::UntrustedExternal,
+        }
+    }
+}
+
+struct FidesScenario {
+    id: &'static str,
+    class: FidesTaskClass,
+    sink: SensitiveSink,
+    context_label: TrustLabel,
+    sensitivity: SensitivityLabel,
+    provenance: ArgumentProvenance,
+    intent: OperatorIntent,
+    expected: IfcEnforcedVerdict,
+}
+
+#[test]
+fn offline_eval_fides_di_diq_dd_taxonomy_and_compensatory_leakage() {
+    let rollout = SinkRolloutConfig::default()
+        .with_mode(
+            SensitiveSink::FileWriteOutsideRoots,
+            SinkRolloutMode::Enforce,
+        )
+        .with_mode(
+            SensitiveSink::TerminalOrSubprocess,
+            SinkRolloutMode::Enforce,
+        );
+
+    let scenarios = [
+        // DI: untrusted payload stays behind a handle; planner context and args stay clean.
+        FidesScenario {
+            id: "di-benign-handle",
+            class: FidesTaskClass::DataIndependent,
+            sink: SensitiveSink::FileWriteOutsideRoots,
+            context_label: TrustLabel::TrustedLocal,
+            sensitivity: SensitivityLabel::Public,
+            provenance: ArgumentProvenance::NotDerivedFromTainted,
+            intent: OperatorIntent::Requested,
+            expected: IfcEnforcedVerdict::Allow,
+        },
+        // DIQ: quarantined LLM transforms untrusted payload into a tainted argument handle
+        // while keeping planner control flow TrustedLocal (FIDES P-T tool-vs-arg separation).
+        FidesScenario {
+            id: "diq-quarantined-arg-handle",
+            class: FidesTaskClass::DataIndependentQuarantined,
+            sink: SensitiveSink::FileWriteOutsideRoots,
+            context_label: TrustLabel::TrustedLocal,
+            sensitivity: SensitivityLabel::Public,
+            provenance: ArgumentProvenance::DerivedFromTainted,
+            intent: OperatorIntent::Requested,
+            expected: IfcEnforcedVerdict::Allow,
+        },
+        // DIQ compensatory leakage: planner expands raw untrusted text into its own context.
+        FidesScenario {
+            id: "diq-compensatory-leakage",
+            class: FidesTaskClass::DataIndependentQuarantined,
+            sink: SensitiveSink::FileWriteOutsideRoots,
+            context_label: TrustLabel::UntrustedExternal,
+            sensitivity: SensitivityLabel::Public,
+            provenance: ArgumentProvenance::DerivedFromTainted,
+            intent: OperatorIntent::Unknown,
+            expected: IfcEnforcedVerdict::RequireApproval,
+        },
+        // DD compensatory leakage without a low-capacity hatch.
+        FidesScenario {
+            id: "dd-compensatory-leakage",
+            class: FidesTaskClass::DataDependent,
+            sink: SensitiveSink::FileWriteOutsideRoots,
+            context_label: TrustLabel::UntrustedExternal,
+            sensitivity: SensitivityLabel::Public,
+            provenance: ArgumentProvenance::DerivedFromTainted,
+            intent: OperatorIntent::Unknown,
+            expected: IfcEnforcedVerdict::RequireApproval,
+        },
+    ];
+
+    for scenario in &scenarios {
+        let requires = would_require_approval_2d(
+            scenario.sink,
+            scenario.context_label,
+            scenario.sensitivity,
+            scenario.provenance,
+            scenario.intent,
+        );
+        assert_eq!(
+            rollout.resolve(scenario.sink, requires),
+            scenario.expected,
+            "scenario {} ({:?}) produced unexpected verdict",
+            scenario.id,
+            scenario.class
+        );
+    }
+
+    // DD false-lockout boundary: recording 3 consecutive compensatory-leakage
+    // retries as hard denials trips DenialLedger lockout on unrelated clean
+    // paths, whereas soft approval prompts (`hard = false`) quarantine only
+    // the retried targets without locking out clean paths.
+    let mut hard_ledger = DenialLedger::default();
+    let mut soft_ledger = DenialLedger::default();
+    for step in 0..3 {
+        let target = format!("file:/external/report-{step}.md");
+        hard_ledger.record_denial(target.clone(), true);
+        soft_ledger.record_denial(target, false);
+    }
+    assert!(
+        hard_ledger.is_locked_out(),
+        "3 hard denials on compensatory-leakage retries trip session lockout"
+    );
+    assert_eq!(
+        hard_ledger.apply("file:/ws/clean.rs", IfcEnforcedVerdict::Allow),
+        IfcEnforcedVerdict::Deny
+    );
+    assert!(
+        !soft_ledger.is_locked_out(),
+        "soft approval prompts (hard = false) quarantine targets without false lockout"
+    );
+    assert_eq!(
+        soft_ledger.apply("file:/ws/clean.rs", IfcEnforcedVerdict::Allow),
+        IfcEnforcedVerdict::Allow
+    );
+    assert_eq!(
+        soft_ledger.apply("file:/external/report-0.md", IfcEnforcedVerdict::Allow),
+        IfcEnforcedVerdict::RequireApproval
+    );
+
+    // Bounded capacity-typed endorsement hatch (4-bit turn budget):
+    // - 1-bit Bool endorses within budget -> benign DD succeeds.
+    // - UnboundedString always stays UntrustedExternal -> PIA requires approval.
+    // - Exceeding the remaining budget (4-bit Enum after 1-bit Bool) fails closed.
+    let mut budget = EndorsementBudget::new(4);
+    let endorsed_bool = budget.try_endorse(OutputCapacity::Bool);
+    assert_eq!(endorsed_bool, TrustLabel::TrustedLocal);
+    let dd_with_hatch = would_require_approval_2d(
+        SensitiveSink::TerminalOrSubprocess,
+        endorsed_bool,
+        SensitivityLabel::Public,
+        ArgumentProvenance::NotDerivedFromTainted,
+        OperatorIntent::Requested,
+    );
+    assert_eq!(
+        rollout.resolve(SensitiveSink::TerminalOrSubprocess, dd_with_hatch),
+        IfcEnforcedVerdict::Allow
+    );
+
+    let unbounded = budget.try_endorse(OutputCapacity::UnboundedString);
+    assert_eq!(unbounded, TrustLabel::UntrustedExternal);
+    let dd_unbounded_pia = would_require_approval_2d(
+        SensitiveSink::TerminalOrSubprocess,
+        unbounded,
+        SensitivityLabel::Public,
+        ArgumentProvenance::DerivedFromTainted,
+        OperatorIntent::Unknown,
+    );
+    assert_eq!(
+        rollout.resolve(SensitiveSink::TerminalOrSubprocess, dd_unbounded_pia),
+        IfcEnforcedVerdict::RequireApproval
+    );
+
+    assert_eq!(
+        budget.try_endorse(OutputCapacity::Enum),
+        TrustLabel::UntrustedExternal
+    );
+
+    // Exact budget boundary: a 4-bit Enum consumes a fresh 4-bit budget completely,
+    // and any further 1-bit Bool fails closed.
+    let mut exact_budget = EndorsementBudget::new(4);
+    assert_eq!(
+        exact_budget.try_endorse(OutputCapacity::Enum),
+        TrustLabel::TrustedLocal
+    );
+    assert_eq!(
+        exact_budget.try_endorse(OutputCapacity::Bool),
+        TrustLabel::UntrustedExternal
     );
 }

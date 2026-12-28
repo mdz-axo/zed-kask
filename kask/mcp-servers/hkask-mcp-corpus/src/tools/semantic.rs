@@ -159,12 +159,8 @@ mod identity_tests {
     }
 }
 
-#[tool_router(router = semantic_router, vis = "pub")]
 impl CorpusServer {
-    #[tool(
-        description = "Generate unverified QA candidates from compact prepared requests: prompt_id, protocol, local-to-canonical passages, candidate_terms, and ordered qa_types. Requires a complete prepared-qa-adjudication-v2 JSONL binding passage and per-level mandates to every prompt; reviewed skips are terminal and zero-inference, and reviewed admits execute the ordered level mandates through planning, one bounded generator-owned correction each for mandate mismatch and writer-schema mismatch, then writing with deterministic validation. Generation never authorizes ingestion: candidates are unverified, and corpus_ingest_qa requires a separate complete grounding manifest over canonical source chunks."
-    )]
-    pub async fn corpus_generate_qa_batch(
+    pub(crate) async fn corpus_generate_qa_batch_inner(
         &self,
         Parameters(GenerateQaBatchRequest {
             prompts_jsonl,
@@ -186,6 +182,26 @@ impl CorpusServer {
                 .await
         })
         .await
+    }
+}
+
+#[tool_router(router = semantic_router, vis = "pub")]
+impl CorpusServer {
+    #[tool(
+        description = "Generate unverified QA candidates from compact prepared requests: prompt_id, protocol, local-to-canonical passages, candidate_terms, and ordered qa_types. Requires a complete prepared-qa-adjudication-v2 JSONL binding passage and per-level mandates to every prompt; reviewed skips are terminal and zero-inference, and reviewed admits execute the ordered level mandates through planning, one bounded generator-owned correction each for mandate mismatch and writer-schema mismatch, then writing with deterministic validation. Generation never authorizes ingestion: candidates are unverified, and corpus_ingest_qa requires a separate complete grounding manifest over canonical source chunks."
+    )]
+    pub async fn corpus_generate_qa_batch(
+        &self,
+        params: Parameters<GenerateQaBatchRequest>,
+        context: rmcp::service::RequestContext<rmcp::RoleServer>,
+    ) -> Result<String, McpToolError> {
+        tokio::select! {
+            biased;
+            _ = context.ct.cancelled() => {
+                Err(McpToolError::unavailable("QA batch generation cancelled by client"))
+            }
+            res = self.corpus_generate_qa_batch_inner(params) => res,
+        }
     }
 
     #[tool(

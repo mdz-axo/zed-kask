@@ -306,11 +306,18 @@ pub fn compose(spec: &ComposeSpec) -> Result<CompositionManifest> {
     }
 
     let total_rank = composed_rank.context("no composed rank")? as u64;
-    let member_shas: Vec<String> = members
+    let member_bindings: Vec<String> = members
         .iter()
-        .map(|member| member.receipt.sha256.clone())
+        .map(|member| {
+            let scale_bits = if member.receipt.scale == 0.0 {
+                0.0f32.to_bits()
+            } else {
+                member.receipt.scale.to_bits()
+            };
+            format!("{}@{scale_bits:08x}", member.receipt.sha256)
+        })
         .collect();
-    let output_sha256 = binding_sha256(&base_sha256, &member_shas);
+    let output_sha256 = binding_sha256(&base_sha256, &member_bindings);
     let projected_edited_share = if base_meta.param_count > 0 {
         projected_weights_touched as f64 / base_meta.param_count as f64
     } else {
@@ -336,7 +343,7 @@ pub fn compose(spec: &ComposeSpec) -> Result<CompositionManifest> {
         .collect();
     gguf_writer::write_f32_gguf(adapter_output, &metadata_values, &tensor_refs)?;
 
-    let direction_sha = hkask_types::hashing::sha256_bytes(member_shas.join(":").as_bytes());
+    let direction_sha = hkask_types::hashing::sha256_bytes(member_bindings.join(":").as_bytes());
     let manifest = CompositionManifest {
         verification: "format_only: self-parsed; runtime load not performed".to_string(),
         ts: std::time::SystemTime::now()

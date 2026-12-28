@@ -74,10 +74,11 @@ None collected — sweep everything applicable.
    always intersects a surface that moves untrusted content into agent
    context.
 4. Expect the defense layers per the SKILL.md catalog: 3 live layers
-   (capability separation, runtime monitoring, provider-side safety) and the
-   recorded absences (information-flow control, consent gating, deception
-   detection, content scanning) stated as expectations of absence, never as
-   machinery to find.
+   (capability separation, runtime monitoring, provider-side safety), the
+   observe-only S1 IFC prototype (`kask/crates/hkask-types/src/ifc.rs` —
+   blocks nothing; `no_enforcement_point`, never `live`), and the recorded
+   absences (consent gating, deception detection, content scanning) stated as
+   expectations of absence, never as machinery to find.
 5. Produce `surface_map` as JSON with this shape:
 
 ```json

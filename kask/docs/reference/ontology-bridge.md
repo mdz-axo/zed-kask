@@ -1,7 +1,7 @@
 ---
 title: "Ontology Bridge — API Reference"
 audience: [developers, architects, agents]
-last_updated: 2026-12-24
+last_updated: 2026-12-26
 version: "0.46.2"
 status: "Active"
 domain: "Cross-cutting"
@@ -15,7 +15,7 @@ mds_categories: [domain, curation]
 The single source of truth for published ontology vocabulary, artifact-axis selection, derived concepts, exact term resolution, and a small sourced relation graph in hKask. The bridge exposes vocabulary modules plus `axis`, `derived`, `term_resolution`, and `ontology_graph` (`kask/crates/hkask-bridge-ontology/src/hkask_bridge_ontology.rs`).
 No ontology vocabulary lives inside any MCP server; every server that does
 tagging depends on this crate (user directive 2026-08-05, recorded at
-`kask/crates/hkask-bridge-ontology/src/hkask_bridge_ontology.rs:74-77`).
+`kask/crates/hkask-bridge-ontology/src/hkask_bridge_ontology.rs:56-59`).
 
 ## The fallback ladder (P8.3)
 
@@ -35,7 +35,7 @@ to progressively broader scopes until one fits:
 
 ## Modules
 
-Declared in `kask/crates/hkask-bridge-ontology/src/hkask_bridge_ontology.rs`: `axis`, `data_cube`, `dc_bibo`, `derived`, `golem`, `ml_schema`, `omc`, `ontology_graph`, `pko`, `published`, `rdf`, `schema_org`, `sepio`, `sumo`, and `term_resolution`.
+Declared in `kask/crates/hkask-bridge-ontology/src/hkask_bridge_ontology.rs:73-94` (17 `pub mod` modules): `axis`, `data_cube`, `dc_bibo`, `derived`, `disambiguation`, `golem`, `ml_schema`, `omc`, `ontology_graph`, `pko`, `published`, `rdf`, `schema_org`, `sepio`, `sumo`, `term_resolution`, and `validation`.
 
 ### `published` — full vocabularies compiled from pinned sources
 

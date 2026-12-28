@@ -64,6 +64,17 @@ pub struct MetacognitionSnapshot {
     pub inference_forecast: Option<InferenceForecastStatus>,
     pub baseline_window: Option<BaselineWindowStatus>,
     pub sensor_coverage: Option<SensorCoverageStatus>,
+    pub neurosymbolic_summary: Option<NeurosymbolicStatusSummary>,
+}
+
+/// Rolling neuro-symbolic oracle receipt summary surfaced in `curator_status`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NeurosymbolicStatusSummary {
+    pub total: usize,
+    pub passed: usize,
+    pub failed: usize,
+    pub translation_gaps: usize,
+    pub shortcut_risks: usize,
 }
 
 /// On-demand E4 baseline coverage/climatology readback delivered across
@@ -471,6 +482,10 @@ pub struct CuratorStatusOutput {
     /// metacognition provider isn't wired or no cycle has completed.
     #[serde(default)]
     pub sensor_coverage: Option<SensorCoverageStatus>,
+    /// Rolling neuro-symbolic oracle receipt summary (`onto_anchor`,
+    /// `lisp_eval`, `lean_check`). `None` when no receipts have been recorded.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub neurosymbolic_summary: Option<NeurosymbolicStatusSummary>,
 }
 
 /// A declared human door for a `Manual`/`Prompted` regulation stage.
@@ -554,6 +569,7 @@ fn status_output_from_snapshot(
         baseline_climatology,
         baseline_analysis_error,
         sensor_coverage: snapshot.sensor_coverage,
+        neurosymbolic_summary: snapshot.neurosymbolic_summary,
     }
 }
 
@@ -918,6 +934,7 @@ mod status_snapshot_tests {
             baseline_climatology: None,
             baseline_analysis_error: None,
             sensor_coverage: None,
+            neurosymbolic_summary: None,
             declared_doors: Vec::new(),
         };
         match language_model::LanguageModelToolResultContent::from(output) {
@@ -1021,6 +1038,7 @@ mod status_snapshot_tests {
             native_first_rate: None,
             native_first_samples: None,
             sensor_coverage: None,
+            neurosymbolic_summary: None,
             inference_forecast: Some(InferenceForecastStatus {
                 horizon_secs: 60,
                 timeout_probability: 0.2,
@@ -1307,7 +1325,8 @@ impl From<CuratorStatusOutput> for language_model::LanguageModelToolResultConten
              E4 Baseline Window: {}\n\
              E4 Baseline Coverage: {}\n\
              E4 Baseline Climatology: {}\n\
-             Inference Forecast: {}",
+             Inference Forecast: {}\n\
+             Neuro-Symbolic Receipts: {}",
             output.status,
             match output.regulation_enabled {
                 Some(true) => "yes".to_string(),
@@ -1437,6 +1456,13 @@ impl From<CuratorStatusOutput> for language_model::LanguageModelToolResultConten
                     }
                 ),
                 None => "not available".to_string(),
+            },
+            match &output.neurosymbolic_summary {
+                Some(ns) => format!(
+                    "{} total ({} passed, {} failed, {} translation_gaps, {} shortcut_risks)",
+                    ns.total, ns.passed, ns.failed, ns.translation_gaps, ns.shortcut_risks
+                ),
+                None => "none recorded".to_string(),
             },
         );
         language_model::LanguageModelToolResultContent::Text(text.into())

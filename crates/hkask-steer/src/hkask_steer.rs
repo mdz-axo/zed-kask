@@ -14,8 +14,8 @@
 //! - `vertical_split` — shared draggable viewer-above-director split layout
 //!   and state for `media_panel` and `nostr_panel`.
 //! - tool-advertisement rendering + `verify_tool_advertisement` — the
-//!   zed-free prompt-truth logic, re-exported from `hkask-steer-core` (std
-//!   + `log` only, split 2026-09-07 so it builds and tests without the
+//!   zed-free prompt-truth logic, re-exported from `hkask_ipc_wire::steer_core` (std
+//!   + `log` only, folded from `hkask-steer-core` so it builds and tests without the
 //!   editor closure). The MCP server's build.rs-generated `TOOL_NAMES` is
 //!   the source of truth for which names may be advertised.
 //!
@@ -46,7 +46,7 @@ pub use vertical_split::{VerticalSplitState, render_vertical_split};
 // The zed-free half of the Steer prompt surface (tool-advertisement
 // rendering + verification), re-exported so panel call sites
 // (`hkask_steer::render_tool_names` etc.) are unchanged by the split.
-pub use hkask_steer_core::{
+pub use hkask_ipc_wire::steer_core::{
     advertised_tool_names, render_grouped_tool_advertisement, render_tool_names,
     sanitize_for_prompt, verify_tool_advertisement,
 };

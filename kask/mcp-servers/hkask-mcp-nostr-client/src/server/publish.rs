@@ -46,6 +46,38 @@ pub fn missing_editor_socket_error() -> McpToolError {
     )
 }
 
+fn dedup_parsed_hex<I, S>(
+    field: &str,
+    items: I,
+    parse: fn(&str, &str) -> Result<String, McpToolError>,
+) -> Result<Vec<String>, McpToolError>
+where
+    I: IntoIterator<Item = S>,
+    S: AsRef<str>,
+{
+    let iter = items.into_iter();
+    let mut out = Vec::with_capacity(iter.size_hint().0);
+    for raw in iter {
+        let hex = parse(field, raw.as_ref())?;
+        if !out.contains(&hex) {
+            out.push(hex);
+        }
+    }
+    Ok(out)
+}
+
+fn validate_pow_bits(pow_bits: Option<u8>) -> Result<(), McpToolError> {
+    if let Some(bits) = pow_bits
+        && (bits == 0 || bits > hkask_nostr_core::MAX_NIP13_POW_BITS)
+    {
+        return Err(McpToolError::invalid_argument(format!(
+            "pow_bits must be between 1 and {}",
+            hkask_nostr_core::MAX_NIP13_POW_BITS
+        )));
+    }
+    Ok(())
+}
+
 #[tool_router(router = publish_router, vis = "pub(super)")]
 impl NostrClientServer {
     #[tool(
@@ -73,31 +105,18 @@ impl NostrClientServer {
             // on the servers and made retries repeat the upload.
             let quote_wire = match (&request.quote_event_id, &request.quote_pubkey) {
                 (None, None) => None,
-                (Some(raw_id), Some(raw_pk)) => {
-                    let event_id = identifiers::parse_event_id(raw_id)
-                        .map_err(|error| refused("quote_event_id", error))?;
-                    let pubkey = identifiers::parse_public_key(raw_pk)
-                        .map_err(|error| refused("quote_pubkey", error))?;
-                    Some(hkask_ipc_wire::nostr_wire::NostrQuoteWire {
-                        event_id_hex: event_id.to_hex(),
-                        author_pubkey_hex: pubkey.to_hex(),
-                        relay_hint: None,
-                    })
-                }
+                (Some(raw_id), Some(raw_pk)) => Some(hkask_ipc_wire::nostr_wire::NostrQuoteWire {
+                    event_id_hex: parse_event_id_hex("quote_event_id", raw_id)?,
+                    author_pubkey_hex: parse_pubkey_hex("quote_pubkey", raw_pk)?,
+                    relay_hint: None,
+                }),
                 _ => {
                     return Err(McpToolError::invalid_argument(
                         "quote_event_id and quote_pubkey must both be provided together",
                     ));
                 }
             };
-            if let Some(bits) = request.pow_bits
-                && (bits == 0 || bits > hkask_nostr_core::MAX_NIP13_POW_BITS)
-            {
-                return Err(McpToolError::invalid_argument(format!(
-                    "pow_bits must be between 1 and {}",
-                    hkask_nostr_core::MAX_NIP13_POW_BITS
-                )));
-            }
+            validate_pow_bits(request.pow_bits)?;
 
             // Prepare local files and validate Blossom upload plan
             // BEFORE opening relay connections or asking the editor to sign.
@@ -204,6 +223,7 @@ impl NostrClientServer {
                 }
             };
 
+            let hashtags = request.hashtags.unwrap_or_default();
             let signed = client
                 .sign_nostr_note_with_options(
                     &final_content,
@@ -212,6 +232,7 @@ impl NostrClientServer {
                     &imeta_attachments,
                     quote_wire.as_ref(),
                     request.pow_bits,
+                    &hashtags,
                 )
                 .await
                 .map_err(|error| {
@@ -279,12 +300,9 @@ impl NostrClientServer {
         Parameters(request): Parameters<PublishReactionRequest>,
     ) -> Result<String, McpToolError> {
         execute_tool(self, "nostr_publish_reaction", async {
-            let target_event_id_hex = identifiers::parse_event_id(&request.target_event_id)
-                .map_err(|error| refused("target_event_id", error))?
-                .to_hex();
-            let target_pubkey_hex = identifiers::parse_public_key(&request.target_pubkey)
-                .map_err(|error| refused("target_pubkey", error))?
-                .to_hex();
+            let target_event_id_hex =
+                parse_event_id_hex("target_event_id", &request.target_event_id)?;
+            let target_pubkey_hex = parse_pubkey_hex("target_pubkey", &request.target_pubkey)?;
             let content = request
                 .content
                 .as_deref()
@@ -330,48 +348,17 @@ impl NostrClientServer {
                     "reply content exceeds maximum of {MAX_CONTENT_CHARS} characters"
                 )));
             }
-            let root_event_id_hex = identifiers::parse_event_id(&request.root_event_id)
-                .map_err(|error| refused("root_event_id", error))?
-                .to_hex();
-            let reply_to_event_id_hex = match request
-                .reply_to_event_id
-                .as_deref()
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-            {
-                Some(raw) => Some(
-                    identifiers::parse_event_id(raw)
-                        .map_err(|error| refused("reply_to_event_id", error))?
-                        .to_hex(),
-                ),
-                None => None,
-            };
-            let target_pubkey_hex = identifiers::parse_public_key(&request.target_pubkey)
-                .map_err(|error| refused("target_pubkey", error))?
-                .to_hex();
-            let root_author_pubkey_hex = request
-                .root_author_pubkey
-                .as_deref()
-                .map(str::trim)
-                .filter(|raw| !raw.is_empty())
-                .map(|raw| {
-                    identifiers::parse_public_key(raw)
-                        .map_err(|error| refused("root_author_pubkey", error))
-                        .map(|key| key.to_hex())
-                })
-                .transpose()?;
+            let root_event_id_hex = parse_event_id_hex("root_event_id", &request.root_event_id)?;
+            let reply_to_event_id_hex =
+                parse_opt_event_id_hex("reply_to_event_id", request.reply_to_event_id.as_deref())?;
+            let target_pubkey_hex = parse_pubkey_hex("target_pubkey", &request.target_pubkey)?;
+            let root_author_pubkey_hex =
+                parse_opt_pubkey_hex("root_author_pubkey", request.root_author_pubkey.as_deref())?;
             let root_kind = request.root_kind.unwrap_or(1);
             let explicit_ts = request.created_at;
             let content = request.content;
             let pow_bits = request.pow_bits;
-            if let Some(bits) = pow_bits
-                && (bits == 0 || bits > hkask_nostr_core::MAX_NIP13_POW_BITS)
-            {
-                return Err(McpToolError::invalid_argument(format!(
-                    "pow_bits must be between 1 and {}",
-                    hkask_nostr_core::MAX_NIP13_POW_BITS
-                )));
-            }
+            validate_pow_bits(pow_bits)?;
             self.publish_signed_event("reply", |ipc, now_secs, targets| async move {
                 ipc.sign_nostr_reply(hkask_ipc_wire::nostr_wire::NostrReplyWire {
                     created_at: explicit_ts.unwrap_or(now_secs),
@@ -404,15 +391,8 @@ impl NostrClientServer {
                     "event_ids must name between 1 and 20 events",
                 ));
             }
-            let mut target_event_ids = Vec::with_capacity(request.event_ids.len());
-            for raw in &request.event_ids {
-                let hex = identifiers::parse_event_id(raw)
-                    .map_err(|error| refused("event_ids", error))?
-                    .to_hex();
-                if !target_event_ids.contains(&hex) {
-                    target_event_ids.push(hex);
-                }
-            }
+            let target_event_ids =
+                dedup_parsed_hex("event_ids", &request.event_ids, parse_event_id_hex)?;
             let reason = request
                 .reason
                 .as_deref()
@@ -448,12 +428,9 @@ impl NostrClientServer {
         Parameters(request): Parameters<PublishRepostRequest>,
     ) -> Result<String, McpToolError> {
         execute_tool(self, "nostr_publish_repost", async {
-            let target_event_id_hex = identifiers::parse_event_id(&request.target_event_id)
-                .map_err(|error| refused("target_event_id", error))?
-                .to_hex();
-            let target_pubkey_hex = identifiers::parse_public_key(&request.target_pubkey)
-                .map_err(|error| refused("target_pubkey", error))?
-                .to_hex();
+            let target_event_id_hex =
+                parse_event_id_hex("target_event_id", &request.target_event_id)?;
+            let target_pubkey_hex = parse_pubkey_hex("target_pubkey", &request.target_pubkey)?;
             let target_kind = request.target_kind.unwrap_or(1);
             let relay_hint = request
                 .relay_hint
@@ -490,15 +467,11 @@ impl NostrClientServer {
                     "followed_pubkeys exceeds maximum of 2000 authors",
                 ));
             }
-            let mut followed_pubkeys_hex = Vec::with_capacity(request.followed_pubkeys.len());
-            for raw in &request.followed_pubkeys {
-                let hex = identifiers::parse_public_key(raw)
-                    .map_err(|error| refused("followed_pubkeys", error))?
-                    .to_hex();
-                if !followed_pubkeys_hex.contains(&hex) {
-                    followed_pubkeys_hex.push(hex);
-                }
-            }
+            let followed_pubkeys_hex = dedup_parsed_hex(
+                "followed_pubkeys",
+                &request.followed_pubkeys,
+                parse_pubkey_hex,
+            )?;
             self.publish_signed_event("follow list", |ipc, now_secs, targets| async move {
                 ipc.sign_nostr_follows(hkask_ipc_wire::nostr_wire::NostrFollowsWire {
                     created_at: now_secs,
@@ -614,22 +587,10 @@ impl NostrClientServer {
                     "quoted_text must be non-empty and at most 4000 characters",
                 ));
             }
-            let source_event_id_hex = match request.source_event_id.as_deref() {
-                Some(raw) if !raw.trim().is_empty() => Some(
-                    identifiers::parse_event_id(raw)
-                        .map_err(|error| refused("source_event_id", error))?
-                        .to_hex(),
-                ),
-                _ => None,
-            };
-            let source_author_hex = match request.source_author.as_deref() {
-                Some(raw) if !raw.trim().is_empty() => Some(
-                    identifiers::parse_public_key(raw)
-                        .map_err(|error| refused("source_author", error))?
-                        .to_hex(),
-                ),
-                _ => None,
-            };
+            let source_event_id_hex =
+                parse_opt_event_id_hex("source_event_id", request.source_event_id.as_deref())?;
+            let source_author_hex =
+                parse_opt_pubkey_hex("source_author", request.source_author.as_deref())?;
             let source_address = request.source_address;
             let source_url = request.source_url;
             let comment = request.comment;
@@ -869,24 +830,16 @@ impl NostrClientServer {
                     "kind must be 10000 (mute), 10002 (NIP-65 relays), 10003 (bookmark), 10050 (DM relays), or 10019 (nutzap info)",
                 ));
             }
-            let mut event_ids_hex = Vec::new();
-            for raw in request.event_ids.unwrap_or_default() {
-                let hex = identifiers::parse_event_id(&raw)
-                    .map_err(|error| refused("event_ids", error))?
-                    .to_hex();
-                if !event_ids_hex.contains(&hex) {
-                    event_ids_hex.push(hex);
-                }
-            }
-            let mut pubkeys_hex = Vec::new();
-            for raw in request.pubkeys.unwrap_or_default() {
-                let hex = identifiers::parse_public_key(&raw)
-                    .map_err(|error| refused("pubkeys", error))?
-                    .to_hex();
-                if !pubkeys_hex.contains(&hex) {
-                    pubkeys_hex.push(hex);
-                }
-            }
+            let event_ids_hex = dedup_parsed_hex(
+                "event_ids",
+                request.event_ids.unwrap_or_default(),
+                parse_event_id_hex,
+            )?;
+            let pubkeys_hex = dedup_parsed_hex(
+                "pubkeys",
+                request.pubkeys.unwrap_or_default(),
+                parse_pubkey_hex,
+            )?;
             let relay_urls: Vec<String> = request
                 .relay_urls
                 .unwrap_or_default()
@@ -901,14 +854,11 @@ impl NostrClientServer {
                 .map(|u| u.trim().to_string())
                 .filter(|u| !u.is_empty())
                 .collect();
-            let p2pk_pubkey_hex = match request.p2pk_pubkey.as_deref() {
-                Some(raw) => Some(
-                    identifiers::parse_public_key(raw)
-                        .map_err(|error| refused("p2pk_pubkey", error))?
-                        .to_hex(),
-                ),
-                None => None,
-            };
+            let p2pk_pubkey_hex = request
+                .p2pk_pubkey
+                .as_deref()
+                .map(|raw| parse_pubkey_hex("p2pk_pubkey", raw))
+                .transpose()?;
             let preserved_tags = request.preserved_tags.unwrap_or_default();
             let preserved_content = request.preserved_content;
             if event_ids_hex.len() + pubkeys_hex.len() + preserved_tags.len() > 500 {

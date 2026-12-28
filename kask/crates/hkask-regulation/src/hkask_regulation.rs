@@ -15,6 +15,7 @@ pub(crate) mod cybernetics_loop;
 pub(crate) mod dampener;
 pub(crate) mod energy;
 pub(crate) mod forecast;
+pub mod inference_circuit;
 mod inference_resilience;
 
 pub(crate) mod metacognition;
@@ -58,7 +59,8 @@ pub use loops::{
 pub use regulation_policy::alert_condition;
 pub use runtime::NoopEventSink;
 pub use runtime::{
-    FeedbackProvenance, OBSERVATION_WINDOW_SECS, OperatorFeedbackObservation, RegulationLedger,
+    FeedbackProvenance, NeurosymbolicOracle, NeurosymbolicReceipt, NeurosymbolicSummary,
+    OBSERVATION_WINDOW_SECS, OperatorFeedbackObservation, RegulationLedger, RoutingRegion,
     SkillPhase,
 };
 pub use sensor_provider::ContextServerHealthSource;

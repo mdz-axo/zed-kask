@@ -535,7 +535,10 @@ fn decode_hex_32(raw: &str) -> Option<[u8; 32]> {
 }
 
 fn valid_commit(commit: &str) -> bool {
-    matches!(commit.len(), 40 | 64) && hex::decode(commit).is_ok()
+    matches!(commit.len(), 40 | 64)
+        && commit
+            .bytes()
+            .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
 }
 
 fn is_newer(created_at: u64, id: &[u8; 32], current_at: u64, current_id: &[u8; 32]) -> bool {

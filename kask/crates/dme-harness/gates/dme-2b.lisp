@@ -23,6 +23,7 @@
    ((eq (fld "mode_unresolved" r) true) (quote mode-unresolved-blocks-mode-sensitive-comparison))
    ((eq (fld "mode_mismatch" r) true) (quote mode-application-mismatch))
    ((not (and (one (fld "model_files" r)) (stringp (car (fld "model_files" r))))) (quote model-file-hash-missing-or-mixed))
+   ((and (listp (fld "adapter_bindings" r)) (> (length (fld "adapter_bindings" r)) 1)) (quote adapter-binding-mixed-within-a-run))
    ((not (counts-ok r)) (quote measurement-inconsistent))
    (t true))))
  (define judge-pres (lambda (p tg)

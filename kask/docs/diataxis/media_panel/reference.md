@@ -1,8 +1,8 @@
 ---
 title: "media_panel — Reference: Media Viewer Interaction Model"
 audience: [developers extending the media panel or media widget]
-last_updated: 2026-12-16
-version: "3.5.3"
+last_updated: 2026-12-26
+version: "3.5.4"
 status: "Active"
 domain: "Media"
 mds_categories: [domain, composition, lifecycle]
@@ -28,13 +28,24 @@ recordings' transcription states with the Transcribe affordance, their
 stored transcripts nested beneath them, and unlinked transcripts in their
 own degradation-honest section (`render_library`, :6083). Each surface
 opens with one line of purpose copy (the orientation contract, `tab_purpose`
-:9085, 2026-10-27): the workspace is playback and derivative edits beside the
+:9085, 2026-10-27): the workspace is playback and derivative edits beside
 the inspector, the Library is browse-and-delete (the listing, never the
 file), the drawer is watch-and-cancel. All server calls route through the
 governed tool invoker to the `media` server; gallery pages are sized at 100
 rows with a one-second job poll (`GALLERY_PAGE_LIMIT`/`QUEUE_POLL_INTERVAL`,
 media_viewer.rs:55-56) and the transcript recordings list at the server's
 500 cap.
+
+| Topic | Section |
+| --- | --- |
+| Task-oriented two-mode + activity-layer rule | [Navigation principle (pinned 2026-11-02)](#navigation-principle-pinned-2026-11-02) |
+| Research-curation tool surface (81 tools) | [Research-curation scope](#research-curation-scope) |
+| `MediaPanel`, `MediaViewer`, and `RequestLifecycle` | [Component and request map](#component-and-request-map) · [Request ownership](#request-ownership) |
+| Gallery freshness, pagination, and concat bounds | [Result-derived Library freshness](#result-derived-library-freshness) · [Gallery pagination lifecycle](#gallery-pagination-lifecycle) · [Bounded concatenation](#bounded-concatenation) |
+| Ambient jobs drawer and inspector pane | [Job lifecycle (activity layer)](#job-lifecycle-activity-layer) · [Inspector lifecycle](#inspector-lifecycle) |
+| Synced transcript reading, search, annotations, cuts, corrections, and reels | [Transcript surface](#transcript-surface) |
+| Media widget playback, speed, and dock layout | [Playback and layout contracts](#playback-and-layout-contracts) |
+| End-to-end synced-recording loop & capability matrix | [The synced recording](#the-synced-recording) · [Capability summary](#capability-summary) |
 
 ## Navigation principle (pinned 2026-11-02)
 
@@ -241,8 +252,8 @@ The Library requests 100 rows per page (`GALLERY_PAGE_LIMIT`,
 `crates/media_panel/src/media_viewer.rs:55`). A response commits only
 when its gallery ID, total, requested offset, positive limit, row count, row
 indices, and required asset fields validate (`parse_gallery_listing`,
-`crates/media_panel/src/media_viewer/wire.rs:36`). Failed or superseded page
-requests preserve the prior page and cursor (`apply_gallery_listing`, `crates/media_panel/src/media_viewer/gallery.rs:56`).
+`crates/media_panel/src/media_viewer/wire.rs:39`). Failed or superseded page
+requests preserve the prior page and cursor (`apply_gallery_listing`, `crates/media_panel/src/media_viewer/gallery.rs:60`).
 
 Previous/next navigation uses the server-confirmed page size and total, with
 saturating cursor arithmetic (`previous_gallery_page`/`next_gallery_page`,
@@ -264,8 +275,8 @@ stateDiagram-v2
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-MEDIA-PANEL-002
-verified_date: 2026-12-09
-verified_against: crates/media_panel/src/media_viewer/gallery.rs:16-120 (request, apply, commit, navigation); crates/media_panel/src/media_viewer/wire.rs:36 (parse_gallery_listing validation)
+verified_date: 2026-12-26
+verified_against: crates/media_panel/src/media_viewer/gallery.rs:16-140 (request, apply, commit); crates/media_panel/src/media_viewer/wire.rs:39 (parse_gallery_listing validation)
 status: VERIFIED
 -->
 
@@ -497,10 +508,7 @@ screen share on open; the header toggle restores it in one click (:2488).
   releases stay plain clicks (InteractiveText seeks through its own click).
   The tray is not modal: a fresh anchor dismisses it, a newer completed
   range replaces it, seek clicks keep it (seeking is preview), and opening
-  the label editor
-  range replaces/dismisses it, seek clicks leave it
-  be, and opening the label editor
-  supersedes it. Highlight opens the label editor over the same range; the
+  the label editor supersedes it. Highlight opens the label editor over the same range; the
   editor takes typed or pasted labels; Enter confirms, Escape cancels, empty
   uses "Highlight" (`open_label_editor` :4318, `confirm_label_edit` :4359).
   Cut dispatches the strike immediately (`popover_cut` :4628); Copy time
@@ -615,7 +623,7 @@ screen share on open; the header toggle restores it in one click (:2488).
 
 The selected media entity is owned directly by the viewer so trim marks and the
 playback clock remain reachable; selection replacement resolves through the
-stable-Asset weak registry (`crates/media_panel/src/media_viewer.rs:789-790).
+stable-Asset weak registry (`crates/media_panel/src/media_viewer.rs:789-790`).
 The panel remains a vertically split viewer/director surface with a draggable
 split (`MediaPanel`, `VerticalSplitState`, and `MediaPanel::render` in
 `crates/media_panel/src/media_panel.rs`).
@@ -750,3 +758,26 @@ section with the same open and delete affordances.
 | Per-surface purpose copy | supplied (2026-10-27) |
 | Playback speed 0.5×–2× on both media kinds (resampling — pitch scales with rate) | supplied (2026-11-06, S4) |
 | Zoom, fullscreen | absent |
+
+## Cooperative Media Playback Budget and Timeline
+
+### Decision
+
+`MediaWidget` uses one cooperative, resumable work allowance per widget, shared by standalone audio, video decode, replacement players, the worker, and foreground delivery. This is an application-level operation budget, not an OS-enforced CPU-time limit; FFmpeg and rodio threads outside the instrumented boundaries are not metered.
+
+`PlaybackPermit` binds admission to `PlaybackWork`. Open and seek are admitted once as whole commands and their nested work carries that permit. Other transport is `Command`; packet I/O, frame receive/scale/copy, audio resample/flush/copy/append, worker publication, and foreground frame/event delivery are charged at their actual operation boundaries. There is no umbrella worker-tick charge and no second charge for nested work. If a stale generic Play reaches a finished worker, the reset requires its own `Seek` admission before reset work; exhaustion requeues that Play instead of emitting failure.
+
+Exhaustion returns a retry duration and preserves the current command or resume state. It is backpressure, not playback failure. FIFO command order and resumable packet/sample/event state survive refill. `LatestFrameMailbox` coalesces an unconsumed older frame to the newest frame when the foreground is slow. Lifecycle suspend and shutdown stop or cancel output without admission; operator suspension also fences the old generation, while budget suspension retains resumable work.
+
+A visible widget with a fresh render heartbeat applies delivery backpressure: the worker waits for the current frame to be consumed before decoding or publishing another, arming bounded `DECODE_POLL_INTERVAL` retries. Direct player use and stale or suspended heartbeats retain latest-frame coalescing. Idle `Decoded(None)` ticks neither charge `WorkerSnapshot` nor publish a mailbox update; real frames and terminal `Finished` still publish. Play, Pause, and Restart emit sequence-numbered transport acknowledgements; frame payloads and transport snapshots use separate sequence cursors so fencing an older snapshot never discards its payload.
+
+### One governing timeline
+
+Audio and video share one `MediaTimeline`: anchored media time plus elapsed monotonic time at the current rate, rebased before transitions. Both streams share one raw timestamp origin chosen at open (minimum known stream origin, video origin when audio is absent, or raw zero when unknown). Open anchors playback at the first presented video frame; initial and midstream gaps are represented by resumable silence, and overlapping audio is trimmed. Playing rate changes wait for the current output queue to drain before rebasing.
+
+The sync invariant is **no independent drift**, not zero physical latency. Residual presentation difference is bounded by the fixture frame interval plus measured output-queue delay; speaker/device latency remains unmeasured.
+
+### Provisional defaults and calibration limits
+
+- Current defaults (16 units per 4 ms, open 8, seek 4, other work 1) are **provisional scheduling values, not calibrated production capacities**.
+- `cargo bench -p hkask-media-benchmarks --bench playback` verifies delivery and lifecycle for visible and cached players at 1, 8, and 32 instances; hardware performance counters and physical speaker/frame latency remain unmeasured on the current machine.

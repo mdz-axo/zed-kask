@@ -5,9 +5,45 @@ use std::str::FromStr;
 use rmcp::ServiceExt as _;
 
 use super::context::{CredentialRequirement, ServerContext};
+use super::credentials::parse_env_warn;
 #[cfg(feature = "keystore")]
 use super::credentials::resolve_credential;
 use super::error::McpError;
+
+/// Env var overriding the maximum inbound stdio JSON-RPC line length in bytes.
+/// Defaults to `rmcp::transport::async_rw::DEFAULT_MAX_LINE_LENGTH` (16 MiB).
+pub const MAX_MCP_MESSAGE_BYTES_ENV: &str = "HKASK_MCP_MAX_MESSAGE_BYTES";
+
+/// Resolve the inbound stdio frame cap from `HKASK_MCP_MAX_MESSAGE_BYTES`,
+/// falling back to `rmcp::transport::async_rw::DEFAULT_MAX_LINE_LENGTH` on
+/// absence, zero, or malformed values (never silently swallowing bad config).
+pub(crate) fn resolve_max_message_bytes() -> usize {
+    let default = rmcp::transport::async_rw::DEFAULT_MAX_LINE_LENGTH;
+    match parse_env_warn::<usize>(MAX_MCP_MESSAGE_BYTES_ENV, default) {
+        0 => {
+            tracing::warn!(
+                env = MAX_MCP_MESSAGE_BYTES_ENV,
+                default,
+                "HKASK_MCP_MAX_MESSAGE_BYTES=0 is invalid; using default"
+            );
+            default
+        }
+        bytes => bytes,
+    }
+}
+
+fn is_broken_pipe_error(err: &(dyn std::error::Error + 'static)) -> bool {
+    let mut cur: Option<&(dyn std::error::Error + 'static)> = Some(err);
+    while let Some(e) = cur {
+        if let Some(io_err) = e.downcast_ref::<std::io::Error>()
+            && io_err.kind() == std::io::ErrorKind::BrokenPipe
+        {
+            return true;
+        }
+        cur = e.source();
+    }
+    false
+}
 
 /// Common bootstrap for hKask MCP server binaries.
 ///
@@ -151,10 +187,40 @@ where
     // the calling thread's D100 mark) scopes the per-call provenance
     // handlers read; every method delegates untouched.
     let server = crate::server::call_provenance::ProvenanceScopedService(server);
-    let running = server
-        .serve(rmcp::transport::stdio())
-        .await
-        .map_err(rmcp::RmcpError::from)?;
+    let max_message_bytes = resolve_max_message_bytes();
+    let (stdin, stdout) = rmcp::transport::stdio();
+    let transport = rmcp::transport::async_rw::AsyncRwTransport::new(stdin, stdout)
+        .with_max_line_length(max_message_bytes);
+    let running = match server.serve(transport).await {
+        Ok(running) => running,
+        Err(rmcp::service::ServerInitializeError::TransportError { error, .. })
+            if is_broken_pipe_error(&error) =>
+        {
+            tracing::debug!(
+                server = server_name,
+                "MCP client closed pipe during initialize"
+            );
+            return Ok(());
+        }
+        Err(err) => return Err(rmcp::RmcpError::from(err).into()),
+    };
     running.waiting().await.map_err(rmcp::RmcpError::from)?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn broken_pipe_classifier_distinguishes_broken_pipe() {
+        assert!(is_broken_pipe_error(&std::io::Error::new(
+            std::io::ErrorKind::BrokenPipe,
+            "pipe closed"
+        )));
+        assert!(!is_broken_pipe_error(&std::io::Error::new(
+            std::io::ErrorKind::UnexpectedEof,
+            "eof"
+        )));
+    }
 }

@@ -185,7 +185,18 @@ fn push_merge_base_tag(
 
 pub(crate) fn validate_contribution_bounds(kind: &ContributionKind) -> Result<(), GitNostrError> {
     match kind {
-        ContributionKind::Patch { .. } => Ok(()),
+        ContributionKind::Patch { patch_body, .. } => {
+            if patch_body.trim().is_empty() {
+                return Err(GitNostrError::MissingField("patch_body"));
+            }
+            if patch_body.len() > MAX_PATCH_BYTES {
+                return Err(GitNostrError::PatchTooLarge {
+                    bytes: patch_body.len(),
+                    limit: MAX_PATCH_BYTES,
+                });
+            }
+            Ok(())
+        }
         ContributionKind::PullRequest {
             subject,
             body_markdown,
@@ -301,6 +312,11 @@ pub(crate) fn build_contribution(
                 tags.push(vec!["t".to_string(), "root-revision".to_string()]);
             }
             if let Some(predecessor) = non_empty_trimmed(predecessor_event_id.as_deref()) {
+                let predecessor = validate_hex_pubkey(&predecessor).map_err(|_| {
+                    GitNostrError::InvalidRepoId(format!(
+                        "predecessor_event_id must be 64 hex characters, got `{predecessor}`"
+                    ))
+                })?;
                 let mut tag = vec!["e".to_string(), predecessor];
                 if let Some(relay) = non_empty_trimmed(predecessor_relay.as_deref()) {
                     tag.push(relay);
@@ -667,9 +683,9 @@ pub(crate) fn validate_repo_address(raw: &str) -> Result<String, GitNostrError> 
             "expected `30617:<64-hex-pubkey>:<repo-id>`, got `{trimmed}`"
         )));
     }
-    validate_hex_pubkey(parts[1])?;
-    validate_repo_id(parts[2])?;
-    Ok(trimmed.to_string())
+    let pubkey = validate_hex_pubkey(parts[1])?;
+    let repo_id = validate_repo_id(parts[2])?;
+    Ok(format!("30617:{pubkey}:{repo_id}"))
 }
 
 fn validate_commit_id(hex_id: &str) -> Result<(), GitNostrError> {

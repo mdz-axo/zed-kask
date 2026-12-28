@@ -56,7 +56,11 @@ macro_rules! invoke_tool {
     }};
 }
 
+pub mod break_gate;
 pub mod contract;
+pub mod protocol_era;
+pub mod reach;
+pub mod swarm;
 
 pub mod fixtures {
     pub mod noop_inference_port;

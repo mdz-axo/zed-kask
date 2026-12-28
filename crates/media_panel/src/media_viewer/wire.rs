@@ -1873,8 +1873,14 @@ pub(super) fn asset_from_hint(hint: &str, tool: &SharedString) -> Option<MediaAs
     let after_fence = trimmed.strip_prefix("```media")?;
     let body = after_fence.trim().strip_suffix("```")?.trim().to_string();
     let payload = hkask_media_widget::MediaBlockBody::parse(&body).ok()?;
-    payload.to_media_ref().ok()?;
-    let kind = payload.kind;
+    let media_ref = payload.to_media_ref().ok()?;
+    let kind = match media_ref.kind() {
+        hkask_media_widget::MediaKind::Image | hkask_media_widget::MediaKind::Svg => {
+            "image".to_string()
+        }
+        hkask_media_widget::MediaKind::Video => "video".to_string(),
+        hkask_media_widget::MediaKind::Audio => "audio".to_string(),
+    };
     let src = payload.src;
     let gallery_asset_id = payload.gallery_asset_id;
     Some(MediaAsset {

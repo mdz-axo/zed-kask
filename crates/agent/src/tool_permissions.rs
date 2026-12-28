@@ -1,10 +1,10 @@
 use crate::AgentTool;
-use crate::command_policy::is_hardcoded_destructive_rm;
+use crate::command_policy::{is_hardcoded_destructive_rm, is_hardcoded_destructive_rm_tokens};
 use crate::tools::TerminalTool;
 use agent_settings::{AgentSettings, ToolPermissions, ToolRules};
 use settings::ToolPermissionMode;
 use shell_command_parser::{
-    TerminalCommandValidation, extract_commands, validate_terminal_command,
+    TerminalCommandValidation, extract_command_argvs, extract_commands, validate_terminal_command,
 };
 use std::path::{Component, Path};
 use util::shell::ShellKind;
@@ -37,9 +37,9 @@ fn check_hardcoded_security_rules(
         }
 
         if shell_kind.supports_posix_chaining() {
-            if let Some(commands) = extract_commands(input) {
-                for command in &commands {
-                    if is_hardcoded_destructive_rm(command) {
+            if let Some(argvs) = extract_command_argvs(input) {
+                for argv in &argvs {
+                    if is_hardcoded_destructive_rm_tokens(argv) {
                         return Some(ToolPermissionDecision::Deny(
                             HARDCODED_SECURITY_DENIAL_MESSAGE.into(),
                         ));

@@ -73,6 +73,8 @@ entity driven through `TestAppContext`, a CLI or script exit code.
 
 **Test only at agreed seams.** Before writing any test, render `tdd/tdd-seams` to propose the seams under test, validate the proposal deterministically via `lisp_eval` (`TDD-1`), and confirm them with the user. No test is written at an unconfirmed seam. Ask: "What's the public interface, and which seams should we test?" When the interface's shape is itself in question, consult `deep-module`.
 
+**Delegated seam authority.** When the operator has explicitly delegated technical seam selection to the Curator, record the ruling's locator, scope, and date in the run artifact and treat that record as seam confirmation. The Curator may select and refine technical seams within that scope; the operator retains functional requirements, expectation changes, and acceptance. Do not infer delegation from silence or from a general "proceed". If the next seam or expectation is outside the recorded scope, stop and ask in functional terms. Independent oracles, red-green evidence, and TDD-1 remain mandatory.
+
 - `TDD-1` form: `(begin (define rows (lambda (v) (if (listp v) v (list)))) (define text (lambda (v) (if (stringp v) v ""))) (define layers (list "example" "property" "proof" "loop-closure")) (define boundaries (list "Fs" "HttpClient" "Clock" "Rng")) (define field (lambda (s k) (if (listp s) (assoc k s) nil))) (define bad-fakes (lambda (fs) (if (is_null fs) (list) (if (and (stringp (car fs)) (or (member (car fs) boundaries) (ends-with "Port" (car fs)))) (bad-fakes (cdr fs)) (cons (car fs) (bad-fakes (cdr fs))))))) (define fakes-ok (lambda (v) (and (not (eq v nil)) (listp v) (is_null (bad-fakes v))))) (define walk (lambda (ss i acc-layers acc-oracles acc-mocks) (if (is_null ss) (list acc-layers acc-oracles acc-mocks) (let ((s (car ss))) (walk (cdr ss) (+ i 1) (if (member (text (field s "layer")) layers) acc-layers (cons i acc-layers)) (if (and (stringp (field s "oracle")) (not (string= (field s "oracle") "implementation")) (not (string= (field s "oracle") ""))) acc-oracles (cons i acc-oracles)) (if (fakes-ok (field s "boundary_fakes")) acc-mocks (cons i acc-mocks))))))) (define r (walk (rows seams) 0 (list) (list) (list))) (define n (length (rows seams))) (list (list "pass" (and (> n 0) (is_null (car r)) (is_null (car (cdr r))) (is_null (car (cdr (cdr r)))))) (list "seams_count" n) (list "invalid_layer_seams" (reverse (car r))) (list "implementation_oracle_seams" (reverse (car (cdr r)))) (list "internal_mock_seams" (reverse (car (cdr (cdr r)))))))`
 - env: `{ "seams": <the tdd-seams render's seams array, as returned> }` — the form reads each seam's `layer`, `oracle` and `boundary_fakes` itself and returns `{pass, seams_count, invalid_layer_seams, implementation_oracle_seams, internal_mock_seams}` (indices into the array). `pass` needs at least one seam, every `layer` in `example|property|proof|loop-closure`, every `oracle` a string other than `implementation` (a null or missing oracle fails — the tautology guard of the cycle gate, applied at proposal time), and `boundary_fakes` present as a list (a missing or non-list value fails) whose every entry is a system-boundary port — a name ending in `Port` (`InferencePort`, `MemoryPort`, …) or one of `Fs`, `HttpClient`, `Clock`, `Rng`. Anything else named as a fake is an internal collaborator (the Mocking section) and fails the seam.
 - receipts (beside the form; `check-skill-lisp-forms` evaluates each line's env over the form above and compares the expected result exactly):
@@ -146,21 +148,24 @@ failure. Inject boundaries through traits the code already takes
 4. **Close each cycle with evidence.** Call `lisp_eval` with the cycle record;
    the next slice starts only on `closed`:
 
-   form: `(if (and (string= red "failed") (string= green "passed") (string= seam_confirmed "yes") (stringp oracle) (not (string= oracle "implementation")) (not (string= oracle ""))) (quote closed) (quote open))`
+   form: `(if (and (string= red "failed") (string= green "passed") (string= seam_confirmed "yes") (stringp seam_authority) (not (string= seam_authority "")) (stringp oracle) (not (string= oracle "implementation")) (not (string= oracle ""))) (quote closed) (quote open))`
 
-   env: `{"red": "<observed result of the first run>", "green": "<observed result after the change>", "seam_confirmed": "yes|no", "oracle": "literal|worked-example|spec|implementation"}` — the oracle must be a present, non-empty string: the `stringp` and non-empty checks exist because a null or empty oracle would silently pass the old non-implementation check (a null is not the implementation, so the double negative approved it — the tautology guard bypassed exactly when the provenance is missing; an absent key refuses with the engine's unbound-symbol error, which is honest).
+   env: `{"red": "<observed result of the first run>", "green": "<observed result after the change>", "seam_confirmed": "yes|no", "seam_authority": "<user-confirmation or recorded-delegation locator>", "oracle": "literal|worked-example|spec|implementation"}` — `seam_authority` must be a present, non-empty string naming the actual confirmation or scoped delegation record; a bare `yes` is insufficient (a null or empty `seam_authority` returns `open`, and an absent key refuses with the engine's unbound-symbol error). The oracle must be a present, non-empty string: the `stringp` and non-empty checks exist because a null or empty oracle would silently pass the old non-implementation check (a null is not the implementation, so the double negative approved it — the tautology guard bypassed exactly when the provenance is missing; an absent key refuses with the engine's unbound-symbol error, which is honest).
 
    ```lisp-receipts
-   {"gate":"cycle","case":"closed","env":{"red":"failed","green":"passed","seam_confirmed":"yes","oracle":"literal"},"expected":"closed"}
-   {"gate":"cycle","case":"tautology-implementation","env":{"red":"failed","green":"passed","seam_confirmed":"yes","oracle":"implementation"},"expected":"open"}
-   {"gate":"cycle","case":"null-oracle","env":{"red":"failed","green":"passed","seam_confirmed":"yes","oracle":null},"expected":"open"}
-   {"gate":"cycle","case":"empty-oracle","env":{"red":"failed","green":"passed","seam_confirmed":"yes","oracle":""},"expected":"open"}
-   {"gate":"cycle","case":"unconfirmed-seam","env":{"red":"failed","green":"passed","seam_confirmed":"no","oracle":"literal"},"expected":"open"}
+   {"gate":"cycle","case":"closed","env":{"red":"failed","green":"passed","seam_confirmed":"yes","seam_authority":"operator turn 2026-12-22, technical seams only","oracle":"literal"},"expected":"closed"}
+   {"gate":"cycle","case":"null-authority","env":{"red":"failed","green":"passed","seam_confirmed":"yes","seam_authority":null,"oracle":"literal"},"expected":"open"}
+   {"gate":"cycle","case":"blank-authority","env":{"red":"failed","green":"passed","seam_confirmed":"yes","seam_authority":"","oracle":"literal"},"expected":"open"}
+   {"gate":"cycle","case":"tautology-implementation","env":{"red":"failed","green":"passed","seam_confirmed":"yes","seam_authority":"operator turn 2026-12-22, technical seams only","oracle":"implementation"},"expected":"open"}
+   {"gate":"cycle","case":"null-oracle","env":{"red":"failed","green":"passed","seam_confirmed":"yes","seam_authority":"operator turn 2026-12-22, technical seams only","oracle":null},"expected":"open"}
+   {"gate":"cycle","case":"empty-oracle","env":{"red":"failed","green":"passed","seam_confirmed":"yes","seam_authority":"operator turn 2026-12-22, technical seams only","oracle":""},"expected":"open"}
+   {"gate":"cycle","case":"unconfirmed-seam","env":{"red":"failed","green":"passed","seam_confirmed":"no","seam_authority":"operator turn 2026-12-22, technical seams only","oracle":"literal"},"expected":"open"}
    ```
 
    An `open` cycle names what is missing: a test that never failed, a seam
-   never agreed, an expected value derived from the code, or a provenance
-   value that is absent, empty, or not a string. Bound: at most 3 open cycles
+   never agreed or lacking a non-empty `seam_authority` locator, an expected
+   value derived from the code, or a provenance value that is absent, empty, or
+   not a string. Bound: at most 3 open cycles
    per slice. Re-enter at red on each `open`; after the third consecutive
    `open`, stop and surface the missing evidence to the user — no further
    retry in this session.
@@ -196,9 +201,11 @@ Copyable context documents (field names from each contract). Write each example 
 
 ## Regression case
 
-Run the cycle gate's branch matrix through `lisp_eval` (receipts live 2026-09-30):
+Run the cycle gate's branch matrix through `lisp_eval` (receipts live 2026-09-30, extended 2026-12-27 with `seam_authority`):
 
-- closed: `{"red": "failed", "green": "passed", "seam_confirmed": "yes", "oracle": "literal"}` → `"closed"`
+- closed: `{"red": "failed", "green": "passed", "seam_confirmed": "yes", "seam_authority": "operator turn 2026-12-22, technical seams only", "oracle": "literal"}` → `"closed"`
+- null or blank authority: same env with `"seam_authority": null` or `""` → `"open"` (bare `seam_confirmed: "yes"` without a locator cannot close)
+- absent authority: env without `seam_authority` → `unbound symbol: seam_authority` (fail-closed)
 - tautology guard: same env with `"oracle": "implementation"` → `"open"`
 - null oracle: same env with `"oracle": null` → `"open"` (before the `stringp` repair this returned `"closed"` — the lie the repair removes; the before/after receipts are pinned)
 - absent oracle: env without the key → `unbound symbol: oracle` (the engine's typed refusal — honest, not a silent pass)

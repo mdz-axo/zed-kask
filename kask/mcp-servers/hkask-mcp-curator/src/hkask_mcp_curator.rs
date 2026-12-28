@@ -1267,13 +1267,6 @@ mod tool_surface_tests {
         );
     }
 
-    #[test]
-    fn every_tool_schema_is_closed_to_unknown_arguments() {
-        let tools = CuratorServer::tool_router().list_all();
-        assert_eq!(tools.len(), 19);
-        hkask_mcp_test_support::schema::assert_closed_schemas(&tools, &[]);
-    }
-
     /// mcp-tool-review CU-15 pin: each closed-vocabulary input names its
     /// accepted values in the live schema, read from the list the handler
     /// refuses against, so the two cannot drift.

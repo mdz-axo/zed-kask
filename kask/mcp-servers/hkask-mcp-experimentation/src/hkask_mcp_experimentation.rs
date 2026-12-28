@@ -160,18 +160,4 @@ mod tool_surface_tests {
             RUBRIC_KINDS
         );
     }
-
-    /// mcp-tool-review EX-04 pin (schema side): every tool's input object is
-    /// closed. The wire-side pin is `a_misspelled_parameter_is_refused` in
-    /// the tool-behavior suite.
-    #[test]
-    fn every_input_schema_is_closed_to_unknown_parameters() {
-        for (name, _, schema) in live_tools() {
-            assert_eq!(
-                schema["additionalProperties"],
-                serde_json::Value::Bool(false),
-                "{name} accepts unknown parameters"
-            );
-        }
-    }
 }

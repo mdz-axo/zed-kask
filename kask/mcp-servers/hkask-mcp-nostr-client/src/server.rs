@@ -84,6 +84,8 @@ const RELAY_SCOPE_WITH_OUTBOX_AND_SEARCH: &str = "Read from the local relay, the
 
 const RELAY_SCOPE_SCOPED: &str = "Read from the caller-specified scoped relays only (marked role \"scoped\" in relays). Local and seed relays were not contacted.";
 
+const RELAY_SCOPE_SCOPED_WITH_OUTBOX: &str = "Read from the caller-specified scoped relays (role \"scoped\") and opt-in NIP-65 outbox write relays (listed in outbox_relays_contacted and marked role \"outbox\" in relays). Local and seed relays were not contacted.";
+
 hkask_mcp_server::mcp_server!(
     pub struct NostrClientServer {
         pub config: Arc<Config>,
@@ -151,10 +153,11 @@ pub struct FetchEventsRequest {
     #[serde(default)]
     pub search: Option<String>,
     /// Optional explicit relay scope (1–8 public `wss://` relay URLs). When
-    /// non-empty, reads exclusively from these relays (role `"scoped"`) without
-    /// contacting the local or seed relays, and relaxes the requirement to name
-    /// an author/id/reference/search so a niche relay can be browsed directly.
-    /// Mutually exclusive with `use_outbox: true`.
+    /// non-empty, reads from these relays (role `"scoped"`) without contacting
+    /// the local or seed relays, and relaxes the requirement to name an
+    /// author/id/reference/search so a niche relay can be browsed directly.
+    /// May be combined with `use_outbox: true` when `authors` is non-empty to
+    /// add those authors' NIP-65 write relays alongside the scoped relays.
     #[serde(default)]
     pub relays: Option<Vec<String>>,
 }
@@ -289,6 +292,19 @@ fn extract_validated_outbox_relays(
     out
 }
 
+async fn extend_session_with_outbox(
+    session: &mut Session,
+    outbox_authors: &[PublicKey],
+) -> Vec<String> {
+    let rl_filter = Filter::new()
+        .kind(Kind::RelayList)
+        .authors(outbox_authors.iter().copied())
+        .limit(outbox_authors.len().saturating_mul(2).max(4));
+    let rl_reading = session.read(&[rl_filter], 64).await;
+    let extra = extract_validated_outbox_relays(&rl_reading.events, BUILD_ADDRESS_POLICY, 8);
+    session.extend_with_relays(&extra, Role::Outbox).await
+}
+
 /// Extract and validate NIP-50 search relays (`["relay", url]`) from the
 /// configured operator's newest `kind: 10007` (NIP-51 Search Relays) event,
 /// filtering through `policy` and capping at `max_relays`.
@@ -376,7 +392,7 @@ async fn fetch_nip05_names(
     if !resp.status().is_success() {
         return Err(format!("domain returned HTTP {}", resp.status().as_u16()));
     }
-    let bytes = crate::blossom::read_response_bytes_bounded(resp, 64 * 1024)
+    let bytes = hkask_mcp_server::http_guard::read_response_bytes_bounded(resp, 64 * 1024)
         .await
         .map_err(|error| format!("response read failed: {error}"))?;
     let doc: Value = serde_json::from_slice(&bytes)
@@ -426,6 +442,30 @@ async fn resolve_nip05_public_key(claimed: &str) -> Result<PublicKey, McpToolErr
     nip05_public_key_from_names(&names, &local)
 }
 
+/// Pure evaluation of a fetched NIP-05 `names` map against the expected author
+/// pubkey, kept separate from network I/O so verified vs. mismatch semantics
+/// are unit-testable offline.
+fn evaluate_nip05_names(
+    claimed: &str,
+    local: &str,
+    expected_pubkey_hex: &str,
+    names: &serde_json::Map<String, Value>,
+) -> Value {
+    let matched = nip05_name(names, local)
+        .is_some_and(|pk| pk.trim().eq_ignore_ascii_case(expected_pubkey_hex));
+    json!({
+        "claimed": claimed,
+        "checked": true,
+        "verified": matched,
+        "status": if matched { "verified" } else { "mismatch" },
+        "reason": if matched {
+            "domain nostr.json matched author pubkey"
+        } else {
+            "domain nostr.json did not match author pubkey"
+        },
+    })
+}
+
 /// Explicitly verify a claimed NIP-05 identifier against an author's key.
 async fn verify_nip05_claim(claimed: &str, expected_pubkey_hex: &str) -> Value {
     let trimmed = claimed.trim();
@@ -436,6 +476,7 @@ async fn verify_nip05_claim(claimed: &str, expected_pubkey_hex: &str) -> Value {
                 "claimed": trimmed,
                 "checked": true,
                 "verified": false,
+                "status": "invalid_format",
                 "reason": reason,
             });
         }
@@ -447,22 +488,12 @@ async fn verify_nip05_claim(claimed: &str, expected_pubkey_hex: &str) -> Value {
                 "claimed": trimmed,
                 "checked": true,
                 "verified": false,
+                "status": "unreachable",
                 "reason": reason,
             });
         }
     };
-    let matched = nip05_name(&names, &local)
-        .is_some_and(|pk| pk.trim().eq_ignore_ascii_case(expected_pubkey_hex));
-    json!({
-        "claimed": trimmed,
-        "checked": true,
-        "verified": matched,
-        "reason": if matched {
-            "domain nostr.json matched author pubkey"
-        } else {
-            "domain nostr.json did not match author pubkey"
-        },
-    })
+    evaluate_nip05_names(trimmed, &local, expected_pubkey_hex, &names)
 }
 
 #[derive(Debug, Default, Deserialize, JsonSchema)]
@@ -514,6 +545,10 @@ pub struct PublishNoteRequest {
     /// the signed event id) for spam-hardened relays.
     #[serde(default)]
     pub pow_bits: Option<u8>,
+    /// Optional decoupled hashtags (`t` tags, at most 16) emitted as event tags
+    /// without cluttering the note prose with `#` prefixes.
+    #[serde(default)]
+    pub hashtags: Option<Vec<String>>,
 }
 
 #[derive(Debug, Default, Deserialize, JsonSchema)]
@@ -886,7 +921,11 @@ fn npub_of(public_key: &PublicKey) -> String {
 /// What the tools say about where an answer came from.
 fn sources(session: &Session, reading: &Reading) -> Value {
     let relay_scope = if session.is_scoped() {
-        RELAY_SCOPE_SCOPED
+        if session.has_outbox_relays() {
+            RELAY_SCOPE_SCOPED_WITH_OUTBOX
+        } else {
+            RELAY_SCOPE_SCOPED
+        }
     } else {
         match (session.has_outbox_relays(), session.has_search_relays()) {
             (true, true) => RELAY_SCOPE_WITH_OUTBOX_AND_SEARCH,
@@ -988,20 +1027,6 @@ impl NostrClientServer {
             }
         }
         Ok(ids)
-    }
-
-    pub(super) fn parse_optional_event_id_hex(
-        field: &str,
-        raw: Option<&str>,
-    ) -> Result<Option<String>, McpToolError> {
-        match raw.map(str::trim).filter(|s| !s.is_empty()) {
-            Some(entry) => Ok(Some(
-                identifiers::parse_event_id(entry)
-                    .map_err(|error| refused(field, error))?
-                    .to_hex(),
-            )),
-            None => Ok(None),
-        }
     }
 
     /// Unified publish pipeline shared across all editor-signed Nostr publish
@@ -1273,12 +1298,24 @@ impl NostrClientServer {
             .await;
             let (blossom_servers, blossom_skipped) =
                 report_blossom_servers(&self.config.blossom_servers, BUILD_ADDRESS_POLICY);
+            let sanitized_blossom_public_base_url = self
+                .config
+                .blossom_public_base_url
+                .as_deref()
+                .and_then(|raw| {
+                    let mut parsed = url::Url::parse(raw).ok()?;
+                    let _ = parsed.set_username("");
+                    let _ = parsed.set_password(None);
+                    parsed.set_query(None);
+                    parsed.set_fragment(None);
+                    Some(parsed.to_string())
+                });
             Ok(json!({
                 "server": "hkask-mcp-nostr-client",
                 "identity": identity,
                 "local_relay": local_relay,
                 "local_blossom": local_blossom,
-                "blossom_public_base_url": self.config.blossom_public_base_url,
+                "blossom_public_base_url": sanitized_blossom_public_base_url,
                 "seed_relays": seed_relays,
                 "seed_relays_not_probed": not_probed,
                 "blossom_servers": blossom_servers,
@@ -1317,167 +1354,162 @@ impl NostrClientServer {
         &self,
         Parameters(request): Parameters<FetchEventsRequest>,
     ) -> Result<String, McpToolError> {
-        execute_tool(self, "nostr_fetch_events", async {
-            let limit = limit_of(request.limit)?;
-            let authors = public_keys("authors", request.authors.as_deref().unwrap_or_default())?;
-            let ids = Self::parse_event_ids("ids", request.ids.as_deref().unwrap_or_default())?;
-            let references = Self::parse_event_ids(
-                "references",
-                request.references.as_deref().unwrap_or_default(),
-            )?;
-            let raw_address_references = request.address_references.as_deref().unwrap_or_default();
-            if raw_address_references.len() > MAX_NAMED {
-                return Err(McpToolError::invalid_argument(format!(
-                    "address_references: at most {MAX_NAMED} are read at once"
-                )));
-            }
-            let mut address_references: Vec<String> = Vec::new();
-            for (idx, entry) in raw_address_references.iter().enumerate() {
-                let coord = validate_address_coordinate(entry).map_err(|reason| {
-                    McpToolError::invalid_argument(format!(
-                        "address_references[{}]: {reason}",
-                        idx + 1
-                    ))
-                })?;
-                if !address_references.contains(&coord) {
-                    address_references.push(coord);
-                }
-            }
-            let search_query = request
-                .search
-                .as_deref()
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .map(str::to_string);
-            if let Some(q) = &search_query
-                && q.chars().count() > 200
-            {
-                return Err(McpToolError::invalid_argument(
-                    "search: query must be at most 200 characters",
-                ));
-            }
-            let raw_relays = request.relays.as_deref().unwrap_or_default();
-            if raw_relays.len() > 8 {
-                return Err(McpToolError::invalid_argument(
-                    "relays: at most 8 scoped relays may be queried at once",
-                ));
-            }
-            let mut scoped_relays: Vec<RelayUrl> = Vec::new();
-            for (idx, entry) in raw_relays.iter().enumerate() {
-                let url = validate_relay_address(entry, BUILD_ADDRESS_POLICY).map_err(|error| {
-                    McpToolError::invalid_argument(format!(
-                        "relays[{}]: {error}",
-                        idx + 1
-                    ))
-                })?;
-                if !scoped_relays.contains(&url) {
-                    scoped_relays.push(url);
-                }
-            }
-            if !scoped_relays.is_empty() && request.use_outbox.unwrap_or(false) {
-                return Err(McpToolError::invalid_argument(
-                    "relays and use_outbox: true are mutually exclusive; omit relays to use NIP-65 outbox routing",
-                ));
-            }
-            if authors.is_empty()
-                && ids.is_empty()
-                && references.is_empty()
-                && address_references.is_empty()
-                && search_query.is_none()
-                && scoped_relays.is_empty()
-            {
-                return Err(McpToolError::invalid_argument(
-                    "name at least one author, one event id, one referenced event, one address reference, a NIP-50 search query, or explicit scoped relays; this tool does not read default relays' whole streams",
-                ));
-            }
-            let kinds = request.kinds.as_deref().unwrap_or_default();
-            if kinds.len() > MAX_KINDS {
-                return Err(McpToolError::invalid_argument(format!(
-                    "kinds: at most {MAX_KINDS} are read at once"
-                )));
-            }
-            if let Some(kind) = kinds.iter().find(|kind| WITHHELD_KINDS.contains(kind)) {
-                return Err(McpToolError::invalid_argument(format!(
-                    "kinds: kind {kind} is a direct-message kind; this server does not read kinds {WITHHELD_KINDS:?}"
-                )));
-            }
-            if let (Some(since), Some(until)) = (request.since, request.until)
-                && since > until
-            {
-                return Err(McpToolError::invalid_argument("since is later than until"));
-            }
+        execute_tool(self, "nostr_fetch_events", self.fetch_events_value(request)).await
+    }
 
-            let mut filter = Filter::new().limit(limit);
-            let outbox_authors = authors.clone();
-            if !authors.is_empty() {
-                filter = filter.authors(authors);
+    pub async fn fetch_events_value(
+        &self,
+        request: FetchEventsRequest,
+    ) -> Result<Value, McpToolError> {
+        let limit = limit_of(request.limit)?;
+        let authors = public_keys("authors", request.authors.as_deref().unwrap_or_default())?;
+        let ids = Self::parse_event_ids("ids", request.ids.as_deref().unwrap_or_default())?;
+        let references = Self::parse_event_ids(
+            "references",
+            request.references.as_deref().unwrap_or_default(),
+        )?;
+        let raw_address_references = request.address_references.as_deref().unwrap_or_default();
+        if raw_address_references.len() > MAX_NAMED {
+            return Err(McpToolError::invalid_argument(format!(
+                "address_references: at most {MAX_NAMED} are read at once"
+            )));
+        }
+        let mut address_references: Vec<String> = Vec::new();
+        for (idx, entry) in raw_address_references.iter().enumerate() {
+            let coord = validate_address_coordinate(entry).map_err(|reason| {
+                McpToolError::invalid_argument(format!("address_references[{}]: {reason}", idx + 1))
+            })?;
+            if !address_references.contains(&coord) {
+                address_references.push(coord);
             }
-            if !ids.is_empty() {
-                filter = filter.ids(ids);
+        }
+        let search_query = request
+            .search
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string);
+        if let Some(q) = &search_query
+            && q.chars().count() > 200
+        {
+            return Err(McpToolError::invalid_argument(
+                "search: query must be at most 200 characters",
+            ));
+        }
+        let raw_relays = request.relays.as_deref().unwrap_or_default();
+        if raw_relays.len() > 8 {
+            return Err(McpToolError::invalid_argument(
+                "relays: at most 8 scoped relays may be queried at once",
+            ));
+        }
+        let mut scoped_relays: Vec<RelayUrl> = Vec::new();
+        for (idx, entry) in raw_relays.iter().enumerate() {
+            let url = validate_relay_address(entry, BUILD_ADDRESS_POLICY).map_err(|error| {
+                McpToolError::invalid_argument(format!("relays[{}]: {error}", idx + 1))
+            })?;
+            if !scoped_relays.contains(&url) {
+                scoped_relays.push(url);
             }
-            if !references.is_empty() {
-                filter = filter.events(references);
-            }
-            if !address_references.is_empty() {
-                let tag_lower_a = SingleLetterTag::from_char('a')
-                    .map_err(|e| McpToolError::internal(e.to_string()))?;
-                filter = filter.custom_tags(tag_lower_a, address_references);
-            }
-            if !kinds.is_empty() {
-                filter = filter.kinds(kinds.iter().map(|kind| Kind::from_u16(*kind)));
-            }
-            if let Some(since) = request.since {
-                filter = filter.since(Timestamp::from_secs(since));
-            }
-            if let Some(until) = request.until {
-                filter = filter.until(Timestamp::from_secs(until));
-            }
-            let has_search = search_query.is_some();
-            if let Some(q) = search_query {
-                filter = filter.search(q);
-            }
+        }
+        if authors.is_empty()
+            && ids.is_empty()
+            && references.is_empty()
+            && address_references.is_empty()
+            && search_query.is_none()
+            && scoped_relays.is_empty()
+        {
+            return Err(McpToolError::invalid_argument(
+                "name at least one author, one event id, one referenced event, one address reference, a NIP-50 search query, or explicit scoped relays; this tool does not read default relays' whole streams",
+            ));
+        }
+        let kinds = request.kinds.as_deref().unwrap_or_default();
+        if kinds.len() > MAX_KINDS {
+            return Err(McpToolError::invalid_argument(format!(
+                "kinds: at most {MAX_KINDS} are read at once"
+            )));
+        }
+        if let Some(kind) = kinds.iter().find(|kind| WITHHELD_KINDS.contains(kind)) {
+            return Err(McpToolError::invalid_argument(format!(
+                "kinds: kind {kind} is a direct-message kind; this server does not read kinds {WITHHELD_KINDS:?}"
+            )));
+        }
+        if let (Some(since), Some(until)) = (request.since, request.until)
+            && since > until
+        {
+            return Err(McpToolError::invalid_argument("since is later than until"));
+        }
 
-            let (session, outbox_relays_contacted, search_relays_contacted) = if !scoped_relays
-                .is_empty()
-            {
-                (
-                    Session::open_scoped(&scoped_relays).await,
-                    Vec::new(),
-                    Vec::new(),
-                )
+        let mut filter = Filter::new().limit(limit);
+        let outbox_authors = authors.clone();
+        if !authors.is_empty() {
+            filter = filter.authors(authors);
+        }
+        if !ids.is_empty() {
+            filter = filter.ids(ids);
+        }
+        if !references.is_empty() {
+            filter = filter.events(references);
+        }
+        if !address_references.is_empty() {
+            let tag_lower_a = SingleLetterTag::from_char('a')
+                .map_err(|e| McpToolError::internal(e.to_string()))?;
+            filter = filter.custom_tags(tag_lower_a, address_references);
+        }
+        if !kinds.is_empty() {
+            filter = filter.kinds(kinds.iter().map(|kind| Kind::from_u16(*kind)));
+        }
+        if let Some(since) = request.since {
+            filter = filter.since(Timestamp::from_secs(since));
+        }
+        if let Some(until) = request.until {
+            filter = filter.until(Timestamp::from_secs(until));
+        }
+        let has_search = search_query.is_some();
+        if let Some(q) = search_query {
+            filter = filter.search(q);
+        }
+
+        let use_outbox = request.use_outbox.unwrap_or(false) && !outbox_authors.is_empty();
+        let (session, outbox_relays_contacted, search_relays_contacted) = if !scoped_relays
+            .is_empty()
+        {
+            let mut session = Session::open_scoped(&scoped_relays).await;
+            let outbox_relays_contacted = if use_outbox {
+                extend_session_with_outbox(&mut session, &outbox_authors).await
             } else {
-                let use_outbox = request.use_outbox.unwrap_or(false) && !outbox_authors.is_empty();
-                let mut session = self.open_session().await?;
-                let outbox_relays_contacted = if use_outbox {
-                    let rl_filter = Filter::new()
-                        .kind(Kind::RelayList)
-                        .authors(outbox_authors.iter().copied())
-                        .limit(outbox_authors.len().saturating_mul(2).max(4));
-                    let rl_reading = session.read(&[rl_filter], 64).await;
-                    let extra = extract_validated_outbox_relays(
-                        &rl_reading.events,
-                        BUILD_ADDRESS_POLICY,
-                        8,
-                    );
-                    session.extend_with_relays(&extra, Role::Outbox).await
-                } else {
-                    Vec::new()
-                };
-                let search_relays_contacted = if has_search {
-                    if let Identity::Configured { public_key, .. } = &self.config.identity {
-                        if let Ok(owner_pk) = PublicKey::from_slice(public_key) {
-                            let sr_filter = Filter::new()
-                                .kind(Kind::Custom(10007))
-                                .author(owner_pk)
-                                .limit(4);
-                            let sr_reading = session.read(&[sr_filter], 8).await;
-                            let extra = extract_validated_search_relays(
-                                &sr_reading.events,
-                                owner_pk,
-                                BUILD_ADDRESS_POLICY,
-                                8,
-                            );
-                            session.extend_with_relays(&extra, Role::Search).await
+                Vec::new()
+            };
+            (session, outbox_relays_contacted, Vec::new())
+        } else {
+            let mut session = self.open_session().await?;
+            let mut outbox_relays_contacted = if use_outbox {
+                extend_session_with_outbox(&mut session, &outbox_authors).await
+            } else {
+                Vec::new()
+            };
+            let search_relays_contacted = if has_search {
+                if let Identity::Configured { public_key, .. } = &self.config.identity {
+                    if let Ok(owner_pk) = PublicKey::from_slice(public_key) {
+                        let sr_filter = Filter::new()
+                            .kind(Kind::Custom(10007))
+                            .author(owner_pk)
+                            .limit(4);
+                        let sr_reading = session.read(&[sr_filter], 8).await;
+                        let extra = extract_validated_search_relays(
+                            &sr_reading.events,
+                            owner_pk,
+                            BUILD_ADDRESS_POLICY,
+                            8,
+                        );
+                        if !extra.is_empty() {
+                            // Query only NIP-50 search relays so non-search
+                            // seed relays do not flood `limit` with unrelated events.
+                            // Clear `outbox_relays_contacted` so the response never
+                            // claims outbox relays were queried for this search.
+                            outbox_relays_contacted.clear();
+                            let urls: Vec<String> = extra.iter().map(ToString::to_string).collect();
+                            session = Session::open_scoped(&extra).await;
+                            urls
                         } else {
                             Vec::new()
                         }
@@ -1486,48 +1518,47 @@ impl NostrClientServer {
                     }
                 } else {
                     Vec::new()
-                };
-                (session, outbox_relays_contacted, search_relays_contacted)
+                }
+            } else {
+                Vec::new()
             };
-            let reading = session.read(&[filter], limit).await;
-            require_an_answer(&reading)?;
-            let events: Vec<_> = reading
+            (session, outbox_relays_contacted, search_relays_contacted)
+        };
+        let reading = session.read(&[filter], limit).await;
+        require_an_answer(&reading)?;
+        let events: Vec<_> = reading
+            .events
+            .iter()
+            .take(limit)
+            .map(|(event, served_by)| wire_event(event, served_by))
+            .collect();
+        let mut body = json!({
+            "returned": events.len(),
+            "limit": limit,
+            // A relay that returned as many as were asked for may
+            // hold more, and so may the relays together.
+            "more_may_exist": reading.events.len() > limit || reading.largest_answer >= limit,
+            "events": events,
+        });
+        if !outbox_relays_contacted.is_empty() {
+            body["outbox_relays_contacted"] = json!(outbox_relays_contacted);
+        }
+        if !search_relays_contacted.is_empty() {
+            body["search_relays_contacted"] = json!(search_relays_contacted);
+        }
+        if request.include_raw_events.unwrap_or(false) {
+            let raw_events = reading
                 .events
                 .iter()
                 .take(limit)
-                .map(|(event, served_by)| wire_event(event, served_by))
-                .collect();
-            let mut body = json!({
-                "returned": events.len(),
-                "limit": limit,
-                // A relay that returned as many as were asked for may
-                // hold more, and so may the relays together.
-                "more_may_exist": reading.events.len() > limit || reading.largest_answer >= limit,
-                "events": events,
-            });
-            if !outbox_relays_contacted.is_empty() {
-                body["outbox_relays_contacted"] = json!(outbox_relays_contacted);
-            }
-            if !search_relays_contacted.is_empty() {
-                body["search_relays_contacted"] = json!(search_relays_contacted);
-            }
-            if request.include_raw_events.unwrap_or(false) {
-                let raw_events = reading
-                    .events
-                    .iter()
-                    .take(limit)
-                    .map(|(event, _)| serde_json::to_value(event))
-                    .collect::<Result<Vec<_>, _>>()
-                    .map_err(|error| {
-                        McpToolError::internal(format!(
-                            "encoding a raw Nostr event failed: {error}"
-                        ))
-                    })?;
-                body["raw_events"] = json!(raw_events);
-            }
-            Ok(with_sources(body, &session, &reading))
-        })
-        .await
+                .map(|(event, _)| serde_json::to_value(event))
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(|error| {
+                    McpToolError::internal(format!("encoding a raw Nostr event failed: {error}"))
+                })?;
+            body["raw_events"] = json!(raw_events);
+        }
+        Ok(with_sources(body, &session, &reading))
     }
 
     #[tool(
@@ -1740,6 +1771,7 @@ impl NostrClientServer {
                                     profile["nip05"] = json!({
                                         "claimed": claimed_str,
                                         "checked": false,
+                                        "status": "unchecked",
                                         "meaning": "the author's own claim; this server has not asked the named domain",
                                     });
                                 }
@@ -1946,6 +1978,7 @@ pub struct PublishDeletionRequest {
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct PublishReactionRequest {
     /// Target event id (`note`, `nevent`, or 64-char hex).
     pub target_event_id: String,
@@ -1957,6 +1990,7 @@ pub struct PublishReactionRequest {
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct PublishReplyRequest {
     /// Reply body text (1..=4000 characters).
     pub content: String,
@@ -1982,6 +2016,32 @@ pub struct PublishReplyRequest {
     /// the signed event id) for spam-hardened relays.
     #[serde(default)]
     pub pow_bits: Option<u8>,
+}
+
+fn parse_event_id_hex(field: &str, raw: &str) -> Result<String, McpToolError> {
+    identifiers::parse_event_id(raw)
+        .map(|id| id.to_hex())
+        .map_err(|error| refused(field, error))
+}
+
+fn parse_opt_event_id_hex(field: &str, raw: Option<&str>) -> Result<Option<String>, McpToolError> {
+    raw.map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| parse_event_id_hex(field, s))
+        .transpose()
+}
+
+fn parse_pubkey_hex(field: &str, raw: &str) -> Result<String, McpToolError> {
+    identifiers::parse_public_key(raw)
+        .map(|key| key.to_hex())
+        .map_err(|error| refused(field, error))
+}
+
+fn parse_opt_pubkey_hex(field: &str, raw: Option<&str>) -> Result<Option<String>, McpToolError> {
+    raw.map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| parse_pubkey_hex(field, s))
+        .transpose()
 }
 
 fn validate_address_coordinate(raw: &str) -> Result<String, &'static str> {
@@ -2078,17 +2138,49 @@ mod b2_b3_tests {
     #[tokio::test]
     async fn verify_nip05_claim_blocks_ssrf_and_malformed_addresses() {
         let pk = "a".repeat(64);
-        for bad in [
-            "not-an-address",
-            "alice@127.0.0.1",
-            "alice@10.0.0.1",
-            "alice@localhost",
-            "alice@169.254.169.254",
-        ] {
-            let res = verify_nip05_claim(bad, &pk).await;
-            assert_eq!(res["checked"], true, "must mark checked for {bad}");
-            assert_eq!(res["verified"], false, "must refuse {bad}");
+        let malformed = verify_nip05_claim("not-an-address", &pk).await;
+        assert_eq!(malformed["checked"], true);
+        assert_eq!(malformed["verified"], false);
+        assert_eq!(malformed["status"], "invalid_format");
+
+        for blocked in ["alice@127.0.0.1", "alice@10.0.0.1", "alice@169.254.169.254"] {
+            let res = verify_nip05_claim(blocked, &pk).await;
+            assert_eq!(res["checked"], true, "must mark checked for {blocked}");
+            assert_eq!(res["verified"], false, "must refuse {blocked}");
+            assert_eq!(
+                res["status"], "unreachable",
+                "must classify SSRF/network refusal as unreachable for {blocked}"
+            );
         }
+
+        let localhost = verify_nip05_claim("alice@localhost", &pk).await;
+        assert_eq!(localhost["checked"], true);
+        assert_eq!(localhost["verified"], false);
+        assert_eq!(localhost["status"], "invalid_format");
+    }
+
+    #[test]
+    fn evaluate_nip05_names_distinguishes_verified_from_mismatch() {
+        let expected = "a".repeat(64);
+        let other = "b".repeat(64);
+        let mut names = serde_json::Map::new();
+        names.insert("alice".to_string(), json!(expected));
+        names.insert("bob".to_string(), json!(other));
+
+        let ok = evaluate_nip05_names("alice@example.com", "alice", &expected, &names);
+        assert_eq!(ok["checked"], true);
+        assert_eq!(ok["verified"], true);
+        assert_eq!(ok["status"], "verified");
+
+        let wrong_key = evaluate_nip05_names("bob@example.com", "bob", &expected, &names);
+        assert_eq!(wrong_key["checked"], true);
+        assert_eq!(wrong_key["verified"], false);
+        assert_eq!(wrong_key["status"], "mismatch");
+
+        let missing = evaluate_nip05_names("carol@example.com", "carol", &expected, &names);
+        assert_eq!(missing["checked"], true);
+        assert_eq!(missing["verified"], false);
+        assert_eq!(missing["status"], "mismatch");
     }
 
     #[test]

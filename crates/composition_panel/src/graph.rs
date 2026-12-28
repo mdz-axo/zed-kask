@@ -21,8 +21,99 @@ pub struct GraphFile {
     pub sources: Vec<String>,
     #[serde(default)]
     pub story: StoryGraph,
+    /// Generalized neuro-symbolic work layer (ideas, specs, code seams, proofs,
+    /// ontology anchors, epistemic observations, and deterministic gate
+    /// receipts). Shares `process` with `story` (P5.4 dual-axis; P8.1 no
+    /// forced GOLEM narrative classes on code/proofs).
+    #[serde(default)]
+    pub work: WorkGraph,
     #[serde(default)]
     pub process: ProcessGraph,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct WorkGraph {
+    #[serde(default)]
+    pub nodes: Vec<WorkNode>,
+    #[serde(default)]
+    pub edges: Vec<WorkEdge>,
+    #[serde(default)]
+    pub observations: Vec<EpistemicObservation>,
+    #[serde(default)]
+    pub receipts: Vec<GateReceipt>,
+    #[serde(default)]
+    pub debts: Vec<WorkDebt>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct WorkNode {
+    pub id: String,
+    /// Closed vocabulary: `claim`, `spec`, `code_seam`, `proof`, `anchor`, `obstacle`.
+    pub kind: String,
+    pub label: String,
+    #[serde(default)]
+    pub source_path: Option<String>,
+    /// Optional resolved `onto_anchor` URI (absent/null when unanchored — P8.3).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ontology_anchor: Option<String>,
+    /// Optional turn/step ordinal when this node was asserted (used by
+    /// generalized `CC-1` observation-before-claim validation).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub asserted_at_step: Option<u32>,
+    #[serde(default)]
+    pub properties: serde_json::Value,
+    /// `ai` for agent-created nodes; absent/`human` for human-owned nodes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origin: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct WorkEdge {
+    pub source: String,
+    pub target: String,
+    /// Closed vocabulary: `supports`, `falsifies`, `implements`, `anchored_by`, `depends_on`.
+    pub relation: String,
+    #[serde(default)]
+    pub label: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origin: Option<String>,
+}
+
+/// Generalized `CC-1` epistemic observation: records that an evidence artifact
+/// supporting `claim_id` was actually observed at `observed_at_step`.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct EpistemicObservation {
+    pub claim_id: String,
+    pub evidence_ref: String,
+    pub observed_at_step: u32,
+}
+
+/// Deterministic oracle receipt attached to a work node (`onto_anchor`,
+/// `lisp_eval`, `lean_check`, `cargo`, `render_template`).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct GateReceipt {
+    pub node_id: String,
+    pub region: String,
+    pub oracle: String,
+    pub passed: bool,
+    #[serde(default)]
+    pub translation_gap: bool,
+    #[serde(default)]
+    pub shortcut_risk: bool,
+    #[serde(default)]
+    pub note: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct WorkDebt {
+    pub debt_id: String,
+    pub description: String,
+    /// Closed vocabulary: `open`, `resolved`, `waived`.
+    pub state: String,
+    #[serde(default)]
+    pub source_path: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origin: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
@@ -208,8 +299,118 @@ pub fn validate_graph(graph: &GraphFile) -> Result<()> {
         }
     }
 
+    validate_work_graph(&graph.work)?;
+
     for decision in &graph.process.decisions {
         validate_decision(decision)?;
+    }
+
+    Ok(())
+}
+
+fn validate_work_graph(work: &WorkGraph) -> Result<()> {
+    let mut work_nodes = std::collections::HashMap::new();
+    for node in &work.nodes {
+        if node.id.trim().is_empty() {
+            bail!("work node with empty id");
+        }
+        if !matches!(
+            node.kind.as_str(),
+            "claim" | "spec" | "code_seam" | "proof" | "anchor" | "obstacle"
+        ) {
+            bail!(
+                "work node `{}` has invalid kind `{}` (expected claim, spec, code_seam, proof, anchor, or obstacle)",
+                node.id,
+                node.kind
+            );
+        }
+        if work_nodes.insert(node.id.as_str(), node).is_some() {
+            bail!("duplicate work node id `{}`", node.id);
+        }
+    }
+
+    for edge in &work.edges {
+        if !work_nodes.contains_key(edge.source.as_str()) {
+            bail!(
+                "work edge references unknown source node `{}` ({} -> {})",
+                edge.source,
+                edge.source,
+                edge.target
+            );
+        }
+        if !work_nodes.contains_key(edge.target.as_str()) {
+            bail!(
+                "work edge references unknown target node `{}` ({} -> {})",
+                edge.target,
+                edge.source,
+                edge.target
+            );
+        }
+        if !matches!(
+            edge.relation.as_str(),
+            "supports" | "falsifies" | "implements" | "anchored_by" | "depends_on"
+        ) {
+            bail!(
+                "work edge `{} -> {}` has invalid relation `{}`",
+                edge.source,
+                edge.target,
+                edge.relation
+            );
+        }
+    }
+
+    // Generalized CC-1: every observation must reference an existing work node,
+    // and if that node declares `asserted_at_step`, the observation must not
+    // post-date the assertion without being flagged as an epistemic leak.
+    for obs in &work.observations {
+        let Some(node) = work_nodes.get(obs.claim_id.as_str()) else {
+            bail!(
+                "epistemic observation references unknown work node `{}`",
+                obs.claim_id
+            );
+        };
+        if obs.evidence_ref.trim().is_empty() {
+            bail!(
+                "epistemic observation for `{}` has empty evidence_ref",
+                obs.claim_id
+            );
+        }
+        if let Some(asserted) = node.asserted_at_step {
+            if obs.observed_at_step > asserted {
+                bail!(
+                    "epistemic leak on `{}`: observed at step {} after assertion at step {}",
+                    obs.claim_id,
+                    obs.observed_at_step,
+                    asserted
+                );
+            }
+        }
+    }
+
+    for receipt in &work.receipts {
+        if !work_nodes.contains_key(receipt.node_id.as_str()) {
+            bail!(
+                "gate receipt references unknown work node `{}`",
+                receipt.node_id
+            );
+        }
+        if !matches!(receipt.region.as_str(), "SD" | "SP" | "Sem-D" | "Sem-P") {
+            bail!(
+                "gate receipt for `{}` has invalid region `{}`",
+                receipt.node_id,
+                receipt.region
+            );
+        }
+    }
+
+    for debt in &work.debts {
+        if !matches!(debt.state.as_str(), "open" | "resolved" | "waived") {
+            bail!(
+                "work debt `{}` has invalid state `{}` (expected open, resolved, or waived)",
+                debt.debt_id,
+                debt.state
+            );
+        }
     }
 
     Ok(())
@@ -612,5 +813,54 @@ story:
         assert_eq!(parsed.entries.len(), 1);
         assert_eq!(parsed.warnings.len(), 1);
         assert!(parsed.warnings[0].contains("skipped"));
+    }
+
+    #[test]
+    fn work_graph_parses_and_enforces_epistemic_order() {
+        let valid_work = r#"
+version: 1
+work:
+  nodes:
+    - id: claim:translation-gap
+      kind: claim
+      label: "P->D translation failures are distinct from tool-use failures"
+      ontology_anchor: "cso:neurosymbolic_ai"
+      asserted_at_step: 2
+      origin: ai
+    - id: seam:regulation-receipt
+      kind: code_seam
+      label: "RegulationLedger::record_neurosymbolic_receipt"
+      source_path: "kask/crates/hkask-regulation/src/runtime.rs"
+  edges:
+    - source: seam:regulation-receipt
+      target: claim:translation-gap
+      relation: implements
+  observations:
+    - claim_id: claim:translation-gap
+      evidence_ref: "kask/docs/research/neurosymbolic-master-loop-reference-model.md"
+      observed_at_step: 1
+  receipts:
+    - node_id: seam:regulation-receipt
+      region: SD
+      oracle: cargo
+      passed: true
+  debts:
+    - debt_id: debt:panel-work-filter
+      description: "Add Work structured renderer"
+      state: open
+"#;
+        let parsed = parse_graph_yaml(valid_work).expect("valid work graph should parse");
+        assert_eq!(parsed.work.nodes.len(), 2);
+        assert_eq!(parsed.work.edges.len(), 1);
+        assert_eq!(parsed.work.observations.len(), 1);
+        assert_eq!(parsed.work.receipts.len(), 1);
+        assert_eq!(parsed.work.debts.len(), 1);
+
+        let leak_yaml = valid_work.replace("observed_at_step: 1", "observed_at_step: 5");
+        let err = parse_graph_yaml(&leak_yaml).unwrap_err();
+        assert!(
+            err.to_string().contains("epistemic leak"),
+            "unexpected error: {err}"
+        );
     }
 }

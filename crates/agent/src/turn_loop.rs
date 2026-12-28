@@ -933,15 +933,15 @@ pub(crate) async fn stream_completion_events(
     }
 
     // A user-prompt stream that completes without any user-visible output is
-    // a provider failure, not a normal end turn: surface it through the
-    // retry/error path (one bounded retry, then a visible error) instead of
-    // the silent prompt → silence → nothing signature. A tool-result
-    // continuation is exempt: after tools have run, an empty continuation is
-    // a legitimate end of the turn.
+    // a provider failure, not a normal end turn — even when the provider
+    // emitted a terminal Stop(EndTurn) frame with no text or tool calls (e.g.
+    // an empty Ollama done frame). Surface it through the retry/error path
+    // instead of the silent prompt → silence → nothing signature. A
+    // tool-result continuation is exempt: after tools have run, an empty
+    // continuation is a legitimate end of the turn.
     if !cancelled
         && error.is_none()
         && refusal_error.is_none()
-        && !received_terminal_stop
         && !received_output
         && !is_tool_result_continuation
     {

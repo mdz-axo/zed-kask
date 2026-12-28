@@ -299,7 +299,11 @@ fn run() -> Result<()> {
         }
         "gate" => {
             if let Some(receipt) = flag(rest, "--verify") {
-                let verified = gate::verify(std::path::Path::new(&receipt))?;
+                let gates_dir = flag(rest, "--gates-dir").map(std::path::PathBuf::from);
+                let verified = gate::verify_with_gates_dir(
+                    std::path::Path::new(&receipt),
+                    gates_dir.as_deref(),
+                )?;
                 println!("{}", serde_json::to_string_pretty(&verified)?);
                 return Ok(());
             }

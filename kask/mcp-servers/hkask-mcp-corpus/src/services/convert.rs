@@ -436,7 +436,10 @@ impl<'a> ConvertService<'a> {
             }
             for result in &outcome.results {
                 if let Some(slot) = pages.get_mut(result.page_index) {
-                    *slot = result.text.clone();
+                    // Never let a blank OCR page wipe non-empty native text.
+                    if !result.text.trim().is_empty() || slot.trim().is_empty() {
+                        *slot = result.text.clone();
+                    }
                 }
             }
         }
@@ -873,7 +876,13 @@ impl<'a> ConvertService<'a> {
                         let text = join_page_text(per_page.iter().map(String::as_str));
                         let word_count = text.split_whitespace().count();
                         let structure = markdown_pages_to_structure(
-                            per_page.iter().enumerate().map(|(i, t)| (i + 1, t.clone())),
+                            per_page.iter().enumerate().map(|(i, t)| {
+                                let page_num = verdicts
+                                    .get(i)
+                                    .filter(|_| verdicts.len() == per_page.len())
+                                    .map_or(i + 1, |v| v.page_number);
+                                (page_num, t.clone())
+                            }),
                             "pdf",
                         );
                         let (block_count, structure_value) =
@@ -1655,6 +1664,14 @@ pub(crate) fn filter_outcome_to_pages(
                 .iter()
                 .map(|t| t.split_whitespace().count())
                 .sum();
+            if filtered_plan.is_empty() {
+                let text = filtered_texts.join("\n\u{000c}");
+                return ExtractOutcome::Success {
+                    word_count: wc,
+                    text,
+                    structure: None,
+                };
+            }
             ExtractOutcome::PartialOcr {
                 page_texts: filtered_texts,
                 word_count: wc,

@@ -526,26 +526,26 @@ impl PassageIndex {
                 map_memory_store_error(error, "Cannot publish corpus passage batch and embeddings")
             })?;
 
-        // The durable write succeeded. Warming is all-or-nothing per
-        // publication: a budgeted publication warms only when its whole
-        // reservation was admitted; otherwise the previous warm index is
-        // left exactly as it was.
-        if write.warm_reserved {
-            let origin = write.publication.origin.clone();
-            for item in items {
-                let key = (origin.clone(), item.entity_ref.to_string());
-                if let Some(previous) = state.passages.remove(&key) {
-                    let cost = passage_cost(
-                        &origin,
-                        &key.1,
-                        &previous.text,
-                        &previous.metadata,
-                        previous.embedding.len(),
-                        &previous.model,
-                    );
-                    self.ledger.remove_used(cost);
-                }
+        // The durable write succeeded. Evict any prior warm entries whose
+        // keys were just overwritten so the warm cache never serves stale
+        // text/embeddings; insert the new entries only when the whole
+        // reservation was admitted.
+        let origin = write.publication.origin.clone();
+        for item in items {
+            let key = (origin.clone(), item.entity_ref.to_string());
+            if let Some(previous) = state.passages.remove(&key) {
+                let cost = passage_cost(
+                    &origin,
+                    &key.1,
+                    &previous.text,
+                    &previous.metadata,
+                    previous.embedding.len(),
+                    &previous.model,
+                );
+                self.ledger.remove_used(cost);
             }
+        }
+        if write.warm_reserved {
             for item in items {
                 let key = (origin.clone(), item.entity_ref.to_string());
                 let metadata = json!({"entity_ref": item.entity_ref});

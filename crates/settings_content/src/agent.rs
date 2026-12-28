@@ -670,6 +670,7 @@ fn agent_profile_tools_schema(_: &mut schemars::SchemaGenerator) -> schemars::Sc
         "search_web",
         "skill",
         "skill_bundle",
+        "quarantined_extract",
         "spawn_agent",
         "terminal",
         "unfold_plan",

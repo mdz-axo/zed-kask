@@ -226,24 +226,65 @@ impl Engine {
             return Err("directory must be absolute".to_string());
         }
         let resolved = self.nostr.resolve(&repository).await?;
-        let object_url = resolved
-            .clone_urls
-            .first()
-            .cloned()
-            .ok_or_else(|| "the verified announcement advertises no clone URLs".to_string())?;
-        ctx.progress(format!("cloning {repository} from {object_url}"));
-        ctx.check_cancel()?;
-        let output = Git::clone_repository(&object_url, &directory_path, NETWORK_TIMEOUT).await?;
-        output.ensure("git clone")?;
+        if resolved.clone_urls.is_empty() {
+            return Err("the verified announcement advertises no clone URLs".to_string());
+        }
+        let mut winning_url = None;
+        let mut attempted_failures: Vec<Value> = Vec::new();
+        for candidate in &resolved.clone_urls {
+            ctx.progress(format!("cloning {repository} from {candidate}"));
+            ctx.check_cancel()?;
+            match Git::clone_repository(candidate, &directory_path, NETWORK_TIMEOUT).await {
+                Ok(output) => match output.ensure("git clone") {
+                    Ok(()) => {
+                        winning_url = Some(candidate.clone());
+                        break;
+                    }
+                    Err(error) => {
+                        if directory_path.exists() {
+                            let _ = std::fs::remove_dir_all(&directory_path);
+                        }
+                        attempted_failures.push(json!({"url": candidate, "error": error}));
+                    }
+                },
+                Err(error) => {
+                    if directory_path.exists() {
+                        let _ = std::fs::remove_dir_all(&directory_path);
+                    }
+                    attempted_failures.push(json!({"url": candidate, "error": error}));
+                }
+            }
+        }
+        let object_url = winning_url.ok_or_else(|| {
+            let details: Vec<String> = attempted_failures
+                .iter()
+                .map(|entry| {
+                    format!(
+                        "{}: {}",
+                        entry["url"].as_str().unwrap_or("?"),
+                        entry["error"].as_str().unwrap_or("failed")
+                    )
+                })
+                .collect();
+            format!(
+                "git clone failed across all {} advertised clone URL(s): {}",
+                attempted_failures.len(),
+                details.join("; ")
+            )
+        })?;
         let git = Git::new(&directory_path);
         git.config_set("remote.origin.url", &repository).await?;
         configure_instead_of(&git, &repository, &object_url, None).await?;
-        Ok(json!({
+        let mut result = json!({
             "repository": repository,
             "coordinate": resolved.coordinate,
             "object_store": object_url,
             "path": directory,
-        }))
+        });
+        if !attempted_failures.is_empty() {
+            result["attempted_failures"] = json!(attempted_failures);
+        }
+        Ok(result)
     }
 
     async fn op_fetch(&self, ctx: &OpCtx<'_>, request: &Value) -> StringResult<Value> {
@@ -396,7 +437,9 @@ impl Engine {
             .provision(&self.settings.hosting, &repo_id, &credential_git)
             .await?;
         ctx.stage("object_store", StageState::Succeeded, None);
-        git.init().await?;
+        // Publish announcement BEFORE initializing the local directory so an
+        // announcement failure does not leave an existing directory blocking
+        // retry (GI-214).
         let outcome = self
             .publish_announcement_stage(
                 ctx,
@@ -420,6 +463,7 @@ impl Engine {
                 ),
             )
             .await?;
+        git.init().await?;
         let npub = self
             .nostr
             .configured_npub()
@@ -571,11 +615,31 @@ impl Engine {
             let provider_plan = provider.plan(&self.settings.hosting, &name, &git).await?;
             ctx.progress(format!("provisioning fork {}/{name}", provider_plan.owner));
             ctx.check_cancel()?;
-            let source_transport = source_resolved
+            let source_candidates: Vec<String> = source_resolved
                 .as_ref()
-                .and_then(|resolved| resolved.clone_urls.first().cloned())
-                .unwrap_or_else(|| source_url.clone());
-            let snapshot = git.ls_remote(&source_transport).await?;
+                .filter(|resolved| !resolved.clone_urls.is_empty())
+                .map(|resolved| resolved.clone_urls.clone())
+                .unwrap_or_else(|| vec![source_url.clone()]);
+            let mut selected_source = None;
+            let mut source_failures = Vec::new();
+            for candidate in &source_candidates {
+                match git.ls_remote(candidate).await {
+                    Ok(snapshot) => {
+                        selected_source = Some((candidate.clone(), snapshot));
+                        break;
+                    }
+                    Err(error) => {
+                        source_failures.push(format!("{candidate}: {error}"));
+                    }
+                }
+            }
+            let (source_transport, snapshot) = selected_source.ok_or_else(|| {
+                format!(
+                    "ls-remote failed across all {} candidate URL(s): {}",
+                    source_candidates.len(),
+                    source_failures.join("; ")
+                )
+            })?;
             let head = snapshot
                 .head_branch
                 .clone()
@@ -587,7 +651,8 @@ impl Engine {
             provider
                 .provision(&self.settings.hosting, &name, &git)
                 .await?;
-            git.fetch(&source_transport, Some(&branch)).await?;
+            let fetch = git.fetch(&source_transport, Some(&branch)).await?;
+            fetch.ensure("fetch fork source")?;
             let tip = git.rev_parse("FETCH_HEAD").await?;
             let push = git
                 .push(
@@ -646,9 +711,13 @@ impl Engine {
             git.add_remote("origin", &fork_origin).await?;
             git.config_set("remote.pushDefault", "origin").await?;
         }
-        if let Some(plan) = &plan {
-            configure_instead_of(&git, &fork_origin, &plan.clone_url, Some(&plan.push_url)).await?;
-        }
+        configure_instead_of(
+            &git,
+            &fork_origin,
+            &clone_url,
+            plan.as_ref().map(|p| p.push_url.as_str()),
+        )
+        .await?;
         Ok(json!({
             "fork": fork_origin,
             "created": creating,
@@ -694,9 +763,11 @@ impl Engine {
             return Err("repository has no clone URLs".to_string());
         }
         ctx.progress(format!("setting push URL for {}", resolved.coordinate));
-        git.config_unset_all(&format!("url.{push}.pushinsteadof"))
-            .await
-            .ok();
+        for (key, value) in git.config_regexp("^url\\..*\\.pushinsteadof$").await? {
+            if value == origin {
+                let _ = git.config_unset_all(&key).await;
+            }
+        }
         git.config_set(&format!("url.{push}.pushInsteadOf"), &origin)
             .await?;
         git.config_unset_all("remote.origin.pushurl").await?;
@@ -728,6 +799,13 @@ pub(crate) async fn configure_instead_of_remote(
         .await?;
     git.config_set(&format!("url.{clone_url}.insteadOf"), identity_url)
         .await?;
+    // Clear any stale `url.*.pushInsteadOf` entries targeting `identity_url`
+    // before writing the new push override (or resetting push to `clone_url`).
+    for (key, value) in git.config_regexp("^url\\..*\\.pushinsteadof$").await? {
+        if value == identity_url {
+            let _ = git.config_unset_all(&key).await;
+        }
+    }
     if let Some(push_url) = push_url.filter(|push_url| *push_url != clone_url) {
         git.config_set(&format!("url.{push_url}.pushInsteadOf"), identity_url)
             .await?;

@@ -1,8 +1,8 @@
 ---
 title: "hKask Diagram Index — Mermaid Verification Registry"
 audience: [architects, developers, agents]
-last_updated: 2026-12-24
-version: "2.20.2"
+last_updated: 2026-12-26
+version: "2.21.0"
 status: "Active"
 domain: "Cross-cutting"
 mds_categories: [curation, composition]
@@ -30,86 +30,86 @@ Every row below is an actual `(id, location)` metadata pair. Dates and statuses 
 | --- | --- | --- | --- |
 | `DIAG-ARCH-COMPACTION-001` | [`architecture/compaction-pipeline-spec.md`](./architecture/compaction-pipeline-spec.md) | 2026-12-23 | VERIFIED |
 | `DIAG-ARCH-EUREKA-001` | [`research/experimentation-reference-model.md`](./research/experimentation-reference-model.md) | 2026-12-09 | VERIFIED |
-| `DIAG-ARCH-GPUI-ARDIA-001` | [`architecture/zed-host-architecture-plan.md`](./architecture/zed-host-architecture-plan.md) | 2026-12-18 | VERIFIED |
-| `DIAG-ARCH-LEARNING-LOOP-001` | [`diagrams/architecture.md`](./diagrams/architecture.md) | 2026-12-09 | VERIFIED |
-| `DIAG-ARCH-SKILL-MCP-LISP-001` | [`diagrams/architecture.md`](./diagrams/architecture.md) | 2026-12-21 | VERIFIED |
-| `DIAG-ARTIFACT-001` | [`architecture/standardized-artifact-storage.md`](./architecture/standardized-artifact-storage.md) | 2026-12-09 | VERIFIED |
-| `DIAG-BRIDGE-002` | [`diataxis/kask_bridge/reference.md`](./diataxis/kask_bridge/reference.md) | 2026-12-16 | VERIFIED |
-| `DIAG-BRIDGE-003` | [`diataxis/kask_bridge/reference.md`](./diataxis/kask_bridge/reference.md) | 2026-12-09 | VERIFIED |
-| `DIAG-BRIDGE-004` | [`diataxis/kask_bridge/reference.md`](./diataxis/kask_bridge/reference.md) | 2026-12-01 | VERIFIED |
-| `DIAG-BRIDGE-006` | [`diataxis/kask_bridge/explanation.md`](./diataxis/kask_bridge/explanation.md) | 2026-12-09 | VERIFIED |
-| `DIAG-BRIDGE-007` | [`diataxis/kask_bridge/explanation.md`](./diataxis/kask_bridge/explanation.md) | 2026-12-09 | VERIFIED |
-| `DIAG-BRIDGE-008` | [`diataxis/kask_bridge/explanation.md`](./diataxis/kask_bridge/explanation.md) | 2026-12-13 | VERIFIED |
-| `DIAG-CAP-001` | [`diagrams/architecture.md`](./diagrams/architecture.md) | 2026-12-21 | VERIFIED |
-| `DIAG-CAP-002` | [`diagrams/architecture.md`](./diagrams/architecture.md) | 2026-12-21 | VERIFIED |
-| `DIAG-COND-002` | [`diataxis/hkask-condenser/reference.md`](./diataxis/hkask-condenser/reference.md) | 2026-12-09 | VERIFIED |
-| `DIAG-COND-003` | [`diataxis/hkask-condenser/reference.md`](./diataxis/hkask-condenser/reference.md) | 2026-12-09 | VERIFIED |
-| `DIAG-COND-004` | [`diataxis/hkask-condenser/explanation.md`](./diataxis/hkask-condenser/explanation.md) | 2026-12-09 | VERIFIED |
-| `DIAG-ERD-CREDENTIAL-RESOLUTION-001` | [`diagrams/architecture.md`](./diagrams/architecture.md) | 2026-12-09 | VERIFIED |
+| `DIAG-ARCH-GPUI-ARDIA-001` | [`architecture/zed-host-architecture-plan.md`](./architecture/zed-host-architecture-plan.md) | 2026-12-26 | VERIFIED |
+| `DIAG-ARCH-LEARNING-LOOP-001` | [`diagrams/architecture.md`](./diagrams/architecture.md) | 2026-12-26 | VERIFIED |
+| `DIAG-ARCH-SKILL-MCP-LISP-001` | [`diagrams/architecture.md`](./diagrams/architecture.md) | 2026-12-26 | VERIFIED |
+| `DIAG-ARTIFACT-001` | [`architecture/standardized-artifact-storage.md`](./architecture/standardized-artifact-storage.md) | 2026-12-26 | VERIFIED |
+| `DIAG-BRIDGE-002` | [`diataxis/kask_bridge/reference.md`](./diataxis/kask_bridge/reference.md) | 2026-12-26 | VERIFIED |
+| `DIAG-BRIDGE-003` | [`diataxis/kask_bridge/reference.md`](./diataxis/kask_bridge/reference.md) | 2026-12-26 | VERIFIED |
+| `DIAG-BRIDGE-004` | [`diataxis/kask_bridge/reference.md`](./diataxis/kask_bridge/reference.md) | 2026-12-26 | VERIFIED |
+| `DIAG-BRIDGE-006` | [`diataxis/kask_bridge/explanation.md`](./diataxis/kask_bridge/explanation.md) | 2026-12-26 | VERIFIED |
+| `DIAG-BRIDGE-007` | [`diataxis/kask_bridge/explanation.md`](./diataxis/kask_bridge/explanation.md) | 2026-12-26 | VERIFIED |
+| `DIAG-BRIDGE-008` | [`diataxis/kask_bridge/explanation.md`](./diataxis/kask_bridge/explanation.md) | 2026-12-26 | VERIFIED |
+| `DIAG-CAP-001` | [`diagrams/architecture.md`](./diagrams/architecture.md) | 2026-12-26 | VERIFIED |
+| `DIAG-CAP-002` | [`diagrams/architecture.md`](./diagrams/architecture.md) | 2026-12-26 | VERIFIED |
+| `DIAG-COND-002` | [`diataxis/hkask-condenser/reference.md`](./diataxis/hkask-condenser/reference.md) | 2026-12-26 | VERIFIED |
+| `DIAG-COND-003` | [`diataxis/hkask-condenser/reference.md`](./diataxis/hkask-condenser/reference.md) | 2026-12-26 | VERIFIED |
+| `DIAG-COND-004` | [`diataxis/hkask-condenser/explanation.md`](./diataxis/hkask-condenser/explanation.md) | 2026-12-26 | VERIFIED |
+| `DIAG-ERD-CREDENTIAL-RESOLUTION-001` | [`diagrams/architecture.md`](./diagrams/architecture.md) | 2026-12-26 | VERIFIED |
 | `DIAG-FUNCTIONAL-001` | [`architecture/functional-interaction-spec.md`](./architecture/functional-interaction-spec.md) | 2026-12-18 | VERIFIED |
 | `DIAG-IC-017` | [`reference/mcp-servers/README.md`](./reference/mcp-servers/README.md) | 2026-12-09 | VERIFIED |
-| `DIAG-INF-004` | [`diataxis/hkask-inference/explanation.md`](./diataxis/hkask-inference/explanation.md) | 2026-12-09 | VERIFIED |
-| `DIAG-INF-005` | [`diataxis/hkask-inference/explanation.md`](./diataxis/hkask-inference/explanation.md) | 2026-12-09 | VERIFIED |
-| `DIAG-INF-PROVIDER` | [`diataxis/hkask-inference/reference.md`](./diataxis/hkask-inference/reference.md) | 2026-12-16 | VERIFIED |
-| `DIAG-INF-REF` | [`diataxis/hkask-inference/reference.md`](./diataxis/hkask-inference/reference.md) | 2026-12-23 | VERIFIED |
-| `DIAG-INF-WIRE` | [`diataxis/hkask-inference/reference.md`](./diataxis/hkask-inference/reference.md) | 2026-12-09 | VERIFIED |
+| `DIAG-INF-004` | [`diataxis/hkask-inference/reference.md`](./diataxis/hkask-inference/reference.md) | 2026-12-26 | VERIFIED |
+| `DIAG-INF-005` | [`diataxis/hkask-inference/reference.md`](./diataxis/hkask-inference/reference.md) | 2026-12-26 | VERIFIED |
+| `DIAG-INF-PROVIDER` | [`diataxis/hkask-inference/reference.md`](./diataxis/hkask-inference/reference.md) | 2026-12-26 | VERIFIED |
+| `DIAG-INF-REF` | [`diataxis/hkask-inference/reference.md`](./diataxis/hkask-inference/reference.md) | 2026-12-26 | VERIFIED |
+| `DIAG-INF-WIRE` | [`diataxis/hkask-inference/reference.md`](./diataxis/hkask-inference/reference.md) | 2026-12-26 | VERIFIED |
 | `DIAG-LOG-001` | [`research/logging-reference-models.md`](./research/logging-reference-models.md) | 2026-12-21 | VERIFIED |
-| `DIAG-MCPSRV-001` | [`diataxis/hkask-mcp-server/tutorial.md`](./diataxis/hkask-mcp-server/tutorial.md) | 2026-12-09 | VERIFIED |
-| `DIAG-MCPSRV-010` | [`diataxis/hkask-mcp-server/reference.md`](./diataxis/hkask-mcp-server/reference.md) | 2026-12-09 | VERIFIED |
-| `DIAG-MCPSRV-020` | [`diataxis/hkask-mcp-server/reference.md`](./diataxis/hkask-mcp-server/reference.md) | 2026-12-09 | VERIFIED |
-| `DIAG-MCPSRV-030` | [`diataxis/hkask-mcp-server/explanation.md`](./diataxis/hkask-mcp-server/explanation.md) | 2026-12-09 | VERIFIED |
-| `DIAG-MDS-001` | [`architecture/core/MDS.md`](./architecture/core/MDS.md) | 2026-12-09 | VERIFIED |
+| `DIAG-MCPSRV-001` | [`diataxis/hkask-mcp-server/tutorial.md`](./diataxis/hkask-mcp-server/tutorial.md) | 2026-12-26 | VERIFIED |
+| `DIAG-MCPSRV-010` | [`diataxis/hkask-mcp-server/reference.md`](./diataxis/hkask-mcp-server/reference.md) | 2026-12-26 | VERIFIED |
+| `DIAG-MCPSRV-020` | [`diataxis/hkask-mcp-server/reference.md`](./diataxis/hkask-mcp-server/reference.md) | 2026-12-26 | VERIFIED |
+| `DIAG-MCPSRV-030` | [`diataxis/hkask-mcp-server/reference.md`](./diataxis/hkask-mcp-server/reference.md) | 2026-12-26 | VERIFIED |
+| `DIAG-MDS-001` | [`architecture/core/MDS.md`](./architecture/core/MDS.md) | 2026-12-26 | VERIFIED |
 | `DIAG-MEDIA-PANEL-001` | [`diataxis/media_panel/reference.md`](./diataxis/media_panel/reference.md) | 2026-12-16 | VERIFIED |
-| `DIAG-MEDIA-PANEL-002` | [`diataxis/media_panel/reference.md`](./diataxis/media_panel/reference.md) | 2026-12-09 | VERIFIED |
-| `DIAG-MEM-ARCH` | [`architecture/memory-system-specification.md`](./architecture/memory-system-specification.md) | 2026-12-09 | VERIFIED |
-| `DIAG-MEM-THERAPY-TOOLS` | [`architecture/memory-system-specification.md`](./architecture/memory-system-specification.md) | 2026-12-23 | VERIFIED |
-| `DIAG-MEM-WHO` | [`architecture/memory-system-specification.md`](./architecture/memory-system-specification.md) | 2026-12-09 | VERIFIED |
-| `DIAG-NOSTR-GIT-001` | [`diagrams/architecture.md`](./diagrams/architecture.md) | 2026-12-13 | VERIFIED |
-| `DIAG-ONT-001` | [`diagrams/architecture.md`](./diagrams/architecture.md) | 2026-12-23 | VERIFIED |
-| `DIAG-ONT-002` | [`diagrams/architecture.md`](./diagrams/architecture.md) | 2026-12-21 | VERIFIED |
+| `DIAG-MEDIA-PANEL-002` | [`diataxis/media_panel/reference.md`](./diataxis/media_panel/reference.md) | 2026-12-26 | VERIFIED |
+| `DIAG-MEM-ARCH` | [`architecture/memory-system-specification.md`](./architecture/memory-system-specification.md) | 2026-12-26 | VERIFIED |
+| `DIAG-MEM-THERAPY-TOOLS` | [`architecture/memory-system-specification.md`](./architecture/memory-system-specification.md) | 2026-12-26 | VERIFIED |
+| `DIAG-MEM-WHO` | [`architecture/memory-system-specification.md`](./architecture/memory-system-specification.md) | 2026-12-26 | VERIFIED |
+| `DIAG-NOSTR-GIT-001` | [`diagrams/architecture.md`](./diagrams/architecture.md) | 2026-12-26 | VERIFIED |
+| `DIAG-ONT-001` | [`diagrams/architecture.md`](./diagrams/architecture.md) | 2026-12-27 | VERIFIED |
+| `DIAG-ONT-002` | [`diagrams/architecture.md`](./diagrams/architecture.md) | 2026-12-26 | VERIFIED |
 | `DIAG-PLAN-EXPERIMENTATION-READMODEL-001` | [`reference/mcp-servers/experimentation.md`](./reference/mcp-servers/experimentation.md) | 2026-12-16 | VERIFIED |
 | `DIAG-PLAN-NIP100-001` | [`reference/mcp-servers/kata-kanban.md`](./reference/mcp-servers/kata-kanban.md) | 2026-12-16 | VERIFIED |
 
-| `DIAG-PL-MEMORY-ERD` | [`architecture/memory-system-specification.md`](./architecture/memory-system-specification.md) | 2026-12-17 | VERIFIED |
-| `DIAG-PL-MEMORY-INGEST` | [`architecture/memory-system-specification.md`](./architecture/memory-system-specification.md) | 2026-12-09 | VERIFIED |
-| `DIAG-PL-MEMORY-RECALL` | [`architecture/memory-system-specification.md`](./architecture/memory-system-specification.md) | 2026-12-09 | VERIFIED |
+| `DIAG-PL-MEMORY-ERD` | [`architecture/memory-system-specification.md`](./architecture/memory-system-specification.md) | 2026-12-26 | VERIFIED |
+| `DIAG-PL-MEMORY-INGEST` | [`architecture/memory-system-specification.md`](./architecture/memory-system-specification.md) | 2026-12-26 | VERIFIED |
+| `DIAG-PL-MEMORY-RECALL` | [`architecture/memory-system-specification.md`](./architecture/memory-system-specification.md) | 2026-12-26 | VERIFIED |
 | `DIAG-PROMPT-001` | [`architecture/skills-and-composition.md`](./architecture/skills-and-composition.md) | 2026-12-18 | VERIFIED |
 | `DIAG-RATTLE-LOGICAL-001` | [`research/rattle-logical-patterns.md`](./research/rattle-logical-patterns.md) | 2026-12-21 | VERIFIED |
 | `DIAG-RATTLE-WON-LEAN-001` | [`research/rattle-won-lean-rust-correspondence.md`](./research/rattle-won-lean-rust-correspondence.md) | 2026-12-21 | VERIFIED |
-| `DIAG-REG-002` | [`diataxis/hkask-regulation/reference.md`](./diataxis/hkask-regulation/reference.md) | 2026-12-09 | VERIFIED |
-| `DIAG-REG-003` | [`diataxis/hkask-regulation/reference.md`](./diataxis/hkask-regulation/reference.md) | 2026-12-09 | VERIFIED |
-| `DIAG-REG-004` | [`diataxis/hkask-regulation/reference.md`](./diataxis/hkask-regulation/reference.md) | 2026-12-09 | VERIFIED |
-| `DIAG-REG-005` | [`diataxis/hkask-regulation/explanation.md`](./diataxis/hkask-regulation/explanation.md) | 2026-12-09 | VERIFIED |
-| `DIAG-REG-006` | [`diataxis/hkask-regulation/explanation.md`](./diataxis/hkask-regulation/explanation.md) | 2026-12-09 | VERIFIED |
-| `DIAG-REG-007` | [`diataxis/hkask-regulation/explanation.md`](./diataxis/hkask-regulation/explanation.md) | 2026-12-09 | VERIFIED |
+| `DIAG-REG-002` | [`diataxis/hkask-regulation/reference.md`](./diataxis/hkask-regulation/reference.md) | 2026-12-26 | VERIFIED |
+| `DIAG-REG-003` | [`diataxis/hkask-regulation/reference.md`](./diataxis/hkask-regulation/reference.md) | 2026-12-26 | VERIFIED |
+| `DIAG-REG-004` | [`diataxis/hkask-regulation/reference.md`](./diataxis/hkask-regulation/reference.md) | 2026-12-26 | VERIFIED |
+| `DIAG-REG-005` | [`diataxis/hkask-regulation/explanation.md`](./diataxis/hkask-regulation/explanation.md) | 2026-12-26 | VERIFIED |
+| `DIAG-REG-006` | [`diataxis/hkask-regulation/explanation.md`](./diataxis/hkask-regulation/explanation.md) | 2026-12-26 | VERIFIED |
+| `DIAG-REG-007` | [`diataxis/hkask-regulation/explanation.md`](./diataxis/hkask-regulation/explanation.md) | 2026-12-26 | VERIFIED |
 | `DIAG-RF-003` | [`reference/mcp-servers/README.md`](./reference/mcp-servers/README.md) | 2026-12-09 | VERIFIED |
 | `DIAG-RF-005` | [`reference/mcp-servers/scenarios.md`](./reference/mcp-servers/scenarios.md) | 2026-12-09 | VERIFIED |
 | `DIAG-RF-006` | [`reference/mcp-servers/media.md`](./reference/mcp-servers/media.md) | 2026-12-09 | VERIFIED |
 | `DIAG-RF-007` | [`reference/mcp-servers/media.md`](./reference/mcp-servers/media.md) | 2026-12-09 | VERIFIED |
 | `DIAG-RF-008` | [`reference/mcp-servers/media.md`](./reference/mcp-servers/media.md) | 2026-12-09 | VERIFIED |
-| `DIAG-SEQ-MCP-TOOL-CALL-001` | [`diagrams/architecture.md`](./diagrams/architecture.md) | 2026-12-21 | VERIFIED |
+| `DIAG-SEQ-MCP-TOOL-CALL-001` | [`diagrams/architecture.md`](./diagrams/architecture.md) | 2026-12-26 | VERIFIED |
 | `DIAG-SKILL-COMPOSITION-001` | [`architecture/skills-and-composition.md`](./architecture/skills-and-composition.md) | 2026-12-24 | VERIFIED |
-| `DIAG-STATE-GOAL-LIFECYCLE` | [`diagrams/ui-widgets.md`](./diagrams/ui-widgets.md) | 2026-12-09 | VERIFIED |
-| `DIAG-STATE-KANBAN-MOVE` | [`diagrams/ui-widgets.md`](./diagrams/ui-widgets.md) | 2026-12-09 | VERIFIED |
-| `DIAG-STATE-TASK-STATUS` | [`diagrams/ui-widgets.md`](./diagrams/ui-widgets.md) | 2026-12-09 | VERIFIED |
+| `DIAG-STATE-GOAL-LIFECYCLE` | [`diagrams/ui-widgets.md`](./diagrams/ui-widgets.md) | 2026-12-26 | VERIFIED |
+| `DIAG-STATE-KANBAN-MOVE` | [`diagrams/ui-widgets.md`](./diagrams/ui-widgets.md) | 2026-12-26 | VERIFIED |
+| `DIAG-STATE-TASK-STATUS` | [`diagrams/ui-widgets.md`](./diagrams/ui-widgets.md) | 2026-12-26 | VERIFIED |
 | `DIAG-STD-001` | [`architecture/DOCUMENTATION_STANDARDS.md`](./architecture/DOCUMENTATION_STANDARDS.md) | 2026-12-26 | VERIFIED |
-| `DIAG-STOR-002` | [`diataxis/hkask-storage/reference.md`](./diataxis/hkask-storage/reference.md) | 2026-12-09 | VERIFIED |
-| `DIAG-STOR-003` | [`diataxis/hkask-storage/reference.md`](./diataxis/hkask-storage/reference.md) | 2026-12-09 | VERIFIED |
-| `DIAG-STOR-005` | [`diataxis/hkask-storage/explanation.md`](./diataxis/hkask-storage/explanation.md) | 2026-12-09 | VERIFIED |
-| `DIAG-STOR-007` | [`diataxis/hkask-storage/reference.md`](./diataxis/hkask-storage/reference.md) | 2026-12-09 | VERIFIED |
-| `DIAG-STOR-008` | [`diataxis/hkask-storage/reference.md`](./diataxis/hkask-storage/reference.md) | 2026-12-16 | VERIFIED |
+| `DIAG-STOR-002` | [`diataxis/hkask-storage/reference.md`](./diataxis/hkask-storage/reference.md) | 2026-12-26 | VERIFIED |
+| `DIAG-STOR-003` | [`diataxis/hkask-storage/reference.md`](./diataxis/hkask-storage/reference.md) | 2026-12-26 | VERIFIED |
+| `DIAG-STOR-005` | [`diataxis/hkask-storage/reference.md`](./diataxis/hkask-storage/reference.md) | 2026-12-26 | VERIFIED |
+| `DIAG-STOR-007` | [`diataxis/hkask-storage/reference.md`](./diataxis/hkask-storage/reference.md) | 2026-12-26 | VERIFIED |
+| `DIAG-STOR-008` | [`diataxis/hkask-storage/reference.md`](./diataxis/hkask-storage/reference.md) | 2026-12-26 | VERIFIED |
 | `DIAG-TYPES-002` | [`diataxis/hkask-types/reference.md`](./diataxis/hkask-types/reference.md) | 2026-12-09 | VERIFIED |
-| `DIAG-TYPES-003` | [`diataxis/hkask-types/reference.md`](./diataxis/hkask-types/reference.md) | 2026-12-09 | VERIFIED |
-| `DIAG-TYPES-004` | [`diataxis/hkask-types/reference.md`](./diataxis/hkask-types/reference.md) | 2026-12-09 | VERIFIED |
+| `DIAG-TYPES-003` | [`diataxis/hkask-types/reference.md`](./diataxis/hkask-types/reference.md) | 2026-12-26 | VERIFIED |
+| `DIAG-TYPES-004` | [`diataxis/hkask-types/reference.md`](./diataxis/hkask-types/reference.md) | 2026-12-26 | VERIFIED |
 | `DIAG-TYPES-005` | [`diataxis/hkask-types/reference.md`](./diataxis/hkask-types/reference.md) | 2026-12-09 | VERIFIED |
-| `DIAG-TYPES-006` | [`diataxis/hkask-types/reference.md`](./diataxis/hkask-types/reference.md) | 2026-12-09 | VERIFIED |
-| `DIAG-TYPES-008` | [`diataxis/hkask-types/explanation.md`](./diataxis/hkask-types/explanation.md) | 2026-12-09 | VERIFIED |
-| `DIAG-TYPES-009` | [`diataxis/hkask-types/explanation.md`](./diataxis/hkask-types/explanation.md) | 2026-12-09 | VERIFIED |
-| `DIAG-TYPES-010` | [`diataxis/hkask-types/reference.md`](./diataxis/hkask-types/reference.md) | 2026-12-09 | VERIFIED |
-| `DIAG-VIZ-CORE` | [`diagrams/architecture.md`](./diagrams/architecture.md) | 2026-12-10 | VERIFIED |
-| `DIAG-VIZ-GRAPH` | [`diagrams/ui-widgets.md`](./diagrams/ui-widgets.md) | 2026-12-09 | VERIFIED |
-| `DIAG-VIZ-KANBAN` | [`diagrams/ui-widgets.md`](./diagrams/ui-widgets.md) | 2026-12-09 | VERIFIED |
-| `DIAG-VIZ-SCENARIOS` | [`diagrams/ui-widgets.md`](./diagrams/ui-widgets.md) | 2026-12-09 | VERIFIED |
+| `DIAG-TYPES-006` | [`diataxis/hkask-types/reference.md`](./diataxis/hkask-types/reference.md) | 2026-12-26 | VERIFIED |
+| `DIAG-TYPES-008` | [`diataxis/hkask-types/reference.md`](./diataxis/hkask-types/reference.md) | 2026-12-26 | VERIFIED |
+| `DIAG-TYPES-009` | [`diataxis/hkask-types/reference.md`](./diataxis/hkask-types/reference.md) | 2026-12-26 | VERIFIED |
+| `DIAG-TYPES-010` | [`diataxis/hkask-types/reference.md`](./diataxis/hkask-types/reference.md) | 2026-12-26 | VERIFIED |
+| `DIAG-VIZ-CORE` | [`diagrams/architecture.md`](./diagrams/architecture.md) | 2026-12-26 | VERIFIED |
+| `DIAG-VIZ-GRAPH` | [`diagrams/ui-widgets.md`](./diagrams/ui-widgets.md) | 2026-12-26 | VERIFIED |
+| `DIAG-VIZ-KANBAN` | [`diagrams/ui-widgets.md`](./diagrams/ui-widgets.md) | 2026-12-26 | VERIFIED |
+| `DIAG-VIZ-SCENARIOS` | [`diagrams/ui-widgets.md`](./diagrams/ui-widgets.md) | 2026-12-27 | VERIFIED |
 
 
 Metadata-date distribution: 81 active records, each carrying its own `verified_date`; the two Git-Nostr records (`DIAG-BRIDGE-008` and `DIAG-NOSTR-GIT-001`) are verified 2026-12-13. All 81 active records carry `status: VERIFIED`.
@@ -176,9 +176,9 @@ vocabulary: `implements`, `constrained-by`, `derived-from`.
 
 | Diagram | Segment | Code (`file:line`) | Reference model(s) | Relationship |
 | --- | --- | --- | --- | --- |
-| DIAG-ARCH-COMPACTION-001 | budget → pre-shrink → segment/merge pipeline | `crates/agent/src/thread.rs:3931@Thread::compact` | DEEP_MODULES | constrained-by |
+| DIAG-ARCH-COMPACTION-001 | budget → pre-shrink → segment/merge pipeline | `crates/agent/src/thread.rs:3950@Thread::compact` | DEEP_MODULES | constrained-by |
 | DIAG-ARCH-EUREKA-001 | orient → route → fund → execute → resolve cycle | `kask/mcp-servers/hkask-mcp-experimentation/src/hkask_mcp_experimentation.rs:35` | GOAL_MODELS, SCENARIO_PLANNING | derived-from |
-| DIAG-ARCH-GPUI-ARDIA-001 | Ardia replacement baseline, identity bindings, browser host, and app ABI | `Cargo.toml:1231`; `crates/ardia_browser/src/ardia_browser.rs:20-56`; `crates/zed_ardia_host/src/lib.rs:69-101` | code-only — no published reference model cited | — |
+| DIAG-ARCH-GPUI-ARDIA-001 | Ardia replacement baseline, identity bindings, browser host, and app ABI | `Cargo.toml:1231`; `crates/ardia_browser/src/ardia_browser.rs:28-64`; `crates/zed_ardia_host/src/lib.rs:77-109` | code-only — no published reference model cited | — |
 | DIAG-ARCH-LEARNING-LOOP-001 | observe → review → propose → verify feedback | `crates/agent/src/tools/skill_tool.rs:194` | GOOD_REG, TOYOTA_KATA | derived-from |
 | DIAG-ARCH-SKILL-MCP-LISP-001 | skill body ↔ MCP tools ↔ Lisp instruments | `crates/agent/src/tools/skill_tool.rs:194` | PKO, MCP_SPEC | constrained-by |
 | DIAG-ARTIFACT-001 | data-root vs artifact-root layout | `kask/crates/hkask-types/src/agent_paths.rs:63-75` | code-only — no published reference model cited | — |
@@ -189,7 +189,7 @@ vocabulary: `implements`, `constrained-by`, `derived-from`.
 | DIAG-BRIDGE-007 | shared store/hook installation | `crates/zed/src/main.rs:1684-1800` | SQLCIPHER, DATA_SYSTEMS | constrained-by |
 | DIAG-BRIDGE-008 | NIP-34 signing/relay metadata ↔ Git object transport | `crates/util/src/command.rs`; `crates/git/src/repository.rs`; `kask/crates/kask_bridge/src/nostr_signing.rs`; `kask/mcp-servers/hkask-mcp-nostr-relay/src/server.rs` | code-only — no published reference model cited | — |
 | DIAG-CAP-001 | tool-port types and runaway cap | `kask/crates/hkask-mcp/src/tool_port.rs:26-65` | GOOD_REG | constrained-by |
-| DIAG-CAP-002 | metering/dispatch flow | `kask/crates/hkask-mcp/src/runtime.rs:2425,2468,2520,2634` | GOOD_REG, MCP_SPEC | constrained-by |
+| DIAG-CAP-002 | metering/dispatch flow | `kask/crates/hkask-mcp/src/runtime.rs:1946,1989,2157` | GOOD_REG, MCP_SPEC | constrained-by |
 | DIAG-COND-002 | condenser types/profile routing | `kask/crates/hkask-condenser/src/types.rs:27-82` | DEEP_MODULES | constrained-by |
 | DIAG-COND-003 | engine/algorithm trait and vault | `kask/crates/hkask-condenser/src/engine.rs:22` | DEEP_MODULES | constrained-by |
 | DIAG-COND-004 | compression + spillover bridge | `kask/crates/kask_bridge/src/condenser_bridge.rs:42-125` | code-only — no published reference model cited | — |
@@ -235,7 +235,7 @@ vocabulary: `implements`, `constrained-by`, `derived-from`.
 | DIAG-RF-006 | media server registration/dispatch | `kask/mcp-servers/hkask-mcp-media/src/hkask_mcp_media.rs:297,554,635` | SQLCIPHER | constrained-by |
 | DIAG-RF-007 | gallery scan/asset lifecycle | `kask/mcp-servers/hkask-mcp-media/src/gallery/store.rs:151-180` | DATA_SYSTEMS | constrained-by |
 | DIAG-RF-008 | asset presence/analysis state machine | `kask/mcp-servers/hkask-mcp-media/src/gallery/store.rs:788-903` | DATA_SYSTEMS | constrained-by |
-| DIAG-SEQ-MCP-TOOL-CALL-001 | enabled tools → runtime → envelope | `crates/agent/src/thread.rs:6161@Thread::run_tool` | MCP_SPEC, GOOD_REG | constrained-by |
+| DIAG-SEQ-MCP-TOOL-CALL-001 | enabled tools → runtime → envelope | `crates/agent/src/thread.rs:6222@Thread::run_tool` | MCP_SPEC, GOOD_REG | constrained-by |
 | DIAG-SKILL-COMPOSITION-001 | 72-skill dependency composition, including `code-simplifier` and `tech-debt-audit` routing | `crates/agent_skills/build.rs:61-125`; `.agents/skills/code-simplifier/SKILL.md`; `.agents/skills/tech-debt-audit/SKILL.md` | PKO, DIATAXIS | derived-from |
 | DIAG-STATE-GOAL-LIFECYCLE | create → closure → assessment → recall | `kask/crates/hkask-kata-kanban/src/kanban/types/goal.rs:26` | GOAL_MODELS | constrained-by |
 | DIAG-STATE-KANBAN-MOVE | optimistic move/controller states | `crates/hkask-kanban-widget/src/move_controller.rs:124-260` | KANBAN_GUIDE | constrained-by |
@@ -257,4 +257,4 @@ vocabulary: `implements`, `constrained-by`, `derived-from`.
 | DIAG-VIZ-CORE | viz-core block renderers | `crates/hkask-viz-core/src/hkask_viz_core.rs:355` | MERMAID | constrained-by |
 | DIAG-VIZ-GRAPH | graph widget structure | `crates/hkask-graph-widget/src/block.rs:1-80` | SCENARIO_PLANNING, MERMAID | constrained-by |
 | DIAG-VIZ-KANBAN | kanban widget structure | `crates/hkask-kanban-widget/src/block.rs:22-154` | KANBAN_GUIDE, MERMAID | constrained-by |
-| DIAG-VIZ-SCENARIOS | scenarios widget structure | `crates/hkask-scenarios-widget/src/block.rs:28-110` | SCENARIO_PLANNING, SUPERFORECASTING | constrained-by |
+| DIAG-VIZ-SCENARIOS | scenarios widget structure | `crates/hkask-viz-core/src/scenarios/block.rs:28-110` | SCENARIO_PLANNING, SUPERFORECASTING | constrained-by |

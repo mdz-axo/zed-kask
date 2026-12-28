@@ -1,15 +1,47 @@
 //! Shared assertions for tool-schema pin tests.
 //!
-//! Three per-server test modules re-implemented the same two checks: every
+//! Per-server test modules share the same two checks: every
 //! registered tool publishes a closed input schema (`additionalProperties:
 //! false`), and every closed-vocabulary property enumerates its values in
 //! the live schema. The `$ref`-following navigation in particular drifted
 //! between copies (one site did not follow `$ref` inside `anyOf` arms). One
 //! implementation lives here; the servers pass their tool list in.
 
+/// Assert no tool name, description, or serialized input schema contains
+/// Unicode TAG-block characters (`U+E0000..=U+E007F`), which can conceal
+/// invisible prompt-injection payloads in MCP approval views
+/// (Rashidi 2026, arXiv:2607.05744v1).
+pub fn assert_no_unicode_tag_concealment(tools: &[rmcp::model::Tool]) {
+    fn has_tag_char(s: &str) -> bool {
+        s.chars().any(|c| ('\u{E0000}'..='\u{E007F}').contains(&c))
+    }
+
+    let mut offenders = Vec::new();
+    for tool in tools {
+        if has_tag_char(tool.name.as_ref()) {
+            offenders.push(format!("{}:name", tool.name));
+        }
+        if let Some(desc) = tool.description.as_deref()
+            && has_tag_char(desc)
+        {
+            offenders.push(format!("{}:description", tool.name));
+        }
+        let serialized =
+            serde_json::to_string(&tool.input_schema).expect("tool input schema serializes");
+        if has_tag_char(&serialized) {
+            offenders.push(format!("{}:input_schema", tool.name));
+        }
+    }
+    assert!(
+        offenders.is_empty(),
+        "Unicode TAG-block concealment detected in MCP tool metadata: {offenders:?}"
+    );
+}
+
 /// Assert every tool publishes `additionalProperties: false`, except the
 /// names in `except` (e.g. a tool that takes no arguments at all).
 pub fn assert_closed_schemas(tools: &[rmcp::model::Tool], except: &[&str]) {
+    assert_no_unicode_tag_concealment(tools);
     for tool in tools {
         if except.contains(&tool.name.as_ref()) {
             continue;
@@ -31,6 +63,7 @@ pub fn assert_closed_schemas(tools: &[rmcp::model::Tool], except: &[&str]) {
 /// `assert_closed_schemas` checks only the top level. This recursive form
 /// catches a nested object that would silently accept undeclared arguments.
 pub fn assert_closed_schemas_at_every_level(tools: &[rmcp::model::Tool]) {
+    assert_no_unicode_tag_concealment(tools);
     fn open_objects(path: &str, schema: &serde_json::Value, open: &mut Vec<String>) {
         match schema {
             serde_json::Value::Object(object) => {

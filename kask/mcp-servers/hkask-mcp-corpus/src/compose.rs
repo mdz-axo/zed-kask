@@ -376,6 +376,7 @@ impl ComposeService {
                     prompt_batch.actual_model.as_deref(),
                 )
                 .map_err(|error| McpToolError::invalid_argument(error.to_string()))?;
+            let distance_threshold = request.cognition.embedding.retrieval.distance_threshold;
             let author_matches = outcome
                 .results
                 .iter()
@@ -383,6 +384,7 @@ impl ComposeService {
                     r.embedding.entity_ref.starts_with(&prefix)
                         && r.embedding.entity_ref != request.cognition.embedding.centroid_entity_ref
                         && hkask_types::corpus::is_corpus_passage_ref(&r.embedding.entity_ref)
+                        && r.distance <= distance_threshold
                 })
                 .count();
             // A short page caused by model-mismatch filtering is not exhaustion:

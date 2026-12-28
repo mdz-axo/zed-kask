@@ -645,11 +645,16 @@ pub(crate) fn build_filter_graph(
                 let region_label = format!("b{ordinal}");
                 let filter_label = format!("f{ordinal}");
                 let cropped_label = format!("c{ordinal}");
+                let overlay_fmt = if (rect.x | rect.y) & 1 != 0 {
+                    ":format=yuv444"
+                } else {
+                    ""
+                };
                 graph.push_str(&format!(
                     "[{current}]split=2[{region_label}][{filter_label}];\
                      [{filter_label}]crop={w}:{h}:{x}:{y}:exact=1,gblur=sigma={sigma}\
                      [{cropped_label}];[{region_label}][{cropped_label}]\
-                     overlay={x}:{y}:enable='{window}'[{out_label}];",
+                     overlay={x}:{y}{overlay_fmt}:enable='{window}'[{out_label}];",
                     w = rect.w,
                     h = rect.h,
                     x = rect.x,
@@ -663,12 +668,17 @@ pub(crate) fn build_filter_graph(
                 let region_label = format!("b{ordinal}");
                 let filter_label = format!("f{ordinal}");
                 let cropped_label = format!("c{ordinal}");
+                let overlay_fmt = if (rect.x | rect.y) & 1 != 0 {
+                    ":format=yuv444"
+                } else {
+                    ""
+                };
                 graph.push_str(&format!(
                     "[{current}]split=2[{region_label}][{filter_label}];\
                      [{filter_label}]crop={w}:{h}:{x}:{y}:exact=1,\
                      pixelize=w={bw}:h={bh}:mode=avg\
                      [{cropped_label}];[{region_label}][{cropped_label}]\
-                     overlay={x}:{y}:enable='{window}'[{out_label}];",
+                     overlay={x}:{y}{overlay_fmt}:enable='{window}'[{out_label}];",
                     w = rect.w,
                     h = rect.h,
                     x = rect.x,

@@ -1027,7 +1027,7 @@ impl SystemWindowTabController {
                 tabs.push(tab);
             }
         } else {
-            let new_group_id = controller.tab_groups.len();
+            let new_group_id = controller.tab_groups.keys().max().map_or(0, |k| k + 1);
             controller.tab_groups.insert(new_group_id, tabs);
         }
     }
@@ -3813,7 +3813,13 @@ impl App {
     pub fn remove_asset<A: Asset>(&mut self, source: &A::Source) {
         let asset_hash = hash(source);
         let asset_id = (TypeId::of::<A>(), asset_hash);
-        self.loading_assets.remove(&asset_id);
+        if let Some(entry) = self.loading_assets.remove(&asset_id)
+            && let Ok(cached) = entry.downcast::<CachedLoad<A::Output>>()
+        {
+            for view in cached.take_waiting_views() {
+                self.notify(view);
+            }
+        }
         if TypeId::of::<A>() == TypeId::of::<crate::AssetLogger<crate::elements::ImageDecoder>>() {
             self.tracked_images.remove(&asset_hash);
             self.orphaned_images.remove(&asset_hash);
@@ -3832,10 +3838,16 @@ impl App {
         } else if TypeId::of::<A>() == TypeId::of::<crate::ImgResourceLoader>() {
             self.resource_images.remove(&asset_hash);
         }
-        self.loading_assets
-            .remove(&asset_id)
-            .and_then(|entry| entry.downcast::<CachedLoad<A::Output>>().ok())
-            .and_then(|entry| entry.get())
+        if let Some(entry) = self.loading_assets.remove(&asset_id)
+            && let Ok(cached) = entry.downcast::<CachedLoad<A::Output>>()
+        {
+            for view in cached.take_waiting_views() {
+                self.notify(view);
+            }
+            cached.get()
+        } else {
+            None
+        }
     }
 
     #[allow(dead_code)]

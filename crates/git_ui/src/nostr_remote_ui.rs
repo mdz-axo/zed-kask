@@ -294,7 +294,13 @@ pub(crate) fn render_nostr_remote_menu(
             let nostr_label = nostr_label.clone();
             let summary = summary.clone();
             let github_clone_url = github_clone_url.clone();
-            let repository = repository.clone();
+            let is_local_project = workspace
+                .read_with(cx, |workspace, cx| workspace.project().read(cx).is_local())
+                .unwrap_or(false);
+            // Local Git-Nostr actions run `git` on the client host; omit them
+            // for SSH/remote repositories where `work_directory_abs_path` is a
+            // remote path.
+            let repository = is_local_project.then(|| repository.clone()).flatten();
             let workspace = workspace.clone();
             Some(ContextMenu::build(window, cx, move |menu, _, _| {
                 let mut menu = menu.header(format!("Git on Nostr ({summary})")).entry(
@@ -589,9 +595,31 @@ pub(crate) fn render_nostr_remote_menu(
                                                         "the verified announcement advertises no clone URLs"
                                                     )
                                                 })?;
+                                            // Resolve the actual remote name carrying `identity_url`
+                                            // instead of hardcoding `"origin"` (GI-232).
+                                            let mut target_remote = "origin".to_string();
+                                            if let Ok(remotes) =
+                                                git_config(&work_dir, &["remote"]).await
+                                            {
+                                                for name in remotes
+                                                    .lines()
+                                                    .map(str::trim)
+                                                    .filter(|s| !s.is_empty())
+                                                {
+                                                    if fetch_remote_url(&work_dir, name)
+                                                        .await
+                                                        .ok()
+                                                        .as_deref()
+                                                        == Some(identity_url.as_str())
+                                                    {
+                                                        target_remote = name.to_string();
+                                                        break;
+                                                    }
+                                                }
+                                            }
                                             configure_nostr_object_store(
                                                 &work_dir,
-                                                "origin",
+                                                &target_remote,
                                                 &identity_url,
                                                 &clone_url,
                                                 None,

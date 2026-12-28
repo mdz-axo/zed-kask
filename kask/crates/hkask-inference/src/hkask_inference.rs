@@ -703,9 +703,25 @@ struct ChatChoice {
     finish_reason: Option<String>,
 }
 #[derive(serde::Deserialize)]
+struct ChatToolCallFunction {
+    name: String,
+    #[serde(default)]
+    arguments: String,
+}
+
+#[derive(serde::Deserialize)]
+struct ChatToolCallWire {
+    #[serde(default)]
+    id: Option<String>,
+    function: ChatToolCallFunction,
+}
+
+#[derive(serde::Deserialize)]
 struct ChatMessageContent {
     content: Option<String>,
     reasoning: Option<String>,
+    #[serde(default)]
+    tool_calls: Option<Vec<ChatToolCallWire>>,
 }
 #[derive(serde::Deserialize)]
 struct ChatUsage {
@@ -995,12 +1011,35 @@ impl hkask_types::InferencePort for DirectEmbeddingPort {
             // zero measurement.
             let usage = usage_from_wire(parsed.usage.as_ref());
 
+            let tool_calls = choice
+                .message
+                .tool_calls
+                .unwrap_or_default()
+                .into_iter()
+                .map(|call| {
+                    let (server, tool) = call
+                        .function
+                        .name
+                        .split_once("__")
+                        .map(|(s, t)| (s.to_string(), t.to_string()))
+                        .unwrap_or_else(|| (String::new(), call.function.name));
+                    let args = serde_json::from_str(&call.function.arguments)
+                        .unwrap_or_else(|_| serde_json::Value::String(call.function.arguments));
+                    hkask_types::StructuredToolCall {
+                        server,
+                        tool,
+                        args,
+                        call_id: call.id,
+                    }
+                })
+                .collect();
+
             Ok(hkask_types::InferenceResult {
                 text,
                 model,
                 usage,
                 finish_reason: choice.finish_reason.unwrap_or_default(),
-                tool_calls: Vec::new(),
+                tool_calls,
                 reasoning: choice.message.reasoning,
             })
         })

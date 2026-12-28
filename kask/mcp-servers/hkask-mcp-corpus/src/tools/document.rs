@@ -135,6 +135,14 @@ impl CorpusServer {
             }
         }
         if std::path::Path::new(&path).is_dir() {
+            if target_pages
+                .as_deref()
+                .is_some_and(|s| !s.trim().is_empty())
+            {
+                return Err(McpToolError::invalid_argument(
+                    "target_pages requires a single PDF file; remove target_pages when converting a directory",
+                ));
+            }
             return self
                 .convert_directory(&path, output.as_deref(), force_ocr)
                 .await;

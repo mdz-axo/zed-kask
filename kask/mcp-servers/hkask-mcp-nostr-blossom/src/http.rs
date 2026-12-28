@@ -95,7 +95,7 @@ impl Drop for StagedUploadGuard {
         }
     }
 }
-const HTTP_CONNECTION_TIMEOUT: Duration = Duration::from_secs(120);
+const HTTP_CONNECTION_TIMEOUT: Duration = Duration::from_secs(135);
 
 pub enum BlossomBody {
     Full(Option<Bytes>),
@@ -644,7 +644,7 @@ async fn handle_put_upload(
         if let Err(err) =
             state
                 .store
-                .check_quota(header_sha.as_deref(), declared_len, state.config.max_bytes)
+                .check_quota(expected_sha, declared_len, state.config.max_bytes)
         {
             let reason = err.to_string();
             let status = match err {

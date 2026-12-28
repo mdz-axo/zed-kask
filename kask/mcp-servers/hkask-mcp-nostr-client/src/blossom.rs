@@ -61,28 +61,30 @@ pub fn build_blossom_http_client(
         .map_err(|err| McpToolError::unavailable(format!("HTTP client init failed: {err}")))
 }
 
-pub(crate) async fn read_response_bytes_bounded(
-    mut resp: reqwest::Response,
+async fn read_response_bytes_bounded(
+    resp: reqwest::Response,
     max_bytes: u64,
 ) -> Result<Vec<u8>, BlobDownloadError> {
-    if let Some(len) = resp.content_length()
-        && len > max_bytes
-    {
-        return Err(BlobDownloadError::TooLarge { size: len });
-    }
-    let cap = resp
-        .content_length()
-        .map(|n| n.min(max_bytes) as usize)
-        .unwrap_or(0);
-    let mut buf = Vec::with_capacity(cap.min(64 * 1024));
-    while let Some(chunk) = resp.chunk().await.map_err(BlobDownloadError::ReadBody)? {
-        let next_len = (buf.len() as u64).saturating_add(chunk.len() as u64);
-        if next_len > max_bytes {
-            return Err(BlobDownloadError::TooLarge { size: next_len });
-        }
-        buf.extend_from_slice(&chunk);
-    }
-    Ok(buf)
+    let limit =
+        usize::try_from(max_bytes).map_err(|_| BlobDownloadError::TooLarge { size: max_bytes })?;
+    hkask_mcp_server::http_guard::read_response_bytes_bounded(resp, limit)
+        .await
+        .map_err(|err| match err {
+            hkask_mcp_server::http_guard::BoundedReadError::ContentLengthExceeded {
+                content_length,
+                ..
+            } => BlobDownloadError::TooLarge {
+                size: content_length,
+            },
+            hkask_mcp_server::http_guard::BoundedReadError::BodyExceeded { max_bytes } => {
+                BlobDownloadError::TooLarge {
+                    size: max_bytes as u64,
+                }
+            }
+            hkask_mcp_server::http_guard::BoundedReadError::ReadFailed(e) => {
+                BlobDownloadError::ReadBody(e)
+            }
+        })
 }
 
 /// Validated Blossom server endpoint.

@@ -81,6 +81,7 @@ fn media_playback(input: &PlaybackInput, cx: &mut BenchAppContext) {
 
 struct PlaybackFixture {
     mode: PlaybackMode,
+    window: gpui::AnyWindowHandle,
     root: Entity<PlaybackBenchView>,
     widgets: Vec<Entity<MediaWidget>>,
 }
@@ -123,9 +124,11 @@ impl PlaybackFixture {
             (root, widgets)
         });
 
+        let window_handle = window.window_handle();
         wait_until_ready(&widgets, cx);
         Self {
             mode: input.mode,
+            window: window_handle,
             root,
             widgets,
         }
@@ -146,11 +149,12 @@ impl PlaybackFixture {
         }
 
         let mode = self.mode;
+        let window_handle = self.window;
         let widgets = self.widgets.clone();
         self.root.update(cx, |_, cx| {
             cx.spawn(async move |root, cx| {
                 let deadline = Instant::now() + PLAYBACK_TIMEOUT;
-                loop {
+                let outcome = loop {
                     cx.background_executor().timer(PROGRESS_INTERVAL).await;
                     root.update(cx, |view, cx| {
                         view.progress_tick = view.progress_tick.wrapping_add(1);
@@ -179,15 +183,19 @@ impl PlaybackFixture {
                                 }
                                 PlaybackMode::Cached => validate_suspension(&snapshots),
                             }
-                            return Ok(snapshots);
+                            break Ok(snapshots);
                         }
                     }
                     if Instant::now() >= deadline {
-                        anyhow::bail!(
+                        break Err(anyhow::anyhow!(
                             "media playback did not complete within {PLAYBACK_TIMEOUT:?}"
-                        );
+                        ));
                     }
-                }
+                };
+                // Close the benchmark window so windows and GPU resources do
+                // not accumulate across Criterion iterations (GI-124).
+                let _ = window_handle.update(cx, |_, window, _| window.remove_window());
+                outcome
             })
         })
     }

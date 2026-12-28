@@ -2570,11 +2570,24 @@ impl MediaViewer {
             self.stop_reel_preview(cx);
             return false;
         }
-        let playing = self
+        let (playing, finished) = self
             .media_widget
             .as_ref()
-            .is_some_and(|widget| widget.read(cx).is_transport_playing());
+            .map(|widget| {
+                let w = widget.read(cx);
+                (w.is_transport_playing(), w.is_transport_finished())
+            })
+            .unwrap_or((false, false));
         if !playing {
+            if finished {
+                // Natural EOF ends the reel preview rather than leaving it
+                // armed indefinitely (GI-130).
+                self.reel_preview = None;
+                self.reel_preview_task.take();
+                self.status = Some("Reel preview finished.".into());
+                cx.notify();
+                return false;
+            }
             return true;
         }
         let Some(position_ms) = self
@@ -2604,6 +2617,11 @@ impl MediaViewer {
                 true
             }
             Some(ReelPreviewStep::Finished) => {
+                // Stop playback when the last included span finishes so it does
+                // not continue into excluded footage (GI-130).
+                if let Some(widget) = &self.media_widget {
+                    widget.update(cx, |widget, cx| widget.pause_transport(cx));
+                }
                 self.reel_preview = None;
                 self.reel_preview_task.take();
                 self.status = Some("Reel preview finished.".into());

@@ -34,7 +34,7 @@ def run($rows; $summary):
       differs_within: (if ($f | length) > 1 then differ($f[0]; $f[1]) else [] end),
       facts_missing: (need | map(select(. as $k | ($f[0] // {})[$k] == null))),
       model_files: $bind,
-      adapter_bindings: ([$ok[] | {id: .lora_adapter_id?, scale: .lora_adapter_scale?, sha256: .lora_adapter_sha256?} | select(.id != null)] | unique),
+      adapter_bindings: ([$ok[] | {id: (.lora_adapter_id? // null), scale: (.lora_adapter_scale? // null), sha256: (.lora_adapter_sha256? // null)}] | unique),
       # Applied-mode evidence, never the config-requested mode alone. Rows
       # predating the A/B evidence have neither key and do not block; new
       # rows block mode-sensitive comparisons when unresolved or mismatched.

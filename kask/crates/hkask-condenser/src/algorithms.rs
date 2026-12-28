@@ -195,12 +195,21 @@ impl CondenserAlgorithm for RtkStyleAlgorithm {
                 }
             }
         } else {
-            lines
-                .iter()
-                .take(head_count)
-                .copied()
-                .collect::<Vec<_>>()
-                .join("\n")
+            let mut kept: Vec<&str> = lines.iter().take(head_count).copied().collect();
+            if lines.len() > head_count {
+                kept.push("...");
+            }
+            let joined = kept.join("\n");
+            if joined.len() <= input.len() {
+                joined
+            } else {
+                lines
+                    .iter()
+                    .take(head_count)
+                    .copied()
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            }
         };
         let health = if result.len() > input.len() {
             vec![CondenserHealthSignal {
@@ -275,7 +284,7 @@ impl CondenserAlgorithm for WordRankAlgorithm {
 
     fn compress_budgeted(
         &self,
-        _input: &str,
+        input: &str,
         lines: &[&str],
         budget: usize,
         ontology_anchor: Option<&OntologyAnchor>,
@@ -313,7 +322,12 @@ impl CondenserAlgorithm for WordRankAlgorithm {
             scored.into_iter().take(budget).map(|(i, _, _)| i).collect();
         selected_indices.sort_unstable();
 
-        let result = join_with_ellipsis(lines, &selected_indices);
+        let candidate = join_with_ellipsis(lines, &selected_indices);
+        let result = if candidate.len() <= input.len() {
+            candidate
+        } else {
+            input.to_string()
+        };
         let health = if zero_count > lines.len() / 2 {
             vec![CondenserHealthSignal {
                 algorithm: "word_rank".into(),
@@ -461,7 +475,7 @@ impl CondenserAlgorithm for FlashrankAlgorithm {
 
     fn compress_budgeted(
         &self,
-        _input: &str,
+        input: &str,
         lines: &[&str],
         budget: usize,
         _ontology_anchor: Option<&OntologyAnchor>,
@@ -572,7 +586,12 @@ impl CondenserAlgorithm for FlashrankAlgorithm {
 
         let filled = selected_indices.len();
         selected_indices.sort_unstable();
-        let result = join_with_ellipsis(lines, &selected_indices);
+        let candidate = join_with_ellipsis(lines, &selected_indices);
+        let result = if candidate.len() <= input.len() {
+            candidate
+        } else {
+            input.to_string()
+        };
 
         let health = if filled < budget {
             vec![CondenserHealthSignal {

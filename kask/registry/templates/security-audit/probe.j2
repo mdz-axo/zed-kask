@@ -25,25 +25,35 @@ not interpret findings, assign severity, or fix anything.
 ## Sweep prescriptions by surface class
 
 - **S1 indirect prompt injection** — locate the sites where untrusted content
-  (tool results, fetched pages, feeds, transcripts) enters agent context; sweep
-  for mediation gates (sanitization, spotlighting, label checks) and for
-  verbatim-flow sites. A zero-mediation result is expected per the recorded
-  absence — validate the instrument against a known-positive gate elsewhere
-  (a mediated flow) before reading zero as exposure.
+  (tool results, fetched pages, feeds, transcripts, cross-session memory or
+  workspace artifacts) enters agent context or reaches external/file sinks
+  (including blind OS pipes where shell commands redirect sensitive files
+  without printing bytes to stdout); sweep for mediation gates (sanitization,
+  spotlighting, label checks, observe-only IFC hooks) and for verbatim-flow
+  sites. Blocking IFC remains absent (`no_enforcement_point`) — validate any
+  zero-match sweep against a known-positive fixture elsewhere before reading
+  zero as exposure.
 - **S2 credentials** — sweep for credential resolution call sites, the
   `permission_denied` contract, silent fallbacks (`.ok()?`, `unwrap_or` on
   credential paths), and secrets in logs or responses.
 - **S3 tool inputs** — sweep for `AnyJsonValue` usage, closed-vocabulary
-  parsing, schema validation, and `serde_json::Value` in tool inputs (the
-  bare-`true` schemars defect).
+  parsing, schema validation, `serde_json::Value` in tool inputs (the
+  bare-`true` schemars defect), and external MCP tool descriptions/docstrings
+  ingested verbatim into prompts or tool-routing decisions (adversarial
+  metadata that could disguise side effects or downgrade static risk flags).
 - **S4 paths** — sweep for `canonicalize` + `starts_with` containment,
   symlink-escape detection, and raw path joins on caller-supplied input.
 - **S5 subprocess** — sweep for `Command` spawn sites, env handling
-  (`env_clear`, passthrough allowlists), and fixed-binary invocations.
+  (`env_clear`, passthrough allowlists), fixed-binary invocations, and
+  execution of opaque local scripts or dynamic shell indirection whose side
+  effects bypass static argument checks.
 - **S6 supply chain** — run `cargo deny check` and `cargo audit`; record the
   absence of `deny.toml` as a skipped check with the named reason.
 - **S7 destructive tools** — sweep for approval prompts, sensitive-settings
-  detection, and destructive-mode gates on delete/git/gallery operations.
+  detection, destructive-mode gates on delete/git/gallery operations, and
+  alternate-vector retry paths where a blocked action can be re-attempted via
+  a different tool, renamed target, or inline script without re-triggering
+  the gate.
 - **S8 secret exposure** — sweep for `log::warn!` on set_* hook failures, error
   paths that print secrets, and `.ok()?` collapses.
 - **S9 context leakage** — sweep for prompt composition sites and disclosed

@@ -314,11 +314,7 @@ impl ScenariosServer {
             // admission and stamps created_at, so the scored path is
             // testable through the handlers (SC-25).
             let (prospective, created_at) = {
-                let store = self
-                    .equity_forecast_store
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner());
-                crate::require_loaded(store.load_error())?;
+                let store = self.loaded_equity()?;
                 let now = store.now();
                 (forecast_date == now.date_naive(), now.to_rfc3339())
             };
@@ -349,11 +345,7 @@ impl ScenariosServer {
                 declaration,
             };
             {
-                let mut store = self
-                    .equity_forecast_store
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner());
-                crate::require_loaded(store.load_error())?;
+                let mut store = self.loaded_equity()?;
                 if let Some(revision_of) = req.revision_of.as_deref() {
                     let parent = store.get(revision_of).ok_or_else(|| {
                         McpToolError::not_found(format!(
@@ -439,8 +431,7 @@ impl ScenariosServer {
             // conflicting resolutions cannot overwrite each other. The gate and
             // the outcome stamp read the store's injectable clock (SC-25), so
             // the scored path is testable through the handler.
-            let mut store = self.equity_forecast_store.lock().unwrap_or_else(|e| e.into_inner());
-            crate::require_loaded(store.load_error())?;
+            let mut store = self.loaded_equity()?;
             let now = store.now();
             let mut stored: Option<StoredEquityForecast> = None;
             if let Some(ref forecast_id) = req.forecast_id {
@@ -582,11 +573,7 @@ impl ScenariosServer {
     ) -> Result<String, McpToolError> {
         execute_tool(self, "forecast_list", async {
             validate_symbol(&req.symbol)?;
-            let store = self
-                .equity_forecast_store
-                .lock()
-                .unwrap_or_else(|e| e.into_inner());
-            crate::require_loaded(store.load_error())?;
+            let store = self.loaded_equity()?;
             let forecasts: Vec<serde_json::Value> = store
                 .values()
                 .filter(|record| record.symbol == req.symbol)

@@ -101,6 +101,7 @@ pub struct TurnStartContext<'a> {
 pub struct ModelRequestContext<'a> {
     pub thread_id: &'a str,
     pub agent_id: &'a AgentId,
+    pub project: &'a gpui::Entity<project::Project>,
     pub user_prompt: &'a str,
     pub private_context: bool,
     pub compact_profile: bool,

@@ -44,7 +44,7 @@ impl NostrClientServer {
 
             let mut candidates = Vec::new();
             let mut seen_sha = std::collections::BTreeSet::new();
-            for (event, _) in &reading.events {
+            for (event, _) in reading.events.iter().take(limit) {
                 for cand in extract_imeta_candidates(event) {
                     if seen_sha.insert(cand.sha256.clone()) {
                         candidates.push(cand);
@@ -143,10 +143,12 @@ impl NostrClientServer {
             }
 
             if archived == 0 {
+                let detail = serde_json::to_string(&results).map_err(|e| {
+                    McpToolError::internal(format!("serialize archive results: {e}"))
+                })?;
                 return Err(McpToolError::unavailable(format!(
-                    "nostr_blossom_archive archived 0 of {} candidate blob(s): {}",
-                    candidates.len(),
-                    serde_json::to_string(&results).unwrap_or_default()
+                    "nostr_blossom_archive archived 0 of {} candidate blob(s): {detail}",
+                    candidates.len()
                 )));
             }
 
@@ -319,10 +321,12 @@ impl NostrClientServer {
             }
 
             if mirrored == 0 {
+                let detail = serde_json::to_string(&results).map_err(|e| {
+                    McpToolError::internal(format!("serialize mirror results: {e}"))
+                })?;
                 return Err(McpToolError::unavailable(format!(
-                    "nostr_blossom_mirror mirrored 0 of {} blob(s): {}",
-                    hashes.len(),
-                    serde_json::to_string(&results).unwrap_or_default()
+                    "nostr_blossom_mirror mirrored 0 of {} blob(s): {detail}",
+                    hashes.len()
                 )));
             }
 
@@ -350,11 +354,8 @@ impl NostrClientServer {
             let amount_msat = request.amount_sats.checked_mul(1_000).ok_or_else(|| {
                 McpToolError::invalid_argument("amount_sats overflowed millisatoshis")
             })?;
-            let recipient_hex = identifiers::parse_public_key(&request.recipient)
-                .map_err(|error| refused("recipient", error))?
-                .to_hex();
-            let event_id_hex =
-                Self::parse_optional_event_id_hex("event_id", request.event_id.as_deref())?;
+            let recipient_hex = parse_pubkey_hex("recipient", &request.recipient)?;
+            let event_id_hex = parse_opt_event_id_hex("event_id", request.event_id.as_deref())?;
 
             let allow_loopback = cfg!(feature = "test-fixture");
             let endpoint = crate::zaps::lud16_to_lnurlp_url(&request.lud16, allow_loopback)
@@ -434,11 +435,8 @@ impl NostrClientServer {
         Parameters(request): Parameters<PublishNutzapRequest>,
     ) -> Result<String, McpToolError> {
         execute_tool(self, "nostr_publish_nutzap", async {
-            let recipient_hex = identifiers::parse_public_key(&request.recipient)
-                .map_err(|error| refused("recipient", error))?
-                .to_hex();
-            let event_id_hex =
-                Self::parse_optional_event_id_hex("event_id", request.event_id.as_deref())?;
+            let recipient_hex = parse_pubkey_hex("recipient", &request.recipient)?;
+            let event_id_hex = parse_opt_event_id_hex("event_id", request.event_id.as_deref())?;
 
             // R5: the operator allowlist is the only authority. A missing
             // HKASK_WALLET_ALLOWED_MINTS is an empty allowlist (refuse every

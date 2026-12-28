@@ -109,12 +109,16 @@ fn run(args: &[String]) -> ExitCode {
         return ExitCode::from(2);
     }
 
-    let mut out = match std::fs::File::create(output_path) {
+    let tmp_path = format!("{output_path}.tmp.{}", std::process::id());
+    let mut out = match std::fs::File::create(&tmp_path) {
         Ok(f) => std::io::BufWriter::new(f),
         Err(e) => {
-            eprintln!("cannot create output {output_path}: {e}");
+            eprintln!("cannot create temp output {tmp_path}: {e}");
             return ExitCode::from(2);
         }
+    };
+    let cleanup_tmp = |path: &str| {
+        let _ = std::fs::remove_file(path);
     };
 
     // Metrics: before/after namespace histograms and reconciliation.
@@ -132,6 +136,8 @@ fn run(args: &[String]) -> ExitCode {
             Ok(l) => l,
             Err(e) => {
                 eprintln!("input line {} read error: {e}", line_no + 1);
+                drop(out);
+                cleanup_tmp(&tmp_path);
                 return ExitCode::from(2);
             }
         };
@@ -144,6 +150,8 @@ fn run(args: &[String]) -> ExitCode {
             Ok(v) => v,
             Err(e) => {
                 eprintln!("input line {} is not valid JSON: {e}", line_no + 1);
+                drop(out);
+                cleanup_tmp(&tmp_path);
                 return ExitCode::from(2);
             }
         };
@@ -218,6 +226,8 @@ fn run(args: &[String]) -> ExitCode {
                     "line {} does not deserialize as a TaggedChunk: {e}",
                     line_no + 1
                 );
+                drop(out);
+                cleanup_tmp(&tmp_path);
                 return ExitCode::from(1);
             }
         };
@@ -226,6 +236,8 @@ fn run(args: &[String]) -> ExitCode {
                 "line {} fails has_current_canonical_terms after re-resolution",
                 line_no + 1
             );
+            drop(out);
+            cleanup_tmp(&tmp_path);
             return ExitCode::from(1);
         }
 
@@ -233,6 +245,12 @@ fn run(args: &[String]) -> ExitCode {
         writeln!(out, "{serialized}").expect("write output row");
     }
     out.flush().expect("flush output");
+    drop(out);
+    if let Err(e) = std::fs::rename(&tmp_path, output_path) {
+        eprintln!("cannot move {tmp_path} to {output_path}: {e}");
+        cleanup_tmp(&tmp_path);
+        return ExitCode::from(2);
+    }
 
     println!("total rows:            {total}");
     println!("classified re-resolved: {classified}");

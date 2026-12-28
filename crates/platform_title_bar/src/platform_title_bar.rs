@@ -9,8 +9,6 @@ use gpui::{
 };
 use project::DisableAiSettings;
 use settings::Settings;
-use smallvec::SmallVec;
-use std::mem;
 use ui::{
     prelude::*,
     utils::{TRAFFIC_LIGHT_PADDING, platform_title_bar_height},
@@ -73,7 +71,6 @@ impl SidebarWindowControls {
 pub struct PlatformTitleBar {
     id: ElementId,
     platform_style: PlatformStyle,
-    children: SmallVec<[AnyElement; 2]>,
     should_move: bool,
     system_window_tabs: Option<Entity<SystemWindowTabs>>,
     button_layout: Option<WindowButtonLayout>,
@@ -88,7 +85,6 @@ impl PlatformTitleBar {
         Self {
             id: id.into(),
             platform_style,
-            children: SmallVec::new(),
             should_move: false,
             system_window_tabs,
             button_layout: None,
@@ -120,13 +116,6 @@ impl PlatformTitleBar {
         } else {
             cx.theme().colors().title_bar_background
         }
-    }
-
-    pub fn set_children<T>(&mut self, children: T)
-    where
-        T: IntoIterator<Item = AnyElement>,
-    {
-        self.children = children.into_iter().collect();
     }
 
     pub fn set_button_layout(&mut self, button_layout: Option<WindowButtonLayout>) {
@@ -230,14 +219,18 @@ pub fn render_right_window_controls(
     }
 }
 
-impl Render for PlatformTitleBar {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+impl PlatformTitleBar {
+    pub fn render_with_children(
+        &mut self,
+        children: impl IntoIterator<Item = AnyElement>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
         let supported_controls = window.window_controls();
         let decorations = window.window_decorations();
         let height = platform_title_bar_height(window);
         let titlebar_color = self.title_bar_color(window, cx);
         let close_action = Box::new(workspace::CloseWindow);
-        let children = mem::take(&mut self.children);
 
         let button_layout = self.effective_button_layout(&decorations, cx);
         let sidebar = self.sidebar_render_state(cx);
@@ -384,8 +377,8 @@ impl Render for PlatformTitleBar {
     }
 }
 
-impl ParentElement for PlatformTitleBar {
-    fn extend(&mut self, elements: impl IntoIterator<Item = AnyElement>) {
-        self.children.extend(elements)
+impl Render for PlatformTitleBar {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.render_with_children(std::iter::empty(), window, cx)
     }
 }

@@ -386,10 +386,18 @@ impl ContextServerRegistry {
         let mut current_kask_ids: HashSet<ContextServerId> = HashSet::default();
         for (server_id, tools) in by_server {
             let server_id = ContextServerId(std::sync::Arc::from(server_id.as_str()));
-            let tool_names_unchanged = registered_servers
+            let tools_unchanged = registered_servers
                 .get(&server_id)
-                .is_some_and(|registered| registered.tools.keys().eq(tools.keys()));
-            if !tool_names_unchanged {
+                .is_some_and(|registered| {
+                    registered.tools.len() == tools.len()
+                        && registered.tools.iter().all(|(name, existing)| {
+                            tools.get(name).is_some_and(|next| {
+                                existing.description() == next.description()
+                                    && existing.input_schema() == next.input_schema()
+                            })
+                        })
+                });
+            if !tools_unchanged {
                 surface_changed = true;
             }
             current_kask_ids.insert(server_id.clone());
