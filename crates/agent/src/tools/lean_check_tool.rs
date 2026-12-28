@@ -194,6 +194,17 @@ impl Drop for KillProcessGroupOnDrop {
     }
 }
 
+const MAX_CONCURRENT_LEAN_CHECKS: usize = 2;
+const LEAN_BULKHEAD_WAIT: Duration = Duration::from_secs(15);
+
+fn lean_check_semaphore() -> &'static std::sync::Arc<tokio::sync::Semaphore> {
+    static SEMAPHORE: std::sync::OnceLock<std::sync::Arc<tokio::sync::Semaphore>> =
+        std::sync::OnceLock::new();
+    SEMAPHORE.get_or_init(|| {
+        std::sync::Arc::new(tokio::sync::Semaphore::new(MAX_CONCURRENT_LEAN_CHECKS))
+    })
+}
+
 async fn invoke_lake(
     lake: &Path,
     root: &Path,
@@ -302,6 +313,18 @@ async fn check_saved(
     let expected = pin.strip_prefix("leanprover/lean4:v")
         .filter(|version| !version.is_empty() && version.len() < 64 && version.chars().all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '-'))
         .ok_or_else(|| anyhow!("Unsupported Lean toolchain pin {pin:?}; use a pinned leanprover/lean4:v<version> toolchain"))?;
+    let _lean_permit = tokio::time::timeout(
+        LEAN_BULKHEAD_WAIT,
+        lean_check_semaphore().clone().acquire_owned(),
+    )
+    .await
+    .map_err(|_| {
+        anyhow!(
+            "Lean check concurrency bulkhead saturated (limit {MAX_CONCURRENT_LEAN_CHECKS}) for {}s",
+            LEAN_BULKHEAD_WAIT.as_secs()
+        )
+    })?
+    .map_err(|_| anyhow!("Lean check concurrency bulkhead closed"))?;
     let (version_code, version, version_err) =
         invoke_lake(lake, &project, &["--version"], None).await?;
     if version_code != Some(0) {

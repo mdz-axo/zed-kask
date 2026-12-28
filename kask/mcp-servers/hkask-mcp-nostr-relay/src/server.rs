@@ -87,6 +87,9 @@ pub struct RelayState {
     pub config: Config,
     pub store_path: PathBuf,
     pub listener: ListenerState,
+    /// Serializes `nostr_relay_sync` so concurrent calls cannot clobber
+    /// `sync_state.json` cursors or multiply outbound relay fan-out.
+    pub sync_lock: tokio::sync::Mutex<()>,
 }
 
 hkask_mcp_server::mcp_server!(
@@ -567,6 +570,11 @@ impl NostrRelayServer {
                     chosen
                 }
             };
+            let _sync_guard = state.sync_lock.try_lock().map_err(|_| {
+                McpToolError::rate_limited(
+                    "a relay sync is already in progress; wait for it to finish before starting another",
+                )
+            })?;
             let report = sync::run(
                 &state.relay,
                 &state.store,
@@ -962,6 +970,7 @@ pub async fn open_relay_with_cache(
         config,
         store_path: store_path.to_path_buf(),
         listener: ListenerState::Down("the listener has not been started".to_string()),
+        sync_lock: tokio::sync::Mutex::new(()),
     })
 }
 

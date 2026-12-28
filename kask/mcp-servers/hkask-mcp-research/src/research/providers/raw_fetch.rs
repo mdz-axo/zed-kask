@@ -17,6 +17,10 @@ pub(crate) struct RawFetchProvider {
     /// Largest response body read, in bytes: the server-wide read cap
     /// (`resolve_max_read_bytes`: 32 MiB, or `HKASK_MCP_MAX_READ_BYTES`).
     max_body_bytes: u64,
+    /// Per-provider extraction concurrency bulkhead (bounds concurrent 32 MiB
+    /// fetches, `pdftotext` subprocesses, and HTML parses without coupling
+    /// independent instances or parallel tests).
+    semaphore: Arc<tokio::sync::Semaphore>,
 }
 
 /// Build the validated fetch HTTP client — the RawFetch transport.
@@ -126,6 +130,7 @@ impl RawFetchProvider {
         Ok(Self {
             client: validated_fetch_client()?,
             max_body_bytes: hkask_mcp_server::server::resolve_max_read_bytes(),
+            semaphore: Arc::new(tokio::sync::Semaphore::new(MAX_CONCURRENT_EXTRACTS)),
         })
     }
 }
@@ -455,6 +460,9 @@ async fn extract_pdf_content(
     })
 }
 
+const MAX_CONCURRENT_EXTRACTS: usize = 6;
+const EXTRACT_BULKHEAD_WAIT: Duration = Duration::from_secs(5);
+
 #[async_trait]
 impl WebExtractProvider for RawFetchProvider {
     fn kind(&self) -> &str {
@@ -466,6 +474,18 @@ impl WebExtractProvider for RawFetchProvider {
         url: &str,
         opts: &ExtractOptions,
     ) -> Result<ExtractedContent, WebError> {
+        let _extract_permit = tokio::time::timeout(
+            EXTRACT_BULKHEAD_WAIT,
+            self.semaphore.clone().acquire_owned(),
+        )
+        .await
+        .map_err(|_| {
+            WebError::ProviderUnavailable(format!(
+                "RawFetch concurrency bulkhead saturated (limit {MAX_CONCURRENT_EXTRACTS}) for {}s",
+                EXTRACT_BULKHEAD_WAIT.as_secs()
+            ))
+        })?
+        .map_err(|_| WebError::ProviderUnavailable("RawFetch bulkhead closed".to_string()))?;
         // SSRF validation is at the pool boundary (extract_with_fallback) for
         // the initial URL, and at this transport for every redirect hop and
         // every connect-time DNS resolution — see `raw_fetch_http_client`.

@@ -67,9 +67,27 @@ pub struct OperationIdRequest {
     pub operation_id: String,
 }
 
+const MAX_CONCURRENT_GIT_OPERATIONS: usize = 4;
+const MAX_QUEUED_GIT_OPERATIONS: usize = 32;
+
+struct CancelCleanupGuard {
+    cancels: Arc<Mutex<HashMap<String, CancellationToken>>>,
+    task_id: String,
+}
+
+impl Drop for CancelCleanupGuard {
+    fn drop(&mut self) {
+        self.cancels
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(&self.task_id);
+    }
+}
+
 pub struct OperationRunner {
     engine: Arc<Engine>,
     repo_locks: RepoLockMap,
+    global_slots: Arc<Semaphore>,
     cancels: Arc<Mutex<HashMap<String, CancellationToken>>>,
 }
 
@@ -143,6 +161,7 @@ impl OperationRunner {
         Self {
             engine,
             repo_locks: RepoLockMap::default(),
+            global_slots: Arc::new(Semaphore::new(MAX_CONCURRENT_GIT_OPERATIONS)),
             cancels: Arc::new(Mutex::new(HashMap::new())),
         }
     }
@@ -163,6 +182,16 @@ impl OperationRunner {
             }
         }
         let id = uuid::Uuid::new_v4().to_string();
+        let token = CancellationToken::new();
+        {
+            let mut active = self.cancels.lock().unwrap_or_else(PoisonError::into_inner);
+            if active.len() >= MAX_QUEUED_GIT_OPERATIONS {
+                return Err(format!(
+                    "too many Git-Nostr operations queued (limit {MAX_QUEUED_GIT_OPERATIONS}); wait for running operations to finish or cancel one"
+                ));
+            }
+            active.insert(id.clone(), token.clone());
+        }
         let mut record = OperationRecord::new(
             id.clone(),
             kind,
@@ -173,21 +202,26 @@ impl OperationRunner {
         record.repo_path = value_string(&request_value, "repo_path");
         record.repository = value_string(&request_value, "repository");
         record.visibility = Some(self.engine.settings.visibility_label.clone());
-        let record = self
-            .engine
-            .store
-            .insert(record)
-            .map_err(|error| error.to_string())?;
-        let token = CancellationToken::new();
-        self.cancels
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .insert(id.clone(), token.clone());
+        let record = match self.engine.store.insert(record) {
+            Ok(record) => record,
+            Err(error) => {
+                self.cancels
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .remove(&id);
+                return Err(error.to_string());
+            }
+        };
         let repo_lock = self.repo_lock(&record.repo_key);
+        let global_slots = self.global_slots.clone();
         let engine = self.engine.clone();
         let cancels = self.cancels.clone();
         let task_id = id;
         tokio::spawn(async move {
+            let _cleanup = CancelCleanupGuard {
+                cancels,
+                task_id: task_id.clone(),
+            };
             let permit = tokio::select! {
                 _ = token.cancelled() => {
                     engine.store.update_logged(&task_id, |record| {
@@ -195,15 +229,35 @@ impl OperationRunner {
                         record.finished_at = Some(hkask_types::time::now_rfc3339());
                         record.push_progress("cancelled while queued");
                     });
-                    cancels
-                        .lock()
-                        .unwrap_or_else(PoisonError::into_inner)
-                        .remove(&task_id);
                     return;
                 }
                 permit = repo_lock.acquire() => permit,
             };
             let Ok(_permit) = permit else {
+                engine.store.update_logged(&task_id, |record| {
+                    record.state = OperationState::Failed;
+                    record.finished_at = Some(hkask_types::time::now_rfc3339());
+                    record.error = Some("repository concurrency lock closed".to_string());
+                });
+                return;
+            };
+            let global_permit = tokio::select! {
+                _ = token.cancelled() => {
+                    engine.store.update_logged(&task_id, |record| {
+                        record.state = OperationState::Cancelled;
+                        record.finished_at = Some(hkask_types::time::now_rfc3339());
+                        record.push_progress("cancelled while waiting for global concurrency slot");
+                    });
+                    return;
+                }
+                permit = global_slots.acquire_owned() => permit,
+            };
+            let Ok(_global_permit) = global_permit else {
+                engine.store.update_logged(&task_id, |record| {
+                    record.state = OperationState::Failed;
+                    record.finished_at = Some(hkask_types::time::now_rfc3339());
+                    record.error = Some("global concurrency bulkhead closed".to_string());
+                });
                 return;
             };
             tokio::select! {
@@ -216,10 +270,6 @@ impl OperationRunner {
                 }
                 _ = engine.execute(&task_id, request_value, token.clone()) => {}
             }
-            cancels
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .remove(&task_id);
         });
         Ok(record)
     }
