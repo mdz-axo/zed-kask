@@ -14,7 +14,7 @@ mds_categories: [composition, domain]
 
 | Need | Section |
 | --- | --- |
-| 12 workspace servers + 273 tool counts | [Server Catalog](#server-catalog) |
+| 13 workspace servers + 279 tool counts | [Server Catalog](#server-catalog) |
 | External Ardia browser server & installer contract | [External built-in executables](#external-built-in-executables) |
 | Per-server `tool_surface_pin!` sites | [Count verification](#count-verification-unified-2026-10-05-re-verified-2026-12-26) |
 | Shared bootstrap, identity, dispatch, and governance patterns | [Common Patterns](#common-patterns) |
@@ -32,11 +32,11 @@ mds_categories: [composition, domain]
 >
 > **Hosting note (v0.32.2):** hKask runs in-process inside zed-kask. The standalone `kask mcp start
 > <id>` and `kask serve` CLI surfaces have been **deleted**. The `BUILT_IN_MCP_SERVERS` constant in
-> `kask/crates/kask_bridge/src/mcp_servers/catalog.rs` enumerates 13 built-ins: 12 workspace-built servers and one externally packaged executable (`ardia`).
+> `kask/crates/kask_bridge/src/mcp_servers/catalog.rs` enumerates 14 built-ins: 13 workspace-built servers and one externally packaged executable (`ardia`).
 
 ## Server Catalog
 
-12 workspace-built MCP servers carry **273 registered tools** across those servers (all rows reconciled against the live `tool_surface_pin!` tests — every workspace server pins its exact count and generated tool-name set; unified by `ede1ba0ca8`, CI-gated by `kask/scripts/check-mcp-registration.sh`). One additional external built-in is listed below; its tool surface is discovered at runtime rather than counted in the workspace total. `KaskMcpSettings::default()` sets `load_default: true`, so the 12 workspace built-ins auto-load unless the operator disables the fleet or an individual server. The external Ardia browser server is one of them and loads by default too: `kask.mcp.overrides["ardia"] = false` turns it off, and `load_default: false` disables the whole fleet (`kask/crates/kask_bridge/src/settings.rs`, `KaskMcpSettings::server_loaded`; 13-entry `BUILT_IN_MCP_SERVERS` at `kask/crates/kask_bridge/src/mcp_servers/catalog.rs`).
+13 workspace-built MCP servers carry **279 registered tools** across those servers (all rows reconciled against the live `tool_surface_pin!` tests — every workspace server pins its exact count and generated tool-name set; unified by `ede1ba0ca8`, CI-gated by `kask/scripts/check-mcp-registration.sh`). One additional external built-in is listed below; its tool surface is discovered at runtime rather than counted in the workspace total. `KaskMcpSettings::default()` sets `load_default: true`, so the 13 workspace built-ins auto-load unless the operator disables the fleet or an individual server. The external Ardia browser server is one of them and loads by default too: `kask.mcp.overrides["ardia"] = false` turns it off, and `load_default: false` disables the whole fleet (`kask/crates/kask_bridge/src/settings.rs`, `KaskMcpSettings::server_loaded`; 14-entry `BUILT_IN_MCP_SERVERS` at `kask/crates/kask_bridge/src/mcp_servers/catalog.rs`).
 
 | Server | Crate | Purpose | Tools |
 |--------|-------|---------|------:|
@@ -52,6 +52,7 @@ mds_categories: [composition, domain]
 | [Research](research.md) | `kask/mcp-servers/hkask-mcp-research` | Web search, extraction, evidence scoring, APA citation, research-run ledger, paper identity | 11 |
 | [Scenarios](scenarios.md) | `kask/mcp-servers/hkask-mcp-scenarios` | Event-tree forecasting (Tetlock/Schwartz/Chermack) with prospective declaration, equity persistence, raw loss, EQM rationale scoring, and MCDA weighting | 28 |
 | [Wallet](wallet.md) | `kask/mcp-servers/hkask-mcp-wallet` | Cashu e-cash (CDK SQLCipher, NUT-04/05/07/08/09/11/12/13/19) + Lightning (editor-side NIP-47 NWC) with mandatory native GPUI spend approval, hard editor caps, and append-only audit ledger. Includes WoN settlement verification and approval. Refused on private threads | 11 |
+| [Zotero](zotero.md) | `kask/mcp-servers/hkask-mcp-zotero` | Zotero Data Service (Local API v3 + Web API v3): library/group search, PDF annotations/notes, citation export, partitioned `?since=` delta syncs, and D10-safe `zk-ref-open` manifest publishing | 6 |
 
 ### External built-in executables
 
@@ -65,7 +66,7 @@ mds_categories: [composition, domain]
 - **Startup handoff:** At editor startup, the host passes each non-current stage to Ardia's `install_official_archive` before removing it. Ardia's manager owns manifest validation, receipts, approval, leases, `ProgramsV3` reconciliation, adoption, and program linking. A verified current copy returns before manager mutation and leaves the stage untouched (explicitly not validated or consumed).
 - **Control approval:** When the program is already current, the installer records control approval for every executable in the program folder (Ardia sees `bin/ardia-core`, not the `ardia` launcher). Editor startup records the same entries after Ardia links a fresh profile.
 - **Data-root precedence:** Installer, host, and MCP share `HKASK_ARDIA_DATA_DIR`, then `ARDIA_DATA_DIR`. Relative overrides resolve under the default zed-kask data root, Rust warns when a custom root is active, and the default profile is unchanged.
-- **Verification scope:** Fresh-profile headless evidence covers non-current copy verification (without running plugins or program links) and current-copy no-op preservation—not enabled-plugin runtime, grants, or control-socket state. Verification reports artifact presence; the control-approval probe is opt-in (`HKASK_ARDIA_CONTROL_PROBE=true`, reporting `approved`, `waiting`, `denied`, or `absent`). The MCP handshake itself is always labelled **NOT RUN**. Other external executables are verified on `PATH`. `kask/scripts/build/mcp-servers-external.txt` reconciles this inventory with `BUILT_IN_MCP_SERVERS`, while workspace tool-count arithmetic below covers only the 12 Rust workspace servers.
+- **Verification scope:** Fresh-profile headless evidence covers non-current copy verification (without running plugins or program links) and current-copy no-op preservation—not enabled-plugin runtime, grants, or control-socket state. Verification reports artifact presence; the control-approval probe is opt-in (`HKASK_ARDIA_CONTROL_PROBE=true`, reporting `approved`, `waiting`, `denied`, or `absent`). The MCP handshake itself is always labelled **NOT RUN**. Other external executables are verified on `PATH`. `kask/scripts/build/mcp-servers-external.txt` reconciles this inventory with `BUILT_IN_MCP_SERVERS`, while workspace tool-count arithmetic below covers only the 13 Rust workspace servers.
 
 ### Count verification (unified 2026-10-05; re-verified 2026-12-26)
 
@@ -85,10 +86,11 @@ Live pin sites (parsed by `kask/scripts/check-mcp-readme-counts.sh`):
 - research 11 (`hkask_mcp_research.rs` → `tool_surface_is_exactly_11_registered_tools`)
 - scenarios 28 (`hkask_mcp_scenarios.rs` → `tool_surface_is_exactly_28_registered_tools`)
 - wallet 11 (`hkask_mcp_wallet.rs` → `tool_surface_is_exactly_11_registered_tools`)
+- zotero 6 (`hkask_mcp_zotero.rs` → `tool_surface_is_exactly_6_registered_tools`)
 
 Per-server specifics that survive the unification: the curator pin additionally asserts the removed escalation/advice-review tools stay unregistered (`curator_escalations`, `curator_escalation_resolve`, `curator_escalation_dismiss`, `curator_escalation_dismiss_by_pattern`, `curator_advice_mark_applied`, `curator_advice_reviews`); the experimentation tool-behavior suite drives every tool end-to-end over the real engine actor (`tests/tool_behavior.rs`).
 
-Arithmetic: `20 + 19 + 10 + 24 + 29 + 81 + 3 + 31 + 6 + 11 + 28 + 11 = 273`.
+Arithmetic: `20 + 19 + 10 + 24 + 29 + 81 + 3 + 31 + 6 + 11 + 28 + 11 + 6 = 279`.
 
 ## Common Patterns
 

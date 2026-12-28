@@ -13,7 +13,7 @@ mds_categories: [domain, composition, trust, lifecycle, curation]
 > **zed-kask** is a **minimal-cost divergence** fork of the
 > [Zed editor](https://zed.dev) with the hKask agent platform compiled
 > in-process. The agent runtime, skills, Regulation nervous system, and
-> sovereign memory are native editor surfaces. Twelve managed workspace MCP
+> sovereign memory are native editor surfaces. Thirteen managed workspace MCP
 > servers run as child processes over stdio under the governed `McpRuntime`
 > (D3), alongside the external Ardia browser built-in.
 
@@ -32,9 +32,9 @@ mds_categories: [domain, composition, trust, lifecycle, curation]
 | Surface | Current inventory | Authority |
 | --- | ---: | --- |
 | Documentation corpus | **70 files: 69 Markdown + 1 YAML** | `find kask/docs -type f` |
-| MCP fleet | **12 workspace servers / 273 tools + external Ardia** | `kask/scripts/build/mcp-servers.txt`; `BUILT_IN_MCP_SERVERS`; `mcp-servers-external.txt`; `tool_surface_pin!` |
+| MCP fleet | **13 workspace servers / 279 tools + external Ardia** | `kask/scripts/build/mcp-servers.txt`; `BUILT_IN_MCP_SERVERS`; `mcp-servers-external.txt`; `tool_surface_pin!` |
 | Embedded browser | **Ardia host + external `ardia mcp`** | `crates/zed_ardia_host/src/lib.rs`; `crates/zed/src/zed/app_menus.rs:61`; `crates/zed/src/zed.rs:418-423,618-636`; `kask/crates/kask_bridge/src/settings.rs:205-213` |
-| Skills | **72 skills / 9 core** | `.agents/skills/*/SKILL.md`; `crates/agent_skills/build.rs` |
+| Skills | **73 skills / 9 core** | `.agents/skills/*/SKILL.md`; `crates/agent_skills/build.rs` |
 | Prompt templates | **258 `.j2` / 65 namespaces** | `kask/registry/templates/` |
 | Diataxis sets | **12 artifacts / 8 sets** | [Diataxis map](#diataxis-map) |
 | Diagram records | **81 current records / 81 unique IDs** | [`DIAGRAMS_INDEX.md`](DIAGRAMS_INDEX.md) |
@@ -71,10 +71,10 @@ completed or stale plans are removed, with git history as the archive.
 
 | Document | Description |
 | --- | --- |
-| [`zed-host-architecture-plan.md`](architecture/zed-host-architecture-plan.md) | **Canonical architecture** — composition root, current crate inventory, 13-built-in load set (12 workspace packages plus external Ardia), and §15 private-inference/memory-privacy contract. |
+| [`zed-host-architecture-plan.md`](architecture/zed-host-architecture-plan.md) | **Canonical architecture** — composition root, current crate inventory, 14-built-in load set (13 workspace packages plus external Ardia), and §15 private-inference/memory-privacy contract. |
 | [`standardized-artifact-storage.md`](architecture/standardized-artifact-storage.md) | **D28** — canonical path layout for persistent Kask databases (`data_dir`) and visible artifacts (`artifacts_dir`). |
 | [`memory-system-specification.md`](architecture/memory-system-specification.md) | Dual-lane `curator.db` + `curator-private.db`, INT8 vector schema, ingestion, recall, consolidation, decay, hygiene, and sovereignty. |
-| [`skills-and-composition.md`](architecture/skills-and-composition.md) | **Agent system and skill registry** — prompt surfaces, skill anatomy and injection, composition, the 72-skill registry, 258 templates, and compact-Curator verification. |
+| [`skills-and-composition.md`](architecture/skills-and-composition.md) | **Agent system and skill registry** — prompt surfaces, skill anatomy and injection, composition, the 73-skill registry, 258 templates, and compact-Curator verification. |
 | [`functional-interaction-spec.md`](architecture/functional-interaction-spec.md) | Functional interaction design record. The four-moves prompt implementation was retired on 2026-10-31; §9's user–Curator dyad levels remain live. |
 | [`compaction-pipeline-spec.md`](architecture/compaction-pipeline-spec.md) | Three entry points and the always-succeed, deterministic-stage-first compaction contract. |
 | [`longitudinal-agent-harness-bindings.md`](architecture/longitudinal-agent-harness-bindings.md) | Runtime authority, memory legibility, and non-delegable human PI closure mapped to Adoption Bar Conditions 2, 3, and 6. |
@@ -84,7 +84,7 @@ completed or stale plans are removed, with git history as the archive.
 | [`core/magnifica-humanitas.md`](architecture/core/magnifica-humanitas.md) | Values charter grounding P1–P12 in human dignity. |
 | [`core/co-research-environment.md`](architecture/core/co-research-environment.md) | Thesis charter: identity, anatomy, lineage, and the collaboration test. |
 | [`core/source-driven-practice.md`](architecture/core/source-driven-practice.md) | Two-stratum pragmatic source-driven development contract (Stratum 1 reference models + Stratum 2 version-pinned APIs, conflict surfacing, retrieval safety). |
-| [`core/MDS.md`](architecture/core/MDS.md) | Five-category taxonomy, composition crates, and the 13-built-in registry (12 workspace packages plus external Ardia). |
+| [`core/MDS.md`](architecture/core/MDS.md) | Five-category taxonomy, composition crates, and the 14-built-in registry (13 workspace packages plus external Ardia). |
 | [`DOCUMENTATION_STANDARDS.md`](architecture/DOCUMENTATION_STANDARDS.md) | Metadata, lifecycle, Mermaid alignment, citation, condensation, and writing standards. |
 
 ## Reference
@@ -99,7 +99,7 @@ completed or stale plans are removed, with git history as the archive.
 | [`reference/verification-ladder.md`](reference/verification-ladder.md) | Presence, liveness, truth, grounding, and binding rungs; provenance lattice; open gaps; magic-number audit. |
 | [`reference/regulation-spans.md`](reference/regulation-spans.md) | Regulation tracing, persisted records, and actual MCP outcome paths. |
 | [`reference/agent-trap-history.md`](reference/agent-trap-history.md) | Retired `.rules` trap reference and the live keyring-respawn runbook. Consult on demand; it is not binding current guidance. |
-| [`reference/mcp-servers/README.md`](reference/mcp-servers/README.md) | **MCP registry — 12 servers, 273 tools**, common patterns, per-server pin sites, and the forecasting stack. |
+| [`reference/mcp-servers/README.md`](reference/mcp-servers/README.md) | **MCP registry — 13 servers, 279 tools**, common patterns, per-server pin sites, and the forecasting stack. |
 | [`reference/mcp-servers/corpus.md`](reference/mcp-servers/corpus.md) | Corpus server — process → output pipeline (20 tools). |
 | [`reference/mcp-servers/curator.md`](reference/mcp-servers/curator.md) | Curator server — sovereign memory, regulation readback, algedonic log (19 tools). |
 | [`reference/mcp-servers/experimentation.md`](reference/mcp-servers/experimentation.md) | Experimentation server — registry, continuation, derived stages, review snapshots (10 tools). |
@@ -199,7 +199,7 @@ seam register.
 - [x] `bash kask/scripts/check-code-docs-citations.sh` — 0 rotted code→docs failures (measured 2026-12-28)
 - [x] `bash kask/scripts/check-diagram-registry-parity.sh` — 86 implementation fences (88 total − 2 conceptual) = 86 records = 86 index rows, IDs & dates aligned (measured 2026-12-28)
 - [x] `bash kask/scripts/check-diagram-git-churn.sh` — 86 diagrams checked, 0 stale, 0 missing paths (measured 2026-12-28)
-- [x] `bash kask/scripts/check-mcp-readme-counts.sh`, `check-mcp-servers.sh`, and `check-mcp-registration.sh` — 12 workspace servers, 0 failed (measured 2026-12-28)
+- [x] `bash kask/scripts/check-mcp-readme-counts.sh`, `check-mcp-servers.sh`, and `check-mcp-registration.sh` — 13 workspace servers, 0 failed (measured 2026-12-28)
 - [x] `bash kask/scripts/check-d-seam-audit-ledger.sh` — live seams reconciled, 0 failed (measured 2026-12-26)
 - [x] `bash kask/scripts/check-template-contracts.sh` — 0 flagged (measured 2026-12-26)
 - [x] relative-link, no-deleted-surfaces, and README portal-coverage sweeps — 0 broken links, 0 deleted-surface hits, 0 unlisted files (measured 2026-12-26)

@@ -14,8 +14,8 @@ workspace = true
 
 [dependencies]
 reqwest.workspace = true
-schemars.workspace = true
-serde.workspace = true
+schemars = { workspace = true, features = ["derive"] }
+serde = { workspace = true, features = ["derive"] }
 serde_json.workspace = true
 thiserror.workspace = true
 tokio = { workspace = true, features = ["time", "sync"] }
@@ -23,4 +23,4 @@ uuid.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true
-tokio = { workspace = true, features = ["rt-multi-thread", "macros"] }
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "net", "io-util"] }
