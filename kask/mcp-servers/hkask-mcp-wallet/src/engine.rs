@@ -659,6 +659,8 @@ pub struct ReconcileReport {
     pub nwc_reconciled_failed: usize,
     pub pending_ledger_rows_remaining: u64,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub mint_errors: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub nwc_errors: Vec<String>,
 }
 
@@ -1100,11 +1102,10 @@ impl WalletEngine {
     pub async fn reconcile(&self) -> Result<ReconcileReport, WalletError> {
         let _operation = self.operation_lock.lock().await;
         let mut mint_reports = Vec::new();
-        let mut first_mint_error: Option<WalletError> = None;
+        let mut mint_errors = Vec::new();
         for allowed in &self.config.allowed_mints {
             // One unreachable mint must not skip the remaining mints or the
-            // NWC pass. Collect the first error and surface it after every
-            // mint has had its chance to reconcile.
+            // NWC pass, and must not discard partial reconciliation reports.
             let result = async {
                 let wallet = self.wallet_for_mint(Some(allowed)).await?;
 
@@ -1177,9 +1178,7 @@ impl WalletEngine {
                         %error,
                         "mint reconciliation failed; continuing with remaining mints"
                     );
-                    if first_mint_error.is_none() {
-                        first_mint_error = Some(error);
-                    }
+                    mint_errors.push(format!("{allowed}: {error}"));
                 }
             }
         }
@@ -1246,16 +1245,13 @@ impl WalletEngine {
             }
         }
 
-        if let Some(error) = first_mint_error {
-            return Err(error);
-        }
-
         let pending_remaining = self.ledger.count_pending()?;
         Ok(ReconcileReport {
             mints: mint_reports,
             nwc_reconciled_settled,
             nwc_reconciled_failed,
             pending_ledger_rows_remaining: pending_remaining,
+            mint_errors,
             nwc_errors,
         })
     }
@@ -1608,13 +1604,16 @@ mod custody_tests {
             nwc_reconciled_settled: 0,
             nwc_reconciled_failed: 0,
             pending_ledger_rows_remaining: 0,
+            mint_errors: Vec::new(),
             nwc_errors: Vec::new(),
         };
         let encoded = serde_json::to_value(&clean).expect("serialize clean report");
+        assert!(encoded.get("mint_errors").is_none());
         assert!(encoded.get("nwc_errors").is_none());
         assert!(encoded["mints"][0].get("quote_errors").is_none());
 
         let legacy: ReconcileReport = serde_json::from_value(encoded).expect("legacy deserialize");
+        assert!(legacy.mint_errors.is_empty());
         assert!(legacy.nwc_errors.is_empty());
         assert!(legacy.mints[0].quote_errors.is_empty());
     }

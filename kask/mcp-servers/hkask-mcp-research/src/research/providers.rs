@@ -30,6 +30,52 @@ pub(crate) use tavily::TavilyProvider;
 
 pub(super) const DEFAULT_CONNECT_TIMEOUT_SECS: u64 = 10;
 
+/// Parse HTTP `Retry-After` integer seconds (capped at `MAX_RETRY_AFTER_SECS`)
+/// or fall back to jittered linear backoff so concurrent 429 bursts do not
+/// retry in lockstep.
+pub(super) fn rate_limit_retry_delay(retry_after_header: Option<&str>, attempt: u32) -> Duration {
+    const MAX_RETRY_AFTER_SECS: u64 = 10;
+    if let Some(secs) = retry_after_header
+        .and_then(|raw| raw.trim().parse::<u64>().ok())
+        .filter(|&s| s > 0)
+    {
+        return hkask_inference::jittered_backoff(Duration::from_secs(
+            secs.min(MAX_RETRY_AFTER_SECS),
+        ));
+    }
+    hkask_inference::jittered_backoff(Duration::from_secs(u64::from(attempt.max(1))))
+}
+
+/// RAII guard that releases a half-open probe slot if the probing future is
+/// cancelled or dropped before `record_provider_span` runs.
+struct HalfOpenProbeGuard<'a> {
+    breakers: &'a std::sync::Mutex<super::breaker::ProviderBreakerRegistry>,
+    kind: String,
+    armed: bool,
+}
+
+impl<'a> HalfOpenProbeGuard<'a> {
+    fn disarm(&mut self) {
+        self.armed = false;
+    }
+}
+
+impl Drop for HalfOpenProbeGuard<'_> {
+    fn drop(&mut self) {
+        if !self.armed {
+            return;
+        }
+        let mut registry = match self.breakers.lock() {
+            Ok(guard) => guard,
+            Err(poisoned) => {
+                self.breakers.clear_poison();
+                poisoned.into_inner()
+            }
+        };
+        registry.cancel_probe(&self.kind);
+    }
+}
+
 /// Build the shared HTTP client used by all research providers.
 ///
 /// Applies a consistent user-agent and request timeout, eliminating the repeated
@@ -479,11 +525,19 @@ fn record_provider_span(
     // The breaker's cross-call memory, fed at the same choke point as the
     // aggregator: a success resets the provider's failure run, a failure
     // extends it (opening the breaker at BREAKER_FAILURE_THRESHOLD).
-    // Best-effort like the aggregator above — a poisoned lock skips the
-    // update and fusion keeps querying the provider.
-    if let Ok(mut registry) = breakers.lock() {
-        registry.note_outcome(kind, result.is_ok());
-    }
+    let mut registry = match breakers.lock() {
+        Ok(guard) => guard,
+        Err(poisoned) => {
+            tracing::warn!(
+                target: "hkask.web",
+                provider = kind,
+                "provider breaker registry lock poisoned; recovering"
+            );
+            breakers.clear_poison();
+            poisoned.into_inner()
+        }
+    };
+    registry.note_outcome(kind, result.is_ok());
 }
 
 impl ProviderPool {
@@ -702,17 +756,32 @@ impl ProviderPool {
         // remembering between calls). A skip is NOT a failure: no request
         // was made, it is surfaced as its own metadata record, and it does
         // not block response caching the way a provider failure does.
-        let open_reasons: HashMap<String, String> = match self.breakers.lock() {
-            Ok(registry) => filtered
-                .iter()
-                .filter_map(|p| {
-                    registry
-                        .check(p.kind())
-                        .map(|reason| (p.kind().to_string(), reason))
-                })
-                .collect(),
-            Err(_) => HashMap::new(),
-        };
+        let mut open_reasons: HashMap<String, String> = HashMap::new();
+        let mut probe_kinds: std::collections::HashSet<String> = std::collections::HashSet::new();
+        {
+            let mut registry = match self.breakers.lock() {
+                Ok(guard) => guard,
+                Err(poisoned) => {
+                    tracing::warn!(
+                        target: "hkask.web",
+                        "provider breaker registry lock poisoned during compound fan-out; recovering"
+                    );
+                    self.breakers.clear_poison();
+                    poisoned.into_inner()
+                }
+            };
+            for p in &filtered {
+                match registry.try_admit(p.kind()) {
+                    super::breaker::BreakerAdmission::Closed => {}
+                    super::breaker::BreakerAdmission::HalfOpenProbe => {
+                        probe_kinds.insert(p.kind().to_string());
+                    }
+                    super::breaker::BreakerAdmission::Skipped(reason) => {
+                        open_reasons.insert(p.kind().to_string(), reason);
+                    }
+                }
+            }
+        }
         let mut skipped: Vec<ProviderSkipRecord> = Vec::new();
         let filtered: Vec<&dyn WebSearchProvider> = filtered
             .into_iter()
@@ -744,6 +813,11 @@ impl ProviderPool {
                 // for the duration of `search_compound` (which holds `&self`).
                 let performance = &self.performance;
                 let breakers = &self.breakers;
+                let mut probe_guard = probe_kinds.contains(p.kind()).then(|| HalfOpenProbeGuard {
+                    breakers,
+                    kind: p.kind().to_string(),
+                    armed: true,
+                });
                 async move {
                     let kind = p.kind().to_string();
                     let timeout_secs = p.compound_timeout_secs();
@@ -763,6 +837,9 @@ impl ProviderPool {
                         ),
                     };
                     let latency_ms = start.elapsed().as_millis() as u64;
+                    if let Some(guard) = probe_guard.as_mut() {
+                        guard.disarm();
+                    }
                     record_provider_span(performance, breakers, &kind, latency_ms, &result);
                     (kind, timeout_secs, timed_out, result)
                 }

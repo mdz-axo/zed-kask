@@ -36,10 +36,18 @@ pub(crate) const BREAKER_FAILURE_THRESHOLD: u32 = 3;
 /// release the client.
 pub(crate) const BREAKER_COOLDOWN_SECS: u64 = 60;
 
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum BreakerAdmission {
+    Closed,
+    HalfOpenProbe,
+    Skipped(String),
+}
+
 #[derive(Debug, Default, Clone, Copy)]
 struct BreakerState {
     consecutive_failures: u32,
     open_until: Option<Instant>,
+    probe_in_flight: bool,
 }
 
 #[derive(Debug)]
@@ -78,6 +86,7 @@ impl ProviderBreakerRegistry {
     /// the consecutive run and opens the breaker at the threshold.
     pub(crate) fn note_outcome(&mut self, kind: &str, success: bool) {
         let state = self.states.entry(kind.to_string()).or_default();
+        state.probe_in_flight = false;
         if success {
             state.consecutive_failures = 0;
             state.open_until = None;
@@ -89,19 +98,59 @@ impl ProviderBreakerRegistry {
         }
     }
 
-    /// Whether automatic fan-out should skip this provider this call.
-    /// `None` = include (breaker closed, never opened, or cooldown expired —
-    /// the next call is a probe; a failed probe re-opens the breaker).
-    /// `Some(reason)` names the state for the skip metadata record.
+    /// Read-only inspection used by `health_check_all` / status surfaces.
     pub(crate) fn check(&self, kind: &str) -> Option<String> {
         let state = self.states.get(kind)?;
         let open_until = state.open_until?;
         let now = Instant::now();
         if now >= open_until {
+            if state.probe_in_flight {
+                return Some(format!(
+                    "circuit breaker half-open: probe already in flight after {} consecutive failures",
+                    state.consecutive_failures
+                ));
+            }
             return None;
         }
         let remaining_secs = (open_until - now).as_secs();
         Some(format!(
+            "circuit breaker open: {} consecutive failures, {remaining_secs}s cooldown remaining",
+            state.consecutive_failures
+        ))
+    }
+
+    /// Release a half-open probe slot if the probing future was cancelled or
+    /// dropped before `note_outcome` ran, so the provider is never permanently
+    /// wedged in `probe_in_flight = true`.
+    pub(crate) fn cancel_probe(&mut self, kind: &str) {
+        if let Some(state) = self.states.get_mut(kind) {
+            state.probe_in_flight = false;
+        }
+    }
+
+    /// Single-flight admission for automatic fan-out: when cooldown has
+    /// expired, admits exactly one probe (`probe_in_flight = true`) and skips
+    /// concurrent callers until `note_outcome` (or `cancel_probe`) runs.
+    pub(crate) fn try_admit(&mut self, kind: &str) -> BreakerAdmission {
+        let Some(state) = self.states.get_mut(kind) else {
+            return BreakerAdmission::Closed;
+        };
+        let Some(open_until) = state.open_until else {
+            return BreakerAdmission::Closed;
+        };
+        let now = Instant::now();
+        if now >= open_until {
+            if state.probe_in_flight {
+                return BreakerAdmission::Skipped(format!(
+                    "circuit breaker half-open: probe already in flight after {} consecutive failures",
+                    state.consecutive_failures
+                ));
+            }
+            state.probe_in_flight = true;
+            return BreakerAdmission::HalfOpenProbe;
+        }
+        let remaining_secs = (open_until - now).as_secs();
+        BreakerAdmission::Skipped(format!(
             "circuit breaker open: {} consecutive failures, {remaining_secs}s cooldown remaining",
             state.consecutive_failures
         ))
@@ -170,6 +219,38 @@ mod tests {
         assert!(
             reg.check("arxiv").is_some(),
             "a failed probe re-opens the breaker"
+        );
+    }
+
+    #[tokio::test]
+    async fn breaker_half_open_admits_single_probe_until_outcome() {
+        let mut reg = ProviderBreakerRegistry::with_cooldown_for_tests(Duration::from_millis(20));
+        for _ in 0..BREAKER_FAILURE_THRESHOLD {
+            reg.note_outcome("arxiv", false);
+        }
+        tokio::time::sleep(Duration::from_millis(30)).await;
+        assert_eq!(
+            reg.try_admit("arxiv"),
+            BreakerAdmission::HalfOpenProbe,
+            "first post-cooldown caller is admitted as the single half-open probe"
+        );
+        let second = reg.try_admit("arxiv");
+        assert!(
+            matches!(second, BreakerAdmission::Skipped(ref m) if m.contains("half-open")),
+            "concurrent caller must be skipped while probe is in flight: {second:?}"
+        );
+        // Cancelling the probe releases the slot for the next caller.
+        reg.cancel_probe("arxiv");
+        assert_eq!(
+            reg.try_admit("arxiv"),
+            BreakerAdmission::HalfOpenProbe,
+            "cancelled probe must release half-open slot"
+        );
+        reg.note_outcome("arxiv", true);
+        assert_eq!(
+            reg.try_admit("arxiv"),
+            BreakerAdmission::Closed,
+            "successful probe closes the breaker"
         );
     }
 }

@@ -110,17 +110,22 @@ impl CrossrefProvider {
                         WebError::ProviderUnavailable(format!("Crossref request failed: {e}"))
                     })?;
                 let status = resp.status();
+                let retry_after = resp
+                    .headers()
+                    .get(reqwest::header::RETRY_AFTER)
+                    .and_then(|v| v.to_str().ok())
+                    .map(str::to_string);
                 let body = super::read_provider_response_text(resp, "Crossref").await?;
                 if status.as_u16() == 429 && attempt < MAX_429_RETRIES {
                     attempt += 1;
-                    let backoff_secs = u64::from(attempt);
+                    let delay = super::rate_limit_retry_delay(retry_after.as_deref(), attempt);
                     tracing::warn!(
                         provider = "crossref",
                         attempt,
-                        backoff_secs,
+                        delay_ms = delay.as_millis() as u64,
                         "Crossref rate limited; retrying with backoff"
                     );
-                    tokio::time::sleep(std::time::Duration::from_secs(backoff_secs)).await;
+                    tokio::time::sleep(delay).await;
                     continue;
                 }
                 if status.as_u16() == 429 {
