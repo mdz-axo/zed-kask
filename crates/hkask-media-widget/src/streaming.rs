@@ -162,6 +162,7 @@ pub fn format_selector(max_height: u32) -> String {
 pub async fn resolve_stream_urls_with_height(
     url: &str,
     max_height: u32,
+    executor: &gpui::BackgroundExecutor,
 ) -> Result<StreamUrls, StreamError> {
     let canonical = canonical_network_url(url)?;
     validate_network_url(&canonical).await?;
@@ -176,7 +177,7 @@ pub async fn resolve_stream_urls_with_height(
         });
     }
 
-    let resolved = resolve_with_yt_dlp(&canonical, max_height).await?;
+    let resolved = resolve_with_yt_dlp(&canonical, max_height, executor).await?;
     let video = canonical_network_url(&resolved.video)?;
     validate_network_url(&video).await?;
     if is_streaming_manifest(&video) {
@@ -396,7 +397,7 @@ fn is_direct_video_url(url: &str) -> bool {
 }
 
 /// Probe candidates in shared priority order and return the newest valid version.
-async fn newest_yt_dlp_binary() -> Option<String> {
+async fn newest_yt_dlp_binary(executor: &gpui::BackgroundExecutor) -> Option<String> {
     let candidates = hkask_media::ytdlp::candidate_paths();
 
     let mut best: Option<(String, Vec<u64>)> = None;
@@ -407,6 +408,7 @@ async fn newest_yt_dlp_binary() -> Option<String> {
             command,
             hkask_media::media_limits::YT_DLP_TIMEOUT,
             hkask_media::media_limits::YT_DLP_MAX_OUTPUT_BYTES,
+            executor,
         )
         .await
         {
@@ -466,14 +468,20 @@ async fn read_capped<R: AsyncRead + Unpin>(
 /// Run a child with an explicit wall-clock and output budget. On timeout the
 /// child is killed and reaped; on output overflow it is killed by
 /// `kill_on_drop` when the returning future drops the handle.
-#[allow(
-    clippy::disallowed_methods,
-    reason = "real subprocess timeout; the GPUI test timer is not available in this async path"
-)]
 async fn run_bounded_command(
+    command: Command,
+    timeout: Duration,
+    output_limit: usize,
+    executor: &gpui::BackgroundExecutor,
+) -> Result<BoundedProcessOutput, StreamError> {
+    run_bounded_command_with_timer(command, timeout, output_limit, executor.timer(timeout)).await
+}
+
+async fn run_bounded_command_with_timer(
     mut command: Command,
     timeout: Duration,
     output_limit: usize,
+    timer: impl std::future::Future<Output = ()>,
 ) -> Result<BoundedProcessOutput, StreamError> {
     enum Outcome {
         Done(Result<BoundedProcessOutput, StreamError>),
@@ -506,7 +514,7 @@ async fn run_bounded_command(
         Outcome::Done(output)
     };
     let expire = async {
-        smol::Timer::after(timeout).await;
+        timer.await;
         Outcome::TimedOut
     };
 
@@ -529,34 +537,41 @@ async fn run_bounded_command(
 /// file: DASH-only sources (most modern YouTube) print two URLs — video
 /// then audio — which the player opens as two FFmpeg inputs. A progressive
 /// source prints one URL that already carries audio.
-async fn resolve_with_yt_dlp(url: &str, max_height: u32) -> Result<StreamUrls, StreamError> {
-    let ytdlp = newest_yt_dlp_binary()
+async fn resolve_with_yt_dlp(
+    url: &str,
+    max_height: u32,
+    executor: &gpui::BackgroundExecutor,
+) -> Result<StreamUrls, StreamError> {
+    let ytdlp = newest_yt_dlp_binary(executor)
         .await
         .ok_or(StreamError::YtDlpNotFound)?;
-    resolve_with_yt_dlp_binary_at_height(url, &ytdlp, max_height).await
+    resolve_with_yt_dlp_binary_at_height(url, &ytdlp, max_height, executor).await
 }
 
 async fn resolve_with_yt_dlp_binary_at_height(
     url: &str,
     ytdlp: &str,
     max_height: u32,
+    executor: &gpui::BackgroundExecutor,
 ) -> Result<StreamUrls, StreamError> {
-    resolve_with_yt_dlp_binary_budget(
+    resolve_with_yt_dlp_binary_budget_with_timer(
         url,
         ytdlp,
         max_height,
         hkask_media::media_limits::YT_DLP_TIMEOUT,
         hkask_media::media_limits::YT_DLP_MAX_OUTPUT_BYTES,
+        executor.timer(hkask_media::media_limits::YT_DLP_TIMEOUT),
     )
     .await
 }
 
-async fn resolve_with_yt_dlp_binary_budget(
+async fn resolve_with_yt_dlp_binary_budget_with_timer(
     url: &str,
     ytdlp: &str,
     max_height: u32,
     timeout: Duration,
     output_limit: usize,
+    timer: impl std::future::Future<Output = ()>,
 ) -> Result<StreamUrls, StreamError> {
     let canonical = canonical_network_url(url)?;
     let selector = format_selector(max_height);
@@ -569,7 +584,7 @@ async fn resolve_with_yt_dlp_binary_budget(
         "--no-update",
         &canonical,
     ]);
-    let output = run_bounded_command(command, timeout, output_limit).await?;
+    let output = run_bounded_command_with_timer(command, timeout, output_limit, timer).await?;
 
     let stderr = String::from_utf8_lossy(&output.stderr);
     if !output.status.success() {
@@ -626,17 +641,19 @@ mod tests {
 
     /// expect: "A public HLS/DASH manifest cannot make FFmpeg fetch
     /// unvalidated segment URLs" [P4]
-    #[test]
-    fn manifests_are_rejected_before_ffmpeg_can_fetch_segments() {
+    #[gpui::test]
+    async fn manifests_are_rejected_before_ffmpeg_can_fetch_segments(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        cx.executor().allow_parking();
+        let executor = cx.background_executor.clone();
         for url in [
             "https://93.184.216.34/playlist.m3u8",
             "https://93.184.216.34/manifest.mpd?token=abc",
         ] {
-            let error = smol::block_on(resolve_stream_urls_with_height(
-                url,
-                DEFAULT_STREAM_MAX_HEIGHT,
-            ))
-            .expect_err("manifest must be refused");
+            let error = resolve_stream_urls_with_height(url, DEFAULT_STREAM_MAX_HEIGHT, &executor)
+                .await
+                .expect_err("manifest must be refused");
             assert!(
                 matches!(error, StreamError::ManifestNotStreamable),
                 "{url}: unexpected error: {error}"
@@ -673,13 +690,14 @@ mod tests {
         assert!(canonical_network_url("http://user@example.com/watch").is_err());
     }
 
-    #[test]
-    fn passes_through_direct_video_urls() {
+    #[gpui::test]
+    async fn passes_through_direct_video_urls(cx: &mut gpui::TestAppContext) {
+        cx.executor().allow_parking();
+        let executor = cx.background_executor.clone();
         let url = "https://93.184.216.34/video.mp4";
-        let resolved = smol::block_on(async {
-            resolve_stream_urls_with_height(url, DEFAULT_STREAM_MAX_HEIGHT).await
-        })
-        .expect("direct URL resolves");
+        let resolved = resolve_stream_urls_with_height(url, DEFAULT_STREAM_MAX_HEIGHT, &executor)
+            .await
+            .expect("direct URL resolves");
         assert_eq!(
             resolved,
             StreamUrls {
@@ -752,16 +770,37 @@ mod tests {
         })
     }
 
+    #[cfg(unix)]
+    async fn test_resolve_with_yt_dlp_budget(
+        url: &str,
+        ytdlp: &str,
+        max_height: u32,
+        timeout: Duration,
+        output_limit: usize,
+    ) -> Result<StreamUrls, StreamError> {
+        resolve_with_yt_dlp_binary_budget_with_timer(
+            url,
+            ytdlp,
+            max_height,
+            timeout,
+            output_limit,
+            smol::unblock(move || std::thread::sleep(timeout)),
+        )
+        .await
+    }
+
     /// expect: yt-dlp receives the canonical URL, not a parser-differential
     /// spelling whose host it could interpret differently. [P4]
     #[cfg(unix)]
     #[test]
     fn yt_dlp_receives_the_canonical_url() -> anyhow::Result<()> {
         let binary = &fake_ytdlp_scripts().canonical_url;
-        let resolved = smol::block_on(resolve_with_yt_dlp_binary_at_height(
+        let resolved = smol::block_on(test_resolve_with_yt_dlp_budget(
             "http://example.com\\@127.0.0.1:18081/watch",
             binary,
             DEFAULT_STREAM_MAX_HEIGHT,
+            hkask_media::media_limits::YT_DLP_TIMEOUT,
+            hkask_media::media_limits::YT_DLP_MAX_OUTPUT_BYTES,
         ))
         .map_err(anyhow::Error::msg)?;
         assert_eq!(resolved.video, "http://example.com/@127.0.0.1:18081/watch");
@@ -774,10 +813,12 @@ mod tests {
     #[test]
     fn platform_resolution_failure_is_classified_without_host_mutation() -> anyhow::Result<()> {
         let binary = &fake_ytdlp_scripts().auth_failure;
-        let error = smol::block_on(resolve_with_yt_dlp_binary_at_height(
+        let error = smol::block_on(test_resolve_with_yt_dlp_budget(
             "https://www.youtube.com/watch?v=example",
             binary,
             DEFAULT_STREAM_MAX_HEIGHT,
+            hkask_media::media_limits::YT_DLP_TIMEOUT,
+            hkask_media::media_limits::YT_DLP_MAX_OUTPUT_BYTES,
         ))
         .expect_err("authorization must fail");
         assert!(error.to_string().contains("denied access"));
@@ -791,10 +832,12 @@ mod tests {
     #[test]
     fn successful_javascript_degradation_is_returned_as_warning() -> anyhow::Result<()> {
         let binary = &fake_ytdlp_scripts().js_warning;
-        let resolved = smol::block_on(resolve_with_yt_dlp_binary_at_height(
+        let resolved = smol::block_on(test_resolve_with_yt_dlp_budget(
             "https://www.youtube.com/watch?v=example",
             binary,
             DEFAULT_STREAM_MAX_HEIGHT,
+            hkask_media::media_limits::YT_DLP_TIMEOUT,
+            hkask_media::media_limits::YT_DLP_MAX_OUTPUT_BYTES,
         ))
         .map_err(anyhow::Error::msg)?;
         assert_eq!(resolved.video, "https://93.184.216.34/video.mp4");
@@ -815,7 +858,7 @@ mod tests {
         let scripts = fake_ytdlp_scripts();
         let _ = std::fs::remove_file(&scripts.timeout_marker);
         let started = std::time::Instant::now();
-        let error = smol::block_on(resolve_with_yt_dlp_binary_budget(
+        let error = smol::block_on(test_resolve_with_yt_dlp_budget(
             "https://example.com/watch",
             &scripts.timeout,
             DEFAULT_STREAM_MAX_HEIGHT,
@@ -837,7 +880,7 @@ mod tests {
     #[test]
     fn yt_dlp_output_over_budget_is_refused() -> anyhow::Result<()> {
         let binary = &fake_ytdlp_scripts().over_budget;
-        let error = smol::block_on(resolve_with_yt_dlp_binary_budget(
+        let error = smol::block_on(test_resolve_with_yt_dlp_budget(
             "https://example.com/watch",
             binary,
             DEFAULT_STREAM_MAX_HEIGHT,

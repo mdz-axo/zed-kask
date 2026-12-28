@@ -4061,17 +4061,18 @@ fn packet_exhaustion_finishes_unknown_duration_playback_once() {
 /// live YouTube URLs (which expire); run explicitly with
 /// `cargo test -p hkask-media-widget -- --ignored`.
 #[cfg(feature = "video")]
-#[test]
+#[gpui::test]
 #[ignore = "requires network + live YouTube stream URLs"]
-fn streams_youtube_video_with_audio_end_to_end() {
+async fn streams_youtube_video_with_audio_end_to_end(cx: &mut gpui::TestAppContext) {
+    cx.executor().allow_parking();
+    let executor = cx.background_executor.clone();
     let url = "https://www.youtube.com/watch?v=4ec0lSd7qH4";
-    let stream_urls = smol::block_on(async {
-        crate::streaming::resolve_stream_urls_with_height(
-            url,
-            crate::streaming::DEFAULT_STREAM_MAX_HEIGHT,
-        )
-        .await
-    })
+    let stream_urls = crate::streaming::resolve_stream_urls_with_height(
+        url,
+        crate::streaming::DEFAULT_STREAM_MAX_HEIGHT,
+        &executor,
+    )
+    .await
     .expect("resolve");
     assert!(
         stream_urls.audio.is_some(),

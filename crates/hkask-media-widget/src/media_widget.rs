@@ -588,11 +588,14 @@ impl MediaWidget {
         let url = url.to_string();
         let max_height = self.stream_max_height;
         let client = self.http_client.clone();
+        let executor = cx.background_executor().clone();
         self.video_load_task = Some(cx.spawn(async move |this, cx| {
             let result = cx
                 .background_spawn(async move {
-                    let resolved =
-                        crate::streaming::resolve_stream_urls_with_height(&url, max_height).await?;
+                    let resolved = crate::streaming::resolve_stream_urls_with_height(
+                        &url, max_height, &executor,
+                    )
+                    .await?;
                     crate::streaming::resolve_stream_redirects(&client, &url, resolved).await
                 })
                 .await;
