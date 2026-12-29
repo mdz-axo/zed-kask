@@ -164,6 +164,11 @@ fn validate_input(input: &DebugBreakpointsToolInput) -> Result<()> {
             Ok(())
         }
         DebugBreakpointAction::Clear => {
+            if let Some(path) = input.path.as_deref() {
+                if path.trim().is_empty() {
+                    bail!("path must be non-empty when provided");
+                }
+            }
             if let Some(line) = input.line {
                 if line == 0 {
                     bail!("line must be >= 1 (1-based line number)");
@@ -220,6 +225,9 @@ impl AgentTool for DebugBreakpointsTool {
                 (DebugBreakpointAction::Clear, Some(path), Some(line)) => {
                     format!("Clear agent breakpoint at {path}:{line}").into()
                 }
+                (DebugBreakpointAction::Clear, Some(path), None) => {
+                    format!("Clear agent breakpoints in {path}").into()
+                }
                 (DebugBreakpointAction::Clear, _, _) => "Clear agent breakpoints".into(),
                 (DebugBreakpointAction::Exception, _, _) => "Configure exception breakpoint".into(),
                 _ => "List breakpoints".into(),
@@ -263,6 +271,12 @@ impl AgentTool for DebugBreakpointsTool {
                         (Some(path), Some(line)) => (
                             format!("clear:{path}:{line}"),
                             format!("Clear agent-owned breakpoint at {path}:{line}?"),
+                        ),
+                        (Some(path), None) => (
+                            format!("clear:{path}"),
+                            format!(
+                                "Clear agent-owned breakpoints in {path} (leaving user breakpoints untouched)?"
+                            ),
                         ),
                         _ => (
                             "clear:all_agent".to_string(),
@@ -419,11 +433,17 @@ async fn run_set(
         .update(cx, |project, cx| project.open_buffer(project_path, cx))
         .await?;
 
+    let (clipped_row, anchor) = buffer.read_with(cx, |buffer, _| {
+        let snapshot = buffer.snapshot();
+        let point = snapshot.clip_point_utf16(Unclipped(PointUtf16::new(row, 0)), Bias::Left);
+        (point.row, snapshot.anchor_after(point))
+    });
+
     let already_existed = project.read_with(cx, |project, cx| {
         project
             .breakpoint_store()
             .read(cx)
-            .breakpoint_at_row(&abs_path, row, cx)
+            .breakpoint_at_row(&abs_path, clipped_row, cx)
             .is_some()
     });
 
@@ -442,11 +462,6 @@ async fn run_set(
             condition: input.condition.as_deref().map(Arc::from),
             state: BreakpointState::Enabled,
         };
-        let anchor = buffer.read_with(cx, |buffer, _| {
-            let snapshot = buffer.snapshot();
-            let point = snapshot.clip_point_utf16(Unclipped(PointUtf16::new(row, 0)), Bias::Left);
-            snapshot.anchor_after(point)
-        });
         let bp_store = project.read_with(cx, |project, _| project.breakpoint_store());
         bp_store.update(cx, |store, cx| {
             store.toggle_breakpoint(
@@ -459,14 +474,14 @@ async fn run_set(
                 cx,
             );
         });
-        agent_owned.lock().insert((abs_path.clone(), row));
+        agent_owned.lock().insert((abs_path.clone(), clipped_row));
     }
 
-    let owned_by_agent = agent_owned.lock().contains(&(abs_path, row));
+    let owned_by_agent = agent_owned.lock().contains(&(abs_path, clipped_row));
     Ok(DebugBreakpointsToolOutput::Set(BreakpointSetOutput {
         action: "set".to_string(),
         path: raw_path.to_string(),
-        line,
+        line: clipped_row + 1,
         kind: kind.to_string(),
         already_existed,
         owned_by_agent,
@@ -479,19 +494,27 @@ async fn run_clear(
     input: &DebugBreakpointsToolInput,
     cx: &mut gpui::AsyncApp,
 ) -> Result<DebugBreakpointsToolOutput> {
-    let targets: Vec<(PathBuf, u32)> = if let (Some(raw_path), Some(line)) =
-        (input.path.as_deref(), input.line)
-    {
-        let (_, abs_path) = resolve_safe_path(project, raw_path, cx).await?;
-        let key = (abs_path, line - 1);
-        if !agent_owned.lock().contains(&key) {
-            bail!(
-                "refusing to clear breakpoint at {raw_path}:{line}: it is not owned by the agent (user breakpoints are preserved)"
-            );
+    let targets: Vec<(PathBuf, u32)> = match (input.path.as_deref(), input.line) {
+        (Some(raw_path), Some(line)) => {
+            let (_, abs_path) = resolve_safe_path(project, raw_path, cx).await?;
+            let key = (abs_path, line - 1);
+            if !agent_owned.lock().contains(&key) {
+                bail!(
+                    "refusing to clear breakpoint at {raw_path}:{line}: it is not owned by the agent (user breakpoints are preserved)"
+                );
+            }
+            vec![key]
         }
-        vec![key]
-    } else {
-        agent_owned.lock().iter().cloned().collect()
+        (Some(raw_path), None) => {
+            let (_, abs_path) = resolve_safe_path(project, raw_path, cx).await?;
+            agent_owned
+                .lock()
+                .iter()
+                .filter(|(p, _)| *p == abs_path)
+                .cloned()
+                .collect()
+        }
+        (None, _) => agent_owned.lock().iter().cloned().collect(),
     };
 
     let mut cleared_count = 0usize;
@@ -586,5 +609,311 @@ mod tests {
         )
         .unwrap();
         assert!(validate_input(&valid_logpoint).is_ok());
+    }
+
+    fn init_bp_test(cx: &mut gpui::TestAppContext) {
+        use settings::Settings as _;
+        cx.update(|cx| {
+            let store = settings::SettingsStore::test(cx);
+            cx.set_global(store);
+            let mut updated = agent_settings::AgentSettings::get_global(cx).clone();
+            updated.tool_permissions.default = settings::ToolPermissionMode::Allow;
+            agent_settings::AgentSettings::override_global(updated, cx);
+        });
+    }
+
+    #[gpui::test]
+    async fn clear_with_path_only_clears_only_that_file(cx: &mut gpui::TestAppContext) {
+        init_bp_test(cx);
+        let fs = project::FakeFs::new(cx.executor());
+        fs.insert_tree(
+            util::path!("/project"),
+            serde_json::json!({
+                "a.rs": "line1\nline2\nline3\nline4\nline5\n",
+                "b.rs": "line1\nline2\nline3\nline4\nline5\n",
+            }),
+        )
+        .await;
+        let project = Project::test(fs, [util::path!("/project").as_ref()], cx).await;
+
+        // Place a user-owned breakpoint at a.rs:1 (row 0) directly in BreakpointStore.
+        let (a_proj, a_abs) = cx.update(|cx| {
+            let wt = project.read(cx).visible_worktrees(cx).next().unwrap();
+            let wt_id = wt.read(cx).id();
+            let abs = wt.read(cx).abs_path().join("a.rs");
+            (
+                project::ProjectPath {
+                    worktree_id: wt_id,
+                    path: util::rel_path::rel_path("a.rs").into(),
+                },
+                abs,
+            )
+        });
+        let b_abs = cx.update(|cx| {
+            project
+                .read(cx)
+                .visible_worktrees(cx)
+                .next()
+                .unwrap()
+                .read(cx)
+                .abs_path()
+                .join("b.rs")
+        });
+        let a_buf = project
+            .update(cx, |p, cx| p.open_buffer(a_proj, cx))
+            .await
+            .unwrap();
+        let user_anchor =
+            a_buf.read_with(cx, |b, _| b.snapshot().anchor_after(PointUtf16::new(0, 0)));
+        project.update(cx, |p, cx| {
+            p.breakpoint_store().update(cx, |store, cx| {
+                store.toggle_breakpoint(
+                    a_buf,
+                    BreakpointWithPosition {
+                        position: user_anchor,
+                        bp: Breakpoint::new_standard(),
+                    },
+                    BreakpointEditAction::Toggle,
+                    cx,
+                );
+            });
+        });
+
+        let tool = Arc::new(DebugBreakpointsTool::new(project.clone()));
+
+        // Set agent breakpoints at a.rs:2, a.rs:3, and b.rs:2.
+        for (path, line) in [("a.rs", 2), ("a.rs", 3), ("b.rs", 2)] {
+            let (stream, _rx) = ToolCallEventStream::test();
+            let res = cx
+                .update(|cx| {
+                    tool.clone().run(
+                        ToolInput::resolved(DebugBreakpointsToolInput {
+                            action: DebugBreakpointAction::Set,
+                            path: Some(path.to_string()),
+                            line: Some(line),
+                            condition: None,
+                            hit_condition: None,
+                            log_message: None,
+                            session_id: None,
+                            filter_id: None,
+                            enabled: None,
+                        }),
+                        stream,
+                        cx,
+                    )
+                })
+                .await
+                .expect("set breakpoint should succeed");
+            assert!(matches!(
+                res,
+                DebugBreakpointsToolOutput::Set(BreakpointSetOutput {
+                    owned_by_agent: true,
+                    already_existed: false,
+                    ..
+                })
+            ));
+        }
+
+        // SF3: path-only clear on a.rs clears only a.rs agent breakpoints, leaving b.rs and user bp.
+        let (stream, _rx) = ToolCallEventStream::test();
+        let clear_a = cx
+            .update(|cx| {
+                tool.clone().run(
+                    ToolInput::resolved(DebugBreakpointsToolInput {
+                        action: DebugBreakpointAction::Clear,
+                        path: Some("a.rs".to_string()),
+                        line: None,
+                        condition: None,
+                        hit_condition: None,
+                        log_message: None,
+                        session_id: None,
+                        filter_id: None,
+                        enabled: None,
+                    }),
+                    stream,
+                    cx,
+                )
+            })
+            .await
+            .expect("path-only clear should succeed");
+        match clear_a {
+            DebugBreakpointsToolOutput::Clear(out) => {
+                assert_eq!(out.cleared_count, 2);
+                assert_eq!(out.remaining_agent_breakpoints, 1);
+            }
+            other => panic!("expected Clear output, got: {other:?}"),
+        }
+
+        project.read_with(cx, |p, cx| {
+            let store = p.breakpoint_store().read(cx);
+            assert!(
+                store.breakpoint_at_row(&a_abs, 0, cx).is_some(),
+                "user bp at a.rs:1 preserved"
+            );
+            assert!(
+                store.breakpoint_at_row(&a_abs, 1, cx).is_none(),
+                "a.rs:2 cleared"
+            );
+            assert!(
+                store.breakpoint_at_row(&a_abs, 2, cx).is_none(),
+                "a.rs:3 cleared"
+            );
+            assert!(
+                store.breakpoint_at_row(&b_abs, 1, cx).is_some(),
+                "b.rs:2 must remain untouched"
+            );
+        });
+
+        // Clear all remaining agent breakpoints (path: None, line: None).
+        let (stream, _rx) = ToolCallEventStream::test();
+        let clear_all = cx
+            .update(|cx| {
+                tool.clone().run(
+                    ToolInput::resolved(DebugBreakpointsToolInput {
+                        action: DebugBreakpointAction::Clear,
+                        path: None,
+                        line: None,
+                        condition: None,
+                        hit_condition: None,
+                        log_message: None,
+                        session_id: None,
+                        filter_id: None,
+                        enabled: None,
+                    }),
+                    stream,
+                    cx,
+                )
+            })
+            .await
+            .expect("clear-all should succeed");
+        match clear_all {
+            DebugBreakpointsToolOutput::Clear(out) => {
+                assert_eq!(out.cleared_count, 1);
+                assert_eq!(out.remaining_agent_breakpoints, 0);
+            }
+            other => panic!("expected Clear output, got: {other:?}"),
+        }
+        project.read_with(cx, |p, cx| {
+            let store = p.breakpoint_store().read(cx);
+            assert!(
+                store.breakpoint_at_row(&a_abs, 0, cx).is_some(),
+                "user bp still preserved"
+            );
+            assert!(
+                store.breakpoint_at_row(&b_abs, 1, cx).is_none(),
+                "b.rs:2 now cleared"
+            );
+        });
+    }
+
+    #[gpui::test]
+    async fn set_out_of_range_line_tracks_clipped_row_ownership(cx: &mut gpui::TestAppContext) {
+        init_bp_test(cx);
+        let fs = project::FakeFs::new(cx.executor());
+        fs.insert_tree(
+            util::path!("/project"),
+            serde_json::json!({
+                "short.rs": "line1\nline2\nline3\n",
+            }),
+        )
+        .await;
+        let project = Project::test(fs, [util::path!("/project").as_ref()], cx).await;
+        let abs = cx.update(|cx| {
+            project
+                .read(cx)
+                .visible_worktrees(cx)
+                .next()
+                .unwrap()
+                .read(cx)
+                .abs_path()
+                .join("short.rs")
+        });
+        let tool = Arc::new(DebugBreakpointsTool::new(project.clone()));
+
+        // Request line 999 on a 4-row buffer (3 lines + trailing newline -> max row 3, 1-based line 4).
+        let (stream, _rx) = ToolCallEventStream::test();
+        let set_res = cx
+            .update(|cx| {
+                tool.clone().run(
+                    ToolInput::resolved(DebugBreakpointsToolInput {
+                        action: DebugBreakpointAction::Set,
+                        path: Some("short.rs".to_string()),
+                        line: Some(999),
+                        condition: None,
+                        hit_condition: None,
+                        log_message: None,
+                        session_id: None,
+                        filter_id: None,
+                        enabled: None,
+                    }),
+                    stream,
+                    cx,
+                )
+            })
+            .await
+            .expect("set with out-of-range line should clip and succeed");
+
+        let clipped_line = match set_res {
+            DebugBreakpointsToolOutput::Set(out) => {
+                assert!(out.owned_by_agent, "clipped breakpoint must be agent-owned");
+                assert!(!out.already_existed);
+                assert!(
+                    out.line < 999,
+                    "reported line should be the clipped line, got {}",
+                    out.line
+                );
+                out.line
+            }
+            other => panic!("expected Set output, got: {other:?}"),
+        };
+        let clipped_row = clipped_line - 1;
+        project.read_with(cx, |p, cx| {
+            assert!(
+                p.breakpoint_store()
+                    .read(cx)
+                    .breakpoint_at_row(&abs, clipped_row, cx)
+                    .is_some(),
+                "breakpoint should exist at clipped row {clipped_row}"
+            );
+        });
+
+        // SF3: clearing at the clipped line must recognize agent ownership and remove it.
+        let (stream, _rx) = ToolCallEventStream::test();
+        let clear_res = cx
+            .update(|cx| {
+                tool.clone().run(
+                    ToolInput::resolved(DebugBreakpointsToolInput {
+                        action: DebugBreakpointAction::Clear,
+                        path: Some("short.rs".to_string()),
+                        line: Some(clipped_line),
+                        condition: None,
+                        hit_condition: None,
+                        log_message: None,
+                        session_id: None,
+                        filter_id: None,
+                        enabled: None,
+                    }),
+                    stream,
+                    cx,
+                )
+            })
+            .await
+            .expect("clearing clipped agent breakpoint must succeed");
+        match clear_res {
+            DebugBreakpointsToolOutput::Clear(out) => {
+                assert_eq!(out.cleared_count, 1);
+                assert_eq!(out.remaining_agent_breakpoints, 0);
+            }
+            other => panic!("expected Clear output, got: {other:?}"),
+        }
+        project.read_with(cx, |p, cx| {
+            assert!(
+                p.breakpoint_store()
+                    .read(cx)
+                    .breakpoint_at_row(&abs, clipped_row, cx)
+                    .is_none(),
+                "clipped breakpoint should be removed from BreakpointStore"
+            );
+        });
     }
 }

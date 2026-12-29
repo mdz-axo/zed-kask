@@ -657,6 +657,12 @@ impl ThreadStates {
                 .values()
                 .any(|status| *status == ThreadStatus::Stopped)
     }
+
+    fn first_stopped_thread_id(&self) -> Option<ThreadId> {
+        self.known_thread_states
+            .iter()
+            .find_map(|(id, status)| (*status == ThreadStatus::Stopped).then_some(*id))
+    }
 }
 
 // TODO(debugger): Wrap dap types with reference counting so the UI doesn't have to clone them on refresh
@@ -3278,7 +3284,32 @@ impl Session {
         }
     }
 
-    /// Wait up to `timeout` for this session to reach a stopped state or shut down.
+    /// Wait up to `timeout` for this session to reach a stopped state or shut down,
+    /// returning immediately if a thread is already stopped (e.g. an entry/initial
+    /// breakpoint fired during `boot_session` before this wait subscribed).
+    ///
+    /// Do NOT use this for stepping/continue/pause from an already-stopped thread —
+    /// use `wait_for_stop_or_exit` there so the stale pre-step stop is not returned.
+    pub fn wait_for_initial_stop_or_exit(
+        &self,
+        timeout: std::time::Duration,
+        cx: &mut Context<Self>,
+    ) -> Task<StopWaitOutcome> {
+        if self.is_session_terminated {
+            return Task::ready(StopWaitOutcome::Exited);
+        }
+        if self.any_stopped_thread() {
+            let thread_id = self
+                .active_snapshot
+                .thread_states
+                .first_stopped_thread_id()
+                .map(|id| id.0);
+            return Task::ready(StopWaitOutcome::Stopped { thread_id });
+        }
+        self.wait_for_stop_or_exit(timeout, cx)
+    }
+
+    /// Wait up to `timeout` for this session to emit its next stopped event or shut down.
     pub fn wait_for_stop_or_exit(
         &self,
         timeout: std::time::Duration,
@@ -3416,6 +3447,118 @@ pub struct InspectedVariable {
     pub value: String,
     pub type_name: Option<String>,
     pub variables_reference: u64,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::FakeFs;
+    use dap::{DapRegistry, adapters::DebugTaskDefinition};
+    use gpui::TestAppContext;
+    use serde_json::json;
+    use settings::SettingsStore;
+    use std::time::Duration;
+    use task::SharedTaskContext;
+    use util::path;
+
+    #[gpui::test]
+    async fn wait_for_initial_stop_catches_preexisting_stop_while_wait_for_stop_waits_for_next(
+        cx: &mut TestAppContext,
+    ) {
+        cx.update(|cx| {
+            let store = SettingsStore::test(cx);
+            cx.set_global(store);
+            DapRegistry::global(cx).add_adapter(Arc::new(dap::FakeAdapter::new()));
+        });
+
+        let root = path!("/session-stop-test");
+        let fs = FakeFs::new(cx.executor());
+        fs.insert_tree(root, json!({ "lib.rs": "pub fn f() {}\n" }))
+            .await;
+        let project = crate::Project::test(fs, [Path::new(root)], cx).await;
+        let (worktree, dap_store) =
+            project.read_with(cx, |p, cx| (p.worktrees(cx).next().unwrap(), p.dap_store()));
+
+        let _sub = crate::debugger::test::intercept_debug_sessions(cx, |_| {});
+        let (session, boot_task) = dap_store.update(cx, |store, cx| {
+            let session = store.new_session(
+                None,
+                DebugAdapterName(dap::FakeAdapter::ADAPTER_NAME.into()),
+                SharedTaskContext::default(),
+                None,
+                SessionQuirks::default(),
+                cx,
+            );
+            let boot_task = store.boot_session(
+                session.clone(),
+                DebugTaskDefinition {
+                    adapter: dap::FakeAdapter::ADAPTER_NAME.into(),
+                    label: "test".into(),
+                    config: json!({ "request": "launch" }),
+                    tcp_connection: None,
+                },
+                worktree,
+                cx,
+            );
+            (session, boot_task)
+        });
+        boot_task.await.expect("session should boot");
+        cx.run_until_parked();
+
+        // Simulate a breakpoint/entry stop that arrived during boot before wait subscribed.
+        let client = session.read_with(cx, |s, _| s.adapter_client().unwrap());
+        client
+            .fake_event(dap::messages::Events::Stopped(dap::StoppedEvent {
+                reason: dap::StoppedEventReason::Entry,
+                description: None,
+                thread_id: Some(42),
+                preserve_focus_hint: None,
+                text: None,
+                all_threads_stopped: Some(true),
+                hit_breakpoint_ids: None,
+            }))
+            .await;
+        cx.run_until_parked();
+
+        // SF1: wait_for_initial_stop_or_exit immediately sees the already-stopped thread.
+        let initial_outcome = session
+            .update(cx, |s, cx| {
+                s.wait_for_initial_stop_or_exit(Duration::from_secs(5), cx)
+            })
+            .await;
+        assert_eq!(
+            initial_outcome,
+            StopWaitOutcome::Stopped {
+                thread_id: Some(42)
+            }
+        );
+
+        // SF1: wait_for_stop_or_exit (used by run_control) must NOT return the stale pre-step stop;
+        // it must wait for the NEXT Stopped event.
+        let next_wait = session.update(cx, |s, cx| {
+            s.wait_for_stop_or_exit(Duration::from_secs(5), cx)
+        });
+        cx.run_until_parked();
+
+        client
+            .fake_event(dap::messages::Events::Stopped(dap::StoppedEvent {
+                reason: dap::StoppedEventReason::Step,
+                description: None,
+                thread_id: Some(99),
+                preserve_focus_hint: None,
+                text: None,
+                all_threads_stopped: Some(true),
+                hit_breakpoint_ids: None,
+            }))
+            .await;
+
+        assert_eq!(
+            next_wait.await,
+            StopWaitOutcome::Stopped {
+                thread_id: Some(99)
+            }
+        );
+    }
 }
 
 impl InspectedVariable {

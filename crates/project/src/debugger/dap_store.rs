@@ -26,7 +26,10 @@ use futures::{
     channel::mpsc::{self, UnboundedSender},
     future::{Shared, join_all},
 };
-use gpui::{App, AppContext, AsyncApp, Context, Entity, EventEmitter, SharedString, Task, TaskExt};
+use gpui::{
+    App, AppContext, AsyncApp, Context, Entity, EventEmitter, SharedString, Task, TaskExt,
+    WeakEntity,
+};
 use http_client::HttpClient;
 use language::{Buffer, LanguageToolchainStore};
 use managed_resources::ManagedResourceStore;
@@ -594,6 +597,67 @@ impl DapStore {
         self.shutdown_session(SessionId(session_id), cx)
     }
 
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn register_fake_adapter_for_test(cx: &mut App) -> &'static str {
+        DapRegistry::global(cx).add_adapter(Arc::new(dap::FakeAdapter::new()));
+        dap::FakeAdapter::ADAPTER_NAME
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn register_stalling_adapter_for_test(cx: &mut App) -> &'static str {
+        struct StallingTestAdapter;
+
+        #[async_trait(?Send)]
+        impl dap::adapters::DebugAdapter for StallingTestAdapter {
+            fn name(&self) -> DebugAdapterName {
+                DebugAdapterName("StallingTestAdapter".into())
+            }
+
+            fn dap_schema(&self) -> serde_json::Value {
+                serde_json::Value::Null
+            }
+
+            async fn request_kind(
+                &self,
+                _config: &serde_json::Value,
+            ) -> Result<dap::StartDebuggingRequestArgumentsRequest> {
+                Ok(dap::StartDebuggingRequestArgumentsRequest::Launch)
+            }
+
+            fn adapter_language_name(&self) -> Option<language::LanguageName> {
+                None
+            }
+
+            async fn config_from_zed_format(
+                &self,
+                zed_scenario: task::ZedDebugConfig,
+            ) -> Result<task::DebugScenario> {
+                Ok(task::DebugScenario {
+                    adapter: zed_scenario.adapter,
+                    label: zed_scenario.label,
+                    build: None,
+                    config: serde_json::to_value(zed_scenario.request)?,
+                    tcp_connection: None,
+                })
+            }
+
+            async fn get_binary(
+                &self,
+                _: &Arc<dyn DapDelegate>,
+                _: &DebugTaskDefinition,
+                _: Option<PathBuf>,
+                _: Option<Vec<String>>,
+                _: Option<HashMap<String, String>>,
+                _: &mut AsyncApp,
+            ) -> Result<DebugAdapterBinary> {
+                std::future::pending().await
+            }
+        }
+
+        DapRegistry::global(cx).add_adapter(Arc::new(StallingTestAdapter));
+        "StallingTestAdapter"
+    }
+
     /// Headlessly launch a debug session without `debugger_ui` or `RunInTerminal`.
     /// Injects adapter-specific internal-console settings so stdio flows to DAP `OutputEvent`s.
     pub fn launch_headless(
@@ -631,6 +695,48 @@ impl DapStore {
             cx,
         );
         let session_id = session.read(cx).session_id();
+
+        // Guard against leaking the eagerly inserted Session if the caller drops the launch Task
+        // mid-boot (e.g. on user cancellation or launch timeout) or an early `?` exits before
+        // returning `Ok(session_id)`.
+        struct SessionCleanupGuard {
+            dap_store: WeakEntity<DapStore>,
+            session_id: SessionId,
+            cx: AsyncApp,
+            armed: bool,
+        }
+
+        impl SessionCleanupGuard {
+            fn disarm(&mut self) {
+                self.armed = false;
+            }
+        }
+
+        impl Drop for SessionCleanupGuard {
+            fn drop(&mut self) {
+                if !self.armed {
+                    return;
+                }
+                let dap_store = self.dap_store.clone();
+                let session_id = self.session_id;
+                self.cx
+                    .spawn(async move |cx| {
+                        if let Ok(shutdown_task) = dap_store.update(cx, |dap_store, cx| {
+                            dap_store.shutdown_session(session_id, cx)
+                        }) {
+                            let _ = shutdown_task.await;
+                        }
+                    })
+                    .detach();
+            }
+        }
+
+        let mut cleanup = SessionCleanupGuard {
+            dap_store: cx.weak_entity(),
+            session_id,
+            cx: cx.to_async(),
+            armed: true,
+        };
 
         cx.spawn(async move |this, cx| {
             let resolved_launch: Result<(String, Vec<String>, PathBuf, HashMap<String, String>)> =
@@ -682,9 +788,12 @@ impl DapStore {
             let (program, args, resolved_cwd, env) = match resolved_launch {
                 Ok(v) => v,
                 Err(err) => {
-                    let _ = this.update(cx, |dap_store, cx| {
+                    cleanup.disarm();
+                    if let Ok(shutdown_task) = this.update(cx, |dap_store, cx| {
                         dap_store.shutdown_session(session_id, cx)
-                    });
+                    }) {
+                        let _ = shutdown_task.await;
+                    }
                     return Err(err);
                 }
             };
@@ -703,6 +812,7 @@ impl DapStore {
                 "CodeLLDB" => {
                     config["terminal"] = serde_json::Value::String("console".to_string());
                     config["sourceLanguages"] = serde_json::json!(["rust"]);
+                    config["expressions"] = serde_json::Value::String("simple".to_string());
                 }
                 "Debugpy" | "JavaScript" | "Delve" => {
                     config["console"] = serde_json::Value::String("internalConsole".to_string());
@@ -723,12 +833,16 @@ impl DapStore {
                 })?
                 .await;
             if let Err(err) = boot_res {
-                let _ = this.update(cx, |dap_store, cx| {
+                cleanup.disarm();
+                if let Ok(shutdown_task) = this.update(cx, |dap_store, cx| {
                     dap_store.shutdown_session(session_id, cx)
-                });
+                }) {
+                    let _ = shutdown_task.await;
+                }
                 return Err(err);
             }
 
+            cleanup.disarm();
             Ok(session_id.0)
         })
     }
@@ -1038,5 +1152,131 @@ impl dap::adapters::DapDelegate for DapAdapterDelegate {
 
     fn is_headless(&self) -> bool {
         self.is_headless
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::HeadlessLaunchRequest;
+    use crate::FakeFs;
+    use collections::HashMap;
+    use dap::DapRegistry;
+    use gpui::TestAppContext;
+    use serde_json::json;
+    use settings::SettingsStore;
+    use std::path::Path;
+    use std::sync::Arc;
+    use util::path;
+
+    fn init_test(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            let settings_store = SettingsStore::test(cx);
+            cx.set_global(settings_store);
+            DapRegistry::global(cx).add_adapter(Arc::new(dap::FakeAdapter::new()));
+        });
+    }
+
+    async fn setup_headless_launch_test(
+        cx: &mut TestAppContext,
+    ) -> (gpui::Entity<crate::Worktree>, gpui::Entity<super::DapStore>) {
+        init_test(cx);
+        let fs = FakeFs::new(cx.executor());
+        fs.insert_tree(path!("/project"), json!({ "main.rs": "fn main() {}\n" }))
+            .await;
+        let project = crate::Project::test(fs, [Path::new(path!("/project"))], cx).await;
+        let worktree = project.read_with(cx, |p, cx| p.worktrees(cx).next().unwrap());
+        let dap_store = project.read_with(cx, |p, _| p.dap_store());
+        (worktree, dap_store)
+    }
+
+    fn headless_req(program: Option<&str>) -> HeadlessLaunchRequest {
+        HeadlessLaunchRequest {
+            adapter: dap::FakeAdapter::ADAPTER_NAME.to_string(),
+            label: None,
+            program: program.map(ToString::to_string),
+            args: vec![],
+            cwd: None,
+            env: HashMap::default(),
+            cargo_test: None,
+        }
+    }
+
+    #[gpui::test]
+    async fn launch_headless_cleans_up_session_on_resolve_error(cx: &mut TestAppContext) {
+        let (worktree, dap_store) = setup_headless_launch_test(cx).await;
+        let launch_task = dap_store.update(cx, |store, cx| {
+            store.launch_headless(headless_req(None), worktree, cx)
+        });
+
+        let result = launch_task.await;
+        assert!(
+            result.is_err(),
+            "expected resolve error without program/cargo_test"
+        );
+        assert_eq!(
+            dap_store.read_with(cx, |store, _| store.sessions().count()),
+            0,
+            "B4: failed launch must await shutdown_session and remove the session from DapStore"
+        );
+    }
+
+    #[gpui::test]
+    async fn launch_headless_cleans_up_session_on_boot_error(cx: &mut TestAppContext) {
+        let (worktree, dap_store) = setup_headless_launch_test(cx).await;
+
+        let _sub = crate::debugger::test::intercept_debug_sessions(cx, |client| {
+            client.on_request::<dap::requests::Launch, _>(|_, _| {
+                Err(dap::ErrorResponse {
+                    error: Some(dap::Message {
+                        id: 1,
+                        format: "simulated launch failure".to_string(),
+                        variables: None,
+                        send_telemetry: None,
+                        show_user: None,
+                        url: None,
+                        url_label: None,
+                    }),
+                })
+            });
+        });
+
+        let launch_task = dap_store.update(cx, |store, cx| {
+            store.launch_headless(headless_req(Some("/bin/true")), worktree, cx)
+        });
+
+        let result = launch_task.await;
+        assert!(
+            result.is_err(),
+            "expected boot error from failing Launch request"
+        );
+        assert_eq!(
+            dap_store.read_with(cx, |store, _| store.sessions().count()),
+            0,
+            "B4: failed boot_session must await shutdown_session and remove the session from DapStore"
+        );
+    }
+
+    #[gpui::test]
+    async fn launch_headless_drop_mid_boot_cleans_up_session(cx: &mut TestAppContext) {
+        let (worktree, dap_store) = setup_headless_launch_test(cx).await;
+
+        let launch_task = dap_store.update(cx, |store, cx| {
+            store.launch_headless(headless_req(Some("/bin/true")), worktree, cx)
+        });
+
+        assert_eq!(
+            dap_store.read_with(cx, |store, _| store.sessions().count()),
+            1,
+            "session should be inserted synchronously by launch_headless"
+        );
+
+        drop(launch_task);
+        cx.run_until_parked();
+
+        assert_eq!(
+            dap_store.read_with(cx, |store, _| store.sessions().count()),
+            0,
+            "B5: dropping launch_headless Task mid-boot must trigger RAII shutdown_session cleanup"
+        );
     }
 }

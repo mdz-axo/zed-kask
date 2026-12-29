@@ -292,7 +292,9 @@ impl AgentTool for DebugSessionTool {
                     DebugSessionAction::Launch => {
                         run_launch(&project, &owned, &input, timeout, &event_stream, cx).await
                     }
-                    DebugSessionAction::Terminate => run_terminate(&project, &owned, &input, cx).await,
+                    DebugSessionAction::Terminate => {
+                        run_terminate(&project, &owned, &input, timeout, &event_stream, cx).await
+                    }
                     action => {
                         run_control(&project, &owned, action, &input, timeout, &event_stream, cx)
                             .await
@@ -326,6 +328,22 @@ fn find_session(
                 .cloned()
         })
         .ok_or_else(|| anyhow!("debug session #{session_id} not found"))
+}
+
+async fn await_with_timeout_and_cancel<T: 'static>(
+    task: Task<Result<T>>,
+    timeout: Duration,
+    event_stream: &ToolCallEventStream,
+    timeout_msg: impl FnOnce() -> String,
+    cancel_msg: impl FnOnce() -> String,
+    cx: &gpui::AsyncApp,
+) -> Result<T> {
+    let timer = cx.background_executor().timer(timeout);
+    futures::select! {
+        res = task.fuse() => res,
+        _ = timer.fuse() => bail!("{}", timeout_msg()),
+        _ = event_stream.cancelled_by_user().fuse() => bail!("{}", cancel_msg()),
+    }
 }
 
 async fn run_launch(
@@ -373,16 +391,26 @@ async fn run_launch(
         store.launch_headless(launch_req, worktree, cx)
     });
 
-    let session_id = futures::select! {
-        res = launch_task.fuse() => res?,
-        _ = event_stream.cancelled_by_user().fuse() => {
-            bail!("debug_session launch cancelled by user");
-        }
-    };
+    let session_id = await_with_timeout_and_cancel(
+        launch_task,
+        timeout,
+        event_stream,
+        || {
+            format!(
+                "debug_session launch timed out after {}s",
+                timeout.as_secs()
+            )
+        },
+        || "debug_session launch cancelled by user".to_string(),
+        cx,
+    )
+    .await?;
     owned.lock().insert(session_id);
 
     let session = find_session(project, session_id, cx)?;
-    let wait_task = session.update(cx, |session, cx| session.wait_for_stop_or_exit(timeout, cx));
+    let wait_task = session.update(cx, |session, cx| {
+        session.wait_for_initial_stop_or_exit(timeout, cx)
+    });
 
     let outcome = futures::select! {
         outcome = wait_task.fuse() => outcome,
@@ -438,7 +466,21 @@ async fn run_control(
         ThreadId(id)
     } else {
         let threads_task = session.update(cx, |session, cx| session.inspect_threads(None, cx));
-        let threads = threads_task.await?;
+        let threads = await_with_timeout_and_cancel(
+            threads_task,
+            timeout,
+            event_stream,
+            || {
+                format!(
+                    "debug_session {} timed out waiting for threads after {}s",
+                    action.as_str(),
+                    timeout.as_secs()
+                )
+            },
+            || format!("debug_session {} cancelled by user", action.as_str()),
+            cx,
+        )
+        .await?;
         let picked = threads
             .iter()
             .find(|t| t.status == ThreadStatus::Stopped)
@@ -481,17 +523,31 @@ async fn run_terminate(
     project: &Entity<Project>,
     owned: &Arc<Mutex<HashSet<u32>>>,
     input: &DebugSessionToolInput,
+    timeout: Duration,
+    event_stream: &ToolCallEventStream,
     cx: &mut gpui::AsyncApp,
 ) -> Result<DebugSessionToolOutput> {
     let session_id = input
         .session_id
         .ok_or_else(|| anyhow!("session_id is required"))?;
     let dap_store = project.read_with(cx, |project, _| project.dap_store());
-    dap_store
-        .update(cx, |store, cx| {
-            store.shutdown_session_by_u32(session_id, cx)
-        })
-        .await?;
+    let shutdown_task = dap_store.update(cx, |store, cx| {
+        store.shutdown_session_by_u32(session_id, cx)
+    });
+    await_with_timeout_and_cancel(
+        shutdown_task,
+        timeout,
+        event_stream,
+        || {
+            format!(
+                "debug_session terminate timed out after {}s for session #{session_id}",
+                timeout.as_secs()
+            )
+        },
+        || "debug_session terminate cancelled by user".to_string(),
+        cx,
+    )
+    .await?;
     owned.lock().remove(&session_id);
 
     Ok(DebugSessionToolOutput::Outcome(SessionActionOutput {
@@ -538,5 +594,154 @@ mod tests {
         )
         .unwrap();
         assert!(validate_input(&valid_cargo).is_ok());
+    }
+
+    fn init_tool_test(cx: &mut gpui::TestAppContext) -> &'static str {
+        use settings::Settings as _;
+        cx.update(|cx| {
+            let settings_store = settings::SettingsStore::test(cx);
+            cx.set_global(settings_store);
+            let mut settings = agent_settings::AgentSettings::get_global(cx).clone();
+            settings.tool_permissions.default = settings::ToolPermissionMode::Allow;
+            agent_settings::AgentSettings::override_global(settings, cx);
+            project::debugger::dap_store::DapStore::register_stalling_adapter_for_test(cx)
+        })
+    }
+
+    async fn test_project(cx: &mut gpui::TestAppContext) -> Entity<Project> {
+        let fs = project::FakeFs::new(cx.executor());
+        fs.insert_tree(
+            util::path!("/project"),
+            serde_json::json!({ "main.rs": "fn main() {}\n" }),
+        )
+        .await;
+        Project::test(fs, [util::path!("/project").as_ref()], cx).await
+    }
+
+    fn launch_input(adapter: &str, timeout_secs: u64) -> ToolInput<DebugSessionToolInput> {
+        ToolInput::resolved(DebugSessionToolInput {
+            action: DebugSessionAction::Launch,
+            adapter: Some(adapter.to_string()),
+            label: None,
+            cargo_test: None,
+            program: Some("/bin/true".to_string()),
+            args: vec![],
+            cwd: None,
+            env: HashMap::new(),
+            session_id: None,
+            thread_id: None,
+            timeout_secs: Some(timeout_secs),
+        })
+    }
+
+    async fn setup_stalling_launch_tool(
+        cx: &mut gpui::TestAppContext,
+    ) -> (
+        &'static str,
+        Entity<project::debugger::dap_store::DapStore>,
+        Arc<DebugSessionTool>,
+    ) {
+        let adapter = init_tool_test(cx);
+        let project = test_project(cx).await;
+        let dap_store = project.read_with(cx, |p, _| p.dap_store());
+        let tool = Arc::new(DebugSessionTool::new(project));
+        (adapter, dap_store, tool)
+    }
+
+    #[gpui::test]
+    async fn run_launch_times_out_and_cleans_up_session(cx: &mut gpui::TestAppContext) {
+        let (adapter, dap_store, tool) = setup_stalling_launch_tool(cx).await;
+        let (event_stream, _rx) = ToolCallEventStream::test();
+        let input = launch_input(adapter, 1);
+
+        let task = cx.update(|cx| tool.run(input, event_stream, cx));
+        cx.run_until_parked();
+        cx.executor().advance_clock(Duration::from_secs(2));
+        let result = task.await;
+        cx.run_until_parked();
+
+        match result {
+            Err(DebugSessionToolOutput::Error { error }) => {
+                assert!(
+                    error.contains("timed out"),
+                    "expected launch timeout error, got: {error}"
+                );
+            }
+            other => panic!("expected launch timeout error, got: {other:?}"),
+        }
+        assert_eq!(
+            dap_store.read_with(cx, |store, _| store.sessions().count()),
+            0,
+            "B5: timed-out launch must tear down the eagerly inserted session"
+        );
+    }
+
+    #[gpui::test]
+    async fn run_launch_cancelled_by_user_cleans_up_session(cx: &mut gpui::TestAppContext) {
+        let (adapter, dap_store, tool) = setup_stalling_launch_tool(cx).await;
+        let (event_stream, _rx, mut cancel_tx) = ToolCallEventStream::test_with_cancellation();
+        let input = launch_input(adapter, 30);
+
+        let task = cx.update(|cx| tool.run(input, event_stream, cx));
+        cx.run_until_parked();
+        cancel_tx.send(true).unwrap();
+        let result = task.await;
+        cx.run_until_parked();
+
+        match result {
+            Err(DebugSessionToolOutput::Error { error }) => {
+                assert!(
+                    error.contains("cancelled by user"),
+                    "expected user cancellation error, got: {error}"
+                );
+            }
+            other => panic!("expected launch cancellation error, got: {other:?}"),
+        }
+        assert_eq!(
+            dap_store.read_with(cx, |store, _| store.sessions().count()),
+            0,
+            "B5: cancelled launch must tear down the eagerly inserted session"
+        );
+    }
+
+    #[gpui::test]
+    async fn await_with_timeout_and_cancel_enforces_both_bounds(cx: &mut gpui::TestAppContext) {
+        // SF2: verify the shared helper used by run_launch, run_control (inspect_threads),
+        // and run_terminate enforces both bounded timeout and user cancellation.
+        let (event_stream, _rx) = ToolCallEventStream::test();
+        let timeout_task = cx.spawn(async move |cx| {
+            let stalled: Task<Result<()>> = cx.spawn(async move |_| std::future::pending().await);
+            await_with_timeout_and_cancel(
+                stalled,
+                Duration::from_secs(1),
+                &event_stream,
+                || "timed out waiting for threads".to_string(),
+                || "cancelled by user".to_string(),
+                &cx,
+            )
+            .await
+        });
+        cx.run_until_parked();
+        cx.executor().advance_clock(Duration::from_secs(2));
+        let err = timeout_task.await.unwrap_err();
+        assert!(err.to_string().contains("timed out waiting for threads"));
+
+        let (event_stream, _rx, mut cancel_tx) = ToolCallEventStream::test_with_cancellation();
+        let cancel_task = cx.spawn(async move |cx| {
+            let stalled: Task<Result<()>> = cx.spawn(async move |_| std::future::pending().await);
+            await_with_timeout_and_cancel(
+                stalled,
+                Duration::from_secs(30),
+                &event_stream,
+                || "terminate timed out".to_string(),
+                || "debug_session terminate cancelled by user".to_string(),
+                &cx,
+            )
+            .await
+        });
+        cx.run_until_parked();
+        cancel_tx.send(true).unwrap();
+        let err = cancel_task.await.unwrap_err();
+        assert!(err.to_string().contains("terminate cancelled by user"));
     }
 }
