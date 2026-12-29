@@ -336,12 +336,12 @@ Registry recording (repair plan §P8 — the single record path, §P8.7-Q5): the
      "objectives": "<the executor-binding objectives: pass_rate maximize, total_tokens minimize, mean_latency_ms minimize>"
    }
    ```
-3. **Propose (P)** — render `self-improvement/gpa-propose-mutations` with `artifact_type`, `reflections`, `current_frontier`, and `target_artifact` to generate 3–7 variants: mutation (one lesson, one hypothesis "if I change X, Y improves because Z") and crossover (complementary frontier members); tag parent, operator, hypothesis and rule; carry full content. Set `template_ref` to `self-improvement/gpa-propose-mutations`. Write the following block unchanged to an absolute path as one UTF-8 JSON object document and pass that path as `context_path`; for inline use, serialize the same object as complete JSON text for the tool's `context` string:
+3. **Propose (P)** — render `self-improvement/gpa-propose-mutations` with `artifact_type`, `reflections`, `current_frontier`, and `target_artifact` to generate 3–7 variants: mutation (one lesson, one hypothesis "if I change X, Y improves because Z") and crossover (combining actual sections from complementary frontier members' prompt `content`); tag parent, operator, hypothesis and rule; carry full content. Set `template_ref` to `self-improvement/gpa-propose-mutations`. Write the following block unchanged to an absolute path as one UTF-8 JSON object document and pass that path as `context_path`; for inline use, serialize the same object as complete JSON text for the tool's `context` string:
    ```json
    {
      "artifact_type": "<'prompt' — prompts only (v1)>",
      "reflections": "<the whole gpa-reflect output object>",
-     "current_frontier": "<the capped non-dominated [id, pass_rate, total_tokens] triples from the last SI-2 update>",
+     "current_frontier": "<[] on iteration 1; on iteration 2+, the capped non-dominated members from the last SI-2 update as {id, pass_rate, total_tokens, content} objects carrying each member's full prompt text — never selection-set task texts>",
      "target_artifact": "<the prompt being improved>"
    }
    ```
