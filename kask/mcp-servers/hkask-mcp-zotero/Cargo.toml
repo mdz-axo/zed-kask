@@ -28,6 +28,9 @@ serde_json.workspace = true
 schemars.workspace = true
 chrono.workspace = true
 
+[build-dependencies]
+regex.workspace = true
+
 [dev-dependencies]
 hkask-mcp-test-support.workspace = true
 tokio = { workspace = true, features = ["rt-multi-thread", "macros"] }

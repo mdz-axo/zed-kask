@@ -7885,6 +7885,7 @@ dependencies = [
  "hkask-mcp-test-support",
  "hkask-types",
  "hkask-zotero",
+ "regex",
  "rmcp",
  "schemars 1.0.4",
  "serde",

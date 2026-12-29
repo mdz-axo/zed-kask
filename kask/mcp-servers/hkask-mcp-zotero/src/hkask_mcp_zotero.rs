@@ -3,7 +3,7 @@
 //! `hkask-mcp-zotero` — Zotero Data Service MCP server.
 //!
 //! Exposes 6 narrow tools mapping 1-to-1 onto `hkask-zotero` plus subscription
-//! management (`kask/docs/plans/zotero-data-service-integration-2026-12-28.md` §4.5):
+//! management:
 //! 1. `zotero_search`
 //! 2. `zotero_get_item`
 //! 3. `zotero_export_citations`

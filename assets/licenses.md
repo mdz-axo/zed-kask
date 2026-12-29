@@ -301,7 +301,7 @@ THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES WITH RE
 ## Overview of licenses:
 
 * Apache License 2.0 (903)
-* MIT License (384)
+* MIT License (386)
 * Unicode License v3 (24)
 * Mozilla Public License 2.0 (19)
 * BSD 3-Clause "New" or "Revised" License (18)
@@ -25440,6 +25440,8 @@ USE OR OTHER DEALINGS IN THE SOFTWARE.
 * [xim-ctext 0.3.0]( https://github.com/Riey/xim-rs )
 * [xim-parser 0.2.1]( https://github.com/Riey/xim-rs )
 * [hkask-templates 0.42.3]( https://crates.io/crates/hkask-templates )
+* [hkask-zotero 0.42.3]( https://crates.io/crates/hkask-zotero )
+* [hkask-mcp-zotero 0.42.3]( https://crates.io/crates/hkask-mcp-zotero )
 * [base64-simd 0.8.0]( https://github.com/Nugine/simd )
 * [block2 0.6.2]( https://github.com/madsmtm/objc2 )
 * [documented-macros 0.10.0]( https://github.com/cyqsimon/documented )

@@ -17,6 +17,9 @@ use crate::types::{
     ZoteroCollectionSummary, ZoteroConfig, ZoteroError, ZoteroItemSummary, ZoteroSubscription,
 };
 
+const MAX_ZOTERO_RESPONSE_BYTES: usize = 16 * 1024 * 1024;
+const MAX_ZOTERO_ERROR_BODY_BYTES: usize = 64 * 1024;
+
 #[derive(Debug, Clone)]
 pub struct ZoteroClient {
     config: ZoteroConfig,
@@ -27,6 +30,7 @@ impl ZoteroClient {
     pub fn new(config: ZoteroConfig) -> Result<Self, ZoteroError> {
         config.validate()?;
         let http = Client::builder()
+            .connect_timeout(Duration::from_secs(config.timeout_secs.min(10)))
             .timeout(Duration::from_secs(config.timeout_secs))
             .build()
             .map_err(|e| ZoteroError::Transport(format!("build HTTP client: {e}")))?;
@@ -79,10 +83,8 @@ impl ZoteroClient {
         let (endpoint, resp) = self.get_with_endpoint(&path, &params, None).await?;
         let library_version = parse_u64_header(resp.headers(), "last-modified-version");
         let total_results = parse_u64_header(resp.headers(), "total-results");
-        let raw_items: Vec<Value> = resp
-            .json()
-            .await
-            .map_err(|e| ZoteroError::Transport(format!("decode search response: {e}")))?;
+        let raw_items: Vec<Value> =
+            read_bounded_json(resp, MAX_ZOTERO_RESPONSE_BYTES, "decode search response").await?;
 
         let items = raw_items.iter().map(parse_item_summary).collect();
         Ok(SearchResponse {
@@ -111,19 +113,15 @@ impl ZoteroClient {
         let (endpoint, item_resp) = self
             .get_with_endpoint(&item_path, &[("format", "json".to_string())], None)
             .await?;
-        let raw_item: Value = item_resp
-            .json()
-            .await
-            .map_err(|e| ZoteroError::Transport(format!("decode item: {e}")))?;
+        let raw_item: Value =
+            read_bounded_json(item_resp, MAX_ZOTERO_RESPONSE_BYTES, "decode item").await?;
 
         let children_path = format!("{}/items/{key}/children", target.api_prefix());
         let (_, children_resp) = self
             .get_with_endpoint(&children_path, &[("format", "json".to_string())], None)
             .await?;
-        let raw_children: Vec<Value> = children_resp
-            .json()
-            .await
-            .map_err(|e| ZoteroError::Transport(format!("decode children: {e}")))?;
+        let raw_children: Vec<Value> =
+            read_bounded_json(children_resp, MAX_ZOTERO_RESPONSE_BYTES, "decode children").await?;
 
         let mut notes = Vec::new();
         let mut annotations = Vec::new();
@@ -214,10 +212,8 @@ impl ZoteroClient {
                 });
             }
 
-            let raw_items: Vec<Value> = resp
-                .json()
-                .await
-                .map_err(|e| ZoteroError::Transport(format!("decode delta items: {e}")))?;
+            let raw_items: Vec<Value> =
+                read_bounded_json(resp, MAX_ZOTERO_RESPONSE_BYTES, "decode delta items").await?;
             let batch_len = raw_items.len();
             all_summaries.extend(raw_items.iter().map(parse_item_summary));
             if batch_len < 100 {
@@ -270,9 +266,7 @@ impl ZoteroClient {
             ("format", format.as_api_param().to_string()),
         ];
         let (_, resp) = self.get_with_endpoint(&path, &params, None).await?;
-        resp.text()
-            .await
-            .map_err(|e| ZoteroError::Transport(format!("read citation export: {e}")))
+        read_bounded_text(resp, MAX_ZOTERO_RESPONSE_BYTES, "read citation export").await
     }
 
     /// 5. Idempotently upsert a manifest into an existing Zotero user/group collection
@@ -409,10 +403,8 @@ impl ZoteroClient {
                 .map_err(|e| ZoteroError::Transport(format!("POST {url}: {e}")))?;
             let resp = check_status(resp, false).await?;
             let backoff = parse_u64_header(resp.headers(), "backoff");
-            let parsed: Value = resp
-                .json()
-                .await
-                .map_err(|e| ZoteroError::Transport(format!("decode POST batch: {e}")))?;
+            let parsed: Value =
+                read_bounded_json(resp, MAX_ZOTERO_RESPONSE_BYTES, "decode POST batch").await?;
             if let Some(failed) = parsed.get("failed").and_then(Value::as_object) {
                 if !failed.is_empty() {
                     return Err(ZoteroError::Transport(format!(
@@ -557,10 +549,8 @@ impl ZoteroClient {
                 false,
             )
             .await?;
-        let cols: Vec<Value> = resp
-            .json()
-            .await
-            .map_err(|e| ZoteroError::Transport(format!("decode collections: {e}")))?;
+        let cols: Vec<Value> =
+            read_bounded_json(resp, MAX_ZOTERO_RESPONSE_BYTES, "decode collections").await?;
         for col in cols {
             let summary = ZoteroCollectionSummary {
                 key: col
@@ -615,10 +605,9 @@ impl ZoteroClient {
                     false,
                 )
                 .await?;
-            let batch: Vec<Value> = resp
-                .json()
-                .await
-                .map_err(|e| ZoteroError::Transport(format!("decode collection items: {e}")))?;
+            let batch: Vec<Value> =
+                read_bounded_json(resp, MAX_ZOTERO_RESPONSE_BYTES, "decode collection items")
+                    .await?;
             let n = batch.len();
             for raw in batch {
                 let summary = parse_item_summary(&raw);
@@ -700,13 +689,55 @@ impl ZoteroClient {
     }
 }
 
+async fn read_bounded_bytes(
+    mut resp: Response,
+    limit: usize,
+    context: &str,
+) -> Result<Vec<u8>, ZoteroError> {
+    let mut buf = Vec::new();
+    while let Some(chunk) = resp
+        .chunk()
+        .await
+        .map_err(|e| ZoteroError::Transport(format!("{context}: {e}")))?
+    {
+        if buf.len().saturating_add(chunk.len()) > limit {
+            return Err(ZoteroError::Transport(format!(
+                "{context}: response exceeded {limit}-byte limit"
+            )));
+        }
+        buf.extend_from_slice(&chunk);
+    }
+    Ok(buf)
+}
+
+async fn read_bounded_text(
+    resp: Response,
+    limit: usize,
+    context: &str,
+) -> Result<String, ZoteroError> {
+    let bytes = read_bounded_bytes(resp, limit, context).await?;
+    String::from_utf8(bytes)
+        .map_err(|e| ZoteroError::Transport(format!("{context}: invalid UTF-8: {e}")))
+}
+
+async fn read_bounded_json<T: serde::de::DeserializeOwned>(
+    resp: Response,
+    limit: usize,
+    context: &str,
+) -> Result<T, ZoteroError> {
+    let bytes = read_bounded_bytes(resp, limit, context).await?;
+    serde_json::from_slice(&bytes).map_err(|e| ZoteroError::Transport(format!("{context}: {e}")))
+}
+
 async fn check_status(resp: Response, is_local: bool) -> Result<Response, ZoteroError> {
     let status = resp.status();
     if status.is_success() || status == StatusCode::NOT_MODIFIED {
         return Ok(resp);
     }
     let headers = resp.headers().clone();
-    let body = resp.text().await.unwrap_or_default();
+    let body = read_bounded_text(resp, MAX_ZOTERO_ERROR_BODY_BYTES, "read error body")
+        .await
+        .unwrap_or_default();
     match status {
         StatusCode::UNAUTHORIZED => Err(ZoteroError::Unauthorized(body)),
         StatusCode::FORBIDDEN => Err(ZoteroError::Forbidden {

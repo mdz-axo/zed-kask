@@ -1,0 +1,33 @@
+# Provider profile — Zotero. Structural contract pinned by
+# kask/scripts/check-provider-profiles.sh; semantic reading owned by the
+# provider-audit skill.
+id: zotero
+name: Zotero
+status: active
+roles:
+  - data-service
+keychain:
+  slot: kask://credentials/zotero
+  env_var: ZOTERO_API_KEY
+  note: optional for local read-only desktop API (127.0.0.1:23119); required for private Web API v3 reads and manifest publishing
+consumed_capabilities:
+  - capability: bibliographic library search, annotations, citation export, partitioned ?since= delta sync, and D10-validated manifest publishing
+    source: kask/crates/hkask-zotero/src/client.rs
+deliberate_non_consumption: []
+data_terms:
+  extracted_at: "2026-12-28"
+  trains_on_customer_data: >-
+    pending first provider-audit pass (Zotero Web API v3 terms and privacy
+    policy to be audited under provider-audit skill).
+  retention_published: >-
+    pending first provider-audit pass.
+status_surface:
+  status_page: >-
+    https://status.zotero.org (pending first provider-audit probe).
+  sla: >-
+    pending first provider-audit pass.
+pricing:
+  machine_readable: >-
+    free Web API v3 for bibliographic metadata; file storage tiers billed
+    separately (pending first provider-audit pass).
+first_audit_pending: true

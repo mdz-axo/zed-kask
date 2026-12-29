@@ -12,7 +12,7 @@ keychain (`Settings > Kask > Data Services` → `HKASK_ZOTERO_API_KEY`).
 
 ## Reference models and ontological anchors
 
-- **Design authority:** `kask/docs/plans/zotero-data-service-integration-2026-12-28.md`
+- **Design authority:** `kask/crates/hkask-zotero` and `kask/registry/providers/zotero.yaml`
   (keeps `zk-ref-open` canonical in Git + `{artifacts_dir}`; uses Zotero as
   downstream bibliography mirror and upstream reading/annotation/curation feed).
 - **Bibliographic vocabularies:** `bibo:Document`, `bibo:Collection`,
