@@ -990,6 +990,11 @@ fn improv_riffing_renders_optional_lenses_and_json_steps() {
     .expect("riffing unconstrained render");
     assert!(unconstrained.contains("Optionally pick one selective lens"));
     assert!(unconstrained.contains("abductive-rivals"));
+    assert!(unconstrained.contains("janusian"));
+    assert!(unconstrained.contains("adjacent-possible"));
+    assert!(unconstrained.contains("abstraction-ladder"));
+    assert!(unconstrained.contains("**hidden**"));
+    assert!(unconstrained.contains("relational/causal"));
     assert!(unconstrained.contains("Max steps: null"));
 }
 
@@ -2953,6 +2958,8 @@ fn eureka_recombination_provenance_does_not_duplicate_diversity_rules() {
     }
     assert!(rendered.contains("structurally valid"));
     assert!(rendered.contains("downstream"));
+    assert!(rendered.contains("What Changed?"));
+    assert!(rendered.contains("problem-first vs. solution-first"));
     assert!(!rendered.contains("unlikely candidate"));
     assert!(!rendered.contains("obvious explanation"));
 }

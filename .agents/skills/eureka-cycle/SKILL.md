@@ -128,7 +128,11 @@ itself; it routes to the owners and carries the cycle's memory.
    outside EU-G to carry their stable `candidate_id` and explicit
    `recombination_evidence:null`; EU-G does not invent IDs or normalize keys,
    and a missing `candidate_id` remains invalid. Run EU-G below before funding:
-   `shape_pass` is only a shape result. Uncited candidates are dropped. Framing,
+   `shape_pass` is only a shape result. Uncited candidates are dropped. When
+   `prior_context` carries fossils, check whether any blocking assumption has
+   changed since rejection ("What Changed?"); distinguish problem-first
+   candidates from solution-first ones in `expected_value_sketch` so the PI
+   funding gate can judge demand. Framing,
    design, execution and audit remain with their downstream owners (router-not-owner).
 
    `eureka-cycle/eureka-generate`:

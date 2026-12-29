@@ -12,7 +12,7 @@ Composable interaction grammar for hKask agents. Three reactive postures (`Pluss
 
 - **Offer-acceptance (`Yes And` and `Yes But`):** Keith Johnstone, *Impro: Improvisation and the Theatre* (1979) — `onto_anchor` → `derived:yes_and` (operator ruling 2026-09-26). Both `Yes And` (accept and extend) and `Yes But` (accept and narrow without contradicting) are grounded in `derived:yes_and`.
 - **Plussing (`Plussing`):** Ed Catmull, *Creativity, Inc.* (2014) — `onto_anchor` → `derived:plussing` (operator ruling 2026-09-26). Criticism is offered as an addition to agreeable seeds, omitting the rest without explicit negation.
-- **Unanchored extensions:** `Riffing` (bounded solo divergent exploration) is this skill's own mode with no independent published definition; its constraints below are the operative spec. Optional ideation lenses in `improv-riffing.j2` (`hmw`, `scamper`, `first-principles`, `constraint-based`, structural `analogous`, 2–3 direction clustering, and candidate assumptions) are adapted from Addy Osmani's `idea-refine` skill (`https://github.com/addyosmani/agent-skills/tree/main/skills/idea-refine`, MIT License) and are unanchored ideation heuristics, distinct from `onto_anchor` published reference models.
+- **Unanchored extensions:** `Riffing` (bounded solo divergent exploration) is this skill's own mode with no independent published definition; its constraints below are the operative spec. Optional ideation lenses in `improv-riffing.j2` (`hmw`, `scamper`, `first-principles`, `constraint-based`, structural `analogous`, 2–3 direction clustering, and candidate assumptions) are adapted from Addy Osmani's `idea-refine` skill (`https://github.com/addyosmani/agent-skills/tree/main/skills/idea-refine`, MIT License), with `janusian`, `adjacent-possible`, `abstraction-ladder`, hard/soft/hidden constraint classification, relational stripping, and stuck-mode routing adapted from Orchestra Research's `AI-Research-SKILLs` (`21-research-ideation`, MIT License); all are unanchored ideation heuristics, distinct from `onto_anchor` published reference models.
 
 ## Initial and target condition
 
@@ -60,8 +60,19 @@ If `active_mode` is already set and still fits the conversation, keep it. Otherw
 | Default constructive reply; filtering mixed input without negating | `improv/improv-react` | `posture: "plussing"` |
 | Building momentum on a solid offer; additive extension | `improv/improv-react` | `posture: "yes-and"` |
 | Narrowing scope, risk mitigation, or MVP sequencing without contradicting | `improv/improv-react` | `posture: "yes-but"` |
-| Raw idea exploration, structured divergence, or "what if" tangent | `improv/improv-riffing` | `lens: null` or one of `hmw`, `scamper`, `first-principles`, `constraint-based`, `analogous` |
+| Raw idea exploration, structured divergence, or "what if" tangent | `improv/improv-riffing` | `lens: null` or one of `hmw`, `scamper`, `first-principles`, `constraint-based`, `analogous`, `janusian`, `adjacent-possible`, `abstraction-ladder` |
 | Divergent rival enumeration delegated from `logic` (abductive mode) | `improv/improv-riffing` | `lens: "abductive-rivals"` |
+
+When a `Riffing` session is stuck, pick one lens by block type instead of running lenses as a checklist:
+
+| Stuck mode | Lens |
+|---|---|
+| Fixation (trapped in one framing) | `hmw` or `abstraction-ladder` |
+| Tunnel vision (same-subfield ideas only) | `analogous` |
+| Incrementalism (`+2%` tweaks) | `constraint-based` (drop a *hidden* constraint) |
+| False dichotomy (A vs. B trade-off) | `janusian` |
+| Stale negative results or new enablers | `adjacent-possible` |
+| Dry rival list (abductive) | `abductive-rivals` |
 
 ### 2. Reactive Postures (`improv/improv-react`)
 

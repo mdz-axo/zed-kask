@@ -46,8 +46,11 @@ Active lens: {{ lens | tojson }}
    - `hmw` — Reframe as "How might we [outcome] for [specific user] without [key constraint]?"
    - `scamper` — Substitute, Combine, Adapt, Modify (10x bigger or 10x simpler), Put to other uses, Eliminate, or Reverse/Rearrange.
    - `first-principles` — Separate verified truths from convention ("how it's usually done") and rebuild from the truths.
-   - `constraint-based` — Force a sharp constraint (1-day build, single feature, zero config, 10 users vs. 1B users).
-   - `analogous` — Borrow a *structural* parallel from another domain (not a surface "Uber for X" analogy).
+   - `constraint-based` — Classify constraints as **hard** (physical/logical), **soft** (convention), or **hidden** (unexamined implicit assumption — highest leverage to drop), or force a sharp boundary (1-day build, single feature, zero config, 10 users vs. 1B users).
+   - `analogous` — Strip domain nouns first and restate the problem in purely relational/causal terms, then borrow a *structural* parallel from a distant domain (not a surface "Uber for X" analogy).
+   - `janusian` — Hold a field binary (A vs. B) without choosing a side; ask whether the trade-off is fundamental or an artifact of the current framing, and seek a reframing synthesis.
+   - `adjacent-possible` — Start from a recent enabler (compute, scale, tool, regulation) or an old negative result and ask which blocking assumption no longer holds ("What changed?").
+   - `abstraction-ladder` — Move deliberately **up** (generalize specific elements into variables), **down** (impose extreme constraints to expose where the approach breaks), or **sideways** (transfer at the same level).
    - `abductive-rivals` — Enumerate genuinely competing explanations or hypotheses when the obvious rival list is dry (for `logic` abductive delegation).
 2. **Explore** the tangent cleanly without premature negation.
 3. **Resolve** back to the main thread when returning (`outcome: "returned"`):
