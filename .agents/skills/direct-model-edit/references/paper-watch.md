@@ -31,6 +31,11 @@ run note.
 - Academic discovery first: `openalex`, `arxiv`, `semantic_scholar`;
   general discovery second (`web_search` with RRF, or `news` for release
   announcements). At most **12 searches**.
+- Secondary curated radar: `Boom5426/Awesome-Weight-Space-Programming`
+  (`docs/wsp-evidence.md`, 5-field audit schema: *Reported outcome /
+  Comparisons / Old capability / Transfer / Evidence boundary*) may be
+  checked for discovery, but every shortlisted entry must still be
+  resolved directly via `resolve_paper` before any KB ingestion.
 - Extract only load-bearing hits, at most **20 `web_extract`** calls;
   resolve at most **12** shortlisted papers with `resolve_paper`.
 - Annotate source verification states, then `finish_research_run`. A

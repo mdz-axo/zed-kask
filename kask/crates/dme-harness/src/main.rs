@@ -2,27 +2,22 @@
 //! (operator ruling 2026-11-06: no agent-authored Python anywhere).
 //!
 //! Modes:
-//!   probe      measurement leg: N problems x config -> JSONL receipts,
-//!              against a llama.cpp server the operator runs (bound to
-//!              the GGUF by path, per-row sampling-parity verification)
-//!   convert    embedding-to-edit bridge: embedder vectors + capture
-//!              manifests -> u/k/covdiag + a hash-bound manifest + the
-//!              edit spec (pure math, engine-free)
-//!   contrast   the contrast-u instrument leg (the replication's slot-7
-//!              addition): the failing/progressing capture pair ->
-//!              per-layer u-{L}.f32 (unit-norm mean difference), the
-//!              swiglu column ranking ranked-{L}.txt, and the S-mass
-//!              margin receipt (pure math, engine-free)
-//!   edit       direction-subtraction edit -> patched GGUF + receipt
-//!   lora       runtime LoRA adapter for the same rank-one geometry
-//!              -> adapter GGUF + attribution receipt (no trainer)
-//!   gguf-info  dump a GGUF's metadata and tensor directory
-//!   summary    recompute a stage summary from a JSONL
+//!   probe                  measurement leg: N problems x config -> JSONL receipts
+//!   conformance            zero-shot/few-shot conformance labeling + DME-1S gate
+//!   export-prompts         export probe-parity capture prompt rows
+//!   verify-prompts         verify capture prompt rows against probe rows
+//!   verify-adapter-capture verify adapter activation delta against adapter tensors
+//!   convert                embedding-to-edit bridge -> u/k/covdiag + manifest + spec
+//!   contrast               failing/progressing capture pair -> u-{L}.f32 + ranked-{L}.txt
+//!   edit                   direction-subtraction edit -> patched GGUF + receipt (H4/H5)
+//!   lora / lora-verify     runtime LoRA adapter GGUF + runtime verification receipt
+//!   compose                sequential runtime composition of rank-one adapters
+//!   gate                   run dme-measure.jq + selected Lisp gate with hash-bound receipt
+//!   gguf-info              dump a GGUF's metadata and tensor directory
+//!   summary                recompute a stage summary from a JSONL
 //!
-//! The DME gates (DME-0 config gate, DME-1 route, DME-2 budget, DME-3
-//! attribution, DME-4 convergence) stay OUTSIDE this crate: they run in
-//! `lisp_eval` at decision time over these receipts — the instrument
-//! measures, the gates decide.
+//! The DME gate forms live in `gates/` and are evaluated deterministically by
+//! `hkask_lisp` (via `dme-harness gate`, `conformance`, or `lisp_eval`).
 //!
 //! The pure-math legs link no inference engine. `dme-capture` is the
 //! separately built capture producer.
@@ -80,7 +75,7 @@ fn run() -> Result<()> {
             "usage: dme-harness <probe|conformance|export-prompts|verify-prompts|verify-adapter-capture|contrast|convert|edit|lora|lora-verify|compose|gate|gguf-info|summary> ..."
         )
     })?;
-    let rest: &[String] = if args.is_empty() { &[] } else { &args[1..] };
+    let rest = &args[1..];
 
     match cmd {
         "gguf-info" => {
@@ -179,8 +174,12 @@ fn run() -> Result<()> {
             let out = flag(rest, "--out").ok_or_else(|| anyhow::anyhow!("--out required"))?;
             let layers: Vec<u32> = flag_or(rest, "--layers", "15,19")
                 .split(',')
-                .filter_map(|s| s.parse().ok())
-                .collect();
+                .filter(|s| !s.is_empty())
+                .map(|s| {
+                    s.parse::<u32>()
+                        .with_context(|| format!("invalid layer index {s:?} in --layers"))
+                })
+                .collect::<Result<Vec<_>>>()?;
             contrast::run(contrast::ContrastArgs {
                 failing_dir: failing.into(),
                 progressing_dir: progressing.into(),

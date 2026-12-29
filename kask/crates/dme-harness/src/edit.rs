@@ -83,6 +83,11 @@ pub struct EditSpec {
     /// the sha-bound file names the selected columns and this leg builds
     /// the exact indicator.
     pub trigger: TriggerSpec,
+    /// Explicit opt-in required to edit input/output embedding matrices
+    /// (`token_embd`, `output`, `lm_head`, `embed_tokens`). Norm tensors
+    /// (`*_norm`) remain unconditionally refused.
+    #[serde(default)]
+    pub allow_io_surface: bool,
     pub input: String,
     pub output: String,
 }
@@ -139,6 +144,7 @@ pub struct EditReceipt {
     pub input_sha256: String,
     pub output_sha256: String,
     pub tensor: String,
+    pub tensor_role: TensorRole,
     pub layers: Vec<u32>,
     /// the rank-one trigger record: which column selection fired and its
     /// effective per-column weight stats (the channel mask is derivable
@@ -150,6 +156,8 @@ pub struct EditReceipt {
     pub direction_dim: usize,
     pub alpha: f32,
     pub weights_touched: u64,
+    pub changed_weights_post_codec: u64,
+    pub max_col_norm_drift_pct: f64,
     pub param_count: u64,
     pub edited_share: f64,
     /// the DME-2 projection this emit was gated on (corrective phase S2):
@@ -166,6 +174,8 @@ pub struct EditReceipt {
 pub struct LayerFidelity {
     pub layer: u32,
     pub tensor_type: String,
+    pub changed_weights_post_codec: u64,
+    pub max_col_norm_drift_pct: f64,
     pub blocks_touched: u64,
     pub blocks_rescaled: u64,
     pub unedited_elements_changed: u64,
@@ -214,14 +224,82 @@ fn ensure_finite_trigger(values: &[f32]) -> Result<()> {
     Ok(())
 }
 
-pub(crate) fn validate_spec(spec: &EditSpec) -> Result<()> {
+/// Structural role of the edited tensor stem (H4 mechanical guard and
+/// edit-receipt attribution). Closed vocabulary — never stringly-typed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TensorRole {
+    Norm,
+    IoEmbed,
+    BlockMlp,
+    BlockAttn,
+    Other,
+}
+
+/// Classify the target tensor stem into a structural role for the H4
+/// mechanical guard and edit-receipt attribution.
+pub fn classify_tensor_role(tensor: &str) -> TensorRole {
+    let t = tensor.trim();
+    if t == "output_norm"
+        || t.ends_with("_norm")
+        || t.contains("rmsnorm")
+        || t.contains("layernorm")
+    {
+        TensorRole::Norm
+    } else if matches!(
+        t,
+        "token_embd"
+            | "output"
+            | "lm_head"
+            | "embed_tokens"
+            | "token_embd.weight"
+            | "output.weight"
+    ) {
+        TensorRole::IoEmbed
+    } else if t.starts_with("ffn_") || t.contains("mlp") {
+        TensorRole::BlockMlp
+    } else if t.starts_with("attn_") || t.contains("self_attn") || t.starts_with("ssm_") {
+        TensorRole::BlockAttn
+    } else {
+        TensorRole::Other
+    }
+}
+
+/// Enforce the H4 tensor-role guard: norm tensors are always refused;
+/// I/O embedding tensors are refused unless `allow_io_surface` is true.
+pub(crate) fn check_tensor_role(tensor: &str, allow_io_surface: bool) -> Result<TensorRole> {
+    let role = classify_tensor_role(tensor);
+    anyhow::ensure!(
+        role != TensorRole::Norm,
+        "REFUSE: H4 — norm tensor {tensor:?} (role: norm) is forbidden as an edit surface"
+    );
+    anyhow::ensure!(
+        role != TensorRole::IoEmbed || allow_io_surface,
+        "REFUSE: H4 — I/O embedding tensor {tensor:?} (role: io_embed) is refused by default; set allow_io_surface=true only for an authorized lexical/alias edit"
+    );
+    Ok(role)
+}
+
+pub(crate) fn validate_spec(spec: &EditSpec) -> Result<TensorRole> {
     anyhow::ensure!(!spec.layers.is_empty(), "no edit layers");
+    let unique: std::collections::BTreeSet<u32> = spec.layers.iter().copied().collect();
+    anyhow::ensure!(
+        unique.len() == spec.layers.len(),
+        "duplicate edit layers — refusing to patch the same tensor twice"
+    );
+    anyhow::ensure!(!spec.tensor.trim().is_empty(), "empty tensor stem");
+    anyhow::ensure!(
+        spec.alpha.is_finite(),
+        "edit alpha must be finite (got {})",
+        spec.alpha
+    );
+    let role = check_tensor_role(&spec.tensor, spec.allow_io_surface)?;
     if let TriggerSpec::Columns { count, dim, .. } = &spec.trigger {
         anyhow::ensure!(*count > 0, "columns trigger: count must be > 0");
         anyhow::ensure!(*dim > 0, "columns trigger: dim must be > 0");
         anyhow::ensure!(*count <= *dim, "columns trigger: count {count} > dim {dim}");
     }
-    Ok(())
+    Ok(role)
 }
 
 /// The seeded control direction: xorshift64 mapped to a signed interval
@@ -323,7 +401,7 @@ pub(crate) fn dme2_gate(weights_touched: u64, total_weights: u64) -> Result<f64>
         share <= DME2_CAP,
         "REFUSE: DME-2 — projected edit surface {weights_touched} of {total_weights} \
          weights ({:.6} = {:.4}%) exceeds the 0.1% cap; the anchor's \
-         131,072-weight 0.016% surface is the reference point — shrink the \
+         131,072-weight 0.0174% surface is the reference point — shrink the \
          surface (fewer columns, fewer layers)",
         share,
         share * 100.0
@@ -486,7 +564,10 @@ pub(crate) fn resolve_rank_one(
                     let cov = read_f32_file(cp, *dim)?;
                     (
                         whiten_trigger(&k, &cov),
-                        gguf_writer::sha256_file(Path::new(cp)).ok(),
+                        Some(
+                            gguf_writer::sha256_file(Path::new(cp))
+                                .with_context(|| format!("hash covdiag {cp}"))?,
+                        ),
                     )
                 }
                 None => (k, None),
@@ -507,7 +588,10 @@ pub(crate) fn resolve_rank_one(
                     columns: nonzero.len() as u64,
                     weight_min: w_min,
                     weight_max: w_max,
-                    k_sha256: gguf_writer::sha256_file(Path::new(path)).ok(),
+                    k_sha256: Some(
+                        gguf_writer::sha256_file(Path::new(path))
+                            .with_context(|| format!("hash dense trigger {path}"))?,
+                    ),
                     covdiag_sha256,
                 },
             )
@@ -559,6 +643,7 @@ pub(crate) fn resolve_rank_one(
 
 pub fn run(spec: &EditSpec) -> Result<()> {
     let harness = concat!("dme-harness-rust/", env!("CARGO_PKG_VERSION"));
+    let tensor_role = validate_spec(spec)?;
     let input = Path::new(&spec.input);
     let output = Path::new(&spec.output);
     let receipt_path = output.with_extension("edit-receipt.json");
@@ -597,15 +682,22 @@ pub fn run(spec: &EditSpec) -> Result<()> {
     }
     copy_new_file(input, output)?;
 
-    let patch_result = (|| -> Result<(Vec<LayerFidelity>, u64)> {
+    let patch_result = (|| -> Result<(Vec<LayerFidelity>, u64, u64, f64)> {
         let mut per_layer = Vec::new();
         let mut weights_touched: u64 = 0;
+        let mut changed_weights_post_codec: u64 = 0;
+        let mut max_col_norm_drift_pct: f64 = 0.0;
         for &layer in &spec.layers {
             let name = format!("blk.{layer}.{}.weight", spec.tensor);
             let t = meta
                 .tensor(&name)
                 .with_context(|| format!("tensor {name} not found"))?;
-            let n_elem = t.nelements() as usize;
+            anyhow::ensure!(
+                t.dims == [ne0 as u64, ne1 as u64],
+                "tensor {name} dims {:?} != [{ne0}, {ne1}]",
+                t.dims
+            );
+            let n_elem = t.checked_nelements()? as usize;
             let raw = gguf_writer::read_tensor_bytes(input, &meta, t)?;
             anyhow::ensure!(
                 raw.len() == t.nbytes()? as usize,
@@ -624,9 +716,15 @@ pub fn run(spec: &EditSpec) -> Result<()> {
             )?;
             gguf_writer::write_tensor_bytes(output, &meta, t, &patched)?;
             weights_touched += stats.weights_touched;
+            changed_weights_post_codec += stats.changed_weights_post_codec;
+            if stats.max_col_norm_drift_pct > max_col_norm_drift_pct {
+                max_col_norm_drift_pct = stats.max_col_norm_drift_pct;
+            }
             per_layer.push(LayerFidelity {
                 layer,
                 tensor_type: gguf::type_name(t.ggml_type).into(),
+                changed_weights_post_codec: stats.changed_weights_post_codec,
+                max_col_norm_drift_pct: stats.max_col_norm_drift_pct,
                 blocks_touched: stats.blocks_touched,
                 blocks_rescaled: stats.blocks_rescaled,
                 unedited_elements_changed: stats.unedited_elements_changed,
@@ -635,20 +733,26 @@ pub fn run(spec: &EditSpec) -> Result<()> {
                 roundtrip_max_abs: stats.roundtrip_max_abs,
             });
         }
-        Ok((per_layer, weights_touched))
+        Ok((
+            per_layer,
+            weights_touched,
+            changed_weights_post_codec,
+            max_col_norm_drift_pct,
+        ))
     })();
-    let (per_layer, weights_touched) = match patch_result {
-        Ok(res) => res,
-        Err(error) => {
-            if let Err(cleanup_err) = std::fs::remove_file(output) {
-                log::warn!(
-                    "could not remove partial edit output {}: {cleanup_err}",
-                    output.display()
-                );
+    let (per_layer, weights_touched, changed_weights_post_codec, max_col_norm_drift_pct) =
+        match patch_result {
+            Ok(res) => res,
+            Err(error) => {
+                if let Err(cleanup_err) = std::fs::remove_file(output) {
+                    log::warn!(
+                        "could not remove partial edit output {}: {cleanup_err}",
+                        output.display()
+                    );
+                }
+                return Err(error);
             }
-            return Err(error);
-        }
-    };
+        };
 
     let receipt = EditReceipt {
         ts: std::time::SystemTime::now()
@@ -660,12 +764,15 @@ pub fn run(spec: &EditSpec) -> Result<()> {
         input_sha256: gguf_writer::sha256_file(input)?,
         output_sha256: gguf_writer::sha256_file(output)?,
         tensor: format!("blk.{{L}}.{}.weight", spec.tensor),
+        tensor_role,
         layers: spec.layers.clone(),
         trigger: trigger_receipt,
         direction,
         direction_dim: dir.len(),
         alpha: spec.alpha,
         weights_touched,
+        changed_weights_post_codec,
+        max_col_norm_drift_pct,
         param_count: meta.param_count,
         edited_share: weights_touched as f64 / meta.param_count as f64,
         projected_weights_touched,
@@ -676,7 +783,12 @@ pub fn run(spec: &EditSpec) -> Result<()> {
     let receipt_bytes = serde_json::to_vec_pretty(&receipt)?;
     if let Err(error) = gguf_writer::write_new_file(&receipt_path, &receipt_bytes) {
         // Do not leave an edited GGUF without its attribution receipt.
-        let _ = std::fs::remove_file(output);
+        if let Err(cleanup_err) = std::fs::remove_file(output) {
+            log::warn!(
+                "could not remove edited output {} after receipt failure: {cleanup_err}",
+                output.display()
+            );
+        }
         return Err(error.into());
     }
     eprintln!(
@@ -986,9 +1098,38 @@ mod tests {
             alpha,
             direction,
             trigger: TriggerSpec::Channels { count: 1 },
+            allow_io_surface: false,
             input: input.display().to_string(),
             output: output.display().to_string(),
         }
+    }
+
+    #[test]
+    fn h4_refuses_norm_and_default_io_surfaces() {
+        let mut norm_spec = edit_spec(
+            Path::new("in.gguf"),
+            Path::new("out.gguf"),
+            DirectionSpec::Seeded { seed: 1, dim: 4 },
+            0.1,
+        );
+        norm_spec.tensor = "output_norm".into();
+        let err = validate_spec(&norm_spec)
+            .expect_err("norm tensor must be refused")
+            .to_string();
+        assert!(err.contains("H4"), "{err}");
+
+        let mut io_spec = norm_spec;
+        io_spec.tensor = "token_embd".into();
+        let err = validate_spec(&io_spec)
+            .expect_err("io_embed must be refused by default")
+            .to_string();
+        assert!(err.contains("H4"), "{err}");
+
+        io_spec.allow_io_surface = true;
+        validate_spec(&io_spec).expect("explicit allow_io_surface opt-in passes");
+        assert_eq!(classify_tensor_role("ffn_down"), TensorRole::BlockMlp);
+        assert_eq!(classify_tensor_role("attn_output"), TensorRole::BlockAttn);
+        assert_eq!(classify_tensor_role("attn_norm"), TensorRole::Norm);
     }
 
     fn run_edit_receipt(

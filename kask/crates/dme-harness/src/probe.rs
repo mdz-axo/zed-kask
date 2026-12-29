@@ -204,7 +204,15 @@ pub fn run(args: ProbeArgs) -> Result<()> {
         .as_ref()
         .map(|path| path.display().to_string());
     let n_ctx = serving.n_ctx;
-    let required = args.cap + PROMPT_HEADROOM_TOKENS;
+    let required = args
+        .cap
+        .checked_add(PROMPT_HEADROOM_TOKENS)
+        .context("cap + prompt headroom overflows u32")?;
+    anyhow::ensure!(
+        args.lora_scale.is_finite(),
+        "lora_scale must be finite (got {})",
+        args.lora_scale
+    );
     if n_ctx < required {
         bail!(
             "the server's slot context is {n_ctx} tokens; the probe needs at \
@@ -446,11 +454,13 @@ fn probe_row(
         min_p: f64::from(cfg.min_p),
         presence_penalty: f64::from(cfg.presence_penalty),
         repeat_penalty: f64::from(cfg.repetition_penalty),
-        seed: facts.seed as u32,
+        seed: u32::try_from(facts.seed)
+            .with_context(|| format!("seed {} exceeds llama.cpp's u32 seed range", facts.seed))?,
         // The card semantics: the presence-penalty window is the whole
         // context — pinned on the request, echoed by the server,
         // verified per row.
-        repeat_last_n: facts.n_ctx as i32,
+        repeat_last_n: i32::try_from(facts.n_ctx)
+            .with_context(|| format!("n_ctx {} exceeds i32 range", facts.n_ctx))?,
         // A scale-0 member is a sham: omit it from the request so the
         // server leaves the adapter unapplied. Sending an explicit
         // scale-0 entry is NOT a no-op on llama.cpp b12977 — it changed

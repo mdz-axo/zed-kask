@@ -113,7 +113,7 @@ fn push_kv(out: &mut Vec<u8>, key: &str, value: GgufKvValue<'_>) {
 /// same-directory temporary file, are synced, then atomically linked into
 /// place under the final name; a failed write leaves no partial artifact
 /// at that name. The temporary file is removed on drop.
-pub(crate) fn write_new_file(path: &Path, bytes: &[u8]) -> Result<(), GgufError> {
+pub fn write_new_file(path: &Path, bytes: &[u8]) -> Result<(), GgufError> {
     let parent = path
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
@@ -242,7 +242,17 @@ pub fn f16_to_f32(bits: u16) -> f32 {
                 if sign == 1 { -f } else { f }
             }
         }
-        0x1f => f32::NAN,
+        0x1f => {
+            if frac == 0 {
+                if sign == 1 {
+                    f32::NEG_INFINITY
+                } else {
+                    f32::INFINITY
+                }
+            } else {
+                f32::NAN
+            }
+        }
         _ => {
             let e = exp as i32 - 15;
             let m = 1.0 + frac as f32 / 1024.0;
@@ -295,6 +305,9 @@ pub fn bf16_to_f32(bits: u16) -> f32 {
 }
 
 fn f32_to_bf16_bits(x: f32) -> u16 {
+    if x.is_nan() {
+        return 0x7fc0;
+    }
     let b = x.to_bits();
     let mut out = b >> 16;
     let round = b & 0xffff;
@@ -318,8 +331,15 @@ pub fn read_tensor_bytes(
     t: &GgufTensor,
 ) -> Result<Vec<u8>, GgufError> {
     let mut f = std::fs::File::open(path)?;
+    let pos = meta
+        .data_start
+        .checked_add(t.offset)
+        .ok_or_else(|| GgufError::Tensor {
+            name: t.name.clone(),
+            reason: "tensor byte offset overflows u64".into(),
+        })?;
     let mut raw = vec![0u8; t.nbytes()? as usize];
-    f.seek(SeekFrom::Start(meta.data_start + t.offset))?;
+    f.seek(SeekFrom::Start(pos))?;
     f.read_exact(&mut raw)?;
     Ok(raw)
 }
@@ -354,8 +374,15 @@ pub fn write_tensor_bytes(
             ),
         });
     }
+    let pos = meta
+        .data_start
+        .checked_add(t.offset)
+        .ok_or_else(|| GgufError::Tensor {
+            name: t.name.clone(),
+            reason: "tensor byte offset overflows u64".into(),
+        })?;
     let mut f = std::fs::OpenOptions::new().write(true).open(path)?;
-    f.seek(SeekFrom::Start(meta.data_start + t.offset))?;
+    f.seek(SeekFrom::Start(pos))?;
     f.write_all(bytes)?;
     Ok(())
 }
@@ -411,32 +438,41 @@ pub fn requant_q8_0(values: &[f32]) -> Vec<u8> {
 
 /// Dequantize a whole tensor of any supported type to f32.
 pub fn dequant(ty: u32, data: &[u8], n_elem: usize) -> Result<Vec<f32>, GgufError> {
+    let need = match ty {
+        GGML_F32 => n_elem.checked_mul(4),
+        GGML_F16 | GGML_BF16 => n_elem.checked_mul(2),
+        GGML_Q8_0 => n_elem.div_ceil(Q8_BLOCK).checked_mul(Q8_BLOCK_BYTES),
+        _ => return Err(GgufError::UnsupportedType { ty, op: "dequant" }),
+    }
+    .ok_or_else(|| GgufError::Malformed {
+        reason: format!("dequant byte size overflow for {n_elem} elements"),
+    })?;
+    if data.len() < need {
+        return Err(GgufError::Malformed {
+            reason: format!(
+                "dequant buffer too small: {} bytes < {need} required for {n_elem} elements",
+                data.len()
+            ),
+        });
+    }
     match ty {
         GGML_F32 => {
             let mut out = Vec::with_capacity(n_elem);
-            for i in 0..n_elem {
-                out.push(f32::from_le_bytes(
-                    data[i * 4..(i + 1) * 4].try_into().expect("f32 slice"),
-                ));
+            for chunk in data[..need].chunks_exact(4) {
+                out.push(f32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]));
             }
             Ok(out)
         }
-        GGML_F16 => Ok((0..n_elem)
-            .map(|i| {
-                f16_to_f32(u16::from_le_bytes(
-                    data[i * 2..(i + 1) * 2].try_into().expect("f16 slice"),
-                ))
-            })
+        GGML_F16 => Ok(data[..need]
+            .chunks_exact(2)
+            .map(|c| f16_to_f32(u16::from_le_bytes([c[0], c[1]])))
             .collect()),
-        GGML_BF16 => Ok((0..n_elem)
-            .map(|i| {
-                bf16_to_f32(u16::from_le_bytes(
-                    data[i * 2..(i + 1) * 2].try_into().expect("bf16 slice"),
-                ))
-            })
+        GGML_BF16 => Ok(data[..need]
+            .chunks_exact(2)
+            .map(|c| bf16_to_f32(u16::from_le_bytes([c[0], c[1]])))
             .collect()),
         GGML_Q8_0 => Ok(dequant_q8_0(data, n_elem)),
-        ty => Err(GgufError::UnsupportedType { ty, op: "dequant" }),
+        _ => unreachable!(),
     }
 }
 
@@ -478,6 +514,8 @@ pub fn spread_channels(ne0: usize, count: usize) -> Vec<usize> {
 #[derive(Debug, Clone, Copy, Default)]
 pub struct StridedEditStats {
     pub weights_touched: u64,
+    pub changed_weights_post_codec: u64,
+    pub max_col_norm_drift_pct: f64,
     pub blocks_touched: u64,
     pub blocks_rescaled: u64,
     pub unedited_elements_changed: u64,
@@ -559,7 +597,7 @@ fn edit_weighted_columns(
         });
     }
     match ty {
-        GGML_Q8_0 => Ok(edit_q8_weighted(raw, n_elem, ne0, cols, alpha, dir)),
+        GGML_Q8_0 => edit_q8_weighted(raw, n_elem, ne0, cols, alpha, dir),
         GGML_F16 | GGML_BF16 => edit_half_weighted(raw, ty, n_elem, ne0, cols, alpha, dir),
         ty => Err(GgufError::UnsupportedType {
             ty,
@@ -575,14 +613,25 @@ fn edit_q8_weighted(
     cols: &BTreeMap<usize, f32>,
     alpha: f32,
     dir: &[f32],
-) -> (Vec<u8>, StridedEditStats) {
-    let mut w = dequant_q8_0(raw, n_elem);
+) -> Result<(Vec<u8>, StridedEditStats), GgufError> {
+    if !n_elem.is_multiple_of(Q8_BLOCK) {
+        return Err(GgufError::Malformed {
+            reason: format!("q8_0 tensor element count {n_elem} is not a multiple of {Q8_BLOCK}"),
+        });
+    }
+    let w0 = dequant(GGML_Q8_0, raw, n_elem)?;
+    let mut w = w0.clone();
     let mut delta_sq = 0.0f64;
     for (&j, &wj) in cols {
         for r in 0..dir.len() {
             let idx = r * ne0 + j;
             let d = alpha * wj * dir[r];
             w[idx] -= d;
+            if !w[idx].is_finite() {
+                return Err(GgufError::Malformed {
+                    reason: format!("non-finite weight at element {idx} during q8_0 edit"),
+                });
+            }
             delta_sq += f64::from(d) * f64::from(d);
         }
     }
@@ -602,9 +651,20 @@ fn edit_q8_weighted(
             let start = b * Q8_BLOCK;
             // keep the original block scale when the edited values still fit
             let d_orig = f16_to_f32(u16::from_le_bytes([patched[base], patched[base + 1]]));
+            if !d_orig.is_finite() {
+                return Err(GgufError::Malformed {
+                    reason: format!("non-finite q8_0 scale in block {b}"),
+                });
+            }
             let mut amax_new: f32 = 0.0;
             for k in 0..Q8_BLOCK {
-                amax_new = amax_new.max(w[start + k].abs());
+                let val = w[start + k];
+                if !val.is_finite() {
+                    return Err(GgufError::Malformed {
+                        reason: format!("non-finite weight in q8_0 block {b}"),
+                    });
+                }
+                amax_new = amax_new.max(val.abs());
             }
             let mut d_eff = d_orig;
             if amax_new > d_orig * 127.0 {
@@ -630,17 +690,20 @@ fn edit_q8_weighted(
     let wq = dequant_q8_0(&patched, n_elem);
     let (rel, max) = rel_l2(&wq, &w);
     let mut unedited_changed = 0u64;
-    let w0 = dequant_q8_0(raw, n_elem);
     for idx in 0..n_elem {
         let j = idx % ne0;
         if !cols.contains_key(&j) && wq[idx] != w0[idx] {
             unedited_changed += 1;
         }
     }
-    (
+    let (changed_post_codec, max_col_norm_drift_pct) =
+        post_codec_column_metrics(&w0, &wq, ne0, dir.len(), cols);
+    Ok((
         patched,
         StridedEditStats {
             weights_touched: dir.len() as u64 * cols.len() as u64,
+            changed_weights_post_codec: changed_post_codec,
+            max_col_norm_drift_pct,
             blocks_touched,
             blocks_rescaled,
             unedited_elements_changed: unedited_changed,
@@ -648,7 +711,7 @@ fn edit_q8_weighted(
             roundtrip_rel_l2: rel,
             roundtrip_max_abs: max,
         },
-    )
+    ))
 }
 
 fn edit_half_weighted(
@@ -660,7 +723,8 @@ fn edit_half_weighted(
     alpha: f32,
     dir: &[f32],
 ) -> Result<(Vec<u8>, StridedEditStats), GgufError> {
-    let mut w = dequant(ty, raw, n_elem)?;
+    let w0 = dequant(ty, raw, n_elem)?;
+    let mut w = w0.clone();
     let mut delta_sq = 0.0f64;
     for (&j, &wj) in cols {
         for r in 0..dir.len() {
@@ -673,10 +737,14 @@ fn edit_half_weighted(
     let patched = requant(ty, &w)?;
     let wq = dequant(ty, &patched, n_elem)?;
     let (rel, max) = rel_l2(&wq, &w);
+    let (changed_post_codec, max_col_norm_drift_pct) =
+        post_codec_column_metrics(&w0, &wq, ne0, dir.len(), cols);
     Ok((
         patched,
         StridedEditStats {
             weights_touched: dir.len() as u64 * cols.len() as u64,
+            changed_weights_post_codec: changed_post_codec,
+            max_col_norm_drift_pct,
             blocks_touched: n_elem as u64, // half types: element-wise
             blocks_rescaled: 0,
             unedited_elements_changed: 0,
@@ -685,6 +753,39 @@ fn edit_half_weighted(
             roundtrip_max_abs: max,
         },
     ))
+}
+
+fn post_codec_column_metrics(
+    w0: &[f32],
+    wq: &[f32],
+    ne0: usize,
+    ne1: usize,
+    cols: &BTreeMap<usize, f32>,
+) -> (u64, f64) {
+    let mut changed = 0u64;
+    let mut max_drift_pct = 0.0f64;
+    for &j in cols.keys() {
+        let mut norm0_sq = 0.0f64;
+        let mut normq_sq = 0.0f64;
+        for r in 0..ne1 {
+            let idx = r * ne0 + j;
+            let v0 = w0[idx];
+            let vq = wq[idx];
+            if vq != v0 {
+                changed += 1;
+            }
+            norm0_sq += f64::from(v0) * f64::from(v0);
+            normq_sq += f64::from(vq) * f64::from(vq);
+        }
+        let norm0 = norm0_sq.sqrt();
+        if norm0 > 0.0 {
+            let drift_pct = ((normq_sq.sqrt() - norm0).abs() / norm0) * 100.0;
+            if drift_pct > max_drift_pct {
+                max_drift_pct = drift_pct;
+            }
+        }
+    }
+    (changed, max_drift_pct)
 }
 
 fn rel_l2(a: &[f32], b: &[f32]) -> (f64, f64) {
@@ -725,6 +826,33 @@ mod tests {
         assert_eq!(
             q, q2,
             "q8_0 requant must be idempotent on dequantized values"
+        );
+    }
+
+    #[test]
+    fn post_codec_metrics_track_zero_and_nonzero_column_edits() {
+        let ne0 = 32usize;
+        let ne1 = 4usize;
+        let base = vec![1.0f32; ne0 * ne1];
+        let raw_bf16 = requant(GGML_BF16, &base).unwrap();
+        let mut k = vec![0.0f32; ne0];
+        k[3] = 1.0;
+        let dir = vec![0.5f32; ne1];
+
+        let (_, zero_stats) =
+            subtract_dense_columns(&raw_bf16, GGML_BF16, ne0 * ne1, ne0, ne1, &k, 0.0, &dir)
+                .unwrap();
+        assert_eq!(zero_stats.changed_weights_post_codec, 0);
+        assert_eq!(zero_stats.max_col_norm_drift_pct, 0.0);
+
+        let (_, stats) =
+            subtract_dense_columns(&raw_bf16, GGML_BF16, ne0 * ne1, ne0, ne1, &k, 1.0, &dir)
+                .unwrap();
+        assert_eq!(stats.changed_weights_post_codec, ne1 as u64);
+        assert!(
+            (stats.max_col_norm_drift_pct - 50.0).abs() < 1e-3,
+            "expected 50% norm drop from 1.0 to 0.5, got {}",
+            stats.max_col_norm_drift_pct
         );
     }
 

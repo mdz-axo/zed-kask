@@ -181,10 +181,24 @@ pub(crate) fn chol_solve(l: &[Vec<f64>], b: &[f64]) -> Vec<f64> {
 /// normal equations (V^T V + lambda I) m_j = V^T t_j, one Cholesky factor
 /// of the gram, h back-substitutions.
 pub(crate) fn ridge_bridge(v: &[Vec<f64>], t: &[Vec<f64>], lambda: f64) -> Result<Vec<Vec<f64>>> {
-    anyhow::ensure!(!v.is_empty(), "ridge: empty train set");
-    anyhow::ensure!(lambda >= 0.0, "ridge: negative lambda {lambda}");
+    anyhow::ensure!(!v.is_empty() && !t.is_empty(), "ridge: empty train set");
+    anyhow::ensure!(
+        v.len() == t.len(),
+        "ridge: row count mismatch ({} vs {})",
+        v.len(),
+        t.len()
+    );
+    anyhow::ensure!(
+        lambda.is_finite() && lambda >= 0.0,
+        "ridge: invalid lambda {lambda}"
+    );
     let d = v[0].len();
     let h = t[0].len();
+    anyhow::ensure!(d > 0 && h > 0, "ridge: zero-width vectors");
+    anyhow::ensure!(
+        v.iter().all(|row| row.len() == d) && t.iter().all(|row| row.len() == h),
+        "ridge: ragged training matrices"
+    );
     let mut g = vec![vec![0.0f64; d]; d];
     for i in 0..d {
         for j in 0..d {
@@ -217,6 +231,9 @@ pub(crate) fn apply_bridge(m: &[Vec<f64>], v: &[f64]) -> Vec<f64> {
 /// fallback generator family; problems.rs `declared_order` uses the same
 /// shift triple), one unit vector per held-out anchor index.
 pub(crate) fn xorshift_unit(seed: u64, i: usize, dim: usize) -> Vec<f64> {
+    if dim == 0 {
+        return Vec::new();
+    }
     let mut s = seed.wrapping_add((i as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15));
     let mut v = vec![0.0f64; dim];
     for x in &mut v {
@@ -289,10 +306,14 @@ fn pool(rows: &[&CaptureRow], dir: &Path) -> Result<(Vec<Vec<f32>>, usize)> {
             pooled.push(chunk.to_vec());
         }
     }
+    anyhow::ensure!(!pooled.is_empty(), "pool: all capture rows were empty");
     Ok((pooled, re))
 }
 
 fn mean_rows(rows: &[Vec<f32>]) -> Vec<f64> {
+    if rows.is_empty() {
+        return Vec::new();
+    }
     let re = rows[0].len();
     (0..re)
         .map(|j| rows.iter().map(|r| f64::from(r[j])).sum::<f64>() / rows.len() as f64)
@@ -301,6 +322,9 @@ fn mean_rows(rows: &[Vec<f32>]) -> Vec<f64> {
 
 /// Population variance per channel (the covariance diagonal).
 fn variance_rows(rows: &[Vec<f32>], mean: &[f64]) -> Vec<f64> {
+    if rows.is_empty() {
+        return Vec::new();
+    }
     let re = rows[0].len();
     (0..re)
         .map(|j| {
@@ -330,9 +354,13 @@ pub fn run(args: ConvertArgs) -> Result<()> {
         .with_context(|| "parse convert config")?;
     std::fs::create_dir_all(&args.out_dir)?;
     let out = args.out_dir.canonicalize()?;
-    let hash = |p: &Path| gguf_writer::sha256_file(p).ok();
+    let hash_req = |p: &Path| -> Result<String> {
+        gguf_writer::sha256_file(p).with_context(|| format!("hash {}", p.display()))
+    };
+    let hash_opt = |p: &Path| gguf_writer::sha256_file(p).ok();
     anyhow::ensure!(!cfg.anchors.is_empty(), "no anchors");
     anyhow::ensure!(!cfg.layers.is_empty(), "no edit layers");
+    anyhow::ensure!(cfg.total_weights > 0, "total_weights must be > 0");
 
     // vectors: N x d f32, little-endian, one row per anchor
     let vbytes = std::fs::read(&args.vectors)?;
@@ -619,9 +647,9 @@ pub fn run(args: ConvertArgs) -> Result<()> {
                     "site": cfg.trigger.site, "layer": cfg.trigger.layer,
                     "problem_ids": cfg.trigger.problem_ids,
                     "rows_pooled": trig_pooled.len(),
-                    "k": {"path": k_path.display().to_string(), "sha256": hash(&k_path),
+                    "k": {"path": k_path.display().to_string(), "sha256": hash_req(&k_path)?,
                            "dim": tre, "min": kmin, "max": kmax},
-                    "covdiag": {"path": cov_path.display().to_string(), "sha256": hash(&cov_path),
+                    "covdiag": {"path": cov_path.display().to_string(), "sha256": hash_req(&cov_path)?,
                                  "dim": tre,
                                  "note": "per-channel variance of the calibration rows; the edit \
                                           leg whitens k_eff = k / sqrt(var + 1e-6) when covdiag_path is set"},
@@ -683,6 +711,7 @@ pub fn run(args: ConvertArgs) -> Result<()> {
             dim: cfg.dims.hidden,
         },
         trigger: trigger_spec,
+        allow_io_surface: false,
         input: cfg.input_gguf.clone(),
         output: cfg.output_gguf.clone(),
     };
@@ -710,22 +739,25 @@ pub fn run(args: ConvertArgs) -> Result<()> {
             phi_bytes.extend_from_slice(&x.to_le_bytes());
         }
     }
-    let capture_files: Vec<serde_json::Value> = files_used
-        .iter()
-        .map(|f| serde_json::json!({"file": f, "sha256": hash(&args.capture_dir.join(f))}))
-        .collect();
+    let mut capture_files: Vec<serde_json::Value> = Vec::with_capacity(files_used.len());
+    for f in &files_used {
+        capture_files.push(serde_json::json!({
+            "file": f,
+            "sha256": hash_req(&args.capture_dir.join(f))?,
+        }));
+    }
     let manifest = serde_json::json!({
         "ts": std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
             .map(|d| d.as_secs_f64()).unwrap_or(0.0),
         "harness": format!("dme-harness-rust/{} convert", env!("CARGO_PKG_VERSION")),
         "inputs": {
-            "config": {"path": args.config.display().to_string(), "sha256": hash(&args.config)},
+            "config": {"path": args.config.display().to_string(), "sha256": hash_req(&args.config)?},
             "vectors": {"path": args.vectors.display().to_string(),
-                         "sha256": hash(&args.vectors), "rows": cfg.anchors.len()},
+                         "sha256": hash_req(&args.vectors)?, "rows": cfg.anchors.len()},
             "capture_manifest": {"path": args.capture_manifest.display().to_string(),
-                                   "sha256": hash(&args.capture_manifest)},
+                                   "sha256": hash_req(&args.capture_manifest)?},
             "capture_files": capture_files,
-            "input_gguf": {"path": cfg.input_gguf, "sha256": hash(Path::new(&cfg.input_gguf))},
+            "input_gguf": {"path": cfg.input_gguf, "sha256": hash_opt(Path::new(&cfg.input_gguf))},
         },
         "dims": {"vectors": cfg.vectors_dim, "hidden": cfg.dims.hidden, "trigger": cfg.dims.trigger},
         "anchors": {
@@ -745,7 +777,7 @@ pub fn run(args: ConvertArgs) -> Result<()> {
         "total_weights": cfg.total_weights,
         "projected_weights_touched": projected_weights_touched,
         "projected_edited_share": projected_edited_share,
-        "u": {"path": u_path.display().to_string(), "sha256": hash(&u_path),
+        "u": {"path": u_path.display().to_string(), "sha256": hash_req(&u_path)?,
                "dim": cfg.dims.hidden, "min": umin, "max": umax, "variance": uvar,
                "l2": u.iter().map(|&x| f64::from(x * x)).sum::<f64>().sqrt()},
         "trigger": trigger_json,

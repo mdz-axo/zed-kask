@@ -187,7 +187,9 @@ impl Serving {
     pub fn connect(endpoint: &str, artifact: &Path) -> Result<Self> {
         let endpoint = endpoint.trim_end_matches('/').to_string();
         let client = reqwest::blocking::Client::builder()
+            .connect_timeout(Duration::from_secs(15))
             .timeout(ROUTE_REQUEST_TIMEOUT)
+            .redirect(reqwest::redirect::Policy::none())
             .build()
             .context("build the route client")?;
         let token = std::env::var(API_KEY_ENV).ok().filter(|t| !t.is_empty());
@@ -199,13 +201,7 @@ impl Serving {
         let resp = request
             .send()
             .with_context(|| format!("GET {url} — is a llama.cpp server running at {endpoint}?"))?;
-        let status = resp.status();
-        let body: Value = resp
-            .json()
-            .with_context(|| format!("read the {url} body"))?;
-        if !status.is_success() {
-            bail!("GET {url} -> HTTP {status}: {body}");
-        }
+        let body = read_json_response("GET", &url, resp)?;
         let props = parse_props(&body)?;
         verify_served_artifact(&props.model_path, artifact)?;
         Ok(Self {
@@ -225,14 +221,7 @@ impl Serving {
             request = request.bearer_auth(token);
         }
         let resp = request.send().with_context(|| format!("POST {url}"))?;
-        let status = resp.status();
-        let body: Value = resp
-            .json()
-            .with_context(|| format!("read the {url} body"))?;
-        if !status.is_success() {
-            bail!("POST {url} -> HTTP {status}: {body}");
-        }
-        Ok(body)
+        read_json_response("POST", &url, resp)
     }
 
     /// Tokenize through the server's own tokenizer. The probe records these
@@ -298,13 +287,7 @@ impl Serving {
             request = request.bearer_auth(token);
         }
         let resp = request.send().with_context(|| format!("GET {url}"))?;
-        let status = resp.status();
-        let body: Value = resp
-            .json()
-            .with_context(|| format!("read the {url} body"))?;
-        if !status.is_success() {
-            bail!("GET {url} -> HTTP {status}: {body}");
-        }
+        let body = read_json_response("GET", &url, resp)?;
         serde_json::from_value(body).context("parse the /lora-adapters response")
     }
 
@@ -341,16 +324,35 @@ impl Serving {
             .as_str()
             .map(str::to_string)
             .context("the completion response carries content")?;
+        let tokens_predicted = out["tokens_predicted"]
+            .as_u64()
+            .context("the completion response carries integer tokens_predicted")?;
+        let tokens_evaluated = out["tokens_evaluated"]
+            .as_u64()
+            .context("the completion response carries integer tokens_evaluated")?;
         let response = CompletionResponse {
             content,
-            tokens_predicted: out["tokens_predicted"].as_u64().unwrap_or(0),
-            tokens_evaluated: out["tokens_evaluated"].as_u64().unwrap_or(0),
+            tokens_predicted,
+            tokens_evaluated,
             generation_settings: out["generation_settings"].clone(),
         };
         verify_sampling_parity(req, &response.generation_settings)?;
         verify_lora_echo(req, &response.generation_settings)?;
         Ok(response)
     }
+}
+
+/// Read an HTTP response, surfacing the HTTP status and raw body text on
+/// non-2xx responses before attempting JSON deserialization.
+fn read_json_response(method: &str, url: &str, resp: reqwest::blocking::Response) -> Result<Value> {
+    let status = resp.status();
+    let raw = resp
+        .text()
+        .with_context(|| format!("read the {url} body (HTTP {status})"))?;
+    if !status.is_success() {
+        bail!("{method} {url} -> HTTP {status}: {raw}");
+    }
+    serde_json::from_str(&raw).with_context(|| format!("parse JSON from {method} {url}"))
 }
 
 /// Verify the per-request LoRA selection against the server's
@@ -393,7 +395,10 @@ pub fn verify_lora_echo(req: &CompletionRequest, echo: &Value) -> Result<()> {
             .with_context(|| {
                 format!("the server's lora echo for id {} carries a scale", want.id)
             })?;
-        if (scale - f64::from(want.scale)).abs() >= 1e-6 {
+        if !want.scale.is_finite()
+            || !scale.is_finite()
+            || (scale - f64::from(want.scale)).abs() >= 1e-6
+        {
             bail!(
                 "lora parity FAILED — adapter id {} requested scale {}, echoed {scale}",
                 want.id,

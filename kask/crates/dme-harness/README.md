@@ -14,7 +14,7 @@ own measured receipts.
 | `probe` | measurement leg: N GSM8K-train problems under a card-anchored config, against a llama.cpp server you run (bound to the GGUF by path; per-row sampling-parity verification), emitted as archived-schema JSONL rows + stage summary |
 | `contrast` | the contrast-u leg (pure math, engine-free): a failing/progressing capture pair -> per-layer `u-{L}.f32`, the swiglu column ranking `ranked-{L}.txt`, and the S-mass margin receipt |
 | `convert` | embedding-to-edit bridge (pure math, engine-free): embedder vectors + capture manifests -> `u.f32` / `k.f32` / `covdiag.f32` + a sha256-bound manifest + the edit spec; the explicit column-list trigger (corrective phase S2) round-trips a ranked column list into the sha-bound `columns.txt` + the `columns` spec instead; the manifest states the DME-2 projection (`projected_weights_touched`, `projected_edited_share` from the config's `total_weights`); the pre-emit lisp gate (`gates/pre-emit.lisp`) runs over the manifest at decision time |
-| `edit` | direction-subtraction edit on a GGUF copy through the GGUF writer (Q8_0 minimal-collateral codec; F16/BF16 direct half arithmetic) + edit receipt |
+| `edit` | direction-subtraction edit on a GGUF copy through the GGUF writer (Q8_0 minimal-collateral codec; F16/BF16 direct half arithmetic) + edit receipt carrying `tensor_role` (H4 guard: refuses norm tensors unconditionally and I/O embeddings unless `allow_io_surface: true`), `changed_weights_post_codec`, and `max_col_norm_drift_pct` (H5) |
 | `lora` | the same rank-one geometry as a runtime LoRA adapter GGUF + attribution receipt, leaving the base GGUF byte-identical; self-parsed, with runtime verification reported separately |
 | `compose` | sequential runtime composition of already-written rank-one adapters into one rank-N adapter GGUF + a composition manifest (composite base+member binding, DME-2 projection); same-base only, no training |
 | `gguf-info` | GGUF metadata/tensor dump + sha256 |
@@ -25,13 +25,11 @@ own measured receipts.
 | `lora-verify` | attach a machine-readable runtime receipt only after probe rows show adapter load by path and per-request scales 0/1/2 (scale 0 is the omitted sham) |
 | `verify-adapter-capture` | compare a base/scale-0 capture with an adapter capture: enforce model/prompt/seed/cap/adapter bindings and require the observed output delta to equal `scale·alpha/rank·B(Ax)` from the adapter GGUF in GGUF's `ne0`-contiguous layout; a mismatch or zero predicted delta is never a pass |
 
-The DME gates are **not** in this crate: DME-0 (config), DME-1 (route),
-DME-2 (budget), DME-3 (attribution), DME-4 (convergence) run in `lisp_eval`
-at decision time over these receipts — the instrument measures, the gates
-decide. One exception, from the corrective phase: DME-2 (the 0.1% surface
-cap) is also **mechanical** in the `edit` leg — `edit::run` refuses any emit
-whose projected surface exceeds 0.1% of the parsed GGUF's real param_count
-(belt and braces with the lisp gate over the manifest's projection).
+The DME gate forms live in `gates/` and are evaluated deterministically through
+`hkask-lisp` — either via `dme-harness gate` / `conformance` (hash-bound
+receipts, preferred) or directly via `lisp_eval`. In addition, DME-2 (the 0.1%
+surface cap) and H4 (`TensorRole` guard) are **mechanical** in `edit::run`,
+`lora::run`, and `lora::compose` against the parsed GGUF's real `param_count`.
 
 The edit trigger has three spellings: `channels` (the evenly-spread
 indicator special case), `dense` (the per-column weight file k, optional
@@ -47,7 +45,7 @@ measures; it decides nothing.
 |---|---|
 | `pre-emit.lisp` | the gate over a `convert` manifest, run before an edit is emitted |
 | `dme-measure.jq` | reads probe rows, `summary` output and edit receipts and prints the env for one skill gate: class counts, the table of two runs paired by problem id and seed, the recorded facts that differ between runs, the receipt chain. No thresholds, no verdicts |
-| `dme-0.lisp`, `dme-2b.lisp`, `dme-2c.lisp`, `dme-2d.lisp`, `dme-3.lisp` | the direct-model-edit skill's measured gates; each is one complete `lisp_eval` form over the env `dme-measure.jq` prints |
+| `dme-0.lisp`, `dme-1s.lisp`, `dme-2b.lisp`, `dme-2c.lisp`, `dme-2d.lisp`, `dme-3.lisp` | the direct-model-edit skill's measured gates; each is one complete `lisp_eval` form over the env `dme-measure.jq` (or `conformance`) prints |
 | `dme-2-adapter.lisp` | the DME-2 0.1% surface cap over an adapter receipt's projection (`gate_dme2_adapter`); a receipt without a projection is refused |
 | `dme-gate-cases.gen.jq`, `dme-gate-fixture.json` | the gates' declared cases: the generator builds each env with `dme-measure.jq` itself; the fixture holds verbatim excerpts of archived harness output |
 
@@ -123,7 +121,12 @@ server. The optional `dme-capture` binary is the one exception: it links
   checks that the two admitted capture sets share model, prompt, seed,
   cap, token source and adapter bindings, that input tensors are
   byte-identical, and that the output delta matches the adapter tensors.
-  It is format/insertion evidence only, never behavioral efficacy.
+  It is format/insertion evidence only, never behavioral efficacy. Prompt rows
+  may also carry hash-bound `teacher_forced_token_ids` +
+  `teacher_forced_token_ids_sha256` (H3): `dme-capture` steps through those
+  exact tokens instead of sampling (keeping generated-step inputs identical
+  across base and adapter/edited checkpoints) and writes per-token log-probs
+  to `{problem_id}.tf-logprobs.json`.
 - **LoRA** writes a new adapter GGUF; it does not modify the base. The
   adapter's self-parse and a llama-server load/scale probe are separate
   claims: verify `/lora-adapters`, the adapter path/hash and the
@@ -140,9 +143,9 @@ server. The optional `dme-capture` binary is the one exception: it links
 `src/hf_map.rs` is the library codec for the Theta harvest path. It maps
 GGUF tensor names and `[ne0, ne1]` dimensions to Hugging Face state-dict names
 and `[out, in]` shapes and back, emits the LAPE key spellings, and reads
-selected or complete state dicts. Mapping is architecture-scoped and currently
-supports `nanbeige` only; an unknown architecture or tensor name is a refusal,
-not a guessed mapping.
+selected or complete state dicts. Mapping is architecture-scoped and currently supports `nanbeige` and
+`apertus`; an unknown architecture or tensor name is a refusal, not a guessed
+mapping.
 
 `write_decoded_gguf` copies the source GGUF and replaces tensor payloads from a
 decoded state dict while preserving metadata, layout, and bytes outside the

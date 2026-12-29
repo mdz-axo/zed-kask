@@ -423,10 +423,12 @@ fn capture_tensor(state: &mut CaptureState, t: *mut ggml_tensor) {
     let width = usize::try_from(tensor.ne[0]).unwrap_or(0);
     let rows = tensor.ne[1..]
         .iter()
-        .try_fold(1usize, |acc, n| usize::try_from(*n).ok().map(|n| acc * n))
+        .try_fold(1usize, |acc, n| {
+            usize::try_from(*n).ok().and_then(|n| acc.checked_mul(n))
+        })
         .unwrap_or(0);
     if width == 0 || rows == 0 {
-        state.fail(format!("tensor {name} has zero width or rows"));
+        state.fail(format!("tensor {name} has zero or overflowing width/rows"));
         return;
     }
     let ty = tensor.type_;
@@ -440,8 +442,16 @@ fn capture_tensor(state: &mut CaptureState, t: *mut ggml_tensor) {
             return;
         }
     };
+    let Some(expected_elems) = width.checked_mul(rows) else {
+        state.fail(format!("tensor {name} element count overflows usize"));
+        return;
+    };
+    let Some(expected_bytes) = expected_elems.checked_mul(elem_size) else {
+        state.fail(format!("tensor {name} byte count overflows usize"));
+        return;
+    };
     let nbytes = unsafe { ggml_nbytes(t) };
-    if nbytes != width * rows * elem_size {
+    if nbytes != expected_bytes {
         state.fail(format!(
             "tensor {name} byte count {nbytes} != {rows}x{width} elements of {elem_size} bytes"
         ));
@@ -452,7 +462,7 @@ fn capture_tensor(state: &mut CaptureState, t: *mut ggml_tensor) {
     // has materialized this tensor because the ask=true callback accepted it.
     unsafe { ggml_backend_tensor_get(t, raw.as_mut_ptr().cast::<c_void>(), 0, nbytes) };
 
-    let mut values = Vec::with_capacity(width * rows);
+    let mut values = Vec::with_capacity(expected_elems);
     match ty {
         GGML_TYPE_F32 => {
             for b in raw.chunks_exact(4) {
@@ -569,22 +579,35 @@ unsafe extern "C" fn eval_callback(t: *mut ggml_tensor, ask: bool, user_data: *m
     if user_data.is_null() {
         return false;
     }
-    let state = unsafe { &mut *user_data.cast::<CaptureState>() };
-    if ask {
-        if t.is_null() {
-            return false;
-        }
-        let name = tensor_name(unsafe { &*t });
-        return matched_site_layer(&name, &state.sites, &state.layers).is_some();
-    }
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        capture_tensor(state, t);
+        // SAFETY: `user_data` points to the live `Mutex<CaptureState>` owned by
+        // `capture_one` for the full lifetime of `ctx`; using a shared `&Mutex`
+        // avoids creating a second `&mut` alias across `llama_decode`.
+        let mutex = unsafe { &*user_data.cast::<std::sync::Mutex<CaptureState>>() };
+        let Ok(mut state) = mutex.lock() else {
+            return false;
+        };
+        if ask {
+            if t.is_null() {
+                return false;
+            }
+            let name = tensor_name(unsafe { &*t });
+            return matched_site_layer(&name, &state.sites, &state.layers).is_some();
+        }
+        capture_tensor(&mut state, t);
+        state.errors.is_empty()
     }));
-    if result.is_err() {
-        state.fail("panic inside cb_eval; capture aborted");
-        return false;
+    match result {
+        Ok(ok) => ok,
+        Err(_) => {
+            if let Ok(mut state) =
+                unsafe { &*user_data.cast::<std::sync::Mutex<CaptureState>>() }.lock()
+            {
+                state.fail("panic inside cb_eval; capture aborted");
+            }
+            false
+        }
     }
-    state.errors.is_empty()
 }
 
 fn tokenize(vocab: *const llama_vocab, text: &str) -> Result<Vec<i32>> {
@@ -683,22 +706,33 @@ fn capture_one(
     state.pending.clear();
     state.seen.clear();
 
+    // Move `CaptureState` into a `Mutex` for the lifetime of `ctx` so the
+    // C callback (`eval_callback`) only ever accesses it through a shared
+    // `&Mutex<CaptureState>`, eliminating `&mut` aliasing UB across `llama_decode`.
+    let owned_state = std::mem::replace(
+        state,
+        CaptureState::new(
+            state.out_dir.clone(),
+            state.model_sha256.clone(),
+            state.harness.clone(),
+            state.ts,
+            state.sites.clone(),
+            state.layers.clone(),
+        ),
+    );
+    let state_mutex = std::sync::Mutex::new(owned_state);
+
     let mut ctx_params = unsafe { llama_context_default_params() };
     ctx_params.n_ctx = n_ctx;
-    // A prompt is decoded in n_batch-sized chunks, one ubatch per chunk.
-    // The chunk bound prevents llama.cpp's native
-    // n_tokens_all <= n_batch assertion from aborting the process, and one
-    // ubatch per callback lets the duplicate detector distinguish a repeated
-    // graph node from the next chunk. The pending accumulator joins chunks
-    // before one file is published.
     ctx_params.n_batch = n_ctx.min(512);
     ctx_params.n_ubatch = ctx_params.n_batch;
     ctx_params.n_threads = 4;
     ctx_params.n_threads_batch = 4;
     ctx_params.cb_eval = Some(eval_callback);
-    ctx_params.cb_eval_user_data = std::ptr::from_mut(state).cast::<c_void>();
+    ctx_params.cb_eval_user_data = std::ptr::from_ref(&state_mutex).cast::<c_void>().cast_mut();
     let ctx = unsafe { llama_init_from_model(model, ctx_params) };
     if ctx.is_null() {
+        *state = state_mutex.into_inner().unwrap_or_else(|e| e.into_inner());
         bail!("{}: llama_init_from_model returned null", row.problem_id);
     }
     let seed = u32::try_from(row.seed).context("seed exceeds llama.cpp's u32 seed")?;
@@ -706,6 +740,7 @@ fn capture_one(
         Ok(s) => s,
         Err(e) => {
             unsafe { llama_free(ctx) };
+            *state = state_mutex.into_inner().unwrap_or_else(|e| e.into_inner());
             return Err(e);
         }
     };
@@ -720,6 +755,7 @@ fn capture_one(
                 llama_sampler_free(sampler);
                 llama_free(ctx);
             }
+            *state = state_mutex.into_inner().unwrap_or_else(|e| e.into_inner());
             bail!(
                 "{}: llama_set_adapters_lora failed with {rc}",
                 row.problem_id
@@ -728,24 +764,55 @@ fn capture_one(
     }
     let result = (|| -> Result<()> {
         let (tokens, token_source) = resolve_prompt_tokens(row, || tokenize(vocab, &row.prompt))?;
-        state.token_source = token_source.to_string();
-        state.prompt_tokens = u32::try_from(tokens.len()).context("prompt token count fits u32")?;
+        for &tok in &tokens {
+            anyhow::ensure!(
+                tok >= 0 && tok < n_vocab,
+                "{}: prompt token_id {tok} out of vocab range [0, {n_vocab})",
+                row.problem_id
+            );
+        }
+        {
+            let mut s = state_mutex
+                .lock()
+                .map_err(|_| anyhow::anyhow!("capture state poisoned"))?;
+            s.token_source = token_source.to_string();
+            s.prompt_tokens = u32::try_from(tokens.len()).context("prompt token count fits u32")?;
+        }
+        let tf_tokens = validate_teacher_forced_tokens(row)?;
+        if let Some(tf_ids) = &tf_tokens {
+            for &tok in tf_ids {
+                anyhow::ensure!(
+                    tok >= 0 && tok < n_vocab,
+                    "{}: teacher-forced token_id {tok} out of vocab range [0, {n_vocab})",
+                    row.problem_id
+                );
+            }
+        }
+        let step_count = tf_tokens
+            .as_ref()
+            .map(|t| t.len())
+            .unwrap_or(row.n_predict as usize);
         let required = tokens
             .len()
-            .checked_add(row.n_predict as usize)
+            .checked_add(step_count)
             .context("capture length overflow")?;
         anyhow::ensure!(
             required <= n_ctx as usize,
-            "{}: prompt {} tokens + n_predict {} exceeds n_ctx {n_ctx}",
+            "{}: prompt {} tokens + {} steps exceeds n_ctx {n_ctx}",
             row.problem_id,
             tokens.len(),
-            row.n_predict
+            step_count
         );
         let n_batch = ctx_params.n_batch as usize;
         anyhow::ensure!(n_batch > 0, "n_ctx must be > 0");
         let mut prompt_tokens = tokens.clone();
         for chunk in prompt_tokens.chunks_mut(n_batch) {
-            state.begin_decode("prompt", 0);
+            {
+                let mut s = state_mutex
+                    .lock()
+                    .map_err(|_| anyhow::anyhow!("capture state poisoned"))?;
+                s.begin_decode("prompt", 0);
+            }
             let batch = unsafe { llama_batch_get_one(chunk.as_mut_ptr(), chunk.len() as i32) };
             let rc = unsafe { llama_decode(ctx, batch) };
             anyhow::ensure!(
@@ -753,50 +820,181 @@ fn capture_one(
                 "{}: prompt decode failed with {rc}",
                 row.problem_id
             );
-            anyhow::ensure!(
-                state.errors.is_empty(),
-                "{}: capture callback failed: {}",
-                row.problem_id,
-                state.errors.join("; ")
-            );
+            {
+                let s = state_mutex
+                    .lock()
+                    .map_err(|_| anyhow::anyhow!("capture state poisoned"))?;
+                anyhow::ensure!(
+                    s.errors.is_empty(),
+                    "{}: capture callback failed: {}",
+                    row.problem_id,
+                    s.errors.join("; ")
+                );
+            }
         }
-        flush_pending(state)?;
+        {
+            let mut s = state_mutex
+                .lock()
+                .map_err(|_| anyhow::anyhow!("capture state poisoned"))?;
+            flush_pending(&mut s)?;
+        }
         for token in &tokens {
             unsafe { llama_sampler_accept(sampler, *token) };
         }
 
-        let mut next = unsafe { llama_sampler_sample(sampler, ctx, -1) };
-        for step in 1..=row.n_predict {
-            if unsafe { llama_vocab_is_eog(vocab, next) } {
-                break;
+        if let Some(tf_ids) = tf_tokens {
+            let vocab_len = usize::try_from(n_vocab)
+                .context("llama model reported negative vocabulary size")?;
+            let mut logprobs = Vec::with_capacity(tf_ids.len());
+            for (idx, &tok) in tf_ids.iter().enumerate() {
+                let step = (idx + 1) as u32;
+                let logits_ptr = unsafe { llama_get_logits_ith(ctx, -1) };
+                anyhow::ensure!(
+                    !logits_ptr.is_null(),
+                    "{}: null logits at teacher-forced step {step}",
+                    row.problem_id
+                );
+                let logits = unsafe { std::slice::from_raw_parts(logits_ptr, vocab_len) };
+                logprobs.push(token_logprob(logits, tok)?);
+
+                {
+                    let mut s = state_mutex
+                        .lock()
+                        .map_err(|_| anyhow::anyhow!("capture state poisoned"))?;
+                    s.begin_decode("step", step);
+                }
+                let mut one = [tok];
+                let batch = unsafe { llama_batch_get_one(one.as_mut_ptr(), 1) };
+                let rc = unsafe { llama_decode(ctx, batch) };
+                anyhow::ensure!(
+                    rc == 0,
+                    "{}: teacher-forced step {step} decode failed with {rc}",
+                    row.problem_id
+                );
+                {
+                    let mut s = state_mutex
+                        .lock()
+                        .map_err(|_| anyhow::anyhow!("capture state poisoned"))?;
+                    anyhow::ensure!(
+                        s.errors.is_empty(),
+                        "{}: teacher-forced step {step} capture callback failed: {}",
+                        row.problem_id,
+                        s.errors.join("; ")
+                    );
+                    flush_pending(&mut s)?;
+                }
             }
-            state.begin_decode("step", step);
-            let mut one = [next];
-            let batch = unsafe { llama_batch_get_one(one.as_mut_ptr(), 1) };
-            let rc = unsafe { llama_decode(ctx, batch) };
-            anyhow::ensure!(
-                rc == 0,
-                "{}: step {step} decode failed with {rc}",
-                row.problem_id
-            );
-            anyhow::ensure!(
-                state.errors.is_empty(),
-                "{}: step {step} capture callback failed: {}",
-                row.problem_id,
-                state.errors.join("; ")
-            );
-            flush_pending(state)?;
-            next = unsafe { llama_sampler_sample(sampler, ctx, -1) };
+            let mean_logprob = logprobs.iter().sum::<f64>() / logprobs.len() as f64;
+            let (tf_out, adapter_sha, adapter_scale) = {
+                let s = state_mutex
+                    .lock()
+                    .map_err(|_| anyhow::anyhow!("capture state poisoned"))?;
+                (
+                    s.out_dir
+                        .join(format!("{}.tf-logprobs.json", row.problem_id)),
+                    s.lora_adapter_sha256.clone(),
+                    s.lora_adapter_scale,
+                )
+            };
+            let tf_payload = serde_json::json!({
+                "problem_id": row.problem_id,
+                "token_ids": tf_ids,
+                "token_ids_sha256": token_ids_sha256(&tf_ids),
+                "logprobs": logprobs,
+                "mean_logprob": mean_logprob,
+                "lora_adapter_sha256": adapter_sha,
+                "lora_adapter_scale": adapter_scale,
+            });
+            gguf_writer::write_new_file(&tf_out, &serde_json::to_vec_pretty(&tf_payload)?)
+                .with_context(|| format!("write {}", tf_out.display()))?;
+        } else {
+            let mut next = unsafe { llama_sampler_sample(sampler, ctx, -1) };
+            for step in 1..=row.n_predict {
+                if unsafe { llama_vocab_is_eog(vocab, next) } {
+                    break;
+                }
+                {
+                    let mut s = state_mutex
+                        .lock()
+                        .map_err(|_| anyhow::anyhow!("capture state poisoned"))?;
+                    s.begin_decode("step", step);
+                }
+                let mut one = [next];
+                let batch = unsafe { llama_batch_get_one(one.as_mut_ptr(), 1) };
+                let rc = unsafe { llama_decode(ctx, batch) };
+                anyhow::ensure!(
+                    rc == 0,
+                    "{}: step {step} decode failed with {rc}",
+                    row.problem_id
+                );
+                {
+                    let mut s = state_mutex
+                        .lock()
+                        .map_err(|_| anyhow::anyhow!("capture state poisoned"))?;
+                    anyhow::ensure!(
+                        s.errors.is_empty(),
+                        "{}: step {step} capture callback failed: {}",
+                        row.problem_id,
+                        s.errors.join("; ")
+                    );
+                    flush_pending(&mut s)?;
+                }
+                next = unsafe { llama_sampler_sample(sampler, ctx, -1) };
+            }
         }
         Ok(())
     })();
 
-    // The context references the adapter, so the context is freed first.
+    // The context references the adapter and `state_mutex`, so `ctx` is freed first.
     unsafe {
         llama_sampler_free(sampler);
         llama_free(ctx);
     }
+    *state = state_mutex.into_inner().unwrap_or_else(|e| e.into_inner());
     result
+}
+
+fn validate_teacher_forced_tokens(row: &PromptRow) -> Result<Option<Vec<i32>>> {
+    let Some(ids) = &row.teacher_forced_token_ids else {
+        anyhow::ensure!(
+            row.teacher_forced_token_ids_sha256.is_none(),
+            "{}: teacher_forced_token_ids_sha256 set without teacher_forced_token_ids",
+            row.problem_id
+        );
+        return Ok(None);
+    };
+    anyhow::ensure!(
+        !ids.is_empty(),
+        "{}: teacher_forced_token_ids must be non-empty",
+        row.problem_id
+    );
+    if let Some(expected) = &row.teacher_forced_token_ids_sha256 {
+        let actual = token_ids_sha256(ids);
+        anyhow::ensure!(
+            &actual == expected,
+            "{}: teacher_forced_token_ids_sha256 mismatch ({actual} != {expected})",
+            row.problem_id
+        );
+    }
+    Ok(Some(ids.clone()))
+}
+
+fn token_logprob(logits: &[f32], token_id: i32) -> Result<f64> {
+    anyhow::ensure!(
+        token_id >= 0 && (token_id as usize) < logits.len(),
+        "teacher-forced token_id {token_id} out of vocab range {}",
+        logits.len()
+    );
+    anyhow::ensure!(
+        logits.iter().all(|x| x.is_finite()),
+        "non-finite logits in teacher-forced step"
+    );
+    let max_l = logits.iter().copied().fold(f32::NEG_INFINITY, f32::max);
+    let sum_exp: f64 = logits
+        .iter()
+        .map(|&x| (f64::from(x) - f64::from(max_l)).exp())
+        .sum();
+    Ok(f64::from(logits[token_id as usize]) - f64::from(max_l) - sum_exp.ln())
 }
 
 fn run(args: &[String]) -> Result<()> {
@@ -1382,6 +1580,8 @@ mod tests {
             token_ids: None,
             token_ids_sha256: None,
             config_sha256: None,
+            teacher_forced_token_ids: None,
+            teacher_forced_token_ids_sha256: None,
         };
         assert!(!parity_fields_required(std::slice::from_ref(&manual)).unwrap());
 
@@ -1402,6 +1602,8 @@ mod tests {
             token_ids: Some(vec![1]),
             token_ids_sha256: Some(token_ids_sha256(&[1])),
             config_sha256: Some("cfg".to_string()),
+            teacher_forced_token_ids: None,
+            teacher_forced_token_ids_sha256: None,
         };
         assert!(parity_fields_required(std::slice::from_ref(&full)).unwrap());
     }
@@ -1418,6 +1620,8 @@ mod tests {
             token_ids: Some(vec![11, 22, 33]),
             token_ids_sha256: Some(token_ids_sha256(&[11, 22, 33])),
             config_sha256: None,
+            teacher_forced_token_ids: None,
+            teacher_forced_token_ids_sha256: None,
         };
         let (tokens, source) = resolve_prompt_tokens(&row, || {
             panic!("the local tokenizer must not run when probe ids are present")
@@ -1455,11 +1659,41 @@ mod tests {
             token_ids: None,
             token_ids_sha256: None,
             config_sha256: None,
+            teacher_forced_token_ids: None,
+            teacher_forced_token_ids_sha256: None,
         };
         let (tokens, source) =
             resolve_prompt_tokens(&manual, || Ok(vec![7, 8])).expect("local tokenizer");
         assert_eq!(tokens, vec![7, 8]);
         assert_eq!(source, "local_tokenizer");
+    }
+
+    #[test]
+    fn teacher_forced_tokens_hash_and_logprob_work() {
+        let mut row = CapturePromptRow {
+            problem_id: "tf1".to_string(),
+            prompt: "p".to_string(),
+            seed: 1,
+            n_predict: 2,
+            prompt_sha256: None,
+            prompt_tokens: None,
+            token_ids: None,
+            token_ids_sha256: None,
+            config_sha256: None,
+            teacher_forced_token_ids: Some(vec![4, 5]),
+            teacher_forced_token_ids_sha256: Some(token_ids_sha256(&[4, 5])),
+        };
+        assert_eq!(
+            validate_teacher_forced_tokens(&row).unwrap(),
+            Some(vec![4, 5])
+        );
+        row.teacher_forced_token_ids_sha256 = Some("0".repeat(64));
+        assert!(validate_teacher_forced_tokens(&row).is_err());
+
+        let lp = token_logprob(&[0.0, 0.0], 0).unwrap();
+        assert!((lp - (-2.0_f64.ln())).abs() < 1e-12);
+        assert!(token_logprob(&[0.0, 0.0], 2).is_err());
+        assert!(token_logprob(&[1.0, f32::NAN], 0).is_err());
     }
 
     #[test]

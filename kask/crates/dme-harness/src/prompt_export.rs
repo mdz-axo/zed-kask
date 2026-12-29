@@ -45,6 +45,15 @@ pub struct CapturePromptRow {
     /// SHA-256 of the probe config embedded in the row.
     #[serde(default)]
     pub config_sha256: Option<String>,
+    /// Optional common teacher-forced continuation token IDs (H3 scoped):
+    /// when set, `dme-capture` steps through these exact tokens instead of
+    /// sampling, keeping generated-step inputs byte-identical across base
+    /// and adapter/edited checkpoints and emitting per-token log-probs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub teacher_forced_token_ids: Option<Vec<i32>>,
+    /// Optional SHA-256 binding over `teacher_forced_token_ids`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub teacher_forced_token_ids_sha256: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -136,6 +145,8 @@ fn prompt_row(row: &RunRow) -> Result<CapturePromptRow> {
         token_ids: Some(token_ids),
         token_ids_sha256: Some(token_ids_sha256),
         config_sha256: row.config_sha256.clone(),
+        teacher_forced_token_ids: None,
+        teacher_forced_token_ids_sha256: None,
     })
 }
 

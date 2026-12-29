@@ -45,10 +45,21 @@ pub struct GgufTensor {
 }
 
 impl GgufTensor {
+    /// Checked element count = the product of the dimensions (refuses u64 overflow).
+    pub fn checked_nelements(&self) -> Result<u64, GgufError> {
+        self.dims.iter().try_fold(1u64, |acc, &d| {
+            acc.checked_mul(d).ok_or_else(|| GgufError::Tensor {
+                name: self.name.clone(),
+                reason: format!("dimension product overflows u64: {:?}", self.dims),
+            })
+        })
+    }
+
     /// Element count = the product of the dimensions (the parameter
-    /// contribution of one tensor).
+    /// contribution of one tensor). Saturates only if called directly on
+    /// an unvalidated synthetic struct; `parse_file` rejects overflowing dims.
     pub fn nelements(&self) -> u64 {
-        self.dims.iter().copied().product()
+        self.dims.iter().copied().fold(1u64, u64::saturating_mul)
     }
 }
 
@@ -153,10 +164,14 @@ pub fn known_type_size(ty: u32) -> Option<u64> {
 }
 
 /// The exact byte length of a tensor's data region for the
-/// exactly-known types; `None` for every other storage type.
+/// exactly-known types; `None` for every other storage type or when
+/// `nelements` is not a whole multiple of a blocked type's block size
+/// or overflows `u64`.
 pub fn exact_nbytes(ty: u32, nelements: u64) -> Option<u64> {
     match (known_block_size(ty), known_type_size(ty)) {
-        (Some(block), Some(size)) => Some(nelements / block * size),
+        (Some(block), Some(size)) if nelements.is_multiple_of(block) => {
+            (nelements / block).checked_mul(size)
+        }
         _ => None,
     }
 }
@@ -266,10 +281,13 @@ impl<R: Read> GgufReader<R> {
     }
 }
 
+const MAX_ARRAY_DEPTH: u8 = 8;
+
 fn read_value<R: Read>(
     reader: &mut GgufReader<R>,
     type_id: u32,
     key: &str,
+    depth: u8,
 ) -> Result<GgufValue, GgufError> {
     Ok(match type_id {
         0 => GgufValue::U8(reader.read_u8()?),
@@ -282,16 +300,24 @@ fn read_value<R: Read>(
         7 => GgufValue::Bool(reader.read_u8()? != 0),
         8 => GgufValue::Str(reader.read_string()?),
         9 => {
-            let elem_type = reader.read_u32()?;
-            let len = reader.read_u64()? as usize;
-            if len > (1 << 22) {
+            if depth >= MAX_ARRAY_DEPTH {
                 return Err(GgufError::Malformed {
-                    reason: format!("array length {len} exceeds 4 Mi elements"),
+                    reason: format!(
+                        "array nesting depth exceeds {MAX_ARRAY_DEPTH} for key `{key}`"
+                    ),
                 });
             }
+            let elem_type = reader.read_u32()?;
+            let len_u64 = reader.read_u64()?;
+            if len_u64 > (1 << 22) {
+                return Err(GgufError::Malformed {
+                    reason: format!("array length {len_u64} exceeds 4 Mi elements"),
+                });
+            }
+            let len = len_u64 as usize;
             let mut items = Vec::with_capacity(len.min(4096));
             for _ in 0..len {
-                items.push(read_value(reader, elem_type, key)?);
+                items.push(read_value(reader, elem_type, key, depth + 1)?);
             }
             GgufValue::Array(items)
         }
@@ -334,11 +360,11 @@ pub fn parse_file(path: &Path) -> Result<GgufMeta, GgufError> {
     for _ in 0..kv_count {
         let key = reader.read_string()?;
         let type_id = reader.read_u32()?;
-        let value = read_value(&mut reader, type_id, &key)?;
+        let value = read_value(&mut reader, type_id, &key, 0)?;
         kv.insert(key, value);
     }
 
-    let mut tensors = Vec::with_capacity(tensor_count as usize);
+    let mut tensors = Vec::with_capacity((tensor_count as usize).min(4096));
     for _ in 0..tensor_count {
         let name = reader.read_string()?;
         let n_dims = reader.read_u32()?;
@@ -378,7 +404,21 @@ pub fn parse_file(path: &Path) -> Result<GgufMeta, GgufError> {
             reason: "general.alignment is zero".into(),
         });
     }
-    let data_start = reader.consumed.div_ceil(alignment) * alignment;
+    let data_start = reader
+        .consumed
+        .div_ceil(alignment)
+        .checked_mul(alignment)
+        .ok_or_else(|| GgufError::Malformed {
+            reason: format!(
+                "aligned data_start overflows u64 (consumed={}, alignment={alignment})",
+                reader.consumed
+            ),
+        })?;
+    if data_start > file_len {
+        return Err(GgufError::Malformed {
+            reason: format!("data_start {data_start} exceeds file_len {file_len}"),
+        });
+    }
     // A file may carry only metadata (zero tensors); sizing runs only
     // when tensors exist.
     if !tensors.is_empty() {
@@ -392,7 +432,7 @@ pub fn parse_file(path: &Path) -> Result<GgufMeta, GgufError> {
             }
             tensors[i].approx_bytes = tensors[i + 1].offset - tensors[i].offset;
         }
-        let data_end = file_len.saturating_sub(data_start);
+        let data_end = file_len - data_start;
         if let Some(last) = tensors.last_mut() {
             if data_end < last.offset {
                 return Err(GgufError::Tensor {
@@ -408,25 +448,33 @@ pub fn parse_file(path: &Path) -> Result<GgufMeta, GgufError> {
         // Exact-size validation (the corruption class the engine's loader
         // refuses): a tensor whose CLAIMED element count × type size
         // exceeds its offset-gap span is a corrupt or incomplete file.
-        // Live specimen: the truncated Ornith-1.5-9B-BF16 download —
-        // llama.cpp refused it at load while gap-based sizing alone
-        // accepted it (found 2026-11-06, consolidation P4). Types outside
-        // the exact table skip this check — the loader still validates
-        // every tensor at load; a wrong table entry could only over-refuse.
         for t in &tensors {
-            if let Some(exact) = exact_nbytes(t.ggml_type, t.nelements())
-                && exact > t.approx_bytes
-            {
-                return Err(GgufError::Tensor {
+            let nelem = t.checked_nelements()?;
+            if let Some(block) = known_block_size(t.ggml_type) {
+                if !nelem.is_multiple_of(block) {
+                    return Err(GgufError::Tensor {
+                        name: t.name.clone(),
+                        reason: format!(
+                            "element count {nelem} is not divisible by {} block size {block}",
+                            type_name(t.ggml_type)
+                        ),
+                    });
+                }
+                let exact = exact_nbytes(t.ggml_type, nelem).ok_or_else(|| GgufError::Tensor {
                     name: t.name.clone(),
-                    reason: format!(
-                        "claimed {exact} bytes ({} elements of {}) exceed its {}-byte span at offset {} — corrupt or incomplete file",
-                        t.nelements(),
-                        type_name(t.ggml_type),
-                        t.approx_bytes,
-                        t.offset
-                    ),
-                });
+                    reason: format!("exact byte size overflows u64 for {nelem} elements"),
+                })?;
+                if exact > t.approx_bytes {
+                    return Err(GgufError::Tensor {
+                        name: t.name.clone(),
+                        reason: format!(
+                            "claimed {exact} bytes ({nelem} elements of {}) exceed its {}-byte span at offset {} — corrupt or incomplete file",
+                            type_name(t.ggml_type),
+                            t.approx_bytes,
+                            t.offset
+                        ),
+                    });
+                }
             }
         }
     }

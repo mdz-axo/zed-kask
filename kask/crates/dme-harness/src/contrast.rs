@@ -212,8 +212,10 @@ fn s_mass_margin(
         let mut sw = 0f64;
         let mut s_abs = 0f64;
         for &j in s {
-            sw += f64::from(v[j]);
-            s_abs += f64::from(v[j].abs());
+            if let Some(&val) = v.get(j) {
+                sw += f64::from(val);
+                s_abs += f64::from(val.abs());
+            }
         }
         let abs_total: f64 = v.iter().map(|&x| f64::from(x.abs())).sum();
         sum_x += sw;

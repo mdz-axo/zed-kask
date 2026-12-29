@@ -181,6 +181,19 @@ pub fn compose(spec: &ComposeSpec) -> Result<CompositionManifest> {
             let b_tensor = meta
                 .tensor(&b_name)
                 .with_context(|| format!("{} lacks {b_name}", path.display()))?;
+            anyhow::ensure!(
+                tensor.dims.len() == 2 && b_tensor.dims.len() == 2,
+                "{base_name} lora_a/lora_b must be 2-D tensors (got {:?} / {:?})",
+                tensor.dims,
+                b_tensor.dims
+            );
+            let stem = base_name
+                .strip_suffix(".weight")
+                .unwrap_or(base_name)
+                .rsplit('.')
+                .next()
+                .unwrap_or(base_name);
+            edit::check_tensor_role(stem, false)?;
             let rank = tensor.dims[1] as usize;
             anyhow::ensure!(rank > 0, "{base_name} has rank 0");
             anyhow::ensure!(
@@ -206,13 +219,14 @@ pub fn compose(spec: &ComposeSpec) -> Result<CompositionManifest> {
             "{} has no .lora_a/.lora_b pairs",
             path.display()
         );
+        let member_rank = tensors.values().map(|t| t.rank as u64).max().unwrap_or(0);
         members.push(Member {
             receipt: CompositionMemberReceipt {
                 path: member.path.clone(),
                 sha256,
                 scale: member.scale,
                 alpha,
-                rank: tensors.values().map(|t| t.rank as u64).sum(),
+                rank: member_rank,
             },
             tensors,
         });
@@ -318,11 +332,7 @@ pub fn compose(spec: &ComposeSpec) -> Result<CompositionManifest> {
         })
         .collect();
     let output_sha256 = binding_sha256(&base_sha256, &member_bindings);
-    let projected_edited_share = if base_meta.param_count > 0 {
-        projected_weights_touched as f64 / base_meta.param_count as f64
-    } else {
-        0.0
-    };
+    let projected_edited_share = edit::dme2_gate(projected_weights_touched, base_meta.param_count)?;
     let provenance = "low-rank adaptation cso:low-rank_adaptation; runtime sequential composition of rank-one adapters; novel/exploratory per model".to_string();
     let metadata_values = vec![
         ("general.architecture", GgufKvValue::Str(&architecture)),
@@ -344,6 +354,10 @@ pub fn compose(spec: &ComposeSpec) -> Result<CompositionManifest> {
     gguf_writer::write_f32_gguf(adapter_output, &metadata_values, &tensor_refs)?;
 
     let direction_sha = hkask_types::hashing::sha256_bytes(member_bindings.join(":").as_bytes());
+    let adapter_parameters: u64 = tensor_storage
+        .iter()
+        .map(|(_, _, _, data)| data.len() as u64)
+        .sum();
     let manifest = CompositionManifest {
         verification: "format_only: self-parsed; runtime load not performed".to_string(),
         ts: std::time::SystemTime::now()
@@ -356,10 +370,7 @@ pub fn compose(spec: &ComposeSpec) -> Result<CompositionManifest> {
         output_sha256,
         rank: total_rank,
         alpha: total_rank as f32,
-        adapter_parameters: tensor_storage
-            .iter()
-            .map(|(_, _, _, data)| data.len() as u64)
-            .sum(),
+        adapter_parameters,
         members: members.into_iter().map(|member| member.receipt).collect(),
         projected_weights_touched,
         projected_edited_share,
@@ -392,15 +403,20 @@ pub fn compose(spec: &ComposeSpec) -> Result<CompositionManifest> {
         provenance,
     };
     let bytes = serde_json::to_vec_pretty(&manifest)?;
-    gguf_writer::write_new_file(manifest_output, &bytes)?;
+    if let Err(error) = gguf_writer::write_new_file(manifest_output, &bytes) {
+        if let Err(cleanup_err) = std::fs::remove_file(adapter_output) {
+            log::warn!(
+                "could not remove composed adapter {} after manifest failure: {cleanup_err}",
+                adapter_output.display()
+            );
+        }
+        return Err(error.into());
+    }
     eprintln!(
         "compose: {} members, rank {}, {} adapter F32 parameters, projection {}/{} ({:.6}%), manifest {}",
         manifest.members.len(),
         manifest.rank,
-        tensor_storage
-            .iter()
-            .map(|(_, _, _, data)| data.len() as u64)
-            .sum::<u64>(),
+        manifest.adapter_parameters,
         manifest.projected_weights_touched,
         manifest.param_count,
         manifest.projected_edited_share * 100.0,
@@ -524,6 +540,7 @@ fn validate_spec(spec: &AdapterSpec) -> Result<()> {
         "duplicate adapter layers — refusing duplicate tensor names"
     );
     anyhow::ensure!(!spec.tensor.is_empty(), "empty tensor stem");
+    edit::check_tensor_role(&spec.tensor, false)?;
     anyhow::ensure!(
         spec.alpha.is_finite() && spec.alpha > 0.0,
         "adapter alpha must be finite and > 0; use runtime scale 0 for a sham, never alpha 0 (llama.cpp treats a zero alpha as unscaled)"

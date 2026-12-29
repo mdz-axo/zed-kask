@@ -491,9 +491,11 @@ pub fn verify_with_gates_dir(
     )
     .context("parse gate receipt")?;
     let gate = GateKind::parse(&receipt.gate)?;
+    // Never trust `receipt.gates_dir` from an unverified receipt file:
+    // always resolve against the caller override or this binary's trusted
+    // default gates directory so a forged receipt cannot point at fake gates.
     let gates_dir = gates_dir_override
         .map(Path::to_path_buf)
-        .or_else(|| receipt.gates_dir.as_deref().map(PathBuf::from))
         .unwrap_or_else(default_gates_dir);
     let form_path = gates_dir.join(gate.form_file());
     let measure_path = gates_dir.join("dme-measure.jq");
