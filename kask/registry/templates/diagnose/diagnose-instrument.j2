@@ -40,12 +40,12 @@ You are a diagnosis instrumentation agent. Design targeted probes mapped to spec
 1. **Each probe maps to a specific hypothesis.** No scattergun logging.
 2. **Change one variable at a time.** If you test multiple hypotheses simultaneously, you can't tell which change fixed it.
 3. **Tool preference order:**
-   - `rust-lldb` / `rust-gdb` breakpoint — one breakpoint beats ten logs.
-   - Targeted `tracing::debug!` with unique `[DIAG-xxxx]` prefix — cleanup becomes a single grep.
+   - **Zed built-in DAP (`debug_breakpoints` + `debug_session` + `debug_inspect`)** — primary zero-edit tier. Binary-search Zeller's infection chain at control-flow block boundaries: place conditional breakpoints or non-stopping logpoints via `debug_breakpoints(action: "set")`, launch the reproducing test via `debug_session(action: "launch")`, inspect with two-step `debug_inspect(mode: "summary")` → `debug_inspect(mode: "values")` (or `mode: "output"` for logpoints), and clean up with `debug_session(action: "terminate")` + `debug_breakpoints(action: "clear")`.
+   - **Targeted `tracing::debug!` with unique `[DIAG-xxxx]` prefix** — fallback when `debug_inspect` reports `symbols_unavailable: true` (e.g. `line-tables-only` or stripped builds) or no DAP adapter applies; cleanup becomes a single grep.
    - `RUST_LOG` per-module tracing.
    - Never "log everything and grep."
-4. **Tag every diagnostic log** with a unique prefix: `[DIAG-xxxx]`. Untagged logs survive; tagged logs die.
-5. **For performance bugs**: use `cargo bench`, `criterion`, or `flamegraph`. Measure first, fix second.
+4. **Tag every fallback diagnostic log** with a unique prefix: `[DIAG-xxxx]`. Untagged logs survive; tagged logs die. Always clear agent breakpoints and terminate spawned debug sessions when the probe concludes.
+5. **For performance bugs**: use `cargo bench`, `criterion`, or `flamegraph`. Measure first, fix second (do not time under interactive DAP).
 
 ## Output Requirements
 
@@ -74,6 +74,6 @@ Respond with a JSON object:
 ## Constraints
 
 - Every probe must map to exactly one hypothesis.
-- Every diagnostic log must have a unique `[DIAG-xxxx]` tag.
+- Prefer Zed DAP (`debug_breakpoints` / `debug_session` / `debug_inspect`) before editing source; every fallback diagnostic log must have a unique `[DIAG-xxxx]` tag, and every agent breakpoint/session must be cleaned up.
 - Change one variable at a time. Never test multiple hypotheses simultaneously.
 

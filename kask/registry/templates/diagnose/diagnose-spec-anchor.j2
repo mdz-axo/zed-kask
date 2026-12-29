@@ -78,7 +78,7 @@ From the query results, identify the primary affected symbol. Classify it using 
 
 ### Step 2: Locate the flow (PKO procedure)
 
-Use `grep` to trace the call chain:
+If a paused Zed debug session is active (`debug_inspect(mode: "sessions")` → `debug_inspect(mode: "summary")`), anchor `pko:Procedure` directly from the live stopped stack frames first. Otherwise (and to map callers/callees beyond the active stack), use `grep` and `read_file` to trace the call chain:
 - Find callers (incoming): `grep` for the primary symbol name across the codebase to find who calls the affected function.
 - Find callees (outgoing): `read_file` on the affected function's source file to identify what it calls.
 

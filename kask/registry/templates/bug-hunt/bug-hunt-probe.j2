@@ -113,8 +113,8 @@ If tests are absent or sparse:
   nonetheless). Missing tests are a quality threat per Weinberg's definition.
 - Adjust strategy: shift toward static analysis (more `grep`, more
   `cargo clippy -- -W warnings`) since dynamic probing has nothing to run.
-- If `probe_depth` includes `dynamic` or `full`, note that BugStalker runtime
-  probes are not possible without a binary to debug.
+- If `probe_depth` includes `dynamic` or `full`, note that Zed DAP / BugStalker runtime
+  probes are not possible without a binary or test target to debug.
 
 ### Step 4 — Algedonic escalation (VSM S1→S5 short-circuit)
 
@@ -145,48 +145,38 @@ Apply cybernetic pattern: trace feedback loops, check Good Regulator, verify var
 {% set depth = probe_depth | default("static") %}
 
 {% if (depth == "dynamic" or depth == "full") and needs_runtime %}
-## Runtime Bug Patterns (BugStalker — Linux x86-64, debug build required)
+## Runtime Bug Patterns (Zed Built-In DAP Default + BugStalker Tokio Oracle)
 
-When the charter targets timing, integration, or structural categories,
-use BugStalker (`bs`) for runtime inspection. Skip if macOS/Windows.
+When the charter targets timing, integration, or structural categories:
 
-Setup:
+### 1. Primary Dynamic Leg — Zed Built-In DAP (`debug_breakpoints` + `debug_session` + `debug_inspect`)
+
+Use Zed's built-in adapters (`CodeLLDB`, `GDB`, `Debugpy`, `Delve`, `JavaScript`) as the default dynamic runtime probe:
+- Place agent-owned conditional breakpoints or non-stopping logpoints via `debug_breakpoints(action: "set")` (leaving user breakpoints untouched).
+- Launch the reproducing test or target headlessly via `debug_session(action: "launch", cargo_test: ...)` or explicit `program`/`args`.
+- Inspect paused state in two least-privilege steps: `debug_inspect(mode: "summary")` (frames + variable names/types only; note `symbols_unavailable` if local DWARF is absent) → `debug_inspect(mode: "values")` on exact suspect names (or `mode: "output"` with `prefix`/`category` for logpoints).
+- Always clean up with `debug_session(action: "terminate")` and `debug_breakpoints(action: "clear")`.
+
+Zed DAP probe patterns:
+- RACE CONDITION: `debug_breakpoints(set)` at shared-state seam → `debug_session(launch)` → `debug_inspect(summary)` across threads + `debug_inspect(values)` on lock/state variables
+- STATE MACHINE VIOLATION: `debug_breakpoints(set)` (or logpoint) on transition function → `debug_session(launch)` → `debug_inspect(values)` / `debug_inspect(output)` verifying invariants per transition
+- MEMORY / CRASH INSPECTION: `debug_session(launch)` with exception breakpoint enabled → `debug_inspect(summary)` + `debug_inspect(values)` at crash frame
+- POISONED MUTEX: `debug_breakpoints(set)` at mutex acquisition → `debug_inspect(summary)` + `debug_inspect(values)` to identify poisoning thread and state
+
+### 2. Specialized Tokio Async-Oracle Leg — BugStalker (`bs --oracle tokio`, Linux x86-64 Rust only)
+
+When the charter specifically targets **Rust/Tokio async deadlocks or unexpected future polling** (where CodeLLDB/GDB lack Tokio-runtime awareness), gate on `command -v bs`:
 ```bash
-cargo build  # debug build required, NOT --release
-bs ./target/debug/<binary>           # operator TUI
-bs --oracle tokio ./target/debug/<binary>  # async code: enables Tokio oracle
-
-# Agent-driven (preferred): DAP one-shot, writes runtime_probe.json +
-# transcript.jsonl into the run's bs/ directory.
 kask/scripts/bs-probe.sh --package <crate> --test <test-target> \
   --test-filter <test-name> --breakpoint <file>:<line> \
   --expectation "<what the probe tests>"
 ```
+`bs-probe.sh` writes `runtime_probe.json` and `transcript.jsonl` into the run's `bs/` directory, and exits 0 with `unavailable_reason: bs not installed` when BugStalker is absent so Zed DAP + static probing cover the expedition.
+- ASYNC DEADLOCK: `bs --oracle tokio` — inspect Tokio oracle panel for blocked tasks and trace `await` chains.
+- UNEXPECTED POLLING: `bs --oracle tokio` — identify futures polled more often than expected.
 
-`bs-probe.sh` builds the debug test binary when `--package/--test` are given,
-records `binary`, `binary_sha256`, `oracle`, `breakpoints`, `observations`,
-`expectation`, `expectation_match`, and `unavailable_reason` in
-`runtime_probe.json`, and exits 0 with `unavailable_reason: bs not installed`
-when BugStalker is absent so the expedition falls back to static probing.
-
-Probe patterns:
-- ASYNC DEADLOCK: `bs --oracle tokio ./target/debug/<binary>` — reproduce hang,
-  inspect Tokio oracle panel for blocked tasks, trace `await` chain
-- RACE CONDITION: `bs ./target/debug/<binary>` + `break <shared_state_site>` +
-  `run` + `thread info` + `thread switch <n>` + `var locals` — inspect state
-  across threads at the contention point
-- STATE MACHINE VIOLATION: `bs ./target/debug/<binary>` +
-  `break <transition_fn>` + `run` + `var <state_enum>` + `continue` — trace
-  state transitions, verify invariants at each step
-- MEMORY CORRUPTION: `bs ./target/debug/<binary>` + `break <crash_site>` +
-  `run` + `var locals` + `arg all` + `reg info` — inspect memory at crash point
-- POISONED MUTEX: `bs ./target/debug/<binary>` — break at mutex acquisition,
-  inspect `var <mutex>.is_poisoned()` — identify which thread poisoned it
-- UNEXPECTED POLLING: `bs --oracle tokio ./target/debug/<binary>` — watch
-  scheduler activity, identify futures polled more often than expected
-
-For each runtime probe, record: binary path, breakpoint locations, observed
-variable states, thread states, and whether the behavior matches expectations.
+For each runtime probe, record: adapter/binary, breakpoint locations, observed
+variable/thread states, and whether the behavior matches expectations.
 {% endif %}
 
 Collect all findings as structured text to feed into the oracle phase.
