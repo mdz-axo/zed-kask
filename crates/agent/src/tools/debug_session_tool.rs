@@ -1,7 +1,9 @@
-use std::collections::{HashMap, HashSet};
-use std::path::PathBuf;
-use std::sync::Arc;
-use std::time::Duration;
+use std::{
+    collections::{HashMap, HashSet},
+    path::PathBuf,
+    sync::Arc,
+    time::Duration,
+};
 
 use crate::{AgentTool, ToolCallEventStream, ToolInput, ToolPermissionContext};
 use agent_client_protocol::v2::schema as acp;
@@ -391,6 +393,15 @@ async fn run_launch(
         }
     };
 
+    Ok(finish_wait_outcome("launch", session_id, outcome, owned))
+}
+
+fn finish_wait_outcome(
+    action: &str,
+    session_id: u32,
+    outcome: StopWaitOutcome,
+    owned: &Arc<Mutex<HashSet<u32>>>,
+) -> DebugSessionToolOutput {
     let (status, stopped_thread_id) = match outcome {
         StopWaitOutcome::Stopped { thread_id } => ("stopped", thread_id),
         StopWaitOutcome::Exited => {
@@ -400,13 +411,13 @@ async fn run_launch(
         StopWaitOutcome::TimedOut => ("timed_out_running", None),
     };
 
-    Ok(DebugSessionToolOutput::Outcome(SessionActionOutput {
-        action: "launch".to_string(),
+    DebugSessionToolOutput::Outcome(SessionActionOutput {
+        action: action.to_string(),
         session_id,
         status: status.to_string(),
         stopped_thread_id,
         owned_by_agent: owned.lock().contains(&session_id),
-    }))
+    })
 }
 
 async fn run_control(
@@ -458,22 +469,12 @@ async fn run_control(
         }
     };
 
-    let (status, stopped_thread_id) = match outcome {
-        StopWaitOutcome::Stopped { thread_id } => ("stopped", thread_id),
-        StopWaitOutcome::Exited => {
-            owned.lock().remove(&session_id);
-            ("exited", None)
-        }
-        StopWaitOutcome::TimedOut => ("timed_out_running", None),
-    };
-
-    Ok(DebugSessionToolOutput::Outcome(SessionActionOutput {
-        action: action.as_str().to_string(),
+    Ok(finish_wait_outcome(
+        action.as_str(),
         session_id,
-        status: status.to_string(),
-        stopped_thread_id,
-        owned_by_agent: owned.lock().contains(&session_id),
-    }))
+        outcome,
+        owned,
+    ))
 }
 
 async fn run_terminate(

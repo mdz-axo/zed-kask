@@ -293,25 +293,21 @@ async fn sync_collection_delta_paginates_and_handles_304_not_modified() {
         if req.headers.get("if-modified-since-version").map(String::as_str) == Some("99") {
             return (304, vec![("Last-Modified-Version", "99".to_string())], String::new());
         }
-        if req.path.contains("start=0") {
-            let page1: Vec<_> = (0..100)
+        let make_page = |range: std::ops::Range<usize>| {
+            let items: Vec<_> = range
                 .map(|i| json!({"key": format!("K{i:07}"), "version": 99, "data": {"itemType": "document", "title": format!("T{i}")}}))
                 .collect();
-            return (
+            (
                 200,
                 vec![("Last-Modified-Version", "99".to_string())],
-                serde_json::to_string(&page1).unwrap(),
-            );
+                serde_json::to_string(&items).unwrap(),
+            )
+        };
+        if req.path.contains("start=0") {
+            return make_page(0..100);
         }
         if req.path.contains("start=100") {
-            let page2: Vec<_> = (100..105)
-                .map(|i| json!({"key": format!("K{i:07}"), "version": 99, "data": {"itemType": "document", "title": format!("T{i}")}}))
-                .collect();
-            return (
-                200,
-                vec![("Last-Modified-Version", "99".to_string())],
-                serde_json::to_string(&page2).unwrap(),
-            );
+            return make_page(100..105);
         }
         (200, vec![], "[]".to_string())
     })
