@@ -21,7 +21,7 @@
 //!   (`doi:10.1080/02602938.2015.1111294`).
 //! - **Graduated execution & evidence-linked rationale (`Worksheet`):**
 //!   project-local contract shared across `elicit-rubric`, WoN, goals, and
-//!   experimentation (`kask/docs/architecture/functional-interaction-spec.md`).
+//!   experimentation (`kask/docs/architecture/core/co-research-environment.md`).
 
 mod error;
 mod types;

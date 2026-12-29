@@ -1470,46 +1470,50 @@ impl NostrClientServer {
         }
 
         let use_outbox = request.use_outbox.unwrap_or(false) && !outbox_authors.is_empty();
-        let (session, outbox_relays_contacted, search_relays_contacted) = if !scoped_relays
-            .is_empty()
-        {
-            let mut session = Session::open_scoped(&scoped_relays).await;
-            let outbox_relays_contacted = if use_outbox {
-                extend_session_with_outbox(&mut session, &outbox_authors).await
+        let (session, outbox_relays_contacted, search_relays_contacted) =
+            if !scoped_relays.is_empty() {
+                let mut session = Session::open_scoped(&scoped_relays).await;
+                let outbox_relays_contacted = if use_outbox {
+                    extend_session_with_outbox(&mut session, &outbox_authors).await
+                } else {
+                    Vec::new()
+                };
+                (session, outbox_relays_contacted, Vec::new())
             } else {
-                Vec::new()
-            };
-            (session, outbox_relays_contacted, Vec::new())
-        } else {
-            let mut session = self.open_session().await?;
-            let mut outbox_relays_contacted = if use_outbox {
-                extend_session_with_outbox(&mut session, &outbox_authors).await
-            } else {
-                Vec::new()
-            };
-            let search_relays_contacted = if has_search {
-                if let Identity::Configured { public_key, .. } = &self.config.identity {
-                    if let Ok(owner_pk) = PublicKey::from_slice(public_key) {
-                        let sr_filter = Filter::new()
-                            .kind(Kind::Custom(10007))
-                            .author(owner_pk)
-                            .limit(4);
-                        let sr_reading = session.read(&[sr_filter], 8).await;
-                        let extra = extract_validated_search_relays(
-                            &sr_reading.events,
-                            owner_pk,
-                            BUILD_ADDRESS_POLICY,
-                            8,
-                        );
-                        if !extra.is_empty() {
-                            // Query only NIP-50 search relays so non-search
-                            // seed relays do not flood `limit` with unrelated events.
-                            // Clear `outbox_relays_contacted` so the response never
-                            // claims outbox relays were queried for this search.
-                            outbox_relays_contacted.clear();
-                            let urls: Vec<String> = extra.iter().map(ToString::to_string).collect();
-                            session = Session::open_scoped(&extra).await;
-                            urls
+                let mut session = self.open_session().await?;
+                let mut outbox_relays_contacted = if use_outbox {
+                    extend_session_with_outbox(&mut session, &outbox_authors).await
+                } else {
+                    Vec::new()
+                };
+                let search_relays_contacted = if has_search {
+                    if let Identity::Configured { public_key, .. } = &self.config.identity {
+                        if let Ok(owner_pk) = PublicKey::from_slice(public_key) {
+                            let sr_filter = Filter::new()
+                                .kind(Kind::Custom(10007))
+                                .author(owner_pk)
+                                .limit(4);
+                            let sr_reading = session.read(&[sr_filter], 8).await;
+                            let extra = extract_validated_search_relays(
+                                &sr_reading.events,
+                                owner_pk,
+                                BUILD_ADDRESS_POLICY,
+                                8,
+                            );
+                            if !extra.is_empty() {
+                                // Query only NIP-50 search relays so non-search
+                                // seed relays do not flood `limit` with unrelated events.
+                                // Clear `outbox_relays_contacted` so the response never
+                                // claims outbox relays were queried for this search.
+                                // `extend_with_relays` reuses existing seed connections
+                                // and returns only newly added search relays, so a relay
+                                // present in both lists is neither re-contacted nor
+                                // reported as a search relay.
+                                outbox_relays_contacted.clear();
+                                session.extend_with_relays(&extra, Role::Search).await
+                            } else {
+                                Vec::new()
+                            }
                         } else {
                             Vec::new()
                         }
@@ -1518,12 +1522,9 @@ impl NostrClientServer {
                     }
                 } else {
                     Vec::new()
-                }
-            } else {
-                Vec::new()
+                };
+                (session, outbox_relays_contacted, search_relays_contacted)
             };
-            (session, outbox_relays_contacted, search_relays_contacted)
-        };
         let reading = session.read(&[filter], limit).await;
         require_an_answer(&reading)?;
         let events: Vec<_> = reading

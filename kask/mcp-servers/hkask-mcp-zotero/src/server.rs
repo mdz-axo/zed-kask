@@ -613,7 +613,11 @@ pub async fn run() -> Result<(), hkask_mcp_server::McpError> {
                 ))
             })?);
             let artifacts_dir = resolve_artifacts_dir();
-            let subscriptions = Arc::new(SubscriptionStore::under_artifacts(&artifacts_dir));
+            // Machine state belongs in the data dir; the artifacts dir is for
+            // user-visible outputs (D28). Subscription bindings are internal.
+            let subscriptions = Arc::new(SubscriptionStore::under_data_dir(
+                &hkask_types::agent_paths::resolve_data_dir(),
+            ));
             Ok(ZoteroServer::new(
                 ctx.webid,
                 client,

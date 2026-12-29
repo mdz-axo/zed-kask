@@ -203,7 +203,10 @@ impl Git {
     pub async fn rev_parse(&self, rev: &str) -> StringResult<String> {
         reject_dash_prefixed("git rev-parse revision", rev)?;
         Ok(self
-            .ok(&["rev-parse", "--end-of-options", rev], DEFAULT_TIMEOUT)
+            .ok(
+                &["rev-parse", "--verify", "--end-of-options", rev],
+                DEFAULT_TIMEOUT,
+            )
             .await?
             .trim()
             .to_string())
@@ -987,6 +990,11 @@ mod tests {
             .await
             .expect("push");
         push_out.ensure("push").expect("push ok");
+
+        let head = work_git.rev_parse("HEAD").await.expect("rev_parse");
+        assert_eq!(head.lines().count(), 1, "one resolved object id: {head:?}");
+        assert_eq!(head.len(), 40, "a full object id: {head:?}");
+        assert!(!head.contains("--end-of-options"), "{head:?}");
 
         let snapshot = work_git.ls_remote("origin").await.expect("ls_remote");
         assert!(

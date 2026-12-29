@@ -2238,7 +2238,7 @@ pub struct KaskCuratorSettingsContent {
 }
 
 /// The level the user–Curator dyad works at, chosen by the user
-/// (`kask/docs/architecture/functional-interaction-spec.md` §9). Level 4 (trust, protected
+/// (`kask/docs/architecture/core/co-research-environment.md` §9). Level 4 (trust, protected
 /// expectations, mutual delegation) is a future release and has no variant.
 #[derive(
     Clone, Copy, Debug, Default, Serialize, Deserialize, JsonSchema, MergeFrom, PartialEq, Eq,

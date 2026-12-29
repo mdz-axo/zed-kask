@@ -111,7 +111,10 @@ rotation and is selected only on explicit operator action.
 ### 4. Write the session archive
 
 Write under the effective artifacts directory's `nostr-listening/<UTC run>/`
-tree:
+tree. This is the registered user-research exception to the producer-named
+layout (`kask/docs/architecture/standardized-artifact-storage.md` §2); the
+Nostr panel writes `reader-handoff.jsonl` under the same root
+(`crates/nostr_panel/src/reader.rs:358-379`):
 
 - `evidence-*.jsonl` — one JSON object per item with source id, kind, author,
   timestamp, evidence pointer, and text/excerpt.

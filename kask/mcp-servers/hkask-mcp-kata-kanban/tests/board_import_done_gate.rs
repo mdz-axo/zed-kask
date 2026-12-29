@@ -1,5 +1,5 @@
 // test-pattern: postcondition-oracle
-// Reference: kask/docs/reference/test-harness-framework.md#pattern-register
+// Reference: kask/docs/reference/testing-protocol.md#pattern-register
 
 //! S049-F02 regression suite: `kanban_board_export` and `kanban_board_import`
 //! preserve structural `done_requires_verification` policy across round-trips

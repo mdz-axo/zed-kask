@@ -137,8 +137,36 @@ else
     echo "OK (case 6 — non-contiguous removal list): ranges and bare ids expand"
 fi
 
+# Case 7: an explicit RETIRED marker row in the live table is not counted as
+# an active seam. The retired-number list still includes its number.
+write_fixtures
+sed -i 's/^| D2  | beta.*$/| D2  | *(RETIRED 2026-12-28)* beta | f | w |/' "$fixture/register.md"
+sed -i 's/2 active seams/1 active seams/; s/5 retired/6 retired/; s/\*\*D4\*\*/**D2** — retired marker. **D4**/' "$fixture/register.md"
+run_gate
+if [ "$rc" -ne 0 ] || ! printf '%s\n' "$out" | grep -q "counts reconciled (1 active + 3 removal records + 1 RETIRED marker rows = 5 rows; 6 retired numbers)"; then
+    echo "FAIL (case 7 — retired marker row): rc=$rc"
+    printf '%s\n' "$out" | tail -4
+    failures=$((failures + 1))
+else
+    echo "OK (case 7 — retired marker row): not counted as an active seam"
+fi
+
+# Case 8: calling that RETIRED marker row active fails instead of laundering
+# the classification through a larger active count.
+write_fixtures
+sed -i 's/^| D2  | beta.*$/| D2  | *(RETIRED 2026-12-28)* beta | f | w |/' "$fixture/register.md"
+sed -i 's/\*\*D4\*\*/**D2** — retired marker. **D4**/; s/5 retired/6 retired/' "$fixture/register.md"
+run_gate
+if [ "$rc" -eq 0 ] || ! printf '%s\n' "$out" | grep -q "counts disagree with the table"; then
+    echo "FAIL (case 8 — retired marker counted active): rc=$rc"
+    printf '%s\n' "$out" | tail -4
+    failures=$((failures + 1))
+else
+    echo "OK (case 8 — retired marker counted active): classification drift fails"
+fi
+
 if [ "$failures" -eq 0 ]; then
-    echo "SELFTEST OK: d-seam ledger gate is alive (happy/active-lie/retired-drift/parse-failure/identity-gap/non-contiguous-list all pinned)"
+    echo "SELFTEST OK: d-seam ledger gate is alive (happy/active-lie/retired-drift/parse-failure/identity-gap/non-contiguous-list/retired-marker all pinned)"
     exit 0
 fi
 echo "SELFTEST FAIL: $failures case(s) did not behave as expected"

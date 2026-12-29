@@ -1,5 +1,5 @@
 // test-pattern: mcp-contract-case
-// Reference: kask/docs/reference/test-harness-framework.md#pattern-register
+// Reference: kask/docs/reference/testing-protocol.md#pattern-register
 
 //! Tool-behavior contract tests for `hkask-mcp-zotero`.
 //!

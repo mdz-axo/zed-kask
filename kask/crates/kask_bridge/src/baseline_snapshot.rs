@@ -462,26 +462,26 @@ mod tests {
         assert_eq!(empty_climatology.scored_windows, 0);
         assert_eq!(empty_climatology.timeout.event_rate, None);
 
-        store.append(&snapshot(1, 0, 1)).expect("first");
-        store.append(&snapshot(2, 1, 10)).expect("second");
+        store.append(&snapshot(0, 0, 1)).expect("first");
+        store.append(&snapshot(60, 1, 10)).expect("second");
         let BaselineSummaryRead::Ready(summary) = slot.summary() else {
             panic!("a readable store must produce a summary");
         };
         assert_eq!(summary.snapshot_count, 2);
         assert_eq!(
             summary.first_observed_at,
-            Some(snapshot(1, 0, 1).observed_at)
+            Some(snapshot(0, 0, 1).observed_at)
         );
         assert_eq!(
             summary.last_observed_at,
-            Some(snapshot(2, 1, 10).observed_at)
+            Some(snapshot(60, 1, 10).observed_at)
         );
         let BaselineClimatologyRead::Ready(climatology) = slot.climatology() else {
             panic!("a readable store must produce climatology");
         };
         assert_eq!(climatology.timeout_transition_count, 1);
         assert_eq!(climatology.saturation_snapshot_count, 1);
-        assert_eq!(climatology.largest_observation_gap_secs, Some(1));
+        assert_eq!(climatology.largest_observation_gap_secs, Some(60));
         assert_eq!(climatology.scored_windows, 1);
         assert_eq!(climatology.missing_windows, 1);
         assert_eq!(climatology.timeout.event_rate, Some(1.0));

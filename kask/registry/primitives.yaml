@@ -174,10 +174,11 @@ primitives:
     tier: architectural
     name: Each MCP server's tool surface is pinned
     assertion: >-
-      Every built-in server registers a tool_surface pin; media is pinned at
-      exactly 91 tools; the catalog test suite fails on silent surface drift.
+      Every built-in workspace server registers a tool_surface pin; media is pinned
+      at exactly 81 tools and the 13 workspace servers total 279 registered
+      tools; the catalog test suite fails on silent surface drift.
     status: ci_enforced
-    scope: MCP tool registration across the 11 servers
+    scope: MCP tool registration across the 13 workspace servers
     owner: MCP servers maintainers
     enforced_at: .github/workflows/kask-invariants.yml
     check:

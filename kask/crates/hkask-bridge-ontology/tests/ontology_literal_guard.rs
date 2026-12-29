@@ -106,7 +106,15 @@ const ALLOWED_LITERALS: &[(&str, &str)] = &[
     // test-only wire shape, not production vocabulary.
     ("kask/crates/hkask-memory/src/maintenance.rs", "bibo:Note"),
     ("kask/crates/hkask-memory/src/memory_store.rs", "bibo:Note"),
+    // The per-module test splits keep the same fixture ontology JSON shape
+    // under `memory_store/tests.rs` and `hmem/tests.rs`; these are test-only
+    // wire values, not production vocabulary.
+    (
+        "kask/crates/hkask-memory/src/memory_store/tests.rs",
+        "bibo:Note",
+    ),
     ("kask/crates/hkask-storage/src/rotation.rs", "bibo:Note"),
+    ("kask/crates/hkask-storage/src/hmem/tests.rs", "bibo:Note"),
     (
         "kask/crates/kask_bridge/src/passphrase_rotation.rs",
         "bibo:Note",

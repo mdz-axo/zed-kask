@@ -626,7 +626,7 @@ const LEVEL2_REPLY_CONTEXT: &str = const_format::concatcp!(
 /// The user–Curator dyad level as session guidance, appended to the Curator
 /// overlay for each new Curator thread (`NativeAgent::new_session`). The level
 /// is the user's setting (`kask.curator.interaction_mode`); the semantics are
-/// documented in `kask/docs/architecture/functional-interaction-spec.md` §9.
+/// documented in `kask/docs/architecture/core/co-research-environment.md` §9.
 /// Keep the two in step.
 pub fn interaction_mode_context(mode: settings::CuratorInteractionMode) -> &'static str {
     use settings::CuratorInteractionMode::*;

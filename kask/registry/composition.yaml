@@ -25,8 +25,10 @@
 #
 # The five charter rules:
 #   C0-1 Closure is human.   No agent, tool, or loop may close a goal, an
-#        acceptance, a publication, or a spend. A verdict is work product;
-#        only a human ActionChoice closes.            (edges: e-goal-judge, e-goal-close)
+#        acceptance, or a spend; only a human ActionChoice closes those.
+#        Publication follows C0-5: a human act or an explicit operator
+#        autopublish grant is required, never an inferred grant.
+#        (edges: e-goal-judge, e-goal-close, e-egress)
 #   C0-2 Authority only narrows.  Every hop may only shrink the parent's grant;
 #        no primitive may mint authority.              (edges: e-agent-ipc, e-agent-mcp, e-runtime-server)
 #   C0-3 Every state change leaves a record.  Spans, h_mems, or goal events —
@@ -119,7 +121,7 @@ edges:
     via: spawned child + schema-bounded tool call
     pre: Server id known; env/credential allowlist applied (unknown id → no env at all)
     post: Tool result or typed error; stderr captured for diagnostics
-    failure: Unavailable → one retry; Interrupted → never retried; unknown id → fail-closed
+    failure: NotDelivered → reconnect and retry once; CircuitOpen/Interrupted/unknown id → fail-closed
     status: ci_enforced
     owner: kask_bridge maintainer
     enforced_at: .github/workflows/kask-invariants.yml
@@ -158,7 +160,7 @@ edges:
   - id: e-recall
     from: h_mem store
     to: agent context
-    via: KNN + keyword leg, merged and ranked (relevance × confidence × connectedness)
+    via: KNN + keyword leg, merged and ranked by relevance only
     pre: None — recall is ambient
     post: Snippets injected; no provenance labels travel with them
     failure: Empty or stale snippets are indistinguishable from good ones; no quality gate

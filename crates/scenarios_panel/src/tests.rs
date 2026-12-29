@@ -1,5 +1,5 @@
 // test-pattern: gpui-fake-invoker
-// Reference: kask/docs/reference/test-harness-framework.md#pattern-register
+// Reference: kask/docs/reference/testing-protocol.md#pattern-register
 
 use super::*;
 use crate::model::{EventNodeView, EventTreeView};

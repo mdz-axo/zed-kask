@@ -201,31 +201,36 @@ impl ZoteroConfig {
                 )));
             }
         }
-        let web_url = url::Url::parse(&self.web_api_url).map_err(|e| {
-            ZoteroError::InvalidConfig(format!("invalid web_api_url '{}': {e}", self.web_api_url))
-        })?;
+        let web_url = url::Url::parse(&self.web_api_url)
+            .map_err(|e| ZoteroError::InvalidConfig(format!("invalid web_api_url: {e}")))?;
+        if !web_url.username().is_empty() || web_url.password().is_some() {
+            return Err(ZoteroError::InvalidConfig(
+                "web_api_url must not contain embedded credentials".to_string(),
+            ));
+        }
         let web_allowed = (web_url.scheme() == "https" && web_url.host().is_some())
             || (web_url.scheme() == "http" && is_exact_loopback_host(&web_url));
         if !web_allowed {
-            return Err(ZoteroError::InvalidConfig(format!(
-                "web_api_url must use https:// or http:// with an exact loopback host (127.0.0.1, localhost, ::1), got '{}'",
-                self.web_api_url
-            )));
+            return Err(ZoteroError::InvalidConfig(
+                "web_api_url must use https:// or http:// with an exact loopback host (127.0.0.1, localhost, ::1)"
+                    .to_string(),
+            ));
         }
 
-        let local_url = url::Url::parse(&self.local_api_url).map_err(|e| {
-            ZoteroError::InvalidConfig(format!(
-                "invalid local_api_url '{}': {e}",
-                self.local_api_url
-            ))
-        })?;
+        let local_url = url::Url::parse(&self.local_api_url)
+            .map_err(|e| ZoteroError::InvalidConfig(format!("invalid local_api_url: {e}")))?;
+        if !local_url.username().is_empty() || local_url.password().is_some() {
+            return Err(ZoteroError::InvalidConfig(
+                "local_api_url must not contain embedded credentials".to_string(),
+            ));
+        }
         let local_allowed =
             matches!(local_url.scheme(), "http" | "https") && is_exact_loopback_host(&local_url);
         if !local_allowed {
-            return Err(ZoteroError::InvalidConfig(format!(
-                "local_api_url must use http:// or https:// with an exact loopback host (127.0.0.1, localhost, ::1), got '{}'",
-                self.local_api_url
-            )));
+            return Err(ZoteroError::InvalidConfig(
+                "local_api_url must use http:// or https:// with an exact loopback host (127.0.0.1, localhost, ::1)"
+                    .to_string(),
+            ));
         }
         Ok(())
     }
@@ -369,7 +374,7 @@ pub struct PublishReport {
     pub sample_contracts: Vec<String>,
 }
 
-/// Multi-corpus subscription binding (`{artifacts_dir}/zotero-mcp/subscriptions.json`).
+/// Multi-corpus subscription binding (`{data_dir}/mcp/zotero/subscriptions.json`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CorpusBinding {
     pub entity_ref_prefix: String,

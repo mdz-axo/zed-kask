@@ -915,14 +915,12 @@ pub struct KaskModelsSettings {
 // answers with calibrated probabilities out; never a chat endpoint).
 // The values are the operator's configured models, verbatim.
 //
-// `embedding_model` also stays empty HERE because its
-// precedence chain is two-layer (`models.embedding_model` →
-// `corpus.embedding_model` → default). A non-empty default at the models
-// layer would shadow every `corpus.embedding_model` override — the
-// From<Content> impl fills absent fields with these defaults, so
-// "absent" and "explicitly set" are indistinguishable one layer down.
-// The embedding default lives in `KaskCorpusSettings::default()`
-// (`default_embedding_model`), the chain's final hop.
+// `embedding_model` carries the canonical code default HERE. The deprecated
+// `corpus.embedding_model` remains a read-only fallback for legacy settings
+// only when the canonical field is explicitly empty; the corpus-layer default
+// is empty so it cannot shadow the models-layer default. The effective chain is
+// `models.embedding_model` → `corpus.embedding_model` → empty, and the single
+// default literal lives in `default_embedding_model()` below.
 impl Default for KaskModelsSettings {
     fn default() -> Self {
         Self {
@@ -1108,11 +1106,12 @@ impl Settings for KaskSettings {
 
 impl KaskSettings {
     /// Effective embedding model, resolving the documented precedence:
-    /// `models.embedding_model` (if non-empty) → `corpus.embedding_model`
-    /// (if non-empty — its `Default` carries the code default, operator
-    /// ruling 2026-09-04) → empty. Empty is reachable only when the user
-    /// explicitly empties both fields — embedding calls then fail visibly
-    /// naming the setting. When BOTH fields are set and disagree, the
+    /// `models.embedding_model` (if non-empty; its `Default` carries the
+    /// canonical code default) → deprecated `corpus.embedding_model` (if
+    /// non-empty) → empty. The corpus-layer default is empty, so it cannot
+    /// shadow the models layer. Empty is reachable when the user explicitly
+    /// empties both fields — embedding calls then fail visibly naming the
+    /// setting. When BOTH fields are set and disagree, the
     /// resolution warns before applying the precedence — a model update
     /// that sets only one field silently shadows the other, which is the
     /// classic way an embedding-model change breaks every consumer while

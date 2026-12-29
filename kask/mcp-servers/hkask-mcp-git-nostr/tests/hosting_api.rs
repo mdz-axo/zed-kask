@@ -142,6 +142,19 @@ fn isolated_git(dir: &Path) -> Git {
         .with_env("GIT_CONFIG_NOSYSTEM", "1")
 }
 
+async fn git_with_credential_store(dir: &Path) -> Git {
+    let git = isolated_git(dir);
+    git.init().await.expect("git init");
+    let store = dir.join("git-credentials");
+    git.config_set(
+        "credential.helper",
+        &format!("store --file {}", store.display()),
+    )
+    .await
+    .expect("credential store helper");
+    git
+}
+
 async fn git_with_token(dir: &Path, token: &str) -> Git {
     let git = isolated_git(dir);
     git.init().await.expect("git init");
@@ -180,7 +193,7 @@ async fn github_login_verifies_token_and_sends_expected_headers() {
     )
     .await;
     let dir = tempfile::tempdir().expect("temp dir");
-    let git = isolated_git(dir.path());
+    let git = git_with_credential_store(dir.path()).await;
     let settings = settings_with_github_api(&api.base_url);
 
     let username = HostingProvider::GitHub
@@ -349,7 +362,7 @@ async fn gitlab_login_verifies_token_with_private_token_header() {
     )
     .await;
     let dir = tempfile::tempdir().expect("temp dir");
-    let git = isolated_git(dir.path());
+    let git = git_with_credential_store(dir.path()).await;
     let settings = settings_with_gitlab(&api.base_url);
 
     let username = HostingProvider::GitLab

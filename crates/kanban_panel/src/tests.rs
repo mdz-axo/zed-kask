@@ -1,5 +1,5 @@
 // test-pattern: gpui-fake-invoker
-// Reference: kask/docs/reference/test-harness-framework.md#pattern-register
+// Reference: kask/docs/reference/testing-protocol.md#pattern-register
 
 use super::{
     BOARD_CREATE_TOOL, BOARD_DELETE_TOOL, BOARD_IMPORT_TOOL, BOARD_UPDATE_TOOL, BoardInfo,

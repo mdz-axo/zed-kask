@@ -627,7 +627,11 @@ async fn explain_dispatches_describe_image_for_creative_work(cx: &mut TestAppCon
     });
     hkask_tool_invoker::set_tool_invoker(Some(mock.clone()));
 
-    let block = block_with_provenance("omc:CreativeWork", "image_create_collage", "a cat");
+    let block = block_with_provenance(
+        hkask_bridge_ontology::omc::CREATIVE_WORK,
+        "image_create_collage",
+        "a cat",
+    );
     let reference = block.to_media_ref().expect("resolves");
     let widget = cx.update(|cx| cx.new(|cx| MediaWidget::new_with_block(reference, block, cx)));
     cx.update(|cx| {
@@ -666,7 +670,11 @@ async fn explain_dispatches_gallery_analyze_for_scene(cx: &mut TestAppContext) {
     });
     hkask_tool_invoker::set_tool_invoker(Some(mock.clone()));
 
-    let block = block_with_provenance("omc:Scene", "gallery_analyze", "scene");
+    let block = block_with_provenance(
+        hkask_bridge_ontology::omc::SCENE,
+        "gallery_analyze",
+        "scene",
+    );
     let reference = block.to_media_ref().expect("resolves");
     let widget = cx.update(|cx| cx.new(|cx| MediaWidget::new_with_block(reference, block, cx)));
     cx.update(|cx| {
@@ -679,7 +687,7 @@ async fn explain_dispatches_gallery_analyze_for_scene(cx: &mut TestAppContext) {
     assert_eq!(calls[0].0, hkask_media::wire::MEDIA_SERVER);
     assert_eq!(
         calls[0].1, "gallery_analyze",
-        "omc:Scene dispatches gallery_analyze"
+        "Scene dispatches gallery_analyze"
     );
     assert_eq!(calls[0].2, serde_json::json!({ "mode": "new" }));
 }
@@ -708,7 +716,11 @@ async fn explain_gallery_analyze_selection_validates_image_indices(cx: &mut Test
         });
         hkask_tool_invoker::set_tool_invoker(Some(mock.clone()));
 
-        let mut block = block_with_provenance("omc:Scene", "gallery_analyze", "scene");
+        let mut block = block_with_provenance(
+            hkask_bridge_ontology::omc::SCENE,
+            "gallery_analyze",
+            "scene",
+        );
         block.provenance.args = raw_args;
         let reference = block.to_media_ref().expect("resolves");
         let widget = cx.update(|cx| cx.new(|cx| MediaWidget::new_with_block(reference, block, cx)));
@@ -745,7 +757,11 @@ async fn gallery_recovery_reauthorizes_an_evicted_path_and_reloads(cx: &mut Test
     });
     hkask_tool_invoker::set_tool_invoker(Some(mock.clone()));
 
-    let mut block = block_with_provenance("omc:CreativeWork", "image_create_collage", "cat");
+    let mut block = block_with_provenance(
+        hkask_bridge_ontology::omc::CREATIVE_WORK,
+        "image_create_collage",
+        "cat",
+    );
     block.src = path.to_string_lossy().to_string();
     block.gallery_asset_id = Some("asset-evicted".to_string());
     let reference = block.to_media_ref().expect("resolves");
@@ -849,7 +865,11 @@ async fn explain_surfaces_error_when_no_invoker(cx: &mut TestAppContext) {
     let _restore = InvokerGuard;
     hkask_tool_invoker::set_tool_invoker(None);
 
-    let block = block_with_provenance("omc:CreativeWork", "image_create_collage", "a cat");
+    let block = block_with_provenance(
+        hkask_bridge_ontology::omc::CREATIVE_WORK,
+        "image_create_collage",
+        "a cat",
+    );
     let reference = block.to_media_ref().expect("resolves");
     let widget = cx.update(|cx| cx.new(|cx| MediaWidget::new_with_block(reference, block, cx)));
     cx.update(|cx| {
@@ -882,7 +902,11 @@ async fn explain_surfaces_error_on_tool_failure(cx: &mut TestAppContext) {
     });
     hkask_tool_invoker::set_tool_invoker(Some(mock));
 
-    let block = block_with_provenance("omc:CreativeWork", "image_create_collage", "a cat");
+    let block = block_with_provenance(
+        hkask_bridge_ontology::omc::CREATIVE_WORK,
+        "image_create_collage",
+        "a cat",
+    );
     let reference = block.to_media_ref().expect("resolves");
     let widget = cx.update(|cx| cx.new(|cx| MediaWidget::new_with_block(reference, block, cx)));
     cx.update(|cx| {

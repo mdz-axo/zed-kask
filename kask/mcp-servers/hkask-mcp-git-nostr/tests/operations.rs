@@ -1,5 +1,5 @@
 // test-pattern: shared-fixture
-// Reference: kask/docs/reference/test-harness-framework.md#pattern-register
+// Reference: kask/docs/reference/testing-protocol.md#pattern-register
 
 //! Real-Git integration tests for the managed operation lifecycle and the
 //! independent object-store backup/restore path. No network or live Nostr

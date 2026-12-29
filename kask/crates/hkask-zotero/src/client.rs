@@ -1190,6 +1190,7 @@ mod tests {
             "http://localhost.evil.com",
             "http://api.zotero.org",
             "ftp://127.0.0.1:8080",
+            "https://user:pass@api.zotero.org",
             "not-a-url",
         ] {
             let cfg = ZoteroConfig {
@@ -1220,6 +1221,7 @@ mod tests {
         for bad_local in [
             "http://169.254.169.254/latest/meta-data",
             "http://localhost.evil.com/api",
+            "http://user:pass@127.0.0.1:23119/api",
             "https://api.zotero.org",
             "file:///etc/passwd",
         ] {
@@ -1232,6 +1234,19 @@ mod tests {
                 "expected local_api_url {bad_local} rejected"
             );
         }
+
+        let credential_url = ZoteroConfig {
+            web_api_url: "https://user:pass@api.zotero.org".to_string(),
+            ..ZoteroConfig::default()
+        };
+        let error = credential_url
+            .validate()
+            .expect_err("embedded credentials must be refused")
+            .to_string();
+        assert!(
+            !error.contains("user:pass"),
+            "error leaked URL credentials: {error}"
+        );
     }
 
     #[test]

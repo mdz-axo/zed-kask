@@ -1,5 +1,5 @@
 // test-pattern: cross-seam-contract
-// Reference: kask/docs/reference/test-harness-framework.md#pattern-register
+// Reference: kask/docs/reference/testing-protocol.md#pattern-register
 
 //! Cross-seam board test over the real kanban tool methods and an in-memory
 //! SqliteDriver. The adapter forwards tool requests; it models no kanban state.

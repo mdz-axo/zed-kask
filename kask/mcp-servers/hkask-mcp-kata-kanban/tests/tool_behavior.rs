@@ -1,5 +1,5 @@
 // test-pattern: mcp-contract-case
-// Reference: kask/docs/reference/test-harness-framework.md#pattern-register
+// Reference: kask/docs/reference/testing-protocol.md#pattern-register
 
 //! Public-seam `Parameters<T>` contract tests for `hkask-mcp-kata-kanban`
 //! covering NIP-100 export/import (`K1`, `K2`), task assign/unassign/reopen

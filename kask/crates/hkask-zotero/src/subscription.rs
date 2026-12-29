@@ -1,4 +1,4 @@
-//! Persisted `ZoteroSubscription` store (`{artifacts_dir}/zotero-mcp/subscriptions.json`).
+//! Persisted `ZoteroSubscription` store (`{data_dir}/mcp/zotero/subscriptions.json`).
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -38,9 +38,12 @@ pub struct SubscriptionStore {
 }
 
 impl SubscriptionStore {
-    pub fn under_artifacts(artifacts_dir: &Path) -> Self {
+    pub fn under_data_dir(data_dir: &Path) -> Self {
         Self {
-            path: artifacts_dir.join("zotero-mcp").join("subscriptions.json"),
+            path: data_dir
+                .join("mcp")
+                .join("zotero")
+                .join("subscriptions.json"),
             write_lock: Arc::new(Mutex::new(())),
         }
     }
@@ -163,7 +166,7 @@ mod tests {
     #[test]
     fn subscription_store_roundtrips_and_partitions_cursors() {
         let dir = tempfile::tempdir().unwrap();
-        let store = SubscriptionStore::under_artifacts(dir.path());
+        let store = SubscriptionStore::under_data_dir(dir.path());
         let sub = ZoteroSubscription {
             subscription_id: "dist-sys".to_string(),
             target: LibraryTarget::User {
@@ -232,7 +235,7 @@ mod tests {
     #[test]
     fn subscription_store_atomic_writes_leave_no_temp_files_under_concurrency() {
         let dir = tempfile::tempdir().unwrap();
-        let store = SubscriptionStore::under_artifacts(dir.path());
+        let store = SubscriptionStore::under_data_dir(dir.path());
         let mut handles = Vec::new();
         for i in 0..8 {
             let s = store.clone();

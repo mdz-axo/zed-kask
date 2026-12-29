@@ -1,5 +1,5 @@
 // test-pattern: shared-fixture
-// Reference: kask/docs/reference/test-harness-framework.md#pattern-register
+// Reference: kask/docs/reference/testing-protocol.md#pattern-register
 
 //! Shared test fixture for the Git-Nostr integration suites.
 //!

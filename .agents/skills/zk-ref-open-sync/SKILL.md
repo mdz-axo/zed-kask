@@ -125,8 +125,12 @@ re-enter per the gate — never silently bypass a failed tool.
    - `{artifacts_dir}/corpus-mcp/run-records/zk-ref-open-2026-10-05/calibration-spec-zkref-open.json`
    - `{artifacts_dir}/zk-reference-open/ACQUISITIONS.tsv`
 2. Scan codebase reference-model surfaces for additions, edits, and removals:
-   - `kask/docs/research/*reference-models*.md` (compare SHA-256 against
-     `{artifacts_dir}/zk-reference-open/sources/` to catch silent edits)
+   - `kask/docs/research/*reference-model*.md` (the singular pattern matches
+     both `*-reference-model.md` and `*-reference-models.md`; the former
+     plural-only glob missed 8 accepted singular-named sources. Compare
+     SHA-256 against `{artifacts_dir}/zk-reference-open/sources/` to catch
+     silent edits, and reconcile the result against the active manifest's
+     `accepted_sources`, which remains authoritative.)
    - `.agents/skills/*/SKILL.md` (`Reference-models` / `Anchors` sections)
    - `DIVERGENCE.md` (new or retired D-seams naming design-authority docs)
    - `kask/crates/hkask-bridge-ontology/src/derived.rs` (new or updated
