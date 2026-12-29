@@ -1,2 +1,3 @@
 CLASS=omega could not prove the goal
-DECL=a := ↑limit
+DECL=c := ↑(countDone (taskVerifyBuggy ts id))
+DECL=c := ↑(countDone (taskMoveBuggy ts id))
