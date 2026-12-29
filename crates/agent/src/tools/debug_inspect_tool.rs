@@ -798,7 +798,7 @@ fn detect_missing_symbols(
         let note = if is_historic_snapshot {
             "All inspected variable scopes in this historic snapshot have zero cached variables (historic snapshots only retain UI-expanded scopes)."
         } else {
-            "All inspected variable scopes (excluding Registers) returned zero variables (debug symbols may be line-tables-only, stripped, or optimized out)."
+            "All inspected variable scopes (excluding Registers) returned zero variables (debug symbols may be limited/line-tables-only, stripped, or optimized out; for Rust tests in this workspace, pass `--profile dbg` for full DWARF locals)."
         };
         return (true, Some(note.to_string()));
     }

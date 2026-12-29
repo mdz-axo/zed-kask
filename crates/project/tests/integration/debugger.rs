@@ -908,11 +908,44 @@ mod hover {
             .await;
         assert!(bad_snapshot.is_err());
 
-        // Terminated session must refuse live inspection.
+        // `SessionStepKind::Continue` must call `continue_program` (single_thread: None) even when
+        // `supports_single_thread_execution_requests` is absent, and `wait_for_stop_or_exit` must
+        // resolve to `Exited` when the adapter emits `Events::Terminated`.
+        let continue_seen = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let continue_seen_handler = continue_seen.clone();
+        client.on_request::<dap::requests::Continue, _>(move |_, args| {
+            assert_eq!(args.thread_id, 7);
+            assert_eq!(args.single_thread, None);
+            continue_seen_handler.store(true, Ordering::SeqCst);
+            Ok(dap::ContinueResponse {
+                all_threads_continued: Some(true),
+            })
+        });
+        let wait_task = session.update(cx, |session, cx| {
+            let wait = session.wait_for_stop_or_exit(std::time::Duration::from_secs(5), cx);
+            session.control_step(
+                project::debugger::session::SessionStepKind::Continue,
+                project::debugger::session::ThreadId(7),
+                cx,
+            );
+            wait
+        });
+        cx.run_until_parked();
+        assert!(
+            continue_seen.load(Ordering::SeqCst),
+            "Continue must send DAP Continue even without single-thread capability"
+        );
+
         client
             .fake_event(dap::messages::Events::Terminated(None))
             .await;
         cx.run_until_parked();
+        assert_eq!(
+            wait_task.await,
+            project::debugger::session::StopWaitOutcome::Exited
+        );
+
+        // Terminated session must refuse live inspection.
         let terminated_threads = session
             .update(cx, |session, cx| session.inspect_threads(None, cx))
             .await;

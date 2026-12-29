@@ -3270,7 +3270,7 @@ impl Session {
         cx: &mut Context<Self>,
     ) {
         match kind {
-            SessionStepKind::Continue => self.continue_thread(thread_id, cx),
+            SessionStepKind::Continue => self.continue_program(thread_id, cx),
             SessionStepKind::StepOver => self.step_over(thread_id, SteppingGranularity::Line, cx),
             SessionStepKind::StepIn => self.step_in(thread_id, SteppingGranularity::Line, cx),
             SessionStepKind::StepOut => self.step_out(thread_id, SteppingGranularity::Line, cx),
