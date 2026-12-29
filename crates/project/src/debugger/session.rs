@@ -3261,6 +3261,115 @@ impl Session {
             .collect();
         (events, next_token)
     }
+
+    /// Execute a bounded stepping/continuation/pause action without exposing raw `dap` types.
+    pub fn control_step(
+        &mut self,
+        kind: SessionStepKind,
+        thread_id: ThreadId,
+        cx: &mut Context<Self>,
+    ) {
+        match kind {
+            SessionStepKind::Continue => self.continue_thread(thread_id, cx),
+            SessionStepKind::StepOver => self.step_over(thread_id, SteppingGranularity::Line, cx),
+            SessionStepKind::StepIn => self.step_in(thread_id, SteppingGranularity::Line, cx),
+            SessionStepKind::StepOut => self.step_out(thread_id, SteppingGranularity::Line, cx),
+            SessionStepKind::Pause => self.pause_thread(thread_id, cx),
+        }
+    }
+
+    /// Wait up to `timeout` for this session to reach a stopped state or shut down.
+    pub fn wait_for_stop_or_exit(
+        &self,
+        timeout: std::time::Duration,
+        cx: &mut Context<Self>,
+    ) -> Task<StopWaitOutcome> {
+        if self.is_session_terminated {
+            return Task::ready(StopWaitOutcome::Exited);
+        }
+        let (tx, mut rx) = mpsc::unbounded::<StopWaitOutcome>();
+        let tx_stop = tx.clone();
+        let stop_sub = cx.subscribe_self(move |_session, event: &SessionEvent, _cx| {
+            if let SessionEvent::Stopped(thread_id) = event {
+                let _ = tx_stop.unbounded_send(StopWaitOutcome::Stopped {
+                    thread_id: thread_id.map(|id| id.0),
+                });
+            }
+        });
+        let shutdown_sub = cx.subscribe_self(move |_session, event: &SessionStateEvent, _cx| {
+            if matches!(event, SessionStateEvent::Shutdown(_)) {
+                let _ = tx.unbounded_send(StopWaitOutcome::Exited);
+            }
+        });
+        let timer = cx.background_executor().timer(timeout);
+        cx.spawn(async move |_this, _cx| {
+            let outcome = futures::select! {
+                event = rx.next().fuse() => event.unwrap_or(StopWaitOutcome::Exited),
+                _ = timer.fuse() => StopWaitOutcome::TimedOut,
+            };
+            drop(stop_sub);
+            drop(shutdown_sub);
+            outcome
+        })
+    }
+
+    /// List available exception breakpoint filters and their enabled state.
+    pub fn inspect_exception_breakpoints(&self) -> Vec<InspectedExceptionBreakpoint> {
+        self.exception_breakpoints
+            .values()
+            .map(|(filter, enabled)| InspectedExceptionBreakpoint {
+                filter: filter.filter.clone(),
+                label: filter.label.clone(),
+                enabled: *enabled,
+            })
+            .collect()
+    }
+
+    /// Enable or disable a named exception breakpoint filter on this session.
+    pub fn set_exception_breakpoint_enabled(
+        &mut self,
+        filter_id: &str,
+        enabled: bool,
+        cx: &mut Context<Self>,
+    ) -> Result<()> {
+        let Some((_, is_enabled)) = self.exception_breakpoints.get_mut(filter_id) else {
+            let available: Vec<&str> = self
+                .exception_breakpoints
+                .keys()
+                .map(String::as_str)
+                .collect();
+            anyhow::bail!(
+                "exception breakpoint filter {filter_id:?} not found (available: {available:?})"
+            );
+        };
+        if *is_enabled != enabled {
+            self.toggle_exception_breakpoint(filter_id, cx);
+        }
+        Ok(())
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SessionStepKind {
+    Continue,
+    StepOver,
+    StepIn,
+    StepOut,
+    Pause,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StopWaitOutcome {
+    Stopped { thread_id: Option<i64> },
+    Exited,
+    TimedOut,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct InspectedExceptionBreakpoint {
+    pub filter: String,
+    pub label: String,
+    pub enabled: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

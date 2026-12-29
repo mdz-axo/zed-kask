@@ -778,7 +778,13 @@ fn detect_missing_symbols(
     let all_frames_missing_source = frames
         .iter()
         .all(|frame| frame.source_path.is_none() && frame.line == 0);
-    let all_scopes_empty = scopes.iter().all(|scope| scope.variables.is_empty());
+    let non_register_scopes: Vec<&ScopeSummary> = scopes
+        .iter()
+        .filter(|scope| !scope.name.eq_ignore_ascii_case("registers"))
+        .collect();
+    let all_variable_scopes_empty = non_register_scopes
+        .iter()
+        .all(|scope| scope.variables.is_empty());
     if all_frames_missing_source {
         return (
             true,
@@ -788,11 +794,11 @@ fn detect_missing_symbols(
             ),
         );
     }
-    if !scopes.is_empty() && all_scopes_empty {
+    if !non_register_scopes.is_empty() && all_variable_scopes_empty {
         let note = if is_historic_snapshot {
-            "All inspected scopes in this historic snapshot have zero cached variables (historic snapshots only retain UI-expanded scopes)."
+            "All inspected variable scopes in this historic snapshot have zero cached variables (historic snapshots only retain UI-expanded scopes)."
         } else {
-            "All inspected scopes returned zero variables (debug symbols may be stripped or optimized out)."
+            "All inspected variable scopes (excluding Registers) returned zero variables (debug symbols may be line-tables-only, stripped, or optimized out)."
         };
         return (true, Some(note.to_string()));
     }
@@ -989,6 +995,28 @@ mod tests {
         let (unavailable, note) = detect_missing_symbols(&good_frames, &populated_scopes, false);
         assert!(!unavailable);
         assert!(note.is_none());
+
+        // CodeLLDB populates `Registers` even when `Local` is empty (e.g., line-tables-only).
+        let registers_only_scopes = vec![
+            ScopeSummary {
+                name: "Local".to_string(),
+                variables: Vec::new(),
+                truncated: false,
+            },
+            ScopeSummary {
+                name: "Registers".to_string(),
+                variables: vec![VariableNameEntry {
+                    name: "General Purpose Registers".to_string(),
+                    type_name: None,
+                    has_children: true,
+                }],
+                truncated: false,
+            },
+        ];
+        let (unavailable, note) =
+            detect_missing_symbols(&good_frames, &registers_only_scopes, false);
+        assert!(unavailable);
+        assert!(note.unwrap().contains("line-tables-only"));
     }
 
     #[test]

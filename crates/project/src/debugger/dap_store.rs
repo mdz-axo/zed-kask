@@ -93,6 +93,24 @@ pub struct PersistedAdapterOptions {
     pub exception_breakpoints: BTreeMap<String, PersistedExceptionBreakpoint>,
 }
 
+#[derive(Clone, Debug)]
+pub struct HeadlessCargoTest {
+    pub package: Option<String>,
+    pub test_name: String,
+    pub extra_args: Vec<String>,
+}
+
+#[derive(Clone, Debug)]
+pub struct HeadlessLaunchRequest {
+    pub adapter: String,
+    pub label: Option<String>,
+    pub program: Option<String>,
+    pub args: Vec<String>,
+    pub cwd: Option<PathBuf>,
+    pub env: HashMap<String, String>,
+    pub cargo_test: Option<HeadlessCargoTest>,
+}
+
 impl DapStore {
     pub fn init_locators(cx: &mut App) {
         static ADD_LOCATORS: Once = Once::new();
@@ -566,6 +584,153 @@ impl DapStore {
         cx: &mut Context<Self>,
     ) -> Task<Result<()>> {
         self.remove_session(session_id, SessionEndReason::StopRequested, cx)
+    }
+
+    pub fn shutdown_session_by_u32(
+        &mut self,
+        session_id: u32,
+        cx: &mut Context<Self>,
+    ) -> Task<Result<()>> {
+        self.shutdown_session(SessionId(session_id), cx)
+    }
+
+    /// Headlessly launch a debug session without `debugger_ui` or `RunInTerminal`.
+    /// Injects adapter-specific internal-console settings so stdio flows to DAP `OutputEvent`s.
+    pub fn launch_headless(
+        &mut self,
+        request: HeadlessLaunchRequest,
+        worktree: Entity<Worktree>,
+        cx: &mut Context<Self>,
+    ) -> Task<Result<u32>> {
+        let adapter_name = DebugAdapterName(request.adapter.clone().into());
+        let Some(adapter) = DapRegistry::global(cx).adapter(&adapter_name) else {
+            return Task::ready(Err(anyhow!(
+                "unknown debug adapter {:?} (built-ins: CodeLLDB, GDB, Debugpy, Delve, JavaScript)",
+                request.adapter
+            )));
+        };
+        let quirks = SessionQuirks {
+            compact: adapter.compact_child_session(),
+            prefer_thread_name: adapter.prefer_thread_name(),
+            ..Default::default()
+        };
+        let worktree_root = worktree.read(cx).abs_path().to_path_buf();
+        let cwd = request.cwd.clone().unwrap_or(worktree_root);
+        let label: SharedString = request
+            .label
+            .clone()
+            .unwrap_or_else(|| format!("agent:{}", request.adapter))
+            .into();
+
+        let session = self.new_session(
+            Some(label.clone()),
+            adapter_name.clone(),
+            SharedTaskContext::default(),
+            None,
+            quirks,
+            cx,
+        );
+        let session_id = session.read(cx).session_id();
+
+        cx.spawn(async move |this, cx| {
+            let resolved_launch: Result<(String, Vec<String>, PathBuf, HashMap<String, String>)> =
+                async {
+                    if let Some(cargo_test) = request.cargo_test {
+                        let mut cargo_args = vec!["test".to_string(), "--no-run".to_string()];
+                        if let Some(pkg) = cargo_test.package {
+                            cargo_args.push("-p".to_string());
+                            cargo_args.push(pkg);
+                        }
+                        cargo_args.extend(cargo_test.extra_args);
+                        if !cargo_test.test_name.is_empty() {
+                            cargo_args.push("--".to_string());
+                            cargo_args.push(cargo_test.test_name);
+                        }
+                        let build_cmd = SpawnInTerminal {
+                            label: label.to_string(),
+                            command: Some("cargo".to_string()),
+                            args: cargo_args,
+                            cwd: Some(cwd.clone()),
+                            env: request.env.clone(),
+                            ..Default::default()
+                        };
+                        let debug_req = this
+                            .update(cx, |dap_store, cx| {
+                                dap_store.run_debug_locator("rust-cargo-locator", build_cmd, cx)
+                            })?
+                            .await?;
+                        match debug_req {
+                            DebugRequest::Launch(launch) => Ok((
+                                launch.program,
+                                launch.args,
+                                launch.cwd.unwrap_or(cwd),
+                                launch.env.into_iter().collect(),
+                            )),
+                            DebugRequest::Attach(_) => {
+                                anyhow::bail!("CargoLocator returned attach instead of launch")
+                            }
+                        }
+                    } else {
+                        let program = request.program.ok_or_else(|| {
+                            anyhow!("launch requires either `cargo_test` or `program`")
+                        })?;
+                        Ok((program, request.args, cwd, request.env))
+                    }
+                }
+                .await;
+
+            let (program, args, resolved_cwd, env) = match resolved_launch {
+                Ok(v) => v,
+                Err(err) => {
+                    let _ = this.update(cx, |dap_store, cx| {
+                        dap_store.shutdown_session(session_id, cx)
+                    });
+                    return Err(err);
+                }
+            };
+
+            let mut config = serde_json::json!({
+                "request": "launch",
+                "program": program,
+                "args": args,
+                "cwd": resolved_cwd.to_string_lossy().to_string(),
+            });
+            if !env.is_empty() {
+                config["env"] = serde_json::to_value(&env)?;
+            }
+            // Route debuggee stdio to DAP OutputEvents instead of triggering UI-only RunInTerminal.
+            match adapter_name.0.as_ref() {
+                "CodeLLDB" => {
+                    config["terminal"] = serde_json::Value::String("console".to_string());
+                    config["sourceLanguages"] = serde_json::json!(["rust"]);
+                }
+                "Debugpy" | "JavaScript" | "Delve" => {
+                    config["console"] = serde_json::Value::String("internalConsole".to_string());
+                }
+                _ => {}
+            }
+
+            let definition = DebugTaskDefinition {
+                adapter: adapter_name,
+                label,
+                config,
+                tcp_connection: None,
+            };
+
+            let boot_res = this
+                .update(cx, |dap_store, cx| {
+                    dap_store.boot_session(session.clone(), definition, worktree, cx)
+                })?
+                .await;
+            if let Err(err) = boot_res {
+                let _ = this.update(cx, |dap_store, cx| {
+                    dap_store.shutdown_session(session_id, cx)
+                });
+                return Err(err);
+            }
+
+            Ok(session_id.0)
+        })
     }
 
     fn remove_session(

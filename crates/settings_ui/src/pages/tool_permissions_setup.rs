@@ -105,6 +105,18 @@ const TOOLS: &[ToolInfo] = &[
         description: "Read-only inspection of active Zed debug sessions (sessions, stack frames, variable names/values, and filtered output)",
         regex_explanation: "Patterns are matched against the inspection target, such as sessions, summary:session:1, values:session:1, or output:session:1.",
     },
+    ToolInfo {
+        id: "debug_breakpoints",
+        name: "Debug Breakpoints",
+        description: "Manage agent-owned breakpoints, logpoints, and per-session exception filters in Zed's debugger",
+        regex_explanation: "Patterns are matched against the breakpoint action and target, such as set:src/main.rs:42, clear:all_agent, or exception:session:1:rust_panic.",
+    },
+    ToolInfo {
+        id: "debug_session",
+        name: "Debug Session",
+        description: "Launch, step, pause, and terminate Zed debugger sessions headlessly",
+        regex_explanation: "Patterns are matched against the session action and target, such as launch:CodeLLDB:cargo test my_test, continue:session:1, or terminate:session:1.",
+    },
 ];
 
 pub(crate) struct ToolInfo {

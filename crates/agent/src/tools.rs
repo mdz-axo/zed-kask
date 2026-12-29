@@ -5,7 +5,9 @@ mod copy_path_tool;
 mod create_directory_tool;
 mod create_thread_tool;
 mod curator_tools;
+mod debug_breakpoints_tool;
 mod debug_inspect_tool;
+mod debug_session_tool;
 pub(crate) mod delegation_approval;
 mod delete_path_tool;
 mod diagnostics_tool;
@@ -250,7 +252,9 @@ pub use copy_path_tool::*;
 pub use create_directory_tool::*;
 pub use create_thread_tool::*;
 pub use curator_tools::*;
+pub use debug_breakpoints_tool::*;
 pub use debug_inspect_tool::*;
+pub use debug_session_tool::*;
 pub use delegation_approval::*;
 pub use delete_path_tool::*;
 pub use diagnostics_tool::*;
@@ -393,7 +397,9 @@ tools! {
     CuratorClearAlgedonicLogTool,
     CuratorDirectiveTool,
     CuratorStatusTool,
+    DebugBreakpointsTool,
     DebugInspectTool,
+    DebugSessionTool,
     DeletePathTool,
     DiagnosticsTool,
     EditFileTool,
