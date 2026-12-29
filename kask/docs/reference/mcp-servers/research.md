@@ -1,7 +1,7 @@
 ---
 title: "Research MCP Server Reference"
 audience: [developers, architects, agents]
-last_updated: 2026-12-14
+last_updated: 2026-12-29
 version: "0.40.4"
 status: "Active"
 domain: "Inference"
@@ -12,7 +12,7 @@ mds_categories: [domain, composition, lifecycle]
 
 **Crate:** `kask/mcp-servers/hkask-mcp-research`
 **Tools:** 11 — 4 web tools (`web_ping`, `web_search`, `web_find_similar`, `web_extract`), 2 evidence tools (`cite_sources`, `evaluate_evidence`), and 5 research-run/paper tools (`begin_research_run`, `get_research_run`, `finish_research_run`, `annotate_research_run`, `resolve_paper`). (2026-09-03 consolidation: `web_recommend_provider` folded into `web_search` — set `intent` and the tool scores the configured providers, picks the top recommendation, and surfaces the ranking in `provider_recommendations`. 2026-11-12: the 15 `rss_` feed tools were removed by operator decision — see [Feed tools removed](#feed-tools-removed-2026-11-12); `web_browse` was removed the same day — see [web_browse removed](#web_browse-removed-2026-11-12).)
-**Auto-start:** Yes with the default built-in set. Free providers work without provider credentials; encrypted research-run persistence requires `HKASK_DB_PASSPHRASE` (`kask/crates/kask_bridge/src/settings.rs:185-196@KaskMcpSettings`; `kask/crates/kask_bridge/src/mcp_servers/catalog.rs:197-259@BUILT_IN_MCP_SERVERS`).
+**Auto-start:** Yes with the default built-in set. Free providers work without provider credentials; encrypted research-run persistence requires `HKASK_DB_PASSPHRASE` (`kask/crates/kask_bridge/src/settings.rs:185-196@KaskMcpSettings`; `kask/crates/kask_bridge/src/mcp_servers/catalog.rs:205-268@BUILT_IN_MCP_SERVERS`).
 
 The research server is the web-research surface: a provider pool
 (Exa/Tavily/Brave/SerpAPI plus free Semantic Scholar/arXiv/OpenAlex/RawFetch)
@@ -648,10 +648,18 @@ Three changes from the zk-reference retrieval sweep's lessons:
   response (~1KB of repeated context per call) to `web_ping`; web_search
   keeps the per-call `provider_recommendations` audit — of tool-selected
   picks on every selection path since 2026-10-09, of intent-driven picks
-  before that. The Semantic Scholar provider retries 429s with 1s/2s backoff
-  (two retries; a persistent 429 surfaces with the attempt count), and
-  the compound-provider timeout is 20s (raised from 10s — SerpAPI
-  consistently exceeded the old bound and never participated).
+  before that. The Semantic Scholar provider retries 429s with jittered
+  linear backoff, honors an integer `Retry-After` capped at 10 seconds, and
+  surfaces a persistent 429 with the attempt count
+  (`kask/mcp-servers/hkask-mcp-research/src/research/providers.rs:33-47`).
+  The compound-provider timeout is 20s (raised from 10s — SerpAPI
+  consistently exceeded the old bound and never participated). Provider
+  circuit breakers admit one half-open probe after cooldown and skip
+  concurrent callers until that probe resolves
+  (`kask/mcp-servers/hkask-mcp-research/src/research/breaker.rs:122-157`).
+  RawFetch permits six concurrent extractions with a five-second admission
+  bound, returning `ProviderUnavailable` instead of queueing without limit
+  (`kask/mcp-servers/hkask-mcp-research/src/research/providers/raw_fetch.rs:462-490`).
 - That move was incomplete until 2026-11-12: each entry of
   `provider_recommendations` still repeated the same static fields
   (`cost_per_call_usd`, `latency_tier`, `strengths`, `weaknesses`,

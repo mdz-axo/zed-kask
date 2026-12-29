@@ -1,7 +1,7 @@
 ---
 title: "Experimentation MCP Server Reference"
 audience: [developers, architects, agents]
-last_updated: 2026-12-11
+last_updated: 2026-12-29
 version: "0.46.0"
 status: "Active"
 domain: "Composition"
@@ -11,7 +11,7 @@ mds_categories: [domain, composition, lifecycle, trust]
 # Experimentation MCP Server Reference
 
 **Crate:** `kask/mcp-servers/hkask-mcp-experimentation`
-**Auto-start:** Yes by default with the full built-in set; `kask.mcp.load_default=false` disables the fleet and `kask.mcp.overrides.experimentation=false` disables this server (server id `experimentation`, `kask/crates/kask_bridge/src/mcp_servers/catalog.rs:334-365@BUILT_IN_MCP_SERVERS`).
+**Auto-start:** Yes by default with the full built-in set; `kask.mcp.load_default=false` disables the fleet and `kask.mcp.overrides.experimentation=false` disables this server (server id `experimentation`, `kask/crates/kask_bridge/src/mcp_servers/catalog.rs:348-380@BUILT_IN_MCP_SERVERS`).
 
 The experimentation server is the **experiment registry** for the sharded
 experimentation program (the repair plan §P8, extended by the

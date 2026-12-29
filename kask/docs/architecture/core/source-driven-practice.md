@@ -1,7 +1,7 @@
 ---
 title: "Pragmatic Source-Driven Development — Two-Stratum Authority Contract"
 audience: [architects, developers, agents, operators]
-last_updated: 2026-12-25
+last_updated: 2026-12-29
 version: "0.1.0"
 status: "Active"
 domain: "Cross-cutting"
@@ -15,8 +15,12 @@ mds_categories: [domain, trust, curation]
 > infrastructure (`zk-ref-open`, `onto_anchor`, `check-code-docs-citations.sh`,
 > `zk-ref-open-sync`), choke-point wiring (`program-manager`, `idiomatic-rust`,
 > `code-review`), and local `zk-ref-open` indexing of the companion research
-> commentary (`run_id: 69b1dab7...`, locally materialized; GitHub release upload
-> deferred) are **IS** (live, verified).
+> commentary (sealed run
+> `e433e6fc6a82ab76303ea318b40145649bc54573a5796238f850e1ec747426b6`,
+> 311,873 passages, sealed, materialized, and published to GitHub Releases
+> remains unverified) are **IS** for the local tree. Publication is checked
+> separately with `kask/scripts/audit/verify-published-bundle.sh`, never
+> inferred from the registry entry (`kask/registry/zk-ref-open/bundle.json:5-24`).
 >
 > **Reference-model grounding.** See
 > [`source-driven-development-reference-models.md`](../../research/source-driven-development-reference-models.md)

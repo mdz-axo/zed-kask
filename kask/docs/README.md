@@ -1,7 +1,7 @@
 ---
 title: "zed-kask Documentation"
 audience: [developers, architects, agents, operators]
-last_updated: 2026-12-28
+last_updated: 2026-12-29
 version: "3.1.4"
 status: "Active"
 domain: "Cross-cutting"
@@ -31,18 +31,19 @@ mds_categories: [domain, composition, trust, lifecycle, curation]
 
 | Surface | Current inventory | Authority |
 | --- | ---: | --- |
-| Documentation corpus | **70 files: 69 Markdown + 1 YAML** | `find kask/docs -type f` |
+| Documentation corpus | **73 files: 72 Markdown + 1 YAML** | `find kask/docs -type f` |
 | MCP fleet | **13 workspace servers / 279 tools + external Ardia** | `kask/scripts/build/mcp-servers.txt`; `BUILT_IN_MCP_SERVERS`; `mcp-servers-external.txt`; `tool_surface_pin!` |
 | Embedded browser | **Ardia host + external `ardia mcp`** | `crates/zed_ardia_host/src/lib.rs`; `crates/zed/src/zed/app_menus.rs:61`; `crates/zed/src/zed.rs:418-423,618-636`; `kask/crates/kask_bridge/src/settings.rs:205-213` |
 | Skills | **73 skills / 9 core** | `.agents/skills/*/SKILL.md`; `crates/agent_skills/build.rs` |
-| Prompt templates | **258 `.j2` / 65 namespaces** | `kask/registry/templates/` |
+| Prompt templates | **255 `.j2` / 65 namespaces** | `kask/registry/templates/` |
 | Diataxis sets | **12 artifacts / 8 sets** | [Diataxis map](#diataxis-map) |
-| Diagram records | **81 current records / 81 unique IDs** | [`DIAGRAMS_INDEX.md`](DIAGRAMS_INDEX.md) |
+| Diagram records | **86 current records / 86 unique IDs** | [`DIAGRAMS_INDEX.md`](DIAGRAMS_INDEX.md) |
 | Loop register | **21 current records (20 live + L20 retired); 4 historical-only IDs** | [`loop-register.md`](loop-register.md) |
 | Derived ontology registry | **335 derived concepts on `HEAD`** | `kask/crates/hkask-bridge-ontology/src/derived.rs` (335 top-level `DerivedConcept` entries) |
-| D-seam register | **D1–D147: 98 active + 15 removal; 34 retired** | [`DIVERGENCE.md`](../../DIVERGENCE.md); `check-d-seam-audit-ledger.sh` |
+| D-seam register | **D1–D148 (97 active + 14 removal records + 3 RETIRED marker rows = 114 live rows; 34 retired numbers; 50 banned upstream crates)** | [`DIVERGENCE.md`](../../DIVERGENCE.md); `check-d-seam-audit-ledger.sh`; `check-banned-crates.sh` |
+| `zk-ref-open` alignment | **Sealed run `e433e6fc…` / 311,873 passages (0 post-seal source deltas)** | [`kask/registry/zk-ref-open/bundle.json`](../../kask/registry/zk-ref-open/bundle.json); `accepted_sources` raw-hash census |
 
-**Corpus size (measured 2026-12-28):** 79 files total under `find kask/docs -type f | wc -l` — 78 Markdown documents plus the live [`architecture/principle-constraints.yaml`](architecture/principle-constraints.yaml) inventory, under the fewer-than-80 cap (working target 70).
+**Corpus size (measured 2026-12-29):** 73 files total under `find kask/docs -type f | wc -l` — 72 Markdown documents plus the live [`architecture/principle-constraints.yaml`](architecture/principle-constraints.yaml) inventory, under the fewer-than-80 cap (working target 70). Three operator-retained `Proposed` plans remain under `plans/`; active-document folds reduced the tree without deleting open work.
 `principle-constraints.yaml` is a live governance inventory consumed by
 `kask/scripts/check-principle-constraints.sh`, not a deletion candidate.
 Counts are current-state claims: re-run the named source or gate before
@@ -74,15 +75,14 @@ completed or stale plans are removed, with git history as the archive.
 | [`zed-host-architecture-plan.md`](architecture/zed-host-architecture-plan.md) | **Canonical architecture** — composition root, current crate inventory, 14-built-in load set (13 workspace packages plus external Ardia), and §15 private-inference/memory-privacy contract. |
 | [`standardized-artifact-storage.md`](architecture/standardized-artifact-storage.md) | **D28** — canonical path layout for persistent Kask databases (`data_dir`) and visible artifacts (`artifacts_dir`). |
 | [`memory-system-specification.md`](architecture/memory-system-specification.md) | Dual-lane `curator.db` + `curator-private.db`, INT8 vector schema, ingestion, recall, consolidation, decay, hygiene, and sovereignty. |
-| [`skills-and-composition.md`](architecture/skills-and-composition.md) | **Agent system and skill registry** — prompt surfaces, skill anatomy and injection, composition, the 73-skill registry, 258 templates, and compact-Curator verification. |
-| [`functional-interaction-spec.md`](architecture/functional-interaction-spec.md) | Functional interaction design record. The four-moves prompt implementation was retired on 2026-10-31; §9's user–Curator dyad levels remain live. |
+| [`skills-and-composition.md`](architecture/skills-and-composition.md) | **Agent system and skill registry** — prompt surfaces, skill anatomy and injection, composition, the 73-skill registry, 255 templates, and compact-Curator verification. |
+| [`core/co-research-environment.md`](architecture/core/co-research-environment.md) | **Thesis charter and functional interaction contract** — identity, anatomy, lineage, the collaboration test, and the user–Curator dyad levels folded from the former functional-interaction specification (§9; four-moves retired 2026-10-31). |
 | [`compaction-pipeline-spec.md`](architecture/compaction-pipeline-spec.md) | Three entry points and the always-succeed, deterministic-stage-first compaction contract. |
 | [`longitudinal-agent-harness-bindings.md`](architecture/longitudinal-agent-harness-bindings.md) | Runtime authority, memory legibility, and non-delegable human PI closure mapped to Adoption Bar Conditions 2, 3, and 6. |
 | [`repair-program.md`](architecture/repair-program.md) | Current repair register and open work; the former mixed plan was recomposed here. |
 | [`core/PRINCIPLES.md`](architecture/core/PRINCIPLES.md) | Architecture principles P1–P12. |
 | [`core/magna-carta.md`](architecture/core/magna-carta.md) | Four sovereignty principles and their `principle-constraints.yaml` enforcement ledger. |
 | [`core/magnifica-humanitas.md`](architecture/core/magnifica-humanitas.md) | Values charter grounding P1–P12 in human dignity. |
-| [`core/co-research-environment.md`](architecture/core/co-research-environment.md) | Thesis charter: identity, anatomy, lineage, and the collaboration test. |
 | [`core/source-driven-practice.md`](architecture/core/source-driven-practice.md) | Two-stratum pragmatic source-driven development contract (Stratum 1 reference models + Stratum 2 version-pinned APIs, conflict surfacing, retrieval safety). |
 | [`core/MDS.md`](architecture/core/MDS.md) | Five-category taxonomy, composition crates, and the 14-built-in registry (13 workspace packages plus external Ardia). |
 | [`DOCUMENTATION_STANDARDS.md`](architecture/DOCUMENTATION_STANDARDS.md) | Metadata, lifecycle, Mermaid alignment, citation, condensation, and writing standards. |
@@ -91,14 +91,14 @@ completed or stale plans are removed, with git history as the archive.
 
 | Document | Description |
 | --- | --- |
-| [`reference/testing-protocol.md`](reference/testing-protocol.md) | Expectation contracts, test layers, bounded proofs, WoN/rubric verification, and the almost.green CTest adapter. |
-| [`reference/test-harness-framework.md`](reference/test-harness-framework.md) | Shared test-harness framework, composition rules, scope/divergence coverage matrix, and validation evidence. |
+| [`reference/testing-protocol.md`](reference/testing-protocol.md) | Expectation contracts, test layers, bounded proofs, WoN/rubric verification, the almost.green CTest adapter, and the consolidated shared test-harness framework/composition rules. |
 | [dme-harness README](../crates/dme-harness/README.md) | Rust direct-model-edit instrument: probe, contrast, convert, GGUF edit, rank-one LoRA adapter, and summary modes; optional `dme-capture`; Lisp decision gates. Its process authority is the [`direct-model-edit` skill](../../.agents/skills/direct-model-edit/SKILL.md). |
 | [WoN protocol and schemas](../crates/hkask-won/schemas/README.md) | WoN v1 event kinds, work/assessment flow, rubric execution, signed DM return, settlement rows, and verification. |
 | [Rubric runtime data contracts](../../.agents/skills/elicit-rubric/data-contracts.md) | `elicit-rubric` authoring contracts mapped to the `hkask-rubric` runtime subset. |
-| [`reference/verification-ladder.md`](reference/verification-ladder.md) | Presence, liveness, truth, grounding, and binding rungs; provenance lattice; open gaps; magic-number audit. |
+| [`reference/verification-ladder.md`](reference/verification-ladder.md) | Presence, liveness, truth, grounding, and binding rungs; provenance lattice; open gaps; the Dunning lens as a hypothesis generator for independent verification; magic-number audit. |
 | [`reference/regulation-spans.md`](reference/regulation-spans.md) | Regulation tracing, persisted records, and actual MCP outcome paths. |
 | [`reference/agent-trap-history.md`](reference/agent-trap-history.md) | Retired `.rules` trap reference and the live keyring-respawn runbook. Consult on demand; it is not binding current guidance. |
+| Native Zed debugger tools | `debug_inspect`, `debug_breakpoints`, and `debug_session` over Zed's DAP stack (D148), with `diagnose`/`bug-hunt` skill integration and live CodeLLDB verification. |
 | [`reference/mcp-servers/README.md`](reference/mcp-servers/README.md) | **MCP registry — 13 servers, 279 tools**, common patterns, per-server pin sites, and the forecasting stack. |
 | [`reference/mcp-servers/corpus.md`](reference/mcp-servers/corpus.md) | Corpus server — process → output pipeline (20 tools). |
 | [`reference/mcp-servers/curator.md`](reference/mcp-servers/curator.md) | Curator server — sovereign memory, regulation readback, algedonic log (19 tools). |
@@ -112,32 +112,31 @@ completed or stale plans are removed, with git history as the archive.
 | [`reference/mcp-servers/research.md`](reference/mcp-servers/research.md) | Research server — retrieval, evidence scoring, run ledger, paper identity (11 tools). |
 | [`reference/mcp-servers/scenarios.md`](reference/mcp-servers/scenarios.md) | Scenarios server — Schwartz/Tetlock pipeline, equity forecasts, EQM, MCDA (28 tools). |
 | [`reference/mcp-servers/wallet.md`](reference/mcp-servers/wallet.md) | Wallet server — Cashu e-cash + Lightning NWC with native spend approval and WoN settlement (11 tools). |
+| [`reference/mcp-servers/zotero.md`](reference/mcp-servers/zotero.md) | Zotero server — Local/Web API v3 search, PDF annotations, citations, partitioned delta sync, and D10 `zk-ref-open` manifest publishing (6 tools). |
 | [`loop-register.md`](loop-register.md) | Current loop index plus historical audit evidence — 25 numbered IDs across the audit history, with 21 current detailed records (L20 retired) and L13/L18/L19/L22 retained only in the historical audit tables. |
 | [`reference/kask-settings.md`](reference/kask-settings.md) | Kask settings and environment reference. |
 | [`reference/lisp-eval-dialect.md`](reference/lisp-eval-dialect.md) | Sandboxed `lisp_eval` dialect and `form`/`env` contract. |
-| [`reference/ontology-bridge.md`](reference/ontology-bridge.md) | Published-vocabulary bridge, exact term resolver, and `onto_anchor` ladder. |
-| [`reference/native-ontologies.md`](reference/native-ontologies.md) | 89 pinned ontology source files, 335 derived concepts on `HEAD`, and ladder tiers. |
+| [`reference/ontology-bridge.md`](reference/ontology-bridge.md) | Published-vocabulary bridge, exact term resolver, `onto_anchor` ladder, native inventory, 89 pinned source files, and 335 derived concepts on `HEAD`. |
 | [`reference/upstream-rebase-process.md`](reference/upstream-rebase-process.md) | Upstream rebase process and removal principles for numbered D-seams. |
 
 ## Diagrams
 
 | Document | Description |
 | --- | --- |
-| [`DIAGRAMS_INDEX.md`](DIAGRAMS_INDEX.md) | Registry of 86 records / 86 unique IDs: 16 in the two consolidated diagram files and 70 inline. |
-| [`diagrams/architecture.md`](diagrams/architecture.md) | Cross-cutting architecture, ontology, credential, skill/MCP/Lisp, learning-loop, and MCP-dispatch diagrams. |
-| [`diagrams/ui-widgets.md`](diagrams/ui-widgets.md) | Native UI-widget structures plus task, move-controller, and goal-lifecycle state diagrams. |
+| [`DIAGRAMS_INDEX.md`](DIAGRAMS_INDEX.md) | Registry of 86 records / 86 unique IDs: 16 in `diagrams/architecture.md` and 70 inline. |
+| [`diagrams/architecture.md`](diagrams/architecture.md) | Consolidated cross-cutting architecture, ontology, credential, skill/MCP/Lisp, learning-loop, MCP-dispatch, UI-widget, task/move-controller, and goal-lifecycle diagrams. |
 
 ## Research
 
 | Document | Description |
 | --- | --- |
 | [`research/corpus-storage-reference-models.md`](research/corpus-storage-reference-models.md) | Reference models for corpus chunking, quantization, sealing, and storage classes across vector-search and embedded-DB literature. |
+| [`research/distributed-causal-network-reference-models.md`](research/distributed-causal-network-reference-models.md) | Lamport, Demers, Shapiro, Geiger, Olsson, Easley & Kleinberg commentary for distributed causal networks, Nostr web-of-trust listening, and cascade analysis; D10 `operator_owned`. |
 | [`research/d-seam-audit.md`](research/d-seam-audit.md) | Resumable per-seam worklist over the live `DIVERGENCE.md` surface; coverage checked by `kask/scripts/check-d-seam-audit-ledger.sh`. |
 | [`research/experimentation-reference-model.md`](research/experimentation-reference-model.md) | Vary-locally/select-centrally/retain-durably pattern, locked decisions, CNS map, and P8 execution records. |
 | [`research/goal-reference-models.md`](research/goal-reference-models.md) | Goal-system anchor models, schema-evolution contract, and boundary pins. |
 | [`research/logging-reference-models.md`](research/logging-reference-models.md) | Published logging/crash-evidence anchors, measured dump evidence, and the proposed targeted recomposition. |
 | [`research/kanban-board-reference-models.md`](research/kanban-board-reference-models.md) | Wekan, Planka, Kan, and Kanboard reference models; R1–R8 invariants and gaps. |
-| [`research/dunning-kruger-lens.md`](research/dunning-kruger-lens.md) | LOG-1-labeled abductive synthesis of metacognitive expertise asymmetry; hypothesis lens, not settled fact. |
 | [`research/sakanacode-loop-composition-reference-model.md`](research/sakanacode-loop-composition-reference-model.md) | Operator-elevated design authority for the agent-to-model loop recomposition. |
 | [`research/temporal-bitemporal-and-tbox-reference-models.md`](research/temporal-bitemporal-and-tbox-reference-models.md) | Temporal, bitemporal, and TBox-consistency models backing memory and ontology audit. |
 | [`research/source-driven-development-reference-models.md`](research/source-driven-development-reference-models.md) | Practitioner origin, homonym disambiguation, and four published engineering lineages behind pragmatic source-driven development. |
@@ -147,8 +146,7 @@ completed or stale plans are removed, with git history as the archive.
 | [`research/research-reference-model.md`](research/research-reference-model.md) | Quilted reference model for the Research MCP server (RRF search, 3-layer SSRF extraction, scholarly resolution, evidence ledger). |
 | [`research/scenarios-reference-model.md`](research/scenarios-reference-model.md) | Quilted reference model for the Scenarios MCP server (Schwartz/Chermack framing, MAIA bridge, Tetlock Bayesian trees, EQMs, MCDA). |
 | [`research/wallet-reference-model.md`](research/wallet-reference-model.md) | Quilted reference model for the Wallet MCP server (editor custody, native GPUI approval, Cashu NUTs, NWC, NIP-61 nutzaps, WoN settlement). |
-| [`research/rattle-logical-patterns.md`](research/rattle-logical-patterns.md) | Static source reconstruction and zed-kask reinterpretation of Rattle logical verification patterns (research record, not adoption). |
-| [`research/rattle-won-lean-rust-correspondence.md`](research/rattle-won-lean-rust-correspondence.md) | ACN/WoN agreed-outcome framing and bounded formal source-to-model correspondence lessons. |
+| [`research/rattle-logical-patterns.md`](research/rattle-logical-patterns.md) | Rattle logical verification patterns plus the consolidated ACN/WoN agreed-outcome framing and bounded Lean–Rust source-to-model correspondence lessons (research record, not adoption). |
 | [`.agents/skills/patterns/SKILL.md`](../../.agents/skills/patterns/SKILL.md) | `patterns` skill — eight-pattern set, PD gates, measurement tiers, and routing benchmark. |
 
 ## Diataxis map
@@ -176,8 +174,8 @@ design rationales live under `Design rationale`); one tutorial remains at
 | `kask_bridge` | folded | folded | [Reference](diataxis/kask_bridge/reference.md) | [Explanation](diataxis/kask_bridge/explanation.md) |
 | `media_panel` | — | — | [Reference](diataxis/media_panel/reference.md) | — |
 
-The 12 MCP server crates are documented cross-cuttingly in the
-[server registry](reference/mcp-servers/README.md), not duplicated as 12 more
+The 13 workspace MCP server crates are documented cross-cuttingly in the
+[server registry](reference/mcp-servers/README.md), not duplicated as 13 more
 Diataxis sets. The `kask/crates/` inventory has **30 top-level entries**: 29
 platform crates plus `wa-read`. Seven
 have retained crate-named sets above; `hkask-bridge-ontology` is covered by
@@ -190,21 +188,23 @@ seam register.
 
 ## Verification gate
 
-**Current pass:** full-tree realignment (Slice 1 `aaf7cc3dd9` + Slice 2 diagram & `diataxis/` grounding) and Phase 3.5 decoupled examination (`exemplar_passed: true`) completed on 2026-12-28; all 12 Phase 6 scripts re-run via `/tmp/doc-update-phase6-env.json` (`env_path`). Required checks:
+**Current pass:** full 73-file realignment on 2026-12-29 (72 Markdown + live `principle-constraints.yaml`, including 12 Diataxis artifacts). All 12 required scripts ran through a captured-exit runner; the final decoupled scope/exemplar re-check is recorded separately below. Required checks:
 
-- [x] `bash kask/scripts/check-docs-count-gate.sh` — Document count is 79 (78 Markdown + 1 live `principle-constraints.yaml`), under the fewer-than-80 cap (working target 70); measured 2026-12-28
-- [x] `bash kask/scripts/check-docs-frontmatter.sh` — 78 Markdown files carry the seven-field header, 0 violations (measured 2026-12-28)
-- [x] `bash kask/scripts/check-docs-citations.sh` — 0 rotted failures, 0 line-drift warnings across 76 docs (measured 2026-12-28)
-- [x] `bash kask/scripts/check-docs-citation-drift.sh` — 0 `@sym` mismatches across 76 docs (measured 2026-12-28)
-- [x] `bash kask/scripts/check-code-docs-citations.sh` — 0 rotted code→docs failures (measured 2026-12-28)
-- [x] `bash kask/scripts/check-diagram-registry-parity.sh` — 86 implementation fences (88 total − 2 conceptual) = 86 records = 86 index rows, IDs & dates aligned (measured 2026-12-28)
-- [x] `bash kask/scripts/check-diagram-git-churn.sh` — 86 diagrams checked, 0 stale, 0 missing paths (measured 2026-12-28)
-- [x] `bash kask/scripts/check-mcp-readme-counts.sh`, `check-mcp-servers.sh`, and `check-mcp-registration.sh` — 13 workspace servers, 0 failed (measured 2026-12-28)
-- [x] `bash kask/scripts/check-d-seam-audit-ledger.sh` — live seams reconciled, 0 failed (measured 2026-12-26)
-- [x] `bash kask/scripts/check-template-contracts.sh` — 0 flagged (measured 2026-12-26)
-- [x] relative-link, no-deleted-surfaces, and README portal-coverage sweeps — 0 broken links, 0 deleted-surface hits, 0 unlisted files (measured 2026-12-26)
-- [x] Phase 6 convergence — evaluated in `lisp_eval` via `env_path: "/tmp/doc-update-phase6-env.json"` (measured 2026-12-26)
-- [x] per-server `tool_surface_pin!` tests and full Rust validation (`bash kask/scripts/test`, `check-clippy.sh`, `cargo check -p zed`) — last run on 2026-12-24 (4958/4958 passed, rc 0); **not re-run** during the 2026-12-26 documentation realignment pass
+- [x] `bash kask/scripts/check-docs-count-gate.sh` — Document count is 73 (72 Markdown + 1 live `principle-constraints.yaml`), under the fewer-than-80 cap (working target 70); README measurement current
+- [x] `bash kask/scripts/check-docs-frontmatter.sh` — 72 Markdown files carry the seven-field header, 0 violations
+- [x] `bash kask/scripts/check-docs-citations.sh` — 1,791 resolved, 0 rotted failures, 0 line-drift warnings, 54 ambiguous-name warnings
+- [x] `bash kask/scripts/check-docs-citation-drift.sh` — 0 `@sym` mismatches, 0 shifted-region warnings, 0 orphaned continuation forms
+- [x] `bash kask/scripts/check-code-docs-citations.sh` — 191 resolved, 0 rotted code→docs failures, 3 historical-record warnings
+- [x] `bash kask/scripts/check-diagram-registry-parity.sh` — 86 implementation fences (88 total − 2 conceptual) = 86 records = 86 index rows, IDs & dates aligned
+- [x] `bash kask/scripts/check-diagram-git-churn.sh` — 86 diagrams checked, 0 stale, 0 missing paths
+- [x] `bash kask/scripts/check-mcp-readme-counts.sh`, `check-mcp-servers.sh`, and `check-mcp-registration.sh` — 13 workspace servers / 279 tools plus external Ardia, 0 failed
+- [x] `bash kask/scripts/check-d-seam-audit-ledger.sh` and its eight-case selftest — 114 rows = 97 active + 14 removal records + 3 RETIRED marker rows; 34 retired numbers; gate and selftest both rc 0
+- [x] `bash kask/scripts/check-template-contracts.sh` — 255 templates, 0 flagged; 6 have no contract
+- [x] relative-link, no-deleted-surfaces, and README portal-coverage sweeps — 0 broken links, 0 deleted-surface hits, 0 unlisted files
+- [x] `cargo test -p hkask-zotero` and `cargo test -p hkask-mcp-zotero` — rc 0, including embedded-credential URL rejection and sanitized error assertions
+- [x] Phase 3.5 decoupled scope/exemplar verdict — `exemplar_ok: true` from independent examiner session `2a69bb2a-b899-455d-9a91-6504b09f4675`; full 73-file scope, every recomposed document ≥3/4, no blocking contradiction
+- [x] Phase 6 `lisp_eval` convergence — `true` via `env_path: "/tmp/doc-update-phase6-env.json"` (73/73 scope files, 12/12 Diataxis files, 12/12 scripts, 0 skipped, 0 failed, 0 stale diagrams, 0 broken links, 0 deleted-surface hits, 0 unlisted files, `exemplar_ok: true`)
+- [ ] full workspace Rust validation (`bash kask/scripts/test`, `check-clippy.sh`, `cargo check -p zed`) — **not re-run in this documentation pass**; it remains a Stage 7 release gate
 
 This section is updated only from observed command results.
 
@@ -357,7 +357,7 @@ branch/PR associations. Neither operation contacts GitHub.
 
 **Crate:** `kask/mcp-servers/hkask-mcp-nostr-blossom`
 **Tools:** 3 — `nostr_blossom_status`, `nostr_blossom_list`, `nostr_blossom_log` (pinned by `tool_surface_is_exactly_3_registered_tools` at `kask/mcp-servers/hkask-mcp-nostr-blossom/src/hkask_mcp_nostr_blossom.rs:101-131@tool_surface_tests` and wire-matched to `hkask_types::nostr_wire::BLOSSOM_TOOL_NAMES`).
-**Auto-start:** Yes by default with the built-in fleet (`id: "nostr-blossom"`, `binary: "hkask-mcp-nostr-blossom"`, `kask/crates/kask_bridge/src/mcp_servers/catalog.rs:454-466@BUILT_IN_MCP_SERVERS`). Disabled by default on privacy-marked threads via `DEFAULT_PRIVATE_THREAD_DISABLED_SERVERS` (`crates/settings_content/src/settings_content.rs:2565-2574`, pinned by `nostr_blossom_is_disabled_on_private_threads_by_default` at `kask/crates/kask_bridge/src/mcp_servers/tests.rs:179`).
+**Auto-start:** Yes by default with the built-in fleet (`id: "nostr-blossom"`, `binary: "hkask-mcp-nostr-blossom"`, `kask/crates/kask_bridge/src/mcp_servers/catalog.rs:475-488@BUILT_IN_MCP_SERVERS`). Disabled by default on privacy-marked threads via `DEFAULT_PRIVATE_THREAD_DISABLED_SERVERS` (`crates/settings_content/src/settings_content.rs:2565-2574`, pinned by `nostr_blossom_is_disabled_on_private_threads_by_default` at `kask/crates/kask_bridge/src/mcp_servers/tests.rs:179`).
 
 The Nostr Blossom server (D109) is a local content-addressed media sidecar implementing Blossom `BUD-01` (`GET`/`HEAD /<sha256>[.<ext>]` with HTTP `Range`, `Cache-Control: public, max-age=31536000, immutable`, `ETag` / `If-None-Match` `304 Not Modified`, and CORS including `Range`), `BUD-02` (`PUT /upload`), `BUD-06` (`HEAD /upload` preflight), `BUD-11` (`kind: 24242` Schnorr-signed Nostr authorization events with `CLOCK_SKEW_SECS = 60` at `kask/mcp-servers/hkask-mcp-nostr-blossom/src/auth.rs:12@CLOCK_SKEW_SECS`), `BUD-12` (`DELETE /<sha256>`, `GET /list/<pubkey>` with `since`/`until` bounds), and `BUD-13` (`PUT /<sha256>` returning `201 Created` / `200 OK` / `409 Conflict`, `OPTIONS /<sha256>` `Allow` discovery, and `POST /<sha256>` `405 Method Not Allowed`).[^blossom-spec] Its MCP tool surface is strictly read-only; blob ingestion and mirroring are driven over HTTP by `hkask-mcp-nostr-client` (`nostr_blossom_archive`, `nostr_blossom_mirror`, `nostr_publish_note`) and the Nostr panel.
 

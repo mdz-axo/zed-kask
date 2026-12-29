@@ -1,7 +1,7 @@
 ---
 title: "Nostr Client MCP Server Reference"
 audience: [developers, architects, agents]
-last_updated: 2026-12-23
+last_updated: 2026-12-29
 version: "0.1.2"
 status: "Active"
 domain: "Composition"
@@ -12,7 +12,7 @@ mds_categories: [domain, composition, trust, lifecycle]
 
 **Crate:** `kask/mcp-servers/hkask-mcp-nostr-client`
 **Tools:** 31 — `nostr_account`, `nostr_decode`, `nostr_resolve_git_repository`, `nostr_fetch_events`, `nostr_thread`, `nostr_profile`, `nostr_author_relays`, `nostr_notifications`, `nostr_publish_article`, `nostr_publish_deletion`, `nostr_publish_follows`, `nostr_publish_git_announcement`, `nostr_publish_git_issue`, `nostr_publish_git_patch`, `nostr_publish_git_pull_request`, `nostr_publish_git_pull_request_update`, `nostr_publish_git_state`, `nostr_publish_git_status`, `nostr_publish_highlight`, `nostr_publish_kanban`, `nostr_publish_list`, `nostr_publish_note`, `nostr_publish_nutzap`, `nostr_publish_profile`, `nostr_publish_reaction`, `nostr_publish_reply`, `nostr_publish_repost`, `nostr_publish_won`, `nostr_prepare_zap`, `nostr_blossom_archive`, `nostr_blossom_mirror` (pinned by `tool_surface_is_exactly_31_registered_tools` at `kask/mcp-servers/hkask-mcp-nostr-client/src/hkask_mcp_nostr_client.rs@tool_surface_tests`; the panel list and generated router names are wire-matched).
-**Auto-start:** Yes by default with the built-in fleet (`id: "nostr-client"`, `binary: "hkask-mcp-nostr-client"`, `kask/crates/kask_bridge/src/mcp_servers/catalog.rs:389-420@BUILT_IN_MCP_SERVERS`). Disabled by default on privacy-marked threads via `DEFAULT_PRIVATE_THREAD_DISABLED_SERVERS` (`crates/settings_content/src/settings_content.rs:2565-2574`).
+**Auto-start:** Yes by default with the built-in fleet (`id: "nostr-client"`, `binary: "hkask-mcp-nostr-client"`, `kask/crates/kask_bridge/src/mcp_servers/catalog.rs:408-440@BUILT_IN_MCP_SERVERS`). Disabled by default on privacy-marked threads via `DEFAULT_PRIVATE_THREAD_DISABLED_SERVERS` (`crates/settings_content/src/settings_content.rs:2565-2574`).
 
 The Nostr client server is the agent's public-network Nostr instrument (D106): eight read-only inspection and query tools over the local relay (`hkask-mcp-nostr-relay`) and up to 8 operator-configured `wss://` seed relays (plus explicit opt-in NIP-65 outbox routing, `kind: 10007` NIP-50 search relay routing, per-call scoped relay browsing, and opt-in NIP-05 verification), alongside editor-signed step-execution tools whose cryptographic signatures are produced exclusively inside the editor process over the inference IPC channel.[^nip-01][^blossom-bud02]
 
@@ -88,12 +88,12 @@ All tool handlers live on `NostrClientServer` in `kask/mcp-servers/hkask-mcp-nos
 | `nostr_decode` | `kask/mcp-servers/hkask-mcp-nostr-client/src/server.rs:1335@NostrClientServer::nostr_decode` | `pko:ProcedureExecution` / `bibo:Report` | Pure local NIP-19 / 64-hex decoder (`npub`, `nprofile`, `note`, `nevent`, `naddr`, optional `nostr:` prefix). Refuses `nsec` and `ncryptsec` without repeating input.[^nip-19] |
 | `nostr_resolve_git_repository` | `kask/mcp-servers/hkask-mcp-nostr-client/src/server/repository.rs@NostrClientServer::nostr_resolve_git_repository` | `pko:ProcedureExecution` / `bibo:Report` | Resolves `nostr://` naddr, npub, and NIP-05 repository forms to one full `30617:<owner>:<repo>` coordinate. NIP-05 uses the guarded `nostr.json` path; up to 8 validated relay hints are queried as scoped relays, otherwise local + seed relays are read. Verifies and reduces the newest owner announcement and returns clone URLs, relays, maintainers, EUC, upstream, and provenance. Malformed, unavailable, missing, and mismatched identities fail by name; never executes clone or a helper.[^nip-34] |
 | `nostr_fetch_events` | `kask/mcp-servers/hkask-mcp-nostr-client/src/server.rs:1353@NostrClientServer::nostr_fetch_events` | `pko:ProcedureExecution` / `dcterms:Dataset` | Fetches verified events newest-first across local + seed relays (15 s timeout/relay; requires >= 1 author, event ID, `#e` `references`, `#a` `address_references` (`<kind>:<64-hex>:<d-tag>`), NIP-50 `search` query, or explicit scoped `relays`; optional opt-in `use_outbox: true` NIP-65 routing with `role: "outbox"`; `search` consults operator's `kind: 10007` search relays with `role: "search"`; explicit `relays` queries only those 1–8 relays with `role: "scoped"`; `limit` default 20, max 100; refuses DM kinds; fails visibly if zero relays answer). `include_raw_events: true` also returns the complete NIP-01 objects under `raw_events` for signature-preserving consumers such as the relay's Following-cache ingest; display rows stay bounded. |
-| `nostr_thread` | `kask/mcp-servers/hkask-mcp-nostr-client/src/server.rs:1567@NostrClientServer::nostr_thread` | `pko:ProcedureExecution` / `dcterms:Dataset` | Reconstructs a `kind: 1` (NIP-10) or `kind: 1111` (NIP-22, including addressable roots) conversation in reading order (max 200 events), surfacing missing referenced event IDs explicitly.[^nip-10][^nip-22] |
+| `nostr_thread` | `kask/mcp-servers/hkask-mcp-nostr-client/src/server.rs:1568@NostrClientServer::nostr_thread` | `pko:ProcedureExecution` / `dcterms:Dataset` | Reconstructs a `kind: 1` (NIP-10) or `kind: 1111` (NIP-22, including addressable roots) conversation in reading order (max 200 events), surfacing missing referenced event IDs explicitly.[^nip-10][^nip-22] |
 
 Publishing uses `SEND_TIMEOUT = 30 s` per relay (`kask/mcp-servers/hkask-mcp-nostr-client/src/read.rs:34-36`), and concurrent outbound relay sessions are bounded process-wide to 8 (`read.rs:38-50`), so concurrent tool calls cannot multiply sockets without limit. Both `Session::open` and `open_scoped` acquire that permit **before** opening any relay socket; the ninth concurrent session waits before connecting rather than connecting and accounting afterward (`read.rs:185-195,229-239`). The permit remains stored for the session lifetime.
-| `nostr_profile` | `kask/mcp-servers/hkask-mcp-nostr-client/src/server.rs:1709@NostrClientServer::nostr_profile` | `pko:ProcedureExecution` / `bibo:Report` | Reads newest `kind: 0` metadata for 1–20 authors (`about` up to 2,000 chars); NIP-05 addresses are reported as unverified claims by default, or verified via SSRF-checked HTTPS `/.well-known/nostr.json` when `verify_nip05: true`. |
-| `nostr_author_relays` | `kask/mcp-servers/hkask-mcp-nostr-client/src/server.rs:1807@NostrClientServer::nostr_author_relays` | `pko:ProcedureExecution` / `bibo:Report` | Reads an author's NIP-65 (`kind: 10002`) read/write relay list without contacting listed relays.[^nip-65] |
-| `nostr_notifications` | `kask/mcp-servers/hkask-mcp-nostr-client/src/server.rs:1877@NostrClientServer::nostr_notifications` | `pko:ProcedureExecution` / `dcterms:Dataset` | Reads replies, mentions, reposts, reactions, and comments tagging the configured `npub` (`limit` default 20, max 100; fails when no identity is configured). |
+| `nostr_profile` | `kask/mcp-servers/hkask-mcp-nostr-client/src/server.rs:1710@NostrClientServer::nostr_profile` | `pko:ProcedureExecution` / `bibo:Report` | Reads newest `kind: 0` metadata for 1–20 authors (`about` up to 2,000 chars); NIP-05 addresses are reported as unverified claims by default, or verified via SSRF-checked HTTPS `/.well-known/nostr.json` when `verify_nip05: true`. |
+| `nostr_author_relays` | `kask/mcp-servers/hkask-mcp-nostr-client/src/server.rs:1808@NostrClientServer::nostr_author_relays` | `pko:ProcedureExecution` / `bibo:Report` | Reads an author's NIP-65 (`kind: 10002`) read/write relay list without contacting listed relays.[^nip-65] |
+| `nostr_notifications` | `kask/mcp-servers/hkask-mcp-nostr-client/src/server.rs:1878@NostrClientServer::nostr_notifications` | `pko:ProcedureExecution` / `dcterms:Dataset` | Reads replies, mentions, reposts, reactions, and comments tagging the configured `npub` (`limit` default 20, max 100; fails when no identity is configured). |
 | `nostr_publish_note` | `kask/mcp-servers/hkask-mcp-nostr-client/src/server/publish.rs:218@NostrClientServer::nostr_publish_note` | `pko:StepExecution` / `dcterms:Dataset` | Publishes a `kind: 1` note (max 4,000 chars) with caller-supplied `created_at`, optional `media_paths` (<= 4 local files, <= 100 MiB each, uploaded via `BUD-06` `HEAD /upload` preflight + `BUD-13` `PUT /<sha256>` when advertised by `OPTIONS /<sha256>` or `BUD-02` `PUT /upload` fallback, with `NIP-92` `imeta` tags and the 600-second shared BUD-11 authorization window), and optional NIP-10 quote target (`quote_event_id` + `quote_pubkey`, emitting `q` + `p` tags), signed by the editor over IPC, broadcast to local + usable seed relays, and verified by ID read-back.[^nip-92] |
 | `nostr_publish_article` | `kask/mcp-servers/hkask-mcp-nostr-client/src/server/publish.rs:518@NostrClientServer::nostr_publish_article` | `pko:StepExecution` / `dcterms:Dataset` | Publishes a NIP-23 `kind: 30023` long-form Markdown article (`slug`, `title`, body up to 64,000 chars, optional `summary` and up to 16 `hashtags`); signed inside the editor over IPC and **always** requires native operator confirmation (never bypassed by `autopublish`). |
 | `nostr_publish_profile` | `kask/mcp-servers/hkask-mcp-nostr-client/src/server/publish.rs:559@NostrClientServer::nostr_publish_profile` | `pko:StepExecution` / `dcterms:Dataset` | Publishes a NIP-01 `kind: 0` profile metadata event (`name`, `display_name`, `about`, `picture`, `banner`, `website`, `nip05`, `lud16`, `lud06`); signed inside the editor over IPC and **always** requires native operator confirmation (never bypassed by `autopublish`). |
@@ -183,11 +183,32 @@ manifest, not a claim of complete network coverage.[^nip-01][^nip-65]
 
 Write `evidence-*.jsonl`, `coverage.json`, and `report.md` in a UTC-dated run
 directory under the effective artifacts directory's `nostr-listening/` tree,
-not in the repository. A minimal manifest carries `window`, `follow_snapshot`,
-`population_accounting`, `collection`, `gaps_and_limits`, `theme_analysis`, and
-`artifacts` (with SHA-256 hashes). Terminate when the window is covered or a
-documented tool/relay limit prevents further progress; never claim complete
-coverage from a sample.
+not in the repository. This is the registered D28 user-research exception; the
+Nostr panel's reader handoff uses the same root
+(`kask/docs/architecture/standardized-artifact-storage.md:55-64`;
+`crates/nostr_panel/src/reader.rs:358-379`). A minimal manifest carries
+`window`, `follow_snapshot`, `population_accounting`, `collection`,
+`gaps_and_limits`, `theme_analysis`, and `artifacts` (with SHA-256 hashes).
+Terminate when the window is covered or a documented tool/relay limit prevents
+further progress; never claim complete coverage from a sample.
+
+### Other listening profiles and the publication handoff
+
+The `listening` skill dispatches only the profiles present in the operator's
+`kask.listening_posts` registry (`.agents/skills/listening/SKILL.md:91-109`):
+
+| Profile | Current boundary |
+|---|---|
+| `nostr_author` | Reads one named author within the configured relay and time bounds. |
+| `nostr_wot` | Requires an explicit operator-selected `observer`; resolves a bounded local two-hop `kind:3` follow graph and reports graph completeness rather than treating it as global consensus (`.agents/skills/listening/profiles/nostr-wot.md`). |
+| `substack_rss` | Reads the configured feed through the same evidence and coverage contract. |
+| `offline_chat` | Requires an explicit authorized copy and operator selection. `wa-read` parses it read-only; no live-client access, decryption, sending, or unattended rotation is granted (`kask/crates/wa-read/Cargo.toml:1-11`). |
+| `newsletter_email`, `rss`, `web` | Gated. No profile is dispatched until the mailbox/provider decision or a concrete profile exists. |
+
+`speaking` is a separate destination-specific composition skill. It may consume
+selected archive items, preserves their evidence links, shows the exact payload,
+and honors the destination's approval policy; listening itself never publishes
+(`.agents/skills/speaking/SKILL.md`).
 
 ## Cross-links
 

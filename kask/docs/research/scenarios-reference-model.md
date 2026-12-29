@@ -1,7 +1,7 @@
 ---
 title: "Scenarios Reference Model — a quilted reference graph across scenario planning, superforecasting, EQMs, and MCDA"
 audience: [developers, architects, operators, agents]
-last_updated: 2026-12-27
+last_updated: 2026-12-29
 version: "1.0.0"
 status: "Active"
 domain: "Scenarios / Forecasting / Decision Analysis"
@@ -12,7 +12,7 @@ mds_categories: [domain, trust, lifecycle]
 
 This document synthesizes the external reference-model segments that `hkask-mcp-scenarios` (28 pinned tools) and its four consuming skills (`scenario-planning`, `superforecasting`, `eqm`, `mcda`) stitch together into one coherent decision-and-forecasting pipeline. Unlike single-paper subsystems, the scenarios server deliberately **quilts five published methodological segments** across clear deterministic/probabilistic (D/P) seams so each stage is governed by the authority that owns it.
 
-**Provenance.** Authored 2026-12-27 under operator ruling R2 (Code Simplification Ratchet Cycle 3, Open Questions card `627f9973-ba65-4d64-a309-f1e4c86c33d5`). Every external citation below is already anchored in the consuming skills' `Reference models` sections and derived ontology rulings; no citation is fabricated. Indexing into `zk-ref-open` remains pending `zk-ref-open-sync` and operator D10 review.
+**Provenance.** Authored 2026-12-27 under operator ruling R2 (Code Simplification Ratchet Cycle 3, Open Questions card `627f9973-ba65-4d64-a309-f1e4c86c33d5`). Every external citation below is already anchored in the consuming skills' `Reference models` sections and derived ontology rulings; no citation is fabricated. The accepted 2026-12-27 revision is indexed in sealed `zk-ref-open` run `c7372037…`; this edited working-tree revision is a post-seal delta and must be re-synced before release.
 
 ---
 
@@ -98,6 +98,6 @@ Each cross-segment boundary enforces strict **deterministic vs. probabilistic (D
 
 ## 5. Open Gaps & Maintenance Rules
 
-- **`zk-ref-open` Sync:** Run `zk-ref-open-sync` with operator D10 review to index this quilted reference model into the sealed `zk-ref-open` corpus so federated searches retrieve it directly.
+- **`zk-ref-open` Sync:** The accepted revision is in sealed run `c7372037…`. Re-run `zk-ref-open-sync` after this edit, verify the new seal, and keep the post-seal delta visible until the release is re-bound.
 - **Scope Boundary:** This server does not host an external prediction-market client (`hkask-mcp-prediction-markets` was retired 2026-11-28) or a DCF valuation engine (`scenario_risk_measure` takes caller-supplied branch returns).
 - **Surface Alignment:** The built server surface is documented in [`reference/mcp-servers/scenarios.md`](../reference/mcp-servers/scenarios.md) and pinned to 28 tools by `tool_surface_is_exactly_28_registered_tools`.

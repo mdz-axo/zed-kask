@@ -1,7 +1,7 @@
 ---
 title: "Upstream Rebase Management Process — zed-kask"
 audience: [architects, integrators, release engineers]
-last_updated: 2026-10-31
+last_updated: 2026-12-29
 version: "1.4.0"
 status: "Active"
 domain: "Lifecycle"
@@ -30,7 +30,7 @@ the merge & rebase protocol (fetch/merge strategy, conflict classes, commit
 hygiene, recovery) on top of Steps 1–8 below. The skill's Process Document
 pointer names this file (`SKILL.md:231-233`).
 
-**D-seam surface:** [`DIVERGENCE.md`](../../../DIVERGENCE.md) is the current authority for numbered and retired seams. The retired-seams section currently records 33 retired numbers; consult the live list rather than copied range labels in secondary documents, and never reuse a retired number.
+**D-seam surface:** [`DIVERGENCE.md`](../../../DIVERGENCE.md) is the current authority for numbered and retired seams. The retired-seams section currently records 34 retired numbers; consult the live list rather than copied range labels in secondary documents, and never reuse a retired number.
 
 **Removal principles:** what may be removed from upstream Zed (and why) is
 governed by the principle set in §9 — folded here 2026-09-09 from the former
@@ -161,6 +161,29 @@ and names the offending path on failure.
 
 Run it locally as the fast loop; CI runs the same script in
 `.github/workflows/kask-invariants.yml`.
+
+### Step 8b — Reapply and verify the 0.42.5 exclusion and native-tool seams
+
+Run this checklist whenever an upstream merge touches workspace manifests or
+the Zed-side agent/debugger surfaces:
+
+1. `bash kask/scripts/check-banned-crates.sh` — all 50 banned upstream crates
+   remain absent. D147 is the current deletion set for standalone tools,
+   benchmarks, Windows-only packages, `audio`, `pet*`, `google_ai`, and dead
+   dependencies; D124 is the denylist, not an optional cleanup suggestion
+   (`DIVERGENCE.md` D124/D147; `kask/scripts/check-banned-crates.sh:21-109`).
+2. Re-check `Cargo.toml` workspace members and dependencies against D147.
+   Restore neither the deleted remote-editing paths nor the eval harness;
+   their absence is intentional divergence, not merge loss.
+3. Re-apply D148's `debug_inspect`, `debug_breakpoints`, and `debug_session`
+   tools with the DAP-store and breakpoint-store changes, then run the
+   targeted agent/project debugger tests. `crates/debugger_ui/**` remains
+   upstream-owned (`DIVERGENCE.md` D148).
+4. Run `bash kask/scripts/check-version-sync.sh`,
+   `bash kask/scripts/check-mcp-servers.sh`, and
+   `bash kask/scripts/check-mcp-registration.sh` after resolving any catalog
+   or release-version conflicts. The current roster is 13 workspace servers
+   plus external Ardia, not the pre-Zotero 12-server surface.
 
 ---
 

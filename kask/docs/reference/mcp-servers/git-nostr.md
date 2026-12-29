@@ -1,7 +1,7 @@
 ---
 title: "Git-Nostr MCP Server Reference"
 audience: [developers, architects, agents]
-last_updated: 2026-12-27
+last_updated: 2026-12-29
 version: "0.1.0"
 status: "Active"
 domain: "Composition"
@@ -14,7 +14,7 @@ mds_categories: [domain, composition, trust, lifecycle]
 **Tools:** 24 — pinned by `tool_surface_is_exactly_24_registered_tools` (`src/hkask_mcp_git_nostr.rs`).
 **Registration:** built-in server `id: "git-nostr"`, `binary: "hkask-mcp-git-nostr"` in `BUILT_IN_MCP_SERVERS` (`kask/crates/kask_bridge/src/mcp_servers/catalog.rs:441-474`).
 
-Managed Rust-native Git-on-Nostr (NIP-34) operations with a durable `queued` / `running` / `succeeded` / `failed` / `cancelled` / `reconciling` lifecycle, per-repository lock serialization, idempotent retry, editor-gated NIP-34 signing, panel-visible redacted receipts, and independent bare object-store backup/restore.
+Managed Rust-native Git-on-Nostr (NIP-34) operations with a durable `queued` / `running` / `succeeded` / `failed` / `cancelled` / `reconciling` lifecycle, per-repository lock serialization, idempotent retry, editor-gated NIP-34 signing, panel-visible redacted receipts, and independent bare object-store backup/restore. A global bulkhead admits four concurrent operations and refuses new work once 32 are active or queued; queue saturation is an explicit error rather than unbounded task growth (`kask/mcp-servers/hkask-mcp-git-nostr/src/server.rs:70-71,186-191,253-259`).
 
 ## Security & Key Isolation
 
@@ -34,4 +34,4 @@ Managed Rust-native Git-on-Nostr (NIP-34) operations with a durable `queued` / `
 ## Reference Model & Verification
 
 - **Reference model:** [`research/nostr-reference-model.md`](../../research/nostr-reference-model.md) (Segment D — NIP-34).
-- **Oracles:** `cargo test -p hkask-mcp-git-nostr --lib` (25 unit tests), `tool_surface_pin!` (24 tools), and `src/ontology.rs` (`dual_axis_annotate!`).
+- **Oracles:** `cargo test -p hkask-mcp-git-nostr --lib -- --list` (29 listed unit tests on 2026-12-29), `tool_surface_pin!` (24 tools), and `src/ontology.rs` (`dual_axis_annotate!`).

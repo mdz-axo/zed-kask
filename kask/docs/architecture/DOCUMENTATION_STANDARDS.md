@@ -1,7 +1,7 @@
 ---
 title: "Documentation Standards"
 audience: [contributors authoring or editing documentation in `kask/docs/`]
-last_updated: 2026-12-28
+last_updated: 2026-12-29
 version: "0.41.2"
 status: "Active"
 domain: "Cross-cutting"
@@ -119,7 +119,7 @@ status: VERIFIED
 
 **Git history is the archive of record.** No archive index or migration guide is required. Superseded documents are removed from the active tree via lifecycle policy; their content is recoverable from git history. An operator-retained `Proposed` plan is not an archive: it remains under `kask/docs/plans/` while the product decision is open and explicitly states that it is a plan rather than an implementation record. No current-state document may include backward-compatibility references, migration notes, or `formerly`/`previously known as` annotations — git history serves that purpose.
 
-**Condensation requirement (operator ruling 2026-12-01):** The active docs tree remains capped at **fewer than 80 files** on the all-files basis (`find kask/docs -type f | wc -l`), with a working **target of 70 files**. As of 2026-12-28, the tree holds **77 files**: 76 Markdown documents plus the live `principle-constraints.yaml` inventory. Check the cap voluntarily with `kask/scripts/check-docs-count-gate.sh` (advisory agent tool; unwired from push/CI enforcement by operator mandate 2026-10-31).
+**Condensation requirement (operator ruling 2026-12-01):** The active docs tree remains capped at **fewer than 80 files** on the all-files basis (`find kask/docs -type f | wc -l`), with a working **target of 70 files**. As of 2026-12-29, the tree holds **73 files**: 72 Markdown documents plus the live `principle-constraints.yaml` inventory. Three operator-retained `Proposed` plans remain under `plans/`; active-document folds may continue without deleting open work. Check the cap voluntarily with `kask/scripts/check-docs-count-gate.sh` (advisory agent tool; unwired from push/CI enforcement by operator mandate 2026-10-31).
 
 Condensation rules apply to every leaf document without a formal role. Fold any unlinked, duplicate, or superseded document into its natural successor, or delete it. Delete stale plans and completed plans rather than archiving them; git history preserves the full content. (Historical cap trajectory: set 2026-08-28, raised to 85 on 2026-10-07, lowered to 80 with a 70-file target on 2026-12-01.)
 
@@ -658,11 +658,11 @@ Major version updates require: changelog review, migration guide, test suite pas
 
 ### C.3 Dependency Selection Criteria
 
-**Required:** Active maintenance (commits within 6 months), documentation (API docs + examples), test coverage (tests present + passing), security (no known CVEs via `cargo audit`), license (MIT, Apache-2.0, BSD).
+**Required:** Active maintenance (commits within 6 months), documentation (API docs + examples), test coverage (tests present + passing), security (no known unpatched advisories via `cargo deny`), license compatibility with `kask/registry/licenses/policy.toml` (MIT, Apache-2.0, BSD, and the explicitly allowed GPL-3.0-only/GPL-3.0-or-later first-party licenses).
 
 **Preferred:** Pure Rust (over FFI), Tokio-native async, `no_std` capable (bonus), workspace member (monorepo preferred).
 
-**Prohibited:** Abandoned (>12 months no commits), known CVEs (unpatched), copyleft licenses (GPL, AGPL), excessive dependencies (>50 transitive).
+**Prohibited:** Abandoned (>12 months no commits), known CVEs (unpatched), AGPL/Affero licenses, excessive dependencies (>50 transitive). GPL-family licenses are not blanket-banned: the unified license policy explicitly admits GPL-3.0-only/GPL-3.0-or-later where the component's license and distribution boundary permit it, and denies AGPL/Affero.
 
 ### C.4 Version Pinning
 
@@ -688,7 +688,7 @@ Major version updates require: changelog review, migration guide, test suite pas
 
 ### C.6 Build Reproducibility
 
-Toolchain pinned via `rust-toolchain.toml` (1.100.0). The eval-harness Docker base uses the matching `rust:1.100.0` image. All CI jobs must use `rust-toolchain.toml` version, build from clean `Cargo.lock`, and run `cargo deny --config kask/deny.toml check` before tests.
+Toolchain pinned via `rust-toolchain.toml` (1.100.0). CI jobs must use that toolchain and a clean `Cargo.lock`. The former eval-harness Docker base disappeared with D147's `crates/eval_cli` deletion; no Docker image is a current build prerequisite. License and notice verification runs through `cargo run -p xtask -- licenses` (`.github/workflows/kask-invariants.yml:98-99`), with `cargo deny` and `script/generate-licenses` as configured backends rather than an unconditional command in every job (`kask/registry/licenses/policy.toml`).
 
 ### C.7 Dependency Audit Checklist
 
@@ -697,7 +697,7 @@ Before adding a new dependency:
 - [ ] Active maintenance — commits within 6 months
 - [ ] Documentation — API docs build successfully
 - [ ] Tests — test suite present and passing
-- [ ] Security — `cargo audit` shows no CVEs
+- [ ] Security — no unreviewed advisory affects the dependency; record the scanner, command, and observed result rather than assuming an unrun `cargo audit` gate
 - [ ] License — MIT, Apache-2.0, or BSD
 - [ ] Alternatives — evaluated 2+ alternatives
 - [ ] Necessity — cannot be implemented with existing deps

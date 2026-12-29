@@ -1,7 +1,7 @@
 ---
 title: "Zotero MCP Server (`hkask-mcp-zotero`) — Reference"
 audience: [developers, architects, operators, agents]
-last_updated: 2026-12-28
+last_updated: 2026-12-29
 version: "0.42.5"
 status: "Active"
 domain: "Research / Corpus Curation / Data Services"
@@ -24,14 +24,16 @@ mds_categories: [domain, composition, trust, lifecycle]
 ## Domain Invariants (`hkask-zotero`)
 
 - **Deep module (`DM-2`):** 1 validated `ZoteroConfig` (redacts `api_key` in `Debug`), 1 unified `ZoteroError`, and 5 public operations on `ZoteroClient`.
+- **Input & path containment (`c22792b81a`):** `validate_subscription_id` and `validate_zotero_key` reject traversal/path-injection inputs; `staging_dir` and `bundle_json_path` enforce canonical root containment; `web_api_url` and `local_api_url` are parsed strictly with `url::Url`, refuse embedded userinfo credentials, and require HTTPS or an exact loopback host (`kask/crates/hkask-zotero/src/types.rs:204-238`).
+- **Bulkhead, pagination & retry (`c22792b81a`):** `ZoteroConfig.max_concurrency` is enforced via a `tokio::sync::Semaphore` bulkhead; `/children`, `/collections`, and `?since=` sync loops are bounded by `MAX_SYNC_PAGES`; `PATCH` updates preserve existing collection memberships; `429`/`503` responses honor `Retry-After`/`Backoff` headers with bounded transient retries (`MAX_TRANSIENT_RETRIES`, `MAX_RETRY_AFTER_SECS`); `EndpointMode::LocalFirst` applies a 30-second cooldown (`LOCAL_FALLBACK_COOLDOWN`) with `tracing::warn!` on local-API unavailability before falling back to Web API.
 - **Dual library targets:** `LibraryTarget::User { user_id }` (`/users/<id>`) and `LibraryTarget::Group { group_id }` (`/groups/<id>`).
 - **D10 fail-closed publish safety:** `build_zk_ref_open_manifest` checks every census entry against the 8-class D10 allowlist before publishing; `publish_manifest_batch` defaults to `metadata_and_links_only` (zero file uploads) and `dry_run: true`.
 - **Idempotent 50-item batching & non-destructive contractions:** Writes use `Zotero-Write-Token` + `If-Unmodified-Since-Version` against `web_api_url` (never mixing local Desktop versions with Web API writes), honor `Backoff` headers, and contract retired sources by removing collection membership and tagging `zk-ref-open:contracted` rather than deleting items.
-- **Partitioned `?since=` cursors:** Stored in `{artifacts_dir}/zotero-mcp/subscriptions.json` partitioned by `"web"` vs. `"local:<Zotero-Server-ID>"`; `sync_collection_delta` paginates full deltas into `staging_dir` and never mutates a sealed SQLCipher DB in place.
+- **Partitioned `?since=` cursors & atomic persistence:** `SubscriptionStore` persists atomically (tempfile + rename) to `{data_dir}/mcp/zotero/subscriptions.json` (preserving `last_synced_at` on `Upsert`), with cursors partitioned by `"web"` vs. `"local:<Zotero-Server-ID>"` and a dynamic run-records directory; `sync_collection_delta` paginates full deltas into the configured `staging_dir` and never mutates a sealed SQLCipher DB in place. Subscription bindings are internal machine state (D28), not user-visible artifacts.
 
 ## Tool Surface (6 Tools)
 
-Pinned by `tool_surface_pin!` in `kask/mcp-servers/hkask-mcp-zotero/src/hkask_mcp_zotero.rs` with closed `#[serde(deny_unknown_fields)]` schemas and dual-axis P5.4 ontology annotations (`src/ontology.rs`):
+Pinned by `tool_surface_pin!` over build-generated `TOOL_NAMES` (`tool_names.gen.rs`) in `kask/mcp-servers/hkask-mcp-zotero/src/hkask_mcp_zotero.rs` with closed `#[serde(deny_unknown_fields)]` schemas, `RateLimited`/`Unavailable` MCP error mapping (`src/server.rs`), and `dual_axis_annotate!` P5.4 ontology annotations (`src/ontology.rs`):
 
 | Tool | Purpose |
 |---|---|

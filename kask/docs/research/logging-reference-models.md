@@ -1,7 +1,7 @@
 ---
 title: "Logging and Crash Evidence — Reference Models and Proposed Recomposition"
 audience: [architects, developers, operators, agents]
-last_updated: 2026-12-28
+last_updated: 2026-12-29
 version: "0.2.0"
 status: "Draft"
 domain: "Cross-cutting"
@@ -11,8 +11,8 @@ mds_categories: [domain, trust, lifecycle, curation]
 # Logging and Crash Evidence — Reference Models and Proposed Recomposition
 
 > **Status and evidence boundary.** Research and Slice 1 are implemented and
-> validated in the **uncommitted working tree**; Slices 2 and 3 remain
-> **proposed (OUGHT)**. This is not a commit or operator-acceptance record.
+> committed in `9c752777e1` (2026-12-22); Slices 2 and 3 remain **proposed
+> (OUGHT)**. This is not an operator-acceptance record.
 > Baseline and current measurements are labeled **measured**. Published guidance
 > is labeled **published**. Design choices are labeled **proposed** or **open**.
 > No dump contents were uploaded during this research.
@@ -259,7 +259,7 @@ it.[^crashpad][^otel-model]
 The migration uses Fowler's incremental seam-based modernization and OWASP's
 requirement to test logging behavior and failures rather than assuming them.[^fowler][^owasp]
 
-### Slice 1 — Shared JSONL appender and crash-artifact inventory (implemented, uncommitted)
+### Slice 1 — Shared JSONL appender and crash-artifact inventory (implemented, committed)
 
 **Implemented files.** `crates/zlog/src/jsonl.rs` contains the shared appender,
 process-local append lock, and injectable write/flush seam;

@@ -1,7 +1,7 @@
 ---
 title: "Corpus Storage — Reference Models from Vector Search, Embedding, and Database Literature"
 audience: [architects, developers, agents]
-last_updated: 2026-12-18
+last_updated: 2026-12-29
 version: "1.0.0"
 status: "Active"
 domain: "Cross-cutting"
@@ -253,10 +253,11 @@ These are the invariants to anchor and test against:
 | R7 | ✅ Active | `[Source: …]` prefix in `corpus_embed`; asymmetric query formatting in `openai_compat.rs:594-600` |
 | R8 | ✅ Active | `purge-orphaned-vectors` binary; executed live 2026-10-19 on zk-ref-open authoring DB |
 
-**Current zk-ref-open state** (run `f6b5bee9…`, 2026-12-17):
-- 311,431 passages · 1024 dimensions · int8 · Qwen3-Embedding-8B
-- Authoring `fine.db`: 1.5 GB · Shipped `zk-ref-open.db`: 563 MB
-- Representations JSONL (5 tiers): 974 MB
+**Current zk-ref-open state** (run `c7372037…`, 2026-12-29):
+- 311,865 passages · 1024 dimensions · int8 · Qwen3-Embedding-8B
+- The 2026-12-17 size measurements — authoring `fine.db` 1.5 GB, shipped
+  `zk-ref-open.db` 563 MB, representations JSONL 974 MB — are historical and
+  were not re-measured for this run.
 
 ## 10. Future optimization levers (labeled, not yet evaluated)
 

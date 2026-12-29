@@ -1,7 +1,7 @@
 ---
 title: "Source-Driven Development — Reference Models and Published Lineages"
 audience: [architects, developers, operators, agents]
-last_updated: 2026-12-25
+last_updated: 2026-12-29
 version: "0.1.0"
 status: "Active"
 domain: "Cross-cutting"
@@ -18,10 +18,13 @@ mds_categories: [domain, trust, curation]
 > 2026-12-25) and separates practitioner coinage from established published
 > software-engineering lineages.
 >
-> **Ontology status (checked 2026-12-25):** `source-driven development` returns
-> `resolution: null` from `onto_anchor` and is not yet indexed in `zk-ref-open`.
-> Related anchors that do resolve: `reference model` (`derived:reference_model`),
-> `provenance` (`omc:Provenance`, `SEPIO:0000058`, `dcterms:provenance`), and
+> **Ontology and corpus status (checked 2026-12-29):** `source-driven
+> development` still returns `resolution: null` from `onto_anchor`; ontology
+> non-resolution is not a corpus-indexing claim. The accepted 2026-12-25
+> revision is in sealed `zk-ref-open` run `c7372037…`, while this edited
+> working-tree revision is a post-seal delta. Related anchors that do resolve:
+> `reference model` (`derived:reference_model`), `provenance`
+> (`omc:Provenance`, `SEPIO:0000058`, `dcterms:provenance`), and
 > `specification` (`schema:specification`, `bibo:Specification`).
 
 ## 1. Epistemic Status of the Term

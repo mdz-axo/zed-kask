@@ -1,7 +1,7 @@
 ---
 title: "hkask-types — Reference"
 audience: [developers, architects, agents]
-last_updated: 2026-12-28
+last_updated: 2026-12-29
 version: "2.8.0"
 status: "Active"
 domain: "Foundation"
@@ -101,7 +101,7 @@ classDiagram
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-TYPES-004
-verified_date: 2026-12-26
+verified_date: 2026-12-28
 verified_against: kask/crates/hkask-types/src/hkask_types.rs:6-49
 status: VERIFIED
 -->
@@ -194,7 +194,7 @@ classDiagram
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-TYPES-006
-verified_date: 2026-12-26
+verified_date: 2026-12-28
 verified_against: kask/crates/hkask-types/src/ports/inference_port.rs:101-404; kask/crates/hkask-types/src/ports/memory_port.rs:100-160; kask/crates/hkask-types/src/event.rs:532-541
 status: VERIFIED
 -->
@@ -362,7 +362,7 @@ flowchart TD
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-TYPES-003
-verified_date: 2026-12-26
+verified_date: 2026-12-28
 verified_against: kask/crates/hkask-types/src/ports.rs:7-26; kask/crates/hkask-types/src/ports/inference_port.rs:16-55,101-404; kask/crates/hkask-types/src/ports/memory_port.rs:87,100-160; kask/crates/hkask-types/src/hkask_types.rs:84
 status: VERIFIED
 -->
@@ -478,7 +478,7 @@ flowchart TD
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-TYPES-009
-verified_date: 2026-12-26
+verified_date: 2026-12-28
 verified_against: kask/crates/hkask-types/src/event.rs:16-28,65,260-312,358-541
 status: VERIFIED
 -->

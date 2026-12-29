@@ -1,7 +1,7 @@
 ---
 title: "hKask Core and MCP Repair Program — Current State"
 audience: [developers, architects, agents, operators]
-last_updated: 2026-12-16
+last_updated: 2026-12-29
 version: "1.0.0"
 status: "Active"
 domain: "Cross-cutting"
@@ -41,12 +41,12 @@ defect by default.
 | F5 — gallery deletion ignores preservation mode | **Repaired.** Read-only and copy-on-write refuse original-file deletion; index-only deletion remains available. Post-unlink database failure is surfaced as a partial effect, not rollback. | Filesystem unlink and SQLite deletion are not one atomic transaction. |
 | F6 — process identity is not per-call authorship | **Open.** The transport still has an anonymous startup fallback and server structs carry process identity as `self.webid`. | A host-authored owner/initiating-actor contract is still required; no cross-user compromise is claimed. |
 | F7 — retry of possibly committed effects | **Repaired.** ContextServerStore retries only requests proven never delivered; timeout and transport death have distinct retry verdicts. | Preserve managed typed non-delivery behavior. |
-| F8 — installer/registry mismatch and unrun fixture suite | **Repaired.** `mcp-servers.txt`, the registry, and install checks derive one inventory; CI has explicit fixture coverage. | The current release smoke gate must also derive its expected binaries; the 2026-12-16 v0.42.3 failure is tracked in the release work, not hidden here. |
+| F8 — installer/registry mismatch and unrun fixture suite | **Repaired.** `mcp-servers.txt`, the registry, install checks, and release smoke gate now derive one inventory; CI has explicit fixture coverage and the workflow checks installed counts against the same rosters. | After `v0.42.5` is tagged, the tag-triggered workflow must become the release validation record; that workflow has not run for this untagged candidate. The historical v0.42.3 failure is not hidden here. |
 | R1 — first-run secret/recovery policy | **Open.** Provisioning policy is source-inspected; no keychain or deployed database was inspected and no secret was rotated. | Operator decision on first-run secret and recovery behavior without silently modifying existing data. |
 | R2 — connectionless transaction facade | **Closed by deletion.** Safe borrowed-connection transactions remain. | None. |
 | R3/H1 — spreadsheet publication crash guarantees | **Closed by removal.** The spreadsheet crate was removed on 2026-10-15 (`61c7949568`). | Do not carry these as open spreadsheet work. |
 | R4 — caller assertion is not operator approval | **Cited surface removed.** The escalation tools carrying `operator_confirmed` were removed with the escalation queue (`2ae9c2cff9`). | The caller-assertion-versus-host-receipt distinction remains part of F6/P2. |
-| O1 — documentation/inventory drift | **Reopened and being repaired in the 2026-12-16 documentation pass.** | Current counts, links, citations, lifecycle, and release-package claims must pass together. |
+| O1 — documentation/inventory drift | **Reopened and being repaired in the current 2026-12-29 documentation pass.** | Current counts, links, citations, lifecycle, corpus identity, and release-package claims must pass together; a clean mechanical gate is not semantic acceptance. |
 | P7 — editor responsiveness | **Partially repaired; current-tree measurement remains open.** Stable inference socket/swappable backend and restart authority landed. Later D136–D138 bound per-turn requests, bounded display copies, and added offline message compression. | The old profiler readings are historical, not current evidence. Re-run the bounded open probe and profiler before new optimization. |
 
 ## Repaired vertical slices
@@ -138,9 +138,15 @@ current tree before further optimization is authorized.
 6. **P7 re-measurement:** run the current profiler and bounded open probe
    before changing the animation, replay, forwarding, or storage paths.
 7. **Experiment execution:** finish the open evidence obligations recorded in
-   the Proposed Slice M plan and the experimentation reference model.
+   `plans/experimentation-mcp-capability-refactor-2026-12-09.md` and the
+   experimentation reference model.
 8. **Release validation:** repair and re-run the release smoke gate and
-   package checks; the existing v0.42.3 publication is not validated.
+   package checks for 0.42.5; the existing v0.42.3 publication is not validated.
+9. **Skill-maintenance ratchet:** standardize reference-model headings and Lean
+   pin links, close the `native_decide` admission gap, move model-tallied counts
+   into Lisp, pin remaining inline forms, standardize loop anatomy, remove dead
+   templates, and trim duplicated/mega-skill surfaces. The detailed worklist is
+   the operator-retained `plans/skill-maintenance-audit-plan-2026-12-25.md`.
 
 ## Completion rule
 

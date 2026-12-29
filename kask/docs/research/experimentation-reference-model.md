@@ -1,7 +1,7 @@
 ---
 title: "Experimentation Reference Model — vary locally, select centrally, retain durably"
 audience: [developers, architects, operators, agents]
-last_updated: 2026-12-28
+last_updated: 2026-12-29
 version: "1.1.0"
 status: "Active"
 domain: "Cross-cutting"
@@ -158,7 +158,7 @@ The P8.8/P8.9 records below were moved out of the retired repair plan on
 2026-12-16; their dated claims are retained as execution evidence, not as
 current inventory statements.
 
-These are dated execution records, not the current tool inventory. The fleet has 12 servers and the experimentation server has ten tools. The original P8.4/P8.5 build plan is superseded by the current server reference.
+These are dated execution records, not the current tool inventory. The fleet described in those records had 12 servers; the current fleet has 13 workspace servers plus external Ardia (`kask/scripts/build/mcp-servers.txt`; `kask/scripts/build/mcp-servers-external.txt`). The experimentation server has ten tools in both records. The original P8.4/P8.5 build plan is superseded by the current server reference.
 
 ### Phase 2 outcome record (2026-09-30 — first real experiments)
 

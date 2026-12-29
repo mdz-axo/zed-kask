@@ -1,7 +1,7 @@
 ---
 title: "kask_bridge — Reference"
 audience: [developers, architects, agents working at the zed↔hKask seam]
-last_updated: 2026-12-28
+last_updated: 2026-12-29
 version: "2.0.0"
 status: "Active"
 domain: "Integration"
@@ -18,7 +18,7 @@ runtime facilities. Its governing dependency invariant and module root are at
 | --- | --- |
 | Top-level modules and IPC transport bounds | [Current module surface](#current-module-surface) |
 | `KaskSettings` hierarchy and defaults | [Settings hierarchy](#settings-hierarchy) |
-| Built-in MCP catalog (13 servers) and allowlists | [Built-in MCP registry](#built-in-mcp-registry) |
+| Built-in MCP catalog (13 workspace servers + external Ardia) and allowlists | [Built-in MCP registry](#built-in-mcp-registry) |
 | Child-process environment composition | [Child environment lifecycle](#child-environment-lifecycle) |
 | Startup composition and archive recovery | [Nonblocking composition](#nonblocking-composition) |
 | Adding a built-in MCP server | [Procedures](#procedures) |
@@ -107,6 +107,7 @@ classDiagram
         +ocr_model: String
         +rerank_model: String
         +decision_model: String
+        +compact_profile_models: Vec~String~
     }
     KaskSettings --> KaskGeneralSettings
     KaskSettings --> KaskMcpSettings
@@ -135,17 +136,17 @@ by `run_pending_db_passphrase_rotation` (`crates/zed/src/main.rs:526`) — see
 | `KaskCuratorSettings` | always on; algedonic threshold 0.8; `collaboration` interaction mode | `kask/crates/kask_bridge/src/settings.rs:227-238@KaskCuratorSettings` |
 | `KaskMemorySettings` | consolidation 300s; confidence 0.3; recall 5 at 0.3; auto-inject; federated auto-inject off with empty `federated_source_ids`; distillation 600s/300s; memory life 90 from `MemoryStore::default_memory_life_days`; forgetting 7 | `kask/crates/kask_bridge/src/settings.rs:252-306@KaskMemorySettings`; `kask/crates/hkask-memory/src/memory_store.rs:305@MemoryStore::default_memory_life_days` |
 | `KaskCondenserSettings` | normal profile; incoming-result compression off | `kask/crates/kask_bridge/src/settings.rs:332-343@KaskCondenserSettings` |
-| `KaskCorpusSettings` | dimension 1024; embedding default `OpenRouter/qwen/qwen3-embedding-8b` (MRL — every embed request carries `dimensions = embedding_dim`); template root `kask/registry` | `kask/crates/kask_bridge/src/settings.rs:372-383@KaskCorpusSettings` |
+| `KaskCorpusSettings` | dimension 1024; deprecated `embedding_model` fallback empty; template root `kask/registry` | `kask/crates/kask_bridge/src/settings.rs:372-393@KaskCorpusSettings` |
 | `KaskNostrSettings` | empty `npub`, `seed_relays`, `blossom_servers`; `autopublish: false`; `relay` (`port: 0`, empty allowlist/sync relays); `blossom` (`port: 0`, `max_bytes: 10 GiB`, empty `public_base_url`) | `kask/crates/kask_bridge/src/settings.rs:407-450@KaskNostrSettings` |
 | `KaskListeningPostsSettings` | schema `version` + empty `posts` list (public policy only; credential refs use `kask://credentials/...`) | `kask/crates/kask_bridge/src/settings.rs:478-483@KaskListeningPostsSettings` |
-| `KaskMediaSettings` | STT, cross-check STT fleet, vision, and role models (sound annotation, grounded tagging) use shared constants; the former TTS/image/video fields are removed | `kask/crates/kask_bridge/src/settings.rs:779-806@KaskMediaSettings` |
-| `KaskModelsSettings` | default GLM 5.3; classifier GLM 5.2; QA generator empty; OCR from `DEFAULT_OCR_MODEL` (`RunPod/kask-ocr`); reranker from `DEFAULT_RERANK_MODEL`; decision from `DEFAULT_DECISION_MODEL` (`OpenRouter/typesafe/jev-1.14`) | `kask/crates/kask_bridge/src/settings.rs:857-907@KaskModelsSettings` |
+| `KaskMediaSettings` | STT, cross-check STT fleet, vision, and sound-annotation models use shared constants; allowed gallery roots are empty, stream height is 720, and image-cache retention is 30 days; the former TTS/image/video fields are removed | `kask/crates/kask_bridge/src/settings.rs:779-820@KaskMediaSettings` |
+| `KaskModelsSettings` | default GLM 5.3; canonical embedding default from `default_embedding_model()`; classifier GLM 5.2; QA generator empty; OCR from `DEFAULT_OCR_MODEL` (`RunPod/kask-ocr`); reranker from `DEFAULT_RERANK_MODEL`; decision from `DEFAULT_DECISION_MODEL` (`OpenRouter/typesafe/jev-1.14`); empty `compact_profile_models` | `kask/crates/kask_bridge/src/settings.rs:857-948@KaskModelsSettings` |
 | `KaskPrivateInferenceSettings` | private-thread disabled servers `media`, `corpus`, `research`, `nostr-relay`, `nostr-client`, `git-nostr`, `nostr-blossom`, `wallet`; local private-memory models `ollama/qwen3-embedding:0.6b`, `ollama/qwen3.5:4b`, `ollama/qwen3-reranker-4b:latest` | `kask/crates/kask_bridge/src/settings.rs:989-1014@KaskPrivateInferenceSettings` |
 
 ## Built-in MCP registry
 
-`BUILT_IN_MCP_SERVERS` contains 13 descriptors
-(`kask/crates/kask_bridge/src/mcp_servers/catalog.rs:28-519@BUILT_IN_MCP_SERVERS`). IDs and descriptions
+`BUILT_IN_MCP_SERVERS` contains 14 descriptors — 13 workspace servers plus external Ardia
+(`kask/crates/kask_bridge/src/mcp_servers/catalog.rs:28-534@BUILT_IN_MCP_SERVERS`). IDs and descriptions
 are derived from that registry
 (`kask/crates/kask_bridge/src/mcp_servers/catalog.rs:539@builtin_mcp_server_ids,586@builtin_mcp_server_pairs`).
 
@@ -172,22 +173,23 @@ classDiagram
         git-nostr
         nostr-blossom
         wallet
+        zotero
         ardia
     }
-    Registry --> BuiltinMcpServer : 13 entries
+    Registry --> BuiltinMcpServer : 14 entries
 ```
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-BRIDGE-004
-verified_date: 2026-12-26
-verified_against: kask/crates/kask_bridge/src/mcp_servers/catalog.rs:5-23; kask/crates/kask_bridge/src/mcp_servers/catalog.rs:28-519@BUILT_IN_MCP_SERVERS
+verified_date: 2026-12-29
+verified_against: kask/crates/kask_bridge/src/mcp_servers/catalog.rs:5-23; kask/crates/kask_bridge/src/mcp_servers/catalog.rs:28-534@BUILT_IN_MCP_SERVERS
 status: VERIFIED
 -->
 
 ### Allowlist sizes
 
 Sizes below are counted directly from each descriptor in
-`kask/crates/kask_bridge/src/mcp_servers/catalog.rs:28-519@BUILT_IN_MCP_SERVERS` (method: extraction of the
+`kask/crates/kask_bridge/src/mcp_servers/catalog.rs:28-534@BUILT_IN_MCP_SERVERS` (method: extraction of the
 env-var names — quoted strings and const references — inside each
 `credentials` / `config_env` array).
 
@@ -205,6 +207,7 @@ env-var names — quoted strings and const references — inside each
 | `nostr-client` | 0 | 8 |
 | `nostr-blossom` | 0 | 5 |
 | `wallet` | 0 | 10 |
+| `zotero` | 1 | 6 |
 | `ardia` | 0 | 1 |
 
 The media server's live router is pinned at 81 tools
@@ -213,21 +216,24 @@ The media server's live router is pinned at 81 tools
 ## Child environment lifecycle
 
 `build_mcp_server_env_with_sweep` receives settings, a credential provider, a
-shared credential sweep, an optional inference socket, and an optional timeout
-(`kask/crates/kask_bridge/src/mcp_servers/env.rs:93-101@build_mcp_server_env_with_sweep`, full fn to `:306`);
+shared credential sweep, an optional inference socket, an optional timeout, and
+an optional Ardia data directory
+(`kask/crates/kask_bridge/src/mcp_servers/env.rs:332-365@build_mcp_server_env_with_sweep`,
+delegating to `kask/crates/kask_bridge/src/mcp_servers/env.rs:124-324@try_build_mcp_server_env_with_sweep`);
 `build_mcp_server_env` is the fresh-sweep form for tests and single-call
-callers (`kask/crates/kask_bridge/src/mcp_servers/env.rs:314@build_mcp_server_env`). It then:
+callers (`kask/crates/kask_bridge/src/mcp_servers/env.rs:373@build_mcp_server_env`). It then:
 
-1. filters non-secret configuration and adds the database catalog and delegated
-   tool grant (`kask/crates/kask_bridge/src/mcp_servers/env.rs:102-134@build_mcp_server_env_with_sweep`);
+1. filters non-secret configuration, validates `ARDIA_DATA_DIR`, and adds the
+   database catalog and delegated tool grant
+   (`kask/crates/kask_bridge/src/mcp_servers/env.rs:134-170@try_build_mcp_server_env_with_sweep`);
 2. filters and resolves credentials from shell or keychain, with first-run
    provisioning for the shared database passphrase
-   (`kask/crates/kask_bridge/src/mcp_servers/env.rs:136-250@build_mcp_server_env_with_sweep`);
+   (`kask/crates/kask_bridge/src/mcp_servers/env.rs:172-298@try_build_mcp_server_env_with_sweep`);
 3. adds the inference socket and timeout
-   (`kask/crates/kask_bridge/src/mcp_servers/env.rs:252-306@build_mcp_server_env_with_sweep`).
+   (`kask/crates/kask_bridge/src/mcp_servers/env.rs:300-324@try_build_mcp_server_env_with_sweep`).
 
 Unknown IDs receive neither credentials nor configuration
-(`kask/crates/kask_bridge/src/mcp_servers/env.rs:13@filter_credentials_for_server,742@filter_config_env_for_server`).
+(`kask/crates/kask_bridge/src/mcp_servers/env.rs:13@filter_credentials_for_server,801@filter_config_env_for_server`).
 
 ## Nonblocking composition
 
@@ -246,8 +252,8 @@ provision → open → upgrade without blocking the rest
 ### Add a built-in MCP server
 
 Use this procedure to add a managed MCP server without leaking unrelated
-configuration or credentials. The canonical registry currently contains 13
-servers (`kask/crates/kask_bridge/src/mcp_servers/catalog.rs:28-519@BUILT_IN_MCP_SERVERS`).
+configuration or credentials. The canonical registry currently contains 14
+servers (`kask/crates/kask_bridge/src/mcp_servers/catalog.rs:28-534@BUILT_IN_MCP_SERVERS`).
 
 ```mermaid
 flowchart TD
@@ -260,8 +266,8 @@ flowchart TD
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-BRIDGE-002
-verified_date: 2026-12-26
-verified_against: kask/crates/kask_bridge/src/mcp_servers/catalog.rs:5-23; kask/crates/kask_bridge/src/mcp_servers/catalog.rs:28-519@BUILT_IN_MCP_SERVERS; kask/crates/kask_bridge/src/mcp_servers/env.rs:93-333,742-760
+verified_date: 2026-12-28
+verified_against: kask/crates/kask_bridge/src/mcp_servers/catalog.rs:5-23; kask/crates/kask_bridge/src/mcp_servers/catalog.rs:28-534@BUILT_IN_MCP_SERVERS; kask/crates/kask_bridge/src/mcp_servers/env.rs:124-392,801-819
 status: VERIFIED
 -->
 
@@ -270,7 +276,7 @@ status: VERIFIED
 Add one `BuiltinMcpServer` value to `BUILT_IN_MCP_SERVERS`. Supply a unique
 `id`, the binary name, any fixed `args`, the settings description, and both
 allowlists. The registry order is stable and used by the panel
-(`kask/crates/kask_bridge/src/mcp_servers/catalog.rs:28-519@BUILT_IN_MCP_SERVERS`). The ID and description
+(`kask/crates/kask_bridge/src/mcp_servers/catalog.rs:28-534@BUILT_IN_MCP_SERVERS`). The ID and description
 views derive from the registry, so no companion list is maintained
 (`kask/crates/kask_bridge/src/mcp_servers/catalog.rs:539@builtin_mcp_server_ids,586@builtin_mcp_server_pairs`).
 
@@ -285,14 +291,14 @@ non-optional, so every server declares its credential boundary explicitly
 unknown ID no credentials (`kask/crates/kask_bridge/src/mcp_servers/env.rs:13@filter_credentials_for_server`).
 Add an allowlist-alignment test beside the existing per-server tests, such as
 `research_allowlist_matches_actual_reads`
-(`kask/crates/kask_bridge/src/mcp_servers/tests.rs:811@research_allowlist_matches_actual_reads`).
+(`kask/crates/kask_bridge/src/mcp_servers/tests.rs:946@research_allowlist_matches_actual_reads`).
 
 #### 3. Declare the non-secret configuration boundary
 
 Set `config_env` to `&[]` or an exact list of non-secret variables emitted
 by `KaskSettings::mcp_env` (`kask/crates/kask_bridge/src/settings.rs:1163@KaskSettings::mcp_env`). The
 config filter also fails closed for unknown IDs
-(`kask/crates/kask_bridge/src/mcp_servers/env.rs:742@filter_config_env_for_server`). Do not place database
+(`kask/crates/kask_bridge/src/mcp_servers/env.rs:801@filter_config_env_for_server`). Do not place database
 passphrases or API keys in this list.
 
 The current `media` descriptor is the worked example: four credentials
@@ -310,7 +316,7 @@ sub-structure and its `mcp_env` emitter, then add that exact environment name to
 the server descriptor. Defaults belong only in `Default` implementations
 (`kask/crates/kask_bridge/src/settings.rs:35-39`). The emitted-default seam is
 pinned by `mcp_env_emits_nothing_for_default_settings`
-(`kask/crates/kask_bridge/src/mcp_env.rs:655@mcp_env_emits_nothing_for_default_settings`).
+(`kask/crates/kask_bridge/src/mcp_env.rs:659@mcp_env_emits_nothing_for_default_settings`).
 
 Do not invent a batch-size control or a second database-passphrase setting. The
 general settings expose concurrency, timeout, and circuit-breaker controls
@@ -338,7 +344,7 @@ Run the focused server tests, the bridge allowlist tests, and then
 
 The composed-path regression test is
 `build_mcp_server_env_composition_respects_allowlists`
-(`kask/crates/kask_bridge/src/mcp_servers/tests.rs:1007@build_mcp_server_env_composition_respects_allowlists`).
+(`kask/crates/kask_bridge/src/mcp_servers/tests.rs:1142@build_mcp_server_env_composition_respects_allowlists`).
 
 ## Further reading
 

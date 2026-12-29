@@ -1,7 +1,7 @@
 ---
 title: "SakanaCode — Agent-to-Model Loop Composition Reference Model"
 audience: [architects, developers, agents]
-last_updated: 2026-12-15
+last_updated: 2026-12-29
 version: "0.2.0"
 status: "Active"
 domain: "Composition"
@@ -91,7 +91,7 @@ until no tool calls and an empty mailbox). zed-kask's
 
 ## 4. zed-kask conformance (comparative study, 2026-12-14)
 
-Adopted (steps 1-3 implemented in `7c45f74334`; step 4 planned):
+Adopted (steps 1-3 implemented in `7c45f74334`; step 4 implemented 2026-12-15 in `d9d8886683`..`f5c52e95f6`):
 
 1. Complete the hook vocabulary by **deleting** the never-invoked
    `AfterModelResponse` leg (declared-only vocabulary is a fidelity defect —

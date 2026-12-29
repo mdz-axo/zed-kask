@@ -1,7 +1,7 @@
 ---
 title: "Curator MCP Server Reference"
 audience: [developers, architects, agents]
-last_updated: 2026-12-26
+last_updated: 2026-12-29
 version: "0.42.5"
 status: "Active"
 domain: "Composition"
@@ -57,7 +57,7 @@ not tools of this server.
 
 The server reads from the same `agents/curator/curator.db` the editor writes
 turn chunks to — one store, two processes, no sync
-(`kask/crates/kask_bridge/src/mcp_servers/catalog.rs:79-174`). `HKASK_WEBID` is mapped to
+(`kask/crates/kask_bridge/src/mcp_servers/catalog.rs:85-181`). `HKASK_WEBID` is mapped to
 this server only, so its writes carry the curator's identity
 (`kask/mcp-servers/hkask-mcp-curator/src/hkask_mcp_curator.rs:996@run`), and the path
 resolution finds the same root the editor uses (`resolve_curator_db_path`,
@@ -186,7 +186,7 @@ line numbers are for `kask/mcp-servers/hkask-mcp-curator/src/tools_write.rs`.
     the next tick; with no write since the last pass the tick is skipped.
     The floor reaches the server as `HKASK_MEMORY_CONFIDENCE_FLOOR`
     (emitted by `mcp_env()` from `kask.memory.confidence_floor` on
-    difference from the default, allowlisted in `kask/crates/kask_bridge/src/mcp_servers/catalog.rs:79-174@BUILT_IN_MCP_SERVERS`; the
+    difference from the default, allowlisted in `kask/crates/kask_bridge/src/mcp_servers/catalog.rs:85-181@BUILT_IN_MCP_SERVERS`; the
     documented default 0.3 applies when unset). Since 2026-11-14
     (operator ruling, option (b)) a write that lands at or below it
     succeeds and the response says so: `deferred_delete: true` with a

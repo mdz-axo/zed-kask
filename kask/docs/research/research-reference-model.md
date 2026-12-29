@@ -1,7 +1,7 @@
 ---
 title: "Research Reference Model — a quilted evidence-retrieval, SSRF-extraction, and citation graph"
 audience: [developers, architects, operators, agents]
-last_updated: 2026-12-27
+last_updated: 2026-12-29
 version: "1.0.0"
 status: "Active"
 domain: "Inference / Web & Scholarly Research"
@@ -12,7 +12,7 @@ mds_categories: [domain, composition, trust, lifecycle]
 
 This document synthesizes the external retrieval, scholarly-identity, citation, and evidence-ledger authorities that `hkask-mcp-research` (11 pinned tools) stitches together into one auditable research instrument.
 
-**Provenance.** Authored 2026-12-27 under operator ruling R2 (Code Simplification Ratchet Cycle 8, Open Questions card `49a8f661-9a7e-4a68-8e55-69aee726bbc1`). Every tool, provider, and policy below is verified against `hkask-mcp-research` and `kask/docs/reference/mcp-servers/research.md`; no citation is fabricated. Indexing into `zk-ref-open` remains pending `zk-ref-open-sync` and operator D10 review.
+**Provenance.** Authored 2026-12-27 under operator ruling R2 (Code Simplification Ratchet Cycle 8, Open Questions card `49a8f661-9a7e-4a68-8e55-69aee726bbc1`). Every tool, provider, and policy below is verified against `hkask-mcp-research` and `kask/docs/reference/mcp-servers/research.md`; no citation is fabricated. The accepted 2026-12-27 revision is indexed in sealed `zk-ref-open` run `c7372037…`; this edited working-tree revision is a post-seal delta and must be re-synced before release.
 
 ---
 
@@ -52,7 +52,7 @@ flowchart TD
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-REF-RESEARCH-001
-verified_date: 2026-12-27
+verified_date: 2026-12-28
 verified_against: kask/mcp-servers/hkask-mcp-research/src/hkask_mcp_research.rs
 status: VERIFIED
 -->
@@ -90,5 +90,5 @@ status: VERIFIED
 
 ## 5. Open Gaps & Maintenance Rules
 
-- **`zk-ref-open` Sync:** Run `zk-ref-open-sync` with operator D10 review to index this quilted reference model into `zk-ref-open`.
+- **`zk-ref-open` Sync:** The accepted revision is in sealed run `c7372037…`. Re-run `zk-ref-open-sync` after this edit, verify the new seal, and keep the post-seal delta visible until the release is re-bound.
 - **Surface Alignment:** The built server surface is documented in [`reference/mcp-servers/research.md`](../reference/mcp-servers/research.md).

@@ -1,11 +1,11 @@
 ---
 title: "Wallet MCP Server (`hkask-mcp-wallet`) — Reference"
 audience: [developers, architects, operators, agents]
-last_updated: 2026-12-14
+last_updated: 2026-12-29
 version: "0.42.5"
 status: "Active"
 domain: "Wallet / Payments"
-mds_categories: [domain, composition, trust, security]
+mds_categories: [domain, composition, trust, lifecycle]
 ---
 
 # Wallet MCP Server (`hkask-mcp-wallet`)
@@ -45,7 +45,7 @@ Pinned by `tool_surface_pin!` against `hkask_types::wallet_wire::WALLET_TOOL_NAM
 | `wallet_balance` | Read-only (proxied) | `pko:ProcedureExecution` / `bibo:Report` | Per-mint Cashu balances (confirmed/pending/reserved) and editor-queried NWC balance |
 | `wallet_transactions` | Read-only (proxied) | `pko:ProcedureExecution` / `dcterms:Dataset` | Paginated `wallet_ledger` query (never emits raw tokens or secrets) |
 | `wallet_decode_payment` | Read-only (local) | `pko:ProcedureExecution` / `bibo:Report` | Pure-local decode of BOLT11, Lightning Address, or Cashu `cashuA`/`cashuB` token |
-| `wallet_reconcile` | Repair (non-spending) | `pko:StepExecution` / `bibo:Report` | CDK incomplete saga recovery, NUT-07 pending proof check, paid NUT-04 mint issuance, and NWC `lookup_invoice` reconciliation over `pending`, `reconciling`, and `awaiting_approval` rows. Serialized with every fund-moving operation by the engine's `operation_lock`, so recovery cannot compensate a saga while its approval is in flight (`kask/mcp-servers/hkask-mcp-wallet/src/engine.rs:348`, `:608-612`). For a quote-bearing row whose saga id was not persisted, the effective saga id is resolved through the quote index **before** the still-incomplete guard; a stale local `Unpaid` quote therefore cannot release a payment hash while the mint-side melt is unresolved (`kask/mcp-servers/hkask-mcp-wallet/src/engine/recovery.rs:81-150`). |
+| `wallet_reconcile` | Repair (non-spending) | `pko:StepExecution` / `bibo:Report` | CDK incomplete saga recovery, NUT-07 pending proof check, paid NUT-04 mint issuance, and NWC `lookup_invoice` reconciliation over `pending`, `reconciling`, and `awaiting_approval` rows. Serialized with every fund-moving operation by the engine's `operation_lock`, so recovery cannot compensate a saga while its approval is in flight (`kask/mcp-servers/hkask-mcp-wallet/src/engine.rs:348`, `:608-612`). For a quote-bearing row whose saga id was not persisted, the effective saga id is resolved through the quote index **before** the still-incomplete guard; a stale local `Unpaid` quote therefore cannot release a payment hash while the mint-side melt is unresolved (`kask/mcp-servers/hkask-mcp-wallet/src/engine/recovery.rs:81-150`). One unreachable mint does not abort the remaining mints or the NWC pass: per-mint failures are returned in `mint_errors`, NWC lookup failures in `nwc_errors`, and successful partial reports are retained (`kask/mcp-servers/hkask-mcp-wallet/src/engine.rs:729-738,1175-1185,1247-1265,1322-1329`). |
 | `wallet_create_invoice` | Receive (non-spending) | `pko:StepExecution` / `dcterms:Dataset` | Create BOLT11 receive invoice via Cashu NUT-04 mint quote or editor-side NWC `make_invoice` |
 | `wallet_receive_ecash` | Receive (non-spending) | `pko:StepExecution` / `dcterms:Dataset` | Allowlist check, NUT-12 DLEQ verification, NUT-11 P2PK redemption, and proof swap |
 | `wallet_pay_invoice` | **Spend (approval-gated)** | `pko:StepExecution` / `dcterms:Dataset` | BOLT11 validation (T6), idempotency (T8), native editor approval, and Cashu NUT-05 melt (+ NUT-08 change). NWC payments are disabled: NIP-47 has no pre-settlement fee-cap field and every spend intent carries a hard max fee, so the engine refuses `rail = "nwc"` before writing a ledger row or requesting approval (`kask/mcp-servers/hkask-mcp-wallet/src/engine.rs:1234-1244`). The editor approval boundary independently refuses NWC spends (`kask/crates/kask_bridge/src/wallet_approval.rs:566-575`, `:778-781`). NWC remains available for balance, receive invoices, lookup, and reconciliation of legacy rows. |

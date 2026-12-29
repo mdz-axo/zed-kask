@@ -1,7 +1,7 @@
 ---
 title: "Magnifica Humanitas — The Values Charter of hKask"
 audience: [architects, users, agents]
-last_updated: 2026-12-28
+last_updated: 2026-12-29
 version: "0.3.0"
 status: "Active"
 domain: "Cross-cutting"
@@ -53,9 +53,9 @@ This is a **grounding charter, not a gate**: it supplies the *why* beneath princ
 
 **Source:** §68–72. "Decisions are made at the closest level possible to the persons involved... avoiding people being presented with decisions that have already been taken" (§70); "The principle of subsidiarity applies especially in the context of the digital revolution" (§71).
 
-**Grounds:** the subsidiarity design record ([`functional-interaction-spec.md`](../functional-interaction-spec.md); its prompt-side expression was retired 2026-10-31 — the value subsists, the mechanism does not). P10 (User Agency); P3 (settings exposure — all generative settings exposed to the user, no privileged engineer access).
+**Grounds:** the subsidiarity design record ([`core/co-research-environment.md`](../core/co-research-environment.md); its prompt-side expression was retired 2026-10-31 — the value subsists, the mechanism does not). P10 (User Agency); P3 (settings exposure — all generative settings exposed to the user, no privileged engineer access).
 
-**Live expression:** the dyad's delegation-radius levels (`kask.curator.interaction_mode`, functional-interaction-spec §9) and the Task Execution ask-trigger — subsidiarity as delegation radius, not communication register. (The four-moves expression was retired 2026-10-31: it never produced functional-term communication; the levels were recomposed as delegation radius the same day.)
+**Live expression:** the dyad's delegation-radius levels (`kask.curator.interaction_mode`, `co-research-environment.md` §9) and the Task Execution ask-trigger — subsidiarity as delegation radius, not communication register. (The four-moves expression was retired 2026-10-31: it never produced functional-term communication; the levels were recomposed as delegation radius the same day.)
 
 ### V5 — Non-Neutrality: Every Tool Embodies Choices
 
@@ -128,4 +128,4 @@ The charter's one-line discernment test, taken from the encyclical's own closing
 - Leo XIV. (2026). *Magnifica Humanitas: Encyclical Letter on Safeguarding the Human Person in the Time of Artificial Intelligence.* Vatican: Libreria Editrice Vaticana. https://www.vatican.va/content/leo-xiv/en/encyclicals/documents/20260515-magnifica-humanitas.html
 - [`magna-carta.md`](magna-carta.md) — the liberties charter.
 - [`PRINCIPLES.md`](PRINCIPLES.md) — P1–P12, the architecture principles this charter grounds.
-- [`functional-interaction-spec.md`](../functional-interaction-spec.md) — the Division of Responsibilities design record (its prompt-side expression retired 2026-10-31).
+- [`core/co-research-environment.md`](../core/co-research-environment.md) — the Division of Responsibilities design record (its prompt-side expression retired 2026-10-31).

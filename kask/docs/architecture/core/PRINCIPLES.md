@@ -1,7 +1,7 @@
 ---
 title: "hKask Architecture Principles"
 audience: [architects, developers, agents]
-last_updated: 2026-12-16
+last_updated: 2026-12-29
 version: "1.0.0"
 status: "Active"
 domain: "Cross-cutting"
@@ -55,7 +55,7 @@ Remove before adding. Every module must earn existence by reducing total system 
 
 **P5.3 — Minimalist Test:** Before adding a module, type, or abstraction, name the user-visible capability it provides and the total system action it removes or reduces. If it does neither, the addition is a P5 violation. A bridge to a domain ontology must resolve terms from published sources and justify every derived concept by its recorded identity and authority.
 
-**P5.4 — Dual-Axis Ontological Framework:** Artifacts carry a process identity through PKO and a state identity through Dublin Core + BIBO.[^pko][^dublin-core][^bibo] **Every MCP server uses both axes.** Domain vocabularies supplement these axes rather than replacing them. The canonical vocabulary and dispatch contract live in [`ontology-bridge.md`](../../reference/ontology-bridge.md) and [`native-ontologies.md`](../../reference/native-ontologies.md).
+**P5.4 — Dual-Axis Ontological Framework:** Artifacts carry a process identity through PKO and a state identity through Dublin Core + BIBO.[^pko][^dublin-core][^bibo] **Every MCP server uses both axes.** Domain vocabularies supplement these axes rather than replacing them. The canonical vocabulary and dispatch contract live in [`ontology-bridge.md`](../../reference/ontology-bridge.md) and [`ontology-bridge.md`](../../reference/ontology-bridge.md).
 
 **P5.5 — Done Includes Removal (operator ruling 2026-09-26):** A code-producing task is done only when the paths it supersedes — code, tests, settings, and docs — are removed in the same change and the net effect is measured. No compatibility state is left behind. Every buildup pass also requires a cleanup pass over what it touched — stale citations and comments, duplicate test doubles, test-only wrappers, and copied mechanisms — with its own net-line report; cleanup is part of the work, not optional follow-up. The binding operational rule lives in [`.rules`](../../../../.rules).
 

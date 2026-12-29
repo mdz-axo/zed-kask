@@ -1,11 +1,11 @@
 ---
 title: "Replicated State, Causal Abstraction, and Network Economics — Reference Model Commentary"
 audience: [architects, developers, operators, agents]
-last_updated: 2026-12-28
+last_updated: 2026-12-29
 version: "0.1.0"
 status: "Active"
 domain: "Reference Models"
-mds_categories: [domain, data_systems, verification, networks, trust]
+mds_categories: [domain, composition, trust]
 ---
 
 # Replicated State, Causal Abstraction, and Network Economics — Reference Model Commentary
@@ -22,7 +22,7 @@ mds_categories: [domain, data_systems, verification, networks, trust]
 
 ## 1. Local-First Replicated State (Lamport 1978; Demers et al. 1987; Shapiro et al. 2011)
 
-These three models govern **coordination-free convergence** across autonomous replicas — the complement to single-cluster transactional isolation (`data-systems-correctness-reference-models.md`).
+These three models govern **coordination-free convergence** across autonomous replicas — the complement to the single-cluster transactional isolation covered by the `data-systems-correctness` skill.
 
 - **Logical clocks and happens-before (Lamport, 1978):** Wall-clock timestamps across independent peers suffer from skew and untrusted clocks. Lamport defines the strict partial order **happens-before** ($a \to b$) from local program order, send-before-receive, and transitivity; unrelated events are **concurrent** ($a \parallel b$). A scalar Lamport clock preserves causality ($a \to b \implies C(a) < C(b)$), while detecting concurrency requires vector clocks or explicit causal parent links.
 - **Epidemic / gossip anti-entropy (Demers et al., 1987):** Decentralized updates spread via **rumor mongering** (fast push with non-zero residue of missed peers) paired with **anti-entropy** (periodic pull/push-pull comparison of state digests to guarantee eventual completeness across connected components). Deletions require bounded tombstones so stale replicas do not resurrect deleted records.

@@ -1,7 +1,7 @@
 ---
 title: "MCP Server Registry — Reference"
 audience: [developers, architects, agents]
-last_updated: 2026-12-28
+last_updated: 2026-12-29
 version: "0.50.3"
 status: "Active"
 domain: "Composition"
@@ -16,6 +16,7 @@ mds_categories: [composition, domain]
 | --- | --- |
 | 13 workspace servers + 279 tool counts | [Server Catalog](#server-catalog) |
 | External Ardia browser server & installer contract | [External built-in executables](#external-built-in-executables) |
+| Native (non-MCP) debugger, proof, and anchoring instruments | [Native agent instruments](#native-agent-instruments) |
 | Per-server `tool_surface_pin!` sites | [Count verification](#count-verification-unified-2026-10-05-re-verified-2026-12-26) |
 | Shared bootstrap, identity, dispatch, and governance patterns | [Common Patterns](#common-patterns) |
 | Mandatory `Parameters<T>` contract-test standard | [Testing standard](#testing-standard) |
@@ -36,7 +37,7 @@ mds_categories: [composition, domain]
 
 ## Server Catalog
 
-13 workspace-built MCP servers carry **279 registered tools** across those servers (all rows reconciled against the live `tool_surface_pin!` tests — every workspace server pins its exact count and generated tool-name set; unified by `ede1ba0ca8`, CI-gated by `kask/scripts/check-mcp-registration.sh`). One additional external built-in is listed below; its tool surface is discovered at runtime rather than counted in the workspace total. `KaskMcpSettings::default()` sets `load_default: true`, so the 13 workspace built-ins auto-load unless the operator disables the fleet or an individual server. The external Ardia browser server is one of them and loads by default too: `kask.mcp.overrides["ardia"] = false` turns it off, and `load_default: false` disables the whole fleet (`kask/crates/kask_bridge/src/settings.rs`, `KaskMcpSettings::server_loaded`; 14-entry `BUILT_IN_MCP_SERVERS` at `kask/crates/kask_bridge/src/mcp_servers/catalog.rs`).
+13 workspace-built MCP servers carry **279 registered tools** across those servers (all rows reconciled against the live `tool_surface_pin!` tests — every workspace server pins its exact count and generated tool-name set; unified by `ede1ba0ca8`, CI-gated by `kask/scripts/check-mcp-registration.sh`). One additional external built-in is listed below; its tool surface is discovered at runtime rather than counted in the workspace total. `KaskMcpSettings::default()` sets `load_default: true`, so the 13 workspace built-ins auto-load unless the operator disables the fleet or an individual server. External Ardia is a separate 14th built-in, not a workspace member, and also loads by default: `kask.mcp.overrides["ardia"] = false` turns it off, and `load_default: false` disables the whole fleet (`kask/crates/kask_bridge/src/settings.rs`, `KaskMcpSettings::server_loaded`; 14-entry `BUILT_IN_MCP_SERVERS` at `kask/crates/kask_bridge/src/mcp_servers/catalog.rs`; external roster at `kask/scripts/build/mcp-servers-external.txt`).
 
 | Server | Crate | Purpose | Tools |
 |--------|-------|---------|------:|
@@ -65,10 +66,26 @@ mds_categories: [composition, domain]
 - **Installer staging:** The installer downloads Ardia's catalog-pinned official `cli-plugin` archive, verifies its checksum record and digest, requires the `cli/` layout, and stages it in the shared embedded profile. Public custom version/SHA overrides are refused; offline URL overrides must serve bytes matching the bundled catalog pin. The installer does not extract or execute the archive, create `current`, edit shell profiles, refresh skills, or run `ardia computer refresh`.
 - **Startup handoff:** At editor startup, the host passes each non-current stage to Ardia's `install_official_archive` before removing it. Ardia's manager owns manifest validation, receipts, approval, leases, `ProgramsV3` reconciliation, adoption, and program linking. A verified current copy returns before manager mutation and leaves the stage untouched (explicitly not validated or consumed).
 - **Control approval:** When the program is already current, the installer records control approval for every executable in the program folder (Ardia sees `bin/ardia-core`, not the `ardia` launcher). Editor startup records the same entries after Ardia links a fresh profile.
-- **Data-root precedence:** Installer, host, and MCP share `HKASK_ARDIA_DATA_DIR`, then `ARDIA_DATA_DIR`. Relative overrides resolve under the default zed-kask data root, Rust warns when a custom root is active, and the default profile is unchanged.
+- **Data-root precedence and fail-closed launch:** Installer, host, and MCP share `HKASK_ARDIA_DATA_DIR`, then `ARDIA_DATA_DIR`. Relative overrides resolve under the default zed-kask data root, Rust warns when a custom root is active, and the default profile is unchanged. Catalog-driven environment composition refuses a missing, empty, or non-UTF-8 resolved `ARDIA_DATA_DIR`; `ardia mcp` is never launched against the user's personal browser profile by silent fallback (`kask/crates/kask_bridge/src/mcp_servers/env.rs:93-118`).
 - **Verification scope:** Fresh-profile headless evidence covers non-current copy verification (without running plugins or program links) and current-copy no-op preservation—not enabled-plugin runtime, grants, or control-socket state. Verification reports artifact presence; the control-approval probe is opt-in (`HKASK_ARDIA_CONTROL_PROBE=true`, reporting `approved`, `waiting`, `denied`, or `absent`). The MCP handshake itself is always labelled **NOT RUN**. Other external executables are verified on `PATH`. `kask/scripts/build/mcp-servers-external.txt` reconciles this inventory with `BUILT_IN_MCP_SERVERS`, while workspace tool-count arithmetic below covers only the 13 Rust workspace servers.
 
-### Count verification (unified 2026-10-05; re-verified 2026-12-26)
+## Native agent instruments
+
+These built-in instruments run in the editor process; they are not MCP servers
+and do not add to the 279-tool workspace count.
+
+| Instrument | Contract and verification home |
+|---|---|
+| `debug_inspect` | Read-only DAP session summaries, bounded stack/variable reads, and redacted output (`crates/agent/src/tools/debug_inspect_tool.rs`; D148). |
+| `debug_breakpoints` | Agent-owned breakpoint/logpoint lifecycle over `BreakpointStore`; `clear` never touches user gutter breakpoints (`crates/agent/src/tools/debug_breakpoints_tool.rs`; D148). |
+| `debug_session` | Headless DAP launch/control/terminate. Launch, thread inspection, stepping, and termination share a caller-bounded 1–120 s timeout, user cancellation, and session cleanup (`crates/agent/src/tools/debug_session_tool.rs:22-25,283-294,333-345,393-421,467-478,522-545`; D148). |
+| `lean_check` | Saved-file Lean/Lake checking with a two-check bulkhead and 15 s admission bound; success without an axiom audit is reported as `checked_not_axiom_audited` (`crates/agent/src/tools/lean_check_tool.rs:197-205,316-327`). |
+| `onto_anchor` | Exact published/derived term resolution, optional typed relation traversal, and explicit `resolution: null` for unmatched terms (`crates/agent/src/tools/onto_anchor_tool.rs`; D54). |
+
+The `diagnose` and `bug-hunt` skills compose the three debugger tools for live
+DAP investigation; `DIVERGENCE.md` D148 is their canonical divergence record.
+
+### Count verification (unified 2026-10-05; re-verified 2026-12-29)
 
 Every workspace server pins its exact tool count and generated `TOOL_NAMES` set with `tool_surface_pin!` (`ede1ba0ca8`), so additions, drops, and same-count renames fail CI. `kask/scripts/check-mcp-registration.sh` gates on the pin's presence for every server in `kask/scripts/build/mcp-servers.txt` (CI: `.github/workflows/kask-invariants.yml`).
 

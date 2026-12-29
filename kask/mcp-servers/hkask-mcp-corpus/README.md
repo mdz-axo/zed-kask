@@ -580,10 +580,11 @@ It reports the embedding-to-evaluation transition without claiming completion an
 rejects tampered receipts or premature final artifacts
 (`kask/scripts/audit/inspect-chunk-calibration-run.sh:44-186`).
 
-For single-index `fine.db` seals and refreshes (e.g. `zk-ref-open` run
-`ec25e5b9`, 285,588 fine passages across 466 sources),
-`kask/scripts/audit/seal-single-index-run.sh` writes a closed schema-v3
-`run-identity.json` binding only the shipped index and self-verifies `run_id`.
+For single-index `fine.db` seals and refreshes (the current registry example
+is `zk-ref-open` run `c7372037…`, 311,865 fine passages across 534 accepted
+sources), `kask/scripts/audit/seal-single-index-run.sh` writes a closed
+schema-v3 `run-identity.json` binding only the shipped index and self-verifies
+`run_id`.
 
 ## Passage retrieval contract
 

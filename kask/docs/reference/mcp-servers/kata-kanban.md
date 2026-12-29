@@ -1,7 +1,7 @@
 ---
 title: "Kata Kanban MCP Server Reference"
 audience: [developers, architects]
-last_updated: 2026-12-28
+last_updated: 2026-12-29
 version: "0.40.2"
 status: "Active"
 domain: "Composition"
@@ -22,7 +22,7 @@ The kanban-board reference-model assessment (Wekan, Planka, Kan, Kanboard — na
   target-condition workflow the kata prompt tools generate
   (`kanban_task_kata_prompt`'s coaching/improvement/practice stages).
 - **The functional-interaction spec**
-  (`kask/docs/architecture/functional-interaction-spec.md`) — the four-moves
+  (`kask/docs/architecture/core/co-research-environment.md`) — the four-moves
   loop the goal family serves: source-backed declaration and worker progress, native human closure, then separate blinded assessment and optional eligible forecast resolution.
 - **Kanban method WIP limits** — column-level `wip_limit` enforcement on
   board create (`ColumnDef::with_wip_limit`), surfaced by the widget.
@@ -33,8 +33,10 @@ The kanban-board reference-model assessment (Wekan, Planka, Kan, Kanboard — na
   Toyota Kata (Rother 2010); WIP limits on Anderson (2010); the task
   lifecycle on the PKO procedure mapping
   (`kask/mcp-servers/hkask-mcp-kata-kanban/src/ontology.rs`) and
-  `kask/docs/diagrams/ui-widgets.md#kanban-state-diagrams`. `kanban_task_spawn` (in-tree
-  delegation contract: D33, `crates/agent/src/delegation_authority.rs`)
+  `kask/docs/diagrams/architecture.md#kanban-state-diagrams`. `kanban_task_spawn` (in-tree
+  delegation contract: D135 native delegation approval with D23/P1a
+  host-derived delegation identities, `crates/agent/src/delegation_authority.rs`;
+  the former D33 swarm is retired)
   is complemented by the approved bounded-delegation method: durable teams
   require a confirmed goal, board, and task cards; ephemeral low-consequence
   subtasks may use contract+receipt alone; and native approval receipts bind

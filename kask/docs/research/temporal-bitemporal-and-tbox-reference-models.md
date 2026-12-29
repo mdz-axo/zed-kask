@@ -1,7 +1,7 @@
 ---
 title: "Temporal, Bitemporal & TBox Consistency Reference Models"
 audience: [developers, architects, operators, agents]
-last_updated: 2026-11-29
+last_updated: 2026-12-29
 version: "1.0.0"
 status: "Active"
 domain: "Cross-cutting"
@@ -67,4 +67,4 @@ This document grounds two architectural capabilities in `zed-kask`:
 
 - **Origin:** R. E. Tarjan, *"Depth-First Search and Linear Graph Algorithms"*, SIAM Journal on Computing 1(2):146–160 (1972), doi:10.1137/0201010.
 - **Core model:** Partitions a directed graph `G = (V, E)` into strongly connected components (SCCs) in $O(|V| + |E|)$ time via a single DFS maintaining discovery `index` and `lowlink` values on an explicit stack. Every directed cycle lies strictly inside a single SCC of size $\ge 2$ (or a self-loop); DAG edges between SCCs can never participate in a cycle.
-- **Operationalization in `zed-kask`:** `audit_graph_consistency` uses an **iterative** Tarjan SCC pass (avoiding call-stack overflow on deep taxonomies) to localize cycles deterministically across all 19 compiled vocabularies + `DERIVED_CONCEPTS` in linear time, canonicalizing each reported cycle to its lexicographically smallest concept ID so output is order-invariant.
+- **Operationalization in `zed-kask`:** `audit_graph_consistency` uses an **iterative** Tarjan SCC pass (avoiding call-stack overflow on deep taxonomies) to localize cycles deterministically across the compiled published vocabularies + `DERIVED_CONCEPTS` in linear time, canonicalizing each reported cycle to its lexicographically smallest concept ID so output is order-invariant.

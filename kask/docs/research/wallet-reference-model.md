@@ -1,18 +1,18 @@
 ---
 title: "Wallet Reference Model — a quilted protocol & custody graph across Cashu NUTs, BOLT11, NWC, NIP-61, and WoN"
 audience: [developers, architects, operators, agents]
-last_updated: 2026-12-28
+last_updated: 2026-12-29
 version: "1.0.0"
 status: "Active"
 domain: "Wallet / Payments / Custody"
-mds_categories: [domain, trust, security, lifecycle]
+mds_categories: [domain, trust, lifecycle]
 ---
 
 # Wallet reference model (quilted protocol & custody graph)
 
 This document synthesizes the external protocol specifications and custody invariants that `hkask-mcp-wallet` (11 pinned tools), `hkask-wallet-core`, and the editor-hosted `kask_bridge::wallet_runtime` stitch together. Rather than inventing a proprietary payment model, the wallet **quilts five published protocol segments** behind one mandatory native human approval gate and one formally verified rolling spend-cap ledger.
 
-**Provenance.** Authored 2026-12-27 under operator ruling R2 (Code Simplification Ratchet Cycle 4, Open Questions card `8fe56586-a7be-4fa5-9b44-c0dfc48e8abc`). Every specification cited below is directly implemented in `hkask-mcp-wallet`, `hkask-wallet-core`, and `kask/docs/reference/mcp-servers/wallet.md`; no citation is fabricated. Indexing into `zk-ref-open` remains pending `zk-ref-open-sync` and operator D10 review.
+**Provenance.** Authored 2026-12-27 under operator ruling R2 (Code Simplification Ratchet Cycle 4, Open Questions card `8fe56586-a7be-4fa5-9b44-c0dfc48e8abc`). Every specification cited below is directly implemented in `hkask-mcp-wallet`, `hkask-wallet-core`, and `kask/docs/reference/mcp-servers/wallet.md`; no citation is fabricated. The accepted 2026-12-27 revision is indexed in sealed `zk-ref-open` run `c7372037…`; this edited working-tree revision is a post-seal delta and must be re-synced before release.
 
 ---
 
@@ -98,5 +98,5 @@ All 11 wallet tools are **deterministic (D)** operations — no probabilistic mo
 
 ## 5. Open Gaps & Maintenance Rules
 
-- **`zk-ref-open` Sync:** Run `zk-ref-open-sync` with operator D10 review to index this quilted reference model into `zk-ref-open`.
+- **`zk-ref-open` Sync:** The accepted revision is in sealed run `c7372037…`. Re-run `zk-ref-open-sync` after this edit, verify the new seal, and keep the post-seal delta visible until the release is re-bound.
 - **Surface Alignment:** The built server surface is documented in [`reference/mcp-servers/wallet.md`](../reference/mcp-servers/wallet.md).

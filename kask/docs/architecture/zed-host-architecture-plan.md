@@ -1,7 +1,7 @@
 ---
 title: "zed-kask — Minimal-Cost Divergence Fork Architecture & Migration Plan"
 audience: [architects, integrators]
-last_updated: 2026-12-28
+last_updated: 2026-12-29
 version: "0.50.2"
 status: "Active"
 domain: "Cross-cutting"
@@ -10,7 +10,7 @@ mds_categories: [composition, trust, lifecycle]
 
 # zed-kask — Minimal-Cost Divergence Fork Architecture & Migration Plan
 
-> **One-line frame:** `zed-kask` is a fork of Zed that tracks `upstream` and carries a named, test-pinned divergence surface. Zed-side files are not assumed byte-identical: `DIVERGENCE.md` records the current numbered seams and their retired gaps, while hKask libraries live under `kask/`, the editor owns the process-global Regulation/runtime graph, and 13 built-in MCP servers run as governed child processes (12 workspace packages plus external Ardia). The Agent panel, four cross-domain Steer panels (`kanban_panel`, `media_panel`, `nostr_panel`, `scenarios_panel`), and inline widgets are the live surfaces.
+> **One-line frame:** `zed-kask` is a fork of Zed that tracks `upstream` and carries a named, test-pinned divergence surface. Zed-side files are not assumed byte-identical: `DIVERGENCE.md` records the current numbered seams and their retired gaps, while hKask libraries live under `kask/`, the editor owns the process-global Regulation/runtime graph, and 14 built-in MCP servers run as governed child processes (13 workspace packages plus external Ardia). The Agent panel (including D148 native DAP debugger tools `debug_inspect`, `debug_breakpoints`, `debug_session`), four cross-domain Steer panels (`kanban_panel`, `media_panel`, `nostr_panel`, `scenarios_panel`), and inline widgets are the live surfaces.
 
 ## Table of contents
 
@@ -19,7 +19,7 @@ mds_categories: [composition, trust, lifecycle]
 - [§2 — The Essentialist Split](#2-the-essentialist-split-what-zed-kask-owns-vs-what-hkask-keeps)
   - [§2.1 — zed-kask owns (generic)](#21-zed-kask-owns-generic--inherited-from-upstream-not-modified-except-integration-seams-and-approved-eliminations)
   - [§2.2 — hKask keeps (unique: curator + sovereignty + tools)](#22-hkask-keeps-unique-curator--sovereignty--tools--compiled-into-zed-kask)
-  - [§2.3 — MCP load set (13 built-ins)](#23-mcp-load-set-13-built-ins)
+  - [§2.3 — MCP load set (14 built-ins)](#23-mcp-load-set-14-built-ins)
   - [§2.4 — GPUI replacement baseline (D143)](#24-gpui-replacement-baseline-d143)
 - [§3 — The Divergence Map (current numbered D-seams)](#3-the-divergence-map-exact-zed-kask-touch-points)
 - [§4 — (removed)](#4-removed)
@@ -41,7 +41,7 @@ mds_categories: [composition, trust, lifecycle]
 
 ---
 
-> **Current state (2026-12-21):** `kask/crates/` contains 29 top-level entries (`26 hkask-*` + `dme-harness` + `kask_bridge` + `wa-read`) and `kask/mcp-servers/` contains 12 server packages (273 registered tools), plus the externally packaged `ardia` built-in. The editor-side integration includes the Kanban, Media, Nostr, and Scenarios Steer panels plus inline viz widgets. [`DIVERGENCE.md`](../../../DIVERGENCE.md) is the authoritative Zed-side seam table; retired numbers are not active seams.
+> **Current state (2026-12-28):** `kask/crates/` contains 30 top-level entries (`27 hkask-*` + `dme-harness` + `kask_bridge` + `wa-read`) and `kask/mcp-servers/` contains 13 server packages (279 registered tools), plus the externally packaged `ardia` built-in (14 built-ins total). Fifty unused upstream crates are pruned and pinned absent by `kask/scripts/check-banned-crates.sh` (D124/D147). Native agent capabilities include the D148 DAP debugger tools (`debug_inspect`, `debug_breakpoints`, `debug_session`) and 73 skills. The editor-side integration includes the Kanban, Media, Nostr, and Scenarios Steer panels plus inline viz widgets. [`DIVERGENCE.md`](../../../DIVERGENCE.md) is the authoritative Zed-side seam table; retired numbers are not active seams.
 
 ---
 
@@ -61,7 +61,7 @@ mds_categories: [composition, trust, lifecycle]
 > 1. **zed-kask inherits the generic surface and infrastructure**: chat, editor UI, language-model routing, provider credentials, and thread storage. Some of those upstream files carry isolated D-seams; only files absent from `DIVERGENCE.md` are presumed unchanged.
 > 2. **Divergence #1 — skill execution:** `SkillTool::run` resolves the current project skill catalog, then reads the selected body through the injected project-aware resolver (`crates/agent/src/tools/skill_tool.rs:194-310`; implementation at `crates/agent/src/agent.rs:5997@skill_body_resolver_for_project`; registration at `crates/agent/src/agent.rs:1211@NativeAgent::register_session`). Project-local skills resolve through project buffers, including remote workspaces and unsaved edits; global skills resolve through the filesystem. Slash activation uses the same resolver (`crates/agent/src/agent.rs:2727@NativeAgent::send_skill_invocation`). The model reads the resulting `render_skill_envelope` and coordinates any PDCA loop, using `lisp_eval` for deterministic checks and `render_template` for `kask/registry/templates/` scaffolding. The template base path is wired at `crates/zed/src/main.rs:711-729@run`.
 > 3. **Divergence #2 — Curator agent:** the Curator (VSM S4) is a native in-process zed-kask agent (`Agent::Curator` variant, D2), selectable in the Agent Panel. Curation→Cybernetics directives flow through the `CuratorDirective` channel (`kask/crates/hkask-types/src/curator.rs:46`, wired in `crates/zed/src/main.rs:780-788@run`, sink at `crates/zed/src/main.rs:1150-1164@run`). D129 removed the external-agent transports, registries, settings, and UI; the native `AgentServer` trait remains for the Z-K agent and Curator only.
-> 4. **Divergence #3 — hKask tool processing:** compile hKask's keep-crates into zed-kask; host the 13 built-in MCP servers (§2.3) as **child processes over stdio** (D3), governed by the in-process `McpRuntime`. The 12 workspace servers link hKask libraries; external Ardia keeps its own packaged runtime. Child tool wrappers frame successful responses with duration and usage but do not emit a duplicate outcome event; governed completions persist `SpanKind::ToolCompleted`, with `reg.mcp` reserved for persistence diagnostics (`kask/crates/hkask-mcp-server/src/server/tool_execution.rs:71-89`; `kask/crates/hkask-mcp/src/runtime.rs`).
+> 4. **Divergence #3 — hKask tool processing:** compile hKask's keep-crates into zed-kask; host the 14 built-in MCP servers (§2.3) as **child processes over stdio** (D3), governed by the in-process `McpRuntime`. The 13 workspace servers link hKask libraries; external Ardia keeps its own packaged runtime. Child tool wrappers frame successful responses with duration and usage but do not emit a duplicate outcome event; governed completions persist `SpanKind::ToolCompleted`, with `reg.mcp` reserved for persistence diagnostics (`kask/crates/hkask-mcp-server/src/server/tool_execution.rs:71-89`; `kask/crates/hkask-mcp/src/runtime.rs`).
 > 5. **Thread → memory:** zed-kask threads ingest into the single Curator memory store (D6); there is no per-user `memory.db` store.
 > 6. **Remove everything redundant from hKask and unused low-coupling subsystems from zed-kask:** the former hKask inference router, daemon, ACP seam, standalone MCP launcher, REPL, chat service, Matrix transport, communication MCP, and backward-compatibility shims are removed. On the Zed side, unused subsystems whose deletion lowers ongoing merge, build, or audit cost (such as collab/LiveKit under D90, `repl`/`journal` under D114, `ai_onboarding`/`feedback` under D116, and `copilot*`/`codestral` under D117) are removed by explicit operator ruling and registered in `DIVERGENCE.md`.
 > 7. **Magna Carta P1–P4, P12 non-negotiable.** Provider-side safety and refusal fallbacks are the active defense.
@@ -88,7 +88,7 @@ Inference routing (`crates/language_model`, `language_model_core`, `language_mod
 
 ### 2.2 hKask keeps (unique: curator + sovereignty + tools) — compiled into zed-kask
 
-> **Status (re-verified 2026-12-21):** **29 top-level kask crate entries** under `kask/crates/` (`26 hkask-*` + `dme-harness` + `kask_bridge` + `wa-read`; the corpus settings reader resides in `kask/mcp-servers/hkask-mcp-corpus/src/settings.rs`) plus **12 MCP server crates** under `kask/mcp-servers/` (273 tools), the external `ardia` executable, and zed-side crates (`kanban_panel`, `media_panel`, `nostr_panel`, `scenarios_panel`, `hkask-steer`, `hkask-viz-core`, `hkask-*-widget`, `hkask-tool-invoker`, `hkask-panel-ui`). Thirteen built-ins are registered: twelve on disk plus external Ardia (`curator` and `ardia` may be unloaded via `kask.mcp.overrides`).
+> **Status (re-verified 2026-12-28):** **30 top-level kask crate entries** under `kask/crates/` (`27 hkask-*` + `dme-harness` + `kask_bridge` + `wa-read`; the corpus settings reader resides in `kask/mcp-servers/hkask-mcp-corpus/src/settings.rs`) plus **13 MCP server crates** under `kask/mcp-servers/` (279 tools), the external `ardia` executable, and zed-side crates (`kanban_panel`, `media_panel`, `nostr_panel`, `scenarios_panel`, `hkask-steer`, `hkask-viz-core`, `hkask-*-widget`, `hkask-tool-invoker`, `hkask-panel-ui`). Fourteen built-ins are registered: thirteen on disk plus external Ardia (`curator` and `ardia` may be unloaded via `kask.mcp.overrides`).
 
 | Crate | Why irreducible |
 | --- | --- |
@@ -101,21 +101,21 @@ Inference routing (`crates/language_model`, `language_model_core`, `language_mod
 | `hkask-inference` | MCP children use its process-local `MediaRouter` for media and its `InferenceIpcClient` for chat, vision, embedding, model-list, rerank, decision, and Nostr signing calls into the editor (`kask/crates/hkask-inference/src/hkask_inference.rs:180-495`). |
 | `hkask-mcp-server` | MCP server framework with one response boundary: `execute_tool` returns `content`, `duration_ms`, `usage`, and optional ontology annotation while preserving typed errors (`kask/crates/hkask-mcp-server/src/server/tool_execution.rs:71-89`). |
 | `hkask-mcp-test-support` | Shared dev-only `Parameters<T>` test harness and envelope assertions across MCP server integration tests. |
-| `hkask-forecast`, `hkask-bridge-ontology`, `hkask-lisp` | Forecasting math + market contracts + DR-AS volatility, pinned-source ontology ladder, and sandboxed deterministic Lisp evaluator. |
-| `hkask-kata-kanban`, `hkask-experimentation`, `hkask-media` | Extracted domain/persistence engines for boards/tasks/goals, experiment registries, and transcript/layer/EDL/OMC media algebra. |
+| `hkask-forecast`, `hkask-bridge-ontology`, `hkask-lisp` | Forecasting math and posterior calibration, pinned-source ontology ladder, and sandboxed deterministic Lisp evaluator. |
+| `hkask-kata-kanban`, `hkask-experimentation`, `hkask-media`, `hkask-zotero`, `hkask-td-probe` | Extracted domain/persistence engines for boards/tasks/goals, experiment registries, transcript/layer/EDL/OMC media algebra, Zotero Local/Web API v3 + D10 manifest sync, and technical-debt telemetry probing. |
 | `hkask-nostr-core`, `hkask-nostr-signer`, `hkask-git-nostr`, `hkask-kanban-nostr`, `hkask-won`, `hkask-rubric`, `hkask-wallet-core`, `dme-harness` | Key-free Nostr event verification/NIP-19 codecs, editor-only NIP-49 key custody & signing, pure zero-network NIP-34 Git, NIP-100 Kanban, and WoN micro-NIP codecs with privacy/integrity gates, the shared rubric assessment runtime, D110 wallet types/checked arithmetic/rolling spend-cap policy, and Rust direct-model-edit harness (GGUF edit, rank-one runtime LoRA producer, and optional graph-tensor capture). |
 | `hkask-mcp` | Child-process lifecycle, MCP dispatch (`McpRuntime::invoke`), and metering (`kask/crates/hkask-mcp/src/runtime.rs`). |
 | `hkask-condenser` | Tool-result ingestion compression only (`kask/crates/kask_bridge/src/condenser_bridge.rs:7-10`); thread compaction planning no longer routes through `BridgeThreadCondenser`. |
 | `kask_bridge` | Single bidirectional adapter seam between Zed host crates and hKask port traits (D8). |
-| 13 built-in MCP servers (12 on-disk + external Ardia) | **The tools** — child processes over stdio (D3), governed by the in-process `McpRuntime` (273 workspace-pinned tools plus Ardia's runtime-discovered surface). |
+| 14 built-in MCP servers (13 on-disk + external Ardia) | **The tools** — child processes over stdio (D3), governed by the in-process `McpRuntime` (279 workspace-pinned tools plus Ardia's runtime-discovered surface). |
 
-### 2.3 MCP load set (13 built-ins)
+### 2.3 MCP load set (14 built-ins)
 
-**12 workspace servers on disk** (273 registered tools): `corpus`, `curator`, `experimentation`, `git-nostr`, `kata-kanban`, `media`, `nostr-blossom`, `nostr-client`, `nostr-relay`, `research`, `scenarios`, `wallet`; **one external built-in**: `ardia` (`ardia mcp`, with its tool surface discovered at runtime). The `BUILT_IN_MCP_SERVERS` constant in `kask/crates/kask_bridge/src/mcp_servers/catalog.rs` is authoritative; `builtin_mcp_server_ids()` derives the ID list.[^anthropic-mcp]
+**13 workspace servers on disk** (279 registered tools): `corpus`, `curator`, `experimentation`, `git-nostr`, `kata-kanban`, `media`, `nostr-blossom`, `nostr-client`, `nostr-relay`, `research`, `scenarios`, `wallet`, `zotero`; **one external built-in**: `ardia` (`ardia mcp`, with its tool surface discovered at runtime). The `BUILT_IN_MCP_SERVERS` constant in `kask/crates/kask_bridge/src/mcp_servers/catalog.rs` is authoritative; `builtin_mcp_server_ids()` derives the ID list.[^anthropic-mcp]
 
-| Workspace packages (12) | External executables (1) |
+| Workspace packages (13) | External executables (1) |
 | --- | --- |
-| `corpus`, `curator`, `experimentation`, `git-nostr`, `kata-kanban`, `media`, `nostr-blossom`, `nostr-client`, `nostr-relay`, `research`, `scenarios`, `wallet` | `ardia` |
+| `corpus`, `curator`, `experimentation`, `git-nostr`, `kata-kanban`, `media`, `nostr-blossom`, `nostr-client`, `nostr-relay`, `research`, `scenarios`, `wallet`, `zotero` | `ardia` |
 
 > The Curator MCP server is distinct from the native Curator agent and may be disabled by settings. The media server is pinned at exactly 81 registered tools by `tool_surface_is_exactly_81_registered_tools` (`kask/mcp-servers/hkask-mcp-media/src/tool_surface_tests.rs:16-21`); its OMC mapping is checked across the same registered set at `kask/mcp-servers/hkask-mcp-media/src/tool_surface_tests.rs:54` (`omc_mapping_covers_all_registered_tools`).
 
@@ -255,7 +255,7 @@ Two shared-code mappings are especially easy to misstate:
 | #   | Point                              | File                                                                                                                       | Risk                                                                                                                                                                                                                                                           | Fix                                                                                                                                                                                                                                                                  |
 | --- | ---------------------------------- | -------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | C1  | **macOS single-instance TCP port** | `crates/zed/src/zed/mac_only_instance.rs` `address()`                                                                      | Port = `43737 + (channel×100) + uid` — keyed on **release channel + uid only**, NOT on APP_NAME. zed-kask and zed-stable (same channel, same uid) → **same port → the second app sees the "Zed Editor Stable Instance Running" handshake and silently exits.** | Distinct port block (fixed offset, e.g. `+500`, or a `Kask` release-channel arm) + change `instance_handshake()` to "Zed-Kask …".                                                                                                                                    |
-| C2  | **Remote SSH/WSL server dirs**     | `crates/paths/src/paths.rs` `remote_server_dir_relative()`/`remote_wsl_server_dir_relative()` + `crates/util/src/shell.rs` | Hardcoded `.zed_server` / `.zed_wsl_server` on the REMOTE host. SSH to a host where zed also runs → collision + version mismatch.                                                                                                                              | `.zed-kask_server` / `.zed-kask_wsl_server` (2 path fns + shell.rs).                                                                                                                                                                                              |
+| C2  | **Remote SSH/WSL server dirs — removed** | `crates/paths/src/paths.rs`, `crates/util/src/shell.rs` | D90 deleted the remote-editing stack on 2026-12-26. The former `remote_server_dir_relative()` / `remote_wsl_server_dir_relative()` collision surface no longer exists, so there is no current fix to apply. | None. `check-banned-crates.sh` keeps the remote-editing crates absent; D7 carries the deletion. |
 | C3  | **Binary name**                    | `crates/zed/Cargo.toml` `[[bin]] name = "zed"`                                                                             | Same `zed` binary on PATH → shadows/conflicts.                                                                                                                                                                                                                 | `[[bin]] name = "zed-kask"` (keep package name `zed` to minimize diff).                                                                                                                                                                                              |
 | C4  | **macOS bundle display names**     | `crates/release_channel/src/lib.rs` `display_name()`; the old `crates/zed/Cargo.toml` bundle blocks are removed                                                                     | Indistinguishable from zed in Dock/Launchpad.                                                                                                                                                                                                                 | `"Zed-Kask …"` (via `display_name()`).                                                                                                                                                                                                                               |
 | C5  | **URL scheme `zed://`**            | `crates/zed/src/zed/open_listener.rs` + `assets/settings/default.json` `$schema` + skill share links                       | Internal `zed://` prefixes are just strings (safe); the OS-level handler is bundle-id-registered (macOS: only one app owns `zed://`).                                                                                                                          | **Resolved:** renamed to `zed-kask://` — `open_listener.rs` parses it, `crates/cli/src/main.rs` adds it to `URL_PREFIX`, terminal hyperlinks regex updated (see `DIVERGENCE.md` D7 supporting-files list).                                                                                                                                 |
@@ -269,7 +269,7 @@ Two shared-code mappings are especially easy to misstate:
 | `Zed-Kask.log`, settings/keymap/AGENTS.md paths         | `cloud_api_client` `cloud.zed.dev` (account API)                                |
 | Windows mutex/pipe, macOS bundle id + plist             | `release_channel::ZED_DOCS_URL` `https://zed.dev/docs` (docs)                   |
 | macOS single-instance port + handshake                  | account and cloud API endpoints (`cloud.zed.dev`)                               |
-| `.zed-kask_server` / `.zed-kask_wsl_server` remote dirs | telemetry upload sink is inert (D122); no endpoint receives events              |
+| Remote-editing directories are deleted, not renamed (D90) | telemetry upload sink is inert (D122); no endpoint receives events              |
 | binary `zed-kask`, URL scheme `zed-kask://`             | extension marketplace URL (shared; extensions re-installed in the isolated dir) |
 
 **Key invariant:** account/auth/cloud traffic goes to `*.zed.dev` keyed on the user's Zed credentials, NOT on bundle id or APP_NAME. The D90 collab stack is removed; there is no collab relay traffic. Renaming the local identity does **not** affect login — the user signs into the same Zed account and zed-kask behaves as Zed with a separate local footprint.
@@ -284,7 +284,7 @@ Two shared-code mappings are especially easy to misstate:
 
 ### 7.5 Implementation (complete)
 
-All app-identity tasks (T-A1 through T-A8) are complete (D7 ✅ DONE): `APP_NAME`→`Zed-Kask`, `app_identifier`→`Zed-Kask-Editor`, `app_id`→`dev.zed-kask.Zed-Kask`, port offset +500, binary `zed-kask`, remote dirs `.zed-kask_server`/`.zed-kask_wsl_server`, bundle IDs `dev.zed-kask.*`, URL scheme `zed-kask://`. See `DIVERGENCE.md` D7 for the authoritative list.
+All app-identity tasks (T-A1 through T-A8) are complete (D7 ✅ DONE): `APP_NAME`→`Zed-Kask`, `app_identifier`→`Zed-Kask-Editor`, `app_id`→`dev.zed-kask.Zed-Kask`, port offset +500, binary `zed-kask`, bundle IDs `dev.zed-kask.*`, and URL scheme `zed-kask://`. The former remote-server directories disappeared with D90's remote-editing deletion; they are not a live app-identity surface. See `DIVERGENCE.md` D7 and D90 for the authoritative lists.
 
 ---
 
@@ -321,6 +321,19 @@ The current system has two credential paths with different owners.[^fowler-di]
    the Rust `keyring` crate or route DB-passphrase access through Zed's
    `CredentialsProvider`.
 
+**Listening sources and offline evidence.** `kask.listening_posts` is a
+public-policy registry for operator-authorized sources, not a background
+execution grant (`kask/crates/kask_bridge/src/settings.rs:476-505`). Settings →
+Kask → Listening Posts exposes the same registry and keeps secrets in the
+keychain (`crates/settings_ui/src/pages/kask_page.rs:777-800`). The
+`listening` skill rotates only the enabled, explicitly selected posts; its
+`nostr_wot` profile requires an operator-selected observer, and its
+`offline_chat` profile requires an explicit authorized copy. The standalone
+`wa-read` binary parses that copy read-only and has no dependencies
+(`kask/crates/wa-read/Cargo.toml:1-11`;
+`.agents/skills/listening/profiles/offline-chat.md`). Neither path grants
+unattended sending, decryption, or live-client access.
+
 There is one DB passphrase for the SQLCipher stores. The canonical MCP helper
 checks injected credentials/environment and then the `hkask-keystore` entry;
 missing data-service credentials remain authorization failures rather than silent
@@ -351,7 +364,7 @@ The connection surfaces use established patterns (ports-and-adapters, decorator,
 | Tool dispatch | `McpRuntime::invoke` (inherent; the single-implementor `ToolPort` trait was removed 2026-11-24) | Editor-owned runtime → MCP children over stdio (`kask/crates/hkask-mcp/src/runtime.rs`) |
 | Memory ingestion | Re-settable agent hook → `BridgeMemoryPort` | Editor thread → curator storage (`curator.db` / `curator-private.db`); chunk embeddings include `passage_text` (`kask/crates/kask_bridge/src/memory/ingest.rs:224-575@write_turn`) |
 | Sovereignty keys | `hkask-keystore` → `oo7::Keyring` | Direct Secret Service access (`kask/crates/hkask-keystore/src/keychain.rs:33-34,133-161`) |
-| Data-service/provider credentials | Zed credential URLs → filtered child env | Per-server `credentials`/`config_env` allowlists (`kask/crates/kask_bridge/src/mcp_servers/catalog.rs:36-527@BUILT_IN_MCP_SERVERS`) |
+| Data-service/provider credentials | Zed credential URLs → filtered child env | Per-server `credentials`/`config_env` allowlists (`kask/crates/kask_bridge/src/mcp_servers/catalog.rs:28-534@BUILT_IN_MCP_SERVERS`) |
 
 `kask_bridge` is the only crate that depends on both Zed types and hKask port
 types. MCP server crates remain Zed-free and communicate with the editor through
@@ -413,13 +426,13 @@ Everything hKask lives under one top-level dir so "ours" is isolated from "upstr
 
 ```
 zed-kask/
-├── .agents/skills/    # 71 executable SKILL.md specifications
+├── .agents/skills/    # 73 executable SKILL.md specifications
 ├── crates/            # upstream zed + isolated D-seam edits
 ├── extensions/        # upstream
 └── kask/              # ── OURS (additive; upstream never touches here) ──
-    ├── crates/        # 29 top-level entries (26 hkask-* + dme-harness + kask_bridge + wa-read)
-    ├── mcp-servers/   # the 12 on-disk servers (273 tools; curator may be unloaded via override)
-    ├── registry/      # 65 prompt-template directories (262 .j2 templates) under registry/templates/
+    ├── crates/        # 30 top-level entries (27 hkask-* + dme-harness + kask_bridge + wa-read)
+    ├── mcp-servers/   # the 13 on-disk servers (279 tools; curator may be unloaded via override)
+    ├── registry/      # 65 prompt-template directories (255 .j2 templates) under registry/templates/
     ├── scripts/       # check-hkask-no-zed-deps.sh + hKask admin/build scripts
     └── docs/          # ← documentation home (see 14.3)
 ```
@@ -493,7 +506,7 @@ thread-routing axis in v1 as ruled stated limits.
 
 [^anthropic-mcp]:
     Anthropic, PBC. (2024). _Model context protocol specification_. https://modelcontextprotocol.io/specification
-    Cited for the MCP protocol governing the 13 built-in MCP servers in the load set.
+    Cited for the MCP protocol governing the 14 built-in MCP servers in the load set (13 workspace + external Ardia).
 
 [^fowler-di]:
     Fowler, M. (2004). _Inversion of control containers and the dependency injection pattern_. https://martinfowler.com/articles/injection.html

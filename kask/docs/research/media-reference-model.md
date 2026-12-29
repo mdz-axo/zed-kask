@@ -1,7 +1,7 @@
 ---
 title: "Media Reference Model — a quilted transcript-linked media, provenance, and gallery curation graph"
 audience: [developers, architects, operators, agents]
-last_updated: 2026-12-27
+last_updated: 2026-12-29
 version: "1.0.0"
 status: "Active"
 domain: "Composition / Research Media & Gallery Curation"
@@ -12,7 +12,7 @@ mds_categories: [domain, composition, trust, lifecycle]
 
 This document synthesizes the external reference models, interchange standards, and consent boundaries that `hkask-mcp-media` (81 pinned tools) and `transcript-reel` stitch together into a non-destructive research-media environment. Creative image/video/TTS generation is retired; every tool in this server serves **research evidence, non-destructive annotation, and provenance-preserving export**.
 
-**Provenance.** Authored 2026-12-27 under operator ruling R2 (Code Simplification Ratchet Cycle 12, Open Questions card `2368897b-9b85-4799-8338-8c1a864a8728`). Every authority, DOI, and tool family below is verified against `.agents/skills/transcript-reel/SKILL.md` and `kask/docs/reference/mcp-servers/media.md`; no citation is fabricated. Indexing into `zk-ref-open` remains pending `zk-ref-open-sync` and operator D10 review.
+**Provenance.** Authored 2026-12-27 under operator ruling R2 (Code Simplification Ratchet Cycle 12, Open Questions card `2368897b-9b85-4799-8338-8c1a864a8728`). Every authority, DOI, and tool family below is verified against `.agents/skills/transcript-reel/SKILL.md` and `kask/docs/reference/mcp-servers/media.md`; no citation is fabricated. The accepted 2026-12-27 revision is indexed in sealed `zk-ref-open` run `c7372037…`; this edited working-tree revision is a post-seal delta and must be re-synced before release.
 
 ---
 
@@ -87,5 +87,5 @@ status: VERIFIED
 
 ## 5. Open Gaps & Maintenance Rules
 
-- **`zk-ref-open` Sync:** Run `zk-ref-open-sync` with operator D10 review to index this quilted reference model into `zk-ref-open`.
+- **`zk-ref-open` Sync:** The accepted revision is in sealed run `c7372037…`. Re-run `zk-ref-open-sync` after this edit, verify the new seal, and do not infer remote publication from local materialization.
 - **Surface Alignment:** The built server surface is documented in [`reference/mcp-servers/media.md`](../reference/mcp-servers/media.md).

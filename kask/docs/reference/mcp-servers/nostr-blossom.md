@@ -1,7 +1,7 @@
 ---
 title: "Nostr Blossom MCP Server Reference"
 audience: [developers, architects, agents]
-last_updated: 2026-12-27
+last_updated: 2026-12-29
 version: "0.1.0"
 status: "Active"
 domain: "Composition"
@@ -12,7 +12,7 @@ mds_categories: [domain, composition, trust, lifecycle]
 
 **Crate:** `kask/mcp-servers/hkask-mcp-nostr-blossom`
 **Tools:** 3 — `nostr_blossom_status`, `nostr_blossom_list`, `nostr_blossom_log` (pinned by `tool_surface_is_exactly_3_registered_tools` in `src/hkask_mcp_nostr_blossom.rs`).
-**Registration:** built-in server `id: "nostr-blossom"`, `binary: "hkask-mcp-nostr-blossom"` in `BUILT_IN_MCP_SERVERS` (`kask/crates/kask_bridge/src/mcp_servers/catalog.rs:475-492`).
+**Registration:** built-in server `id: "nostr-blossom"`, `binary: "hkask-mcp-nostr-blossom"` in `BUILT_IN_MCP_SERVERS` (`kask/crates/kask_bridge/src/mcp_servers/catalog.rs:475-488`).
 
 Local content-addressed Nostr Blossom media sidecar implementing BUD-01 / BUD-02 / BUD-06 / BUD-13 with streaming upload, range requests, immutable caching, reference-counted deletion, allowlist enforcement, and quota tracking.
 

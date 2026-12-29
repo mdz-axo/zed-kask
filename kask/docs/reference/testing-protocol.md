@@ -1,7 +1,7 @@
 ---
 title: "kask Testing Protocol: Expectation Contracts and Evidence"
 audience: [developers, architects, agents, operators]
-last_updated: 2026-12-26
+last_updated: 2026-12-29
 version: "1.8.0"
 status: "Active"
 domain: "Cross-cutting"
@@ -25,7 +25,7 @@ feedback loops are closed. The automatic coverage/mutation file sensors and
 their unused thresholds have been removed: an arbitrary `metrics.json` could
 previously become a fresh quality observation without identifying any tested
 artifact. The regression `unbound_metrics_cannot_become_quality_observations`
-in `kask/crates/hkask-regulation/src/cybernetics_loop/cycle.rs` exercises this
+in `kask/crates/hkask-regulation/src/cybernetics_loop/cycle/tests.rs:140-198` exercises this
 boundary and checks that genuine tool outcomes remain observable. Historical
 metric names remain decodable; no periodic sensor produces them. Test-layer
 counts must not substitute for inspection of functional outcomes and evidence.
@@ -117,9 +117,9 @@ remains.
 ## Canonical nextest runner, `test-fixture` isolation, and MCP test support
 
 - **Canonical kask runner (`kask/scripts/test`):** wraps `cargo nextest run --profile kask` over the workspace's kask crates and MCP servers (falling back to `cargo test` only when `cargo-nextest` is absent) with `-p` package filtering, `--list`, and a zero-test guard. `.config/nextest.toml` defines `[profile.kask]` (`fail-fast = { max-fail = 1, terminate = "wait" }`, `slow-timeout` grace period, and `[test-groups] sequential-db-tests` for SQLite/SQLCipher suites); `.github/workflows/kask-invariants.yml` invokes it in the `kask-tests` job.
-- **`hkask-keystore` lane contention (bare parallel `cargo test` is unsupported for this crate):** the keychain lane is process-global and every operation's 5s budget includes queue wait, so the 29-test suite in one process under default parallelism is an artificial thundering herd. Measured 2026-12-10: `cargo test -p hkask-keystore` passed 27/27 idle but failed 3–8 tests under 24-way CPU load, all `KeychainError::Timeout { timeout_secs: 5 }`; `--test-threads=1` passed 27/27 under the same load. The source tree now has 29 test functions; the measurement is dated, not a current count claim. This is test-harness contention, not a production defect — the lane and its timeout are unchanged. Use `kask/scripts/test -p hkask-keystore` (nextest, process per test) or its `--cargo` fallback, which is already serial (`--test-threads=1`).
+- **`hkask-keystore` lane contention (bare parallel `cargo test` is unsupported for this crate):** the keychain lane is process-global and every operation's 5s budget includes queue wait, so the keystore suite in one process under default parallelism is an artificial thundering herd. Measured 2026-12-10: `cargo test -p hkask-keystore` passed 27/27 idle but failed 3–8 tests under 24-way CPU load, all `KeychainError::Timeout { timeout_secs: 5 }`; `--test-threads=1` passed 27/27 under the same load. The source tree now has 41 test functions (39 in `keychain.rs`, 2 in `passphrase.rs`); the 2026-12-10 measurement covered 29 and is dated, not a current count claim. This is test-harness contention, not a production defect — the lane and its timeout are unchanged. Use `kask/scripts/test -p hkask-keystore` (nextest, process per test) or its `--cargo` fallback, which is already serial (`--test-threads=1`).
 - **Production rlib hygiene (`test-fixture` gating):** cross-crate test helpers (`hkask-memory::test_support`, `hkask-mcp-server::test_support`, `hkask-kata-kanban` / `hkask-mcp-kata-kanban` test helpers) are gated behind `#[cfg(any(test, feature = "test-fixture"))]` and activated only via `[dev-dependencies]` so zero `test_support` symbols ship in production `.rlib` artifacts; crate-private helpers stay `#[cfg(test)]`.
-- **Shared MCP contract-test harness (`kask/crates/hkask-mcp-test-support`):** provides `invoke_tool!` (drives public `Parameters<T>` tool methods and parses the JSON response), `parse_envelope`, `NoopInferencePort`, and the typed contract oracles plus the `contract_tests!` isolated-case macro so server `tests/tool_behavior.rs` suites share one seam harness without duplicating envelope boilerplate. `kask/docs/reference/test-harness-framework.md` is the framework reference: per-channel oracles (direct `McpToolError`, `InvokeError`, raw error envelopes), the GPUI `FakeToolInvoker`, composition rules, coverage matrix, pattern register, architecture decision, and PDCA evidence.
+- **Shared MCP contract-test harness (`kask/crates/hkask-mcp-test-support`):** provides `invoke_tool!` (drives public `Parameters<T>` tool methods and parses the JSON response), `parse_envelope`, `NoopInferencePort`, and the typed contract oracles plus the `contract_tests!` isolated-case macro so server `tests/tool_behavior.rs` suites share one seam harness without duplicating envelope boilerplate. `kask/docs/reference/testing-protocol.md` is the framework reference: per-channel oracles (direct `McpToolError`, `InvokeError`, raw error envelopes), the GPUI `FakeToolInvoker`, composition rules, pattern register, and architecture decision. Historical coverage matrices, MCDA records, PDCA ledgers, and validation evidence remain in git history rather than being presented as current results.
 
 ## Assignment procedure
 
@@ -637,3 +637,152 @@ source:
 2. If the expectation survives, update `contract-sha256` with `sha256sum <contract-source>`. If it changes, update test and contract together. If obsolete, remove both with a durable rationale and surviving-signal mapping.
 3. Never refresh a hash merely to make the gate green, and never substitute test counts or coverage for mutation checks and held-out historical defects.
 4. The gate covers files that carry a contract block incrementally; a file without a contract is outside this ratchet until inventoried.
+
+
+## Shared test-harness framework (consolidated)
+
+The former standalone harness framework's historical coverage census, MCDA record, PDCA ledger, and validation evidence remain in git history. The durable framework, oracles, composition rules, layer boundaries, and pattern register are retained here.
+
+### 1. Implemented framework
+
+#### 1.1 The one shared shape
+
+`kask/crates/hkask-mcp-test-support` is the canonical test-only harness. It
+stays a dev-dependency so production builds never link it. Its public
+surface composes the parts every MCP contract suite needs:
+
+| Part | Provides | Deliberately does not do |
+| --- | --- | --- |
+| `invoke_tool!` | Drive one tool through `Parameters<T>` and parse its envelope | Error-path assertions |
+| `parse_envelope` | Unwrap the `{"content": ...}` response shape | Interpret tool-specific meaning |
+| `contract::Expectation` | Declare `Success { pointer }` or `Failure { kind, message_contains }` | Replace behavior-specific postconditions |
+| `contract::check_tool_result` | Oracle for the direct `Result<String, McpToolError>` channel | Guess at other result channels |
+| `contract::check_tool_output` | Oracle for raw `{"error", "kind"}` output strings | Treat an unknown future kind as success |
+| `contract::assert_json_pointer` | Locate a success-body value with a contract-shaped panic | Assert the value's meaning |
+| `contract::run_case` | Give a contract closure its typed server parameter | Execute assertions |
+| `contract_tests!` | Generate one `#[tokio::test]` per declared case | Run cases in a loop that hides later failures |
+| `schema::{assert_closed_schemas, assert_closed_schemas_at_every_level, enum_values}` | Closed-schema and closed-vocabulary pins, including `$ref`/`anyOf` navigation | Schema generation |
+| `fixtures::NoopInferencePort` | A failing boundary double for inference-dependent paths | Silent success |
+
+`crates/hkask-tool-invoker` adds a `test-support` feature (dev-only in this
+change) with the GPUI-side complement:
+
+| Part | Provides |
+| --- | --- |
+| `FakeToolInvoker::with_responses` | Ordered `Result<String, InvokeError>` replies |
+| `FakeToolInvoker::with_tasks` | Caller-controlled GPUI tasks, including out-of-order settlement |
+| `FakeToolInvoker::with_responder` | A repeated or call-dependent reply, with recorded calls |
+| `RecordedCall` / `calls()` | A snapshot of `(server, tool, args)` for assertions |
+| `install()` | `ScopedToolInvoker` RAII isolation and restoration |
+| `install_task_queue` | Caller-settled task queue plus the RAII invoker guard, shared by panel tests |
+| `InvokeExpectation` / `check_invoke_result` | The `InvokeError` channel oracle, distinguishing `Failed { kind: Some(_) }` from transport failures and `kind: None` |
+
+The two harness modules stay in their respective dependency worlds:
+`hkask-mcp-test-support` never depends on GPUI, and the panel fake never
+depends on the MCP server runtime. This is deliberate: a harness must not
+force unlike surfaces into one abstraction.
+
+#### 1.2 Three result channels, three oracles
+
+The independent design review's first finding was that a single
+`Expectation::Failure` cannot cover the tree's three error shapes. The
+implemented contract keeps them separate:
+
+1. **Direct tool methods** return `Result<String, McpToolError>`.
+   `check_tool_result` reads `McpToolError.kind`.
+2. **Panel dispatch** returns `Result<String, InvokeError>`.
+   `check_invoke_result` reads `InvokeError::Failed { kind, .. }` and rejects
+   `kind: None` when a typed tool kind is expected.
+3. **Raw output strings** may be the serialized
+   `{"error": ..., "kind": ...}` envelope. `check_tool_output` uses
+   `hkask_types::tool_response::parse_tool_error`; an unknown kind is
+   reported as an *unrecognized error envelope*, never as success. The
+   corpus document test exercises this oracle against a real
+   `McpToolError::to_json_string()` payload, while panel tests exercise the
+   same envelope after `ToolInvoker` returns it as `Ok(String)`.
+
+Conflating these channels is the main false-confidence risk the harness
+exists to prevent.
+
+#### 1.3 Composition rules
+
+1. **One case, one test.** `contract_tests!` expands each declared case to
+   its own `#[tokio::test]`. A failure cannot suppress the rest of the
+   table, and nextest still provides process-per-test isolation.
+2. **Assertions stay with the test.** A `Success` expectation checks only
+   that a named pointer exists; the test still asserts domain meaning. A
+   `Failure` expectation checks kind and an optional message needle; the test
+   still asserts any postcondition (for example, "no board was created").
+3. **Postconditions use the oracle directly.** `check_tool_result` returns
+   the unwrapped success body; `check_invoke_result` returns a clone of the
+   located value. Stateful cases call them directly rather than being forced
+   through the macro.
+4. **Fixtures are real where the contract is real.** MCP tests use the
+   server's public `Parameters<T>` methods over in-memory SQLCipher stores;
+   reopen/transport obligations use file-backed stores or real child
+   processes (`hkask-mcp/tests/reconnect_integration.rs`). GPUI tests use
+   `TestAppContext` and real entity state; only the tool-dispatch boundary is
+   faked.
+5. **Isolation is explicit.** `ScopedToolInvoker` serializes and restores
+   process-global invoker state; the invoker crate's test-only serial mutex
+   also covers reads made after a guard drops. `FakeToolInvoker` never
+   sleeps: tests settle queued tasks or responses at the exact point they
+   need. Temporary directories are held for the whole call (the git-nostr
+   contract cases bind the `TempDir` inside the async block).
+6. **Failure output names the contract.** Every oracle panic includes the
+   case, tool, expected channel/kind, and actual outcome. Queue exhaustion
+   names the unscripted tool.
+7. **No uniform DSL across surfaces.** MCP tools, panel actions, and pure
+   state transitions are tested at their own seams. A shared helper is
+   adopted only when it removes measured duplication or enforces an
+   invariant.
+8. **No live network by default.** Web research in this change was evidence
+   gathering, not test execution. Tests use local fakes/transports and
+   in-memory stores.
+
+#### 1.4 Where unit, integration, contract, and end-to-end checks belong
+
+| Layer | Home in this tree | Why | Cannot establish |
+| --- | --- | --- | --- |
+| Unit / example | `#[cfg(test)]` modules beside pure code (`model.rs`, `schema.rs`, `request_generation.rs`) | Fast, local, independent expected values | Unseen inputs or wiring |
+| Property | `proptest` dev-dependencies where an invariant has a domain (workspace pin) | Generated counterexamples and shrinking | Exhaustiveness |
+| Proof | Kani harnesses only for allocation-free pure cores; Lean for finite models | Machine-checked bounded properties | Behavior outside assumptions |
+| Contract | `tests/tool_behavior.rs` through `Parameters<T>`; IPC wire round-trips; panel action/state seams | Catches public-surface wiring, error-kind, and serialization defects | Domain invariants |
+| Integration | Real in-memory/file stores, real child processes, GPUI `TestAppContext` | Real collaborator behavior at a boundary | Production deployment conditions |
+| End-to-end | Only the few paths whose obligation is a real process or UI composition (reconnect integration, zed check) | Highest-fidelity available in CI | Live operator use; external service behavior |
+
+The pyramid is a budget rule, not a naming exercise: lower-level checks carry
+edge cases, and a higher-level check exists only for the integration the lower
+levels cannot prove.
+
+#### Pattern register
+
+Migrated test families carry a `test-pattern:` comment pointing here.
+
+| Label | Code pattern | Testing pattern | Published reference | `zk-ref-open` entity reference |
+| --- | --- | --- | --- | --- |
+| `mcp-contract-case` | Contract-case macro over a public tool seam | Typed success/failure oracle plus isolated case table | Ham Vocke, *The Practical Test Pyramid* (2018), Contract Tests; MCP spec 2025-06-18 §Tools | `corpus:zk-ref-open::fine:utf8-666f776c65722d746573742d707972616d69642e6d64:1`; `corpus:zk-ref-open::fine:utf8-6d63702d737065632e68746d6c:34` |
+| `postcondition-oracle` | Direct oracle call returning success content for caller assertions | Behavior-specific postconditions after an error-kind assertion; the oracle shape is local design inference over pyramid layering and characterization tests | Ham Vocke, *The Practical Test Pyramid* (2018), layering; Michael Feathers, *Working Effectively with Legacy Code* (2004), characterization tests | `corpus:zk-ref-open::fine:utf8-666f776c65722d746573742d707972616d69642e6d64:1`; `corpus:zk-ref-open::fine:utf8-646572697665642d72656769737472792d7265666572656e63652d6d6f64656c732e6d64:42` |
+| `gpui-fake-invoker` | Recorded fake with queued results/tasks/responder | Deterministic panel state/action testing through `TestAppContext` | GPUI `#[gpui::test]` docs (docs.rs gpui 0.3.0); Ardia tree `crates/gpui` is authoritative for this fork | `unanchored_in_zk_ref_open`; the implementation evidence is this fork's `crates/gpui` tree |
+| `cross-seam-contract` | Real tool adapter preserving typed error kind | Integration test across the `ToolInvoker` seam | MCP spec 2025-06-18 §Tools (tool execution errors); D8/D3 contract in `DIVERGENCE.md` | `corpus:zk-ref-open::fine:utf8-6d63702d737065632e68746d6c:34` |
+| `shared-fixture` | `tests/common.rs` shared module | Share real setup while honoring the repo no-`mod.rs` gate (accepting a zero-test helper binary) | Klabnik & Nichols, *The Rust Programming Language*, ch. 11.3 (integration-test submodules) | `corpus:zk-ref-open::fine:utf8-727573742d626f6f6b2e68746d6c:2834` |
+
+Ontology anchors are a separate evidence axis from corpus references. The
+load-bearing anchors resolved through `onto_anchor` are:
+
+| Term | Anchor | Status |
+| --- | --- | --- |
+| test harness | `derived:test_harness` | resolved |
+| test oracle | `derived:test_oracle` | resolved |
+| deep module | `derived:deep_module` | resolved |
+| unit test | `derived:unit_testing` | resolved |
+| falsifiability | `derived:falsifiability` | resolved |
+| improvement kata | `derived:improvement_kata` | resolved |
+| contract test | `resolution: null` | limitation only; no ontology tag |
+| integration test | `resolution: null` | limitation only; no ontology tag |
+| test fixture | `resolution: null` | limitation only; no ontology tag |
+
+No private definition or substitute category is assigned to the three unmatched terms. This document
+uses their published senses (Vocke's contract-test guidance; the Rust book's
+integration-test organization; a fixture as test setup/state) only as
+citations, not as a replacement ontology.

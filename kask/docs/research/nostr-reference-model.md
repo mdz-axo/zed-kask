@@ -1,18 +1,18 @@
 ---
 title: "Nostr Reference Model — a quilted protocol & key-isolation graph across all four Nostr MCP servers"
 audience: [developers, architects, operators, agents]
-last_updated: 2026-12-27
+last_updated: 2026-12-29
 version: "1.0.0"
 status: "Active"
 domain: "Composition / Decentralized Publishing & Git"
-mds_categories: [domain, composition, trust, security, lifecycle]
+mds_categories: [domain, composition, trust, lifecycle]
 ---
 
 # Nostr reference model (quilted protocol & key-isolation graph)
 
 This document synthesizes the external protocol specifications and key-isolation invariants shared across all **four Nostr MCP servers** (`hkask-mcp-nostr-client` — 31 tools, `hkask-mcp-nostr-relay` — 6 tools, `hkask-mcp-git-nostr` — 24 tools, and `hkask-mcp-nostr-blossom` — 3 tools; **64 pinned tools total**). Consolidating all four sibling servers into one quilted graph keeps their shared custody, SSRF, and verification invariants unified while spending one docs slot.
 
-**Provenance.** Authored 2026-12-27 under operator ruling R2 (Code Simplification Ratchet Cycle 5, Open Questions card `0768b208-fc95-403a-abc5-2f076ecf4e54`). Every NIP, BUD, and tool count below is verified against the live server crates and `kask/docs/reference/mcp-servers/nostr-{client,relay}.md`; no citation is fabricated. Indexing into `zk-ref-open` remains pending `zk-ref-open-sync` and operator D10 review.
+**Provenance.** Authored 2026-12-27 under operator ruling R2 (Code Simplification Ratchet Cycle 5, Open Questions card `0768b208-fc95-403a-abc5-2f076ecf4e54`). Every NIP, BUD, and tool count below is verified against the live server crates and `kask/docs/reference/mcp-servers/nostr-{client,relay}.md`; no citation is fabricated. The accepted 2026-12-27 revision is indexed in sealed `zk-ref-open` run `c7372037…`; this edited working-tree revision is a post-seal delta and must be re-synced before release.
 
 ---
 
@@ -51,7 +51,7 @@ flowchart TD
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-REF-NOSTR-001
-verified_date: 2026-12-27
+verified_date: 2026-12-28
 verified_against: kask/crates/kask_bridge/src/nostr_signing.rs; kask/mcp-servers/hkask-mcp-nostr-client/src/server.rs; kask/mcp-servers/hkask-mcp-nostr-relay/src/server.rs; kask/mcp-servers/hkask-mcp-git-nostr/src/hkask_mcp_git_nostr.rs; kask/mcp-servers/hkask-mcp-nostr-blossom/src/hkask_mcp_nostr_blossom.rs
 status: VERIFIED
 -->
@@ -87,13 +87,13 @@ All 64 Nostr tools execute **deterministic (D)** cryptographic, protocol, and st
 | Layer | Oracle / Artifact | What It Pins |
 |---|---|---|
 | **Lean (NIP-57 Bit-Packing)** | `kask/lean/nostr_fe5_packing.lean` (+ `_negative_control.lean`) | `fromBase_injective`, `fe5_canonical_injective` (zero 4-bit padding guarantees unique 52-word 5-bit encoding of 256-bit `description_hash`), and concrete collision witness `non_zero_padding_collides`. |
-| **Rust Unit & Integration Pins** | `hkask-mcp-nostr-client`, `hkask-mcp-nostr-relay` (37 sync + `won_interop`), `hkask-mcp-git-nostr` (25 lib + credential redaction), `hkask-mcp-nostr-blossom` (26 lib + refcount/quota prop tests) | Key isolation, SSRF bounds, relay sync cursor stability, Git child env scrubbing, Blossom refcount/tombstone conservation, and `tool_surface_pin!` across all 4 servers. |
+| **Rust Unit & Integration Pins** | `hkask-mcp-nostr-client`, `hkask-mcp-nostr-relay` (57 lib tests including sync and WoN policy), `hkask-mcp-git-nostr` (29 lib tests + credential redaction), `hkask-mcp-nostr-blossom` (26 lib + refcount/quota prop tests) | Key isolation, SSRF bounds, relay sync cursor stability, Git child env scrubbing, Blossom refcount/tombstone conservation, and `tool_surface_pin!` across all 4 servers. |
 | **Dual-Axis Ontology** | `src/ontology.rs` (`dual_axis_annotate!`) in all 4 servers | Complete P5.4 PKO + DC/BIBO coverage over all 64 tools. |
 
 ---
 
 ## 5. Open Gaps & Maintenance Rules
 
-- **Missing MCP Reference Docs:** `kask/docs/reference/mcp-servers/git-nostr.md` and `nostr-blossom.md` are still absent and should be authored via `doc-update`.
+- **MCP Reference Docs:** `kask/docs/reference/mcp-servers/git-nostr.md` and `nostr-blossom.md` now exist. Keep their tool counts, resilience bounds, and registration ranges aligned with the live servers.
 - **Cross-Sibling Consolidation Candidate:** `wire_event` is currently defined independently in `hkask-mcp-nostr-client/src/read.rs:588` and `hkask-mcp-nostr-relay/src/server.rs:128`.
-- **`zk-ref-open` Sync:** Run `zk-ref-open-sync` with operator D10 review to index this quilted reference model into `zk-ref-open`.
+- **`zk-ref-open` Sync:** The accepted revision is in sealed run `c7372037…`. Re-run `zk-ref-open-sync` after this edit, verify the new seal, and keep the post-seal delta visible until the release is re-bound.

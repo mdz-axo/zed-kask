@@ -24,24 +24,29 @@ its governed MCP tool fleet.
 
 ## Release status
 
-**Workspace version:** `0.42.5`. **Tag:** `v0.42.5`. **Upstream base:**
-`7abc5cfe`.
+**Workspace version:** `0.42.5`. **Release candidate:** `v0.42.5` (not yet
+tagged or published as of 2026-12-29). **Upstream base:** `7abc5cfe`.
 
-The `v0.42.5` archive and checksum are published on the
-[release page](https://github.com/mdz-axo/zed-kask/releases/tag/v0.42.5).
-The tag-triggered
+The [release page](https://github.com/mdz-axo/zed-kask/releases) is the
+availability authority. A `v0.42.5` archive and checksum must not be treated as
+published until the tag exists, the tag-triggered
 [release workflow](https://github.com/mdz-axo/zed-kask/actions/workflows/kask-release.yml)
-builds the editor, `zed_ardia_host`, and all 12 MCP servers. Its `smoke-install`
-job installs the candidate archive, runs `zed-kask --help`, and completes a
-JSON-RPC `initialize` against all 12 workspace MCP servers before
-`publish-release` runs. The workflow run for the tag's peeled commit is the
-validation record; verify a downloaded archive against its `.sha256` asset
-with `sha256sum -c`.
+completes `build-release` and `smoke-install`, and `publish-release` attaches
+the assets. That workflow builds the editor, `zed_ardia_host`, and all 13 MCP
+servers; its smoke job installs the candidate, runs `zed-kask --help`, and
+completes a JSON-RPC `initialize` against every workspace server. Verify a
+downloaded archive against its `.sha256` asset with `sha256sum -c`.
 
 The matching `zk-ref-open` corpus run is
-`118577007ee4be206912d9be90e57bfd221054532442040d90af8a74d551ff2b`
-(311,606 passages), recorded in
+`e433e6fc6a82ab76303ea318b40145649bc54573a5796238f850e1ec747426b6`
+(311,873 passages), recorded in
 [`kask/registry/zk-ref-open/bundle.json`](./kask/registry/zk-ref-open/bundle.json).
+It is sealed and materialized locally, but its per-run GitHub release was not
+published when `kask/scripts/audit/verify-published-bundle.sh` last returned
+`release not found`. Sealed, materialized, and published are separate states.
+The documentation checkpoint also differs from 14 accepted repo-backed source
+files in that seal, so the final release corpus must be re-synced and re-bound
+to a new run before the code tag is published.
 
 ## The contract
 
@@ -60,16 +65,20 @@ The matching `zk-ref-open` corpus run is
 - **Minimal-cost divergence.** Kask-owned code lives under `kask/`. Outside
   that additive subtree, each integration seam and each approved removal is
   registered in [`DIVERGENCE.md`](./DIVERGENCE.md). The current register is
-  **D1–D146: 98 active seams plus 14 removal records, with 34 retired
-  numbers**. Low-coupling removals can cost less to carry than unused
+  **D1–D148: 97 active seams plus 14 removal records and three retired
+  marker rows (D56, D80, D134), with 34 retired numbers**. Low-coupling removals can cost less to carry than unused
   dependencies; high-churn invasive edits remain discouraged.
 - **Pared surfaces.** Real-time collaboration, calls/LiveKit,
   Jupyter/journal surfaces, Zed-Pro onboarding and feedback, closed-agent
   connectors, unused cloud providers, Sentry crash reporting, Zed Cloud
   search, and outbound telemetry uploads were removed or silenced under
-  D90, D114, D116–D123, D129, D131, D132, and D134. D133 restored the
+  D90, D114, D116–D124, D129, D131, D132, D134, and D147. D133 restored the
   open-model Mistral, DeepSeek, and OpenCode frameworks and the independent
-  Mercury edit-prediction provider.
+  Mercury edit-prediction provider. D147 removed 16 standalone tool,
+  benchmark, Windows-only, audio, and unused-provider packages plus 30
+  orphaned workspace dependencies; D124's 50-crate denylist keeps the removed
+  upstream surfaces from silently returning (`DIVERGENCE.md` D124/D147;
+  `kask/scripts/check-banned-crates.sh`).
 
 The platform thesis is
 [`kask/docs/architecture/core/co-research-environment.md`](./kask/docs/architecture/core/co-research-environment.md).
@@ -80,11 +89,12 @@ The values charter is
 
 | Surface | Current inventory | Purpose |
 | --- | ---: | --- |
-| Built-in MCP servers | **12 workspace servers / 273 tools + 1 external Ardia built-in** | Governed research, memory, media, forecasting, Nostr, Git, and wallet instruments |
+| Built-in MCP servers | **13 workspace servers / 279 tools + 1 external Ardia built-in** | Governed research, memory, media, forecasting, Nostr, Git, Zotero, and wallet instruments |
 | Embedded browser | **Ardia host + `ardia mcp`** | Center-pane browser, **View → Browser**, bottom-bar launcher, and governed agent browser tools |
-| Skills | **72 skills / 9 core skills** | Versioned research and engineering processes executed in the agent panel |
-| Prompt templates | **269 Jinja2 templates / 65 namespaces** | Structured prompt scaffolding behind those processes |
+| Skills | **73 skills / 9 core skills** | Versioned research and engineering processes executed in the agent panel |
+| Prompt templates | **255 Jinja2 templates / 65 namespaces** | Structured prompt scaffolding behind those processes |
 | Native steer panels | **4 panels** | Kanban, Media, Nostr, and Scenarios workspaces |
+| Native debugger instruments | **3 tools** | `debug_inspect`, `debug_breakpoints`, and `debug_session` over Zed's DAP/breakpoint stores (D148), with `diagnose`/`bug-hunt` integration |
 | Native agents | **2** | The Z-K coding agent and the Curator |
 
 The counts above have mechanical sources: the workspace server inventory is
@@ -92,7 +102,7 @@ The counts above have mechanical sources: the workspace server inventory is
 and `BUILT_IN_MCP_SERVERS`; tool totals come from the per-server
 `tool_surface_pin!` tests. The external Ardia executable is inventoried in
 [`kask/scripts/build/mcp-servers-external.txt`](./kask/scripts/build/mcp-servers-external.txt)
-and is outside the 273-tool workspace count. Skill and template counts come
+and is outside the 279-tool workspace count. Skill and template counts come
 from the files under `.agents/skills/` and `kask/registry/templates/`.
 
 ### Embedded Ardia browser
@@ -135,7 +145,7 @@ control approval; it does not run a live MCP handshake
 
 ### Skills
 
-Zed-Kask ships **72 skills**, including **9 core skills** that are re-seeded,
+Zed-Kask ships **73 skills**, including **9 core skills** that are re-seeded,
 content-verified, and unshadowable. A skill is a **process**, not a prompt. Its
 `SKILL.md` enters the conversation through the `skill` tool, and the model
 executes the procedure against its convergence criteria using bounded host
@@ -143,7 +153,7 @@ instruments:
 
 - `lisp_eval` — sandboxed deterministic checks and arithmetic, with no I/O,
   no network, and bounded steps and depth.
-- `render_template` — renders the **269 templates across 65 namespaces**
+- `render_template` — renders the **255 templates across 65 namespaces**
   under [`kask/registry/templates/`](./kask/registry/templates/). `context`
   is complete JSON text; `context_path` carries a JSON object document for
   large payloads.
@@ -181,9 +191,9 @@ through `context_path` (or JSON text through `context`) instead of wire-format
 objects.
 
 Twenty-seven skills declare explicit `dependencies:` edges. Sixty-seven skills
-carry 227 `lisp-receipts` fences in `SKILL.md`; the `listening` offline profile
-adds five more. `kask/scripts/check-skill-lisp-forms.sh` scans 346 files and
-354 Lisp candidates with zero defects.
+carry 232 `lisp-receipts` fences in `SKILL.md`; the `listening` offline profile
+adds five more. `kask/scripts/check-skill-lisp-forms.sh` scans 334 files and
+355 Lisp candidates with zero defects.
 
 ### The Curator
 
@@ -229,7 +239,7 @@ block renderer.
 
 ## MCP servers
 
-**12 workspace MCP servers expose 273 registered tools.** A 13th built-in,
+**13 workspace MCP servers expose 279 registered tools.** A 14th built-in,
 external Ardia, loads alongside them and is outside that count. The in-process
 governed
 `McpRuntime` launches all of them as child processes over stdio (D3 — single
@@ -250,9 +260,10 @@ binary is a thin wrapper around a library `run()`.
 | `research` | Web search/extraction, evidence evaluation, APA citation, research-run ledgers, paper resolution | 11 |
 | `scenarios` | Event-tree forecasting, prospective declaration, posterior recomputation, equity forecasts, EQM and MCDA | 28 |
 | `wallet` | Cashu e-cash and Lightning/NWC with native spend approval, hard caps, and audit ledger | 11 |
-| **Total** | | **273** |
+| `zotero` | Zotero user/group libraries, PDF annotations, citation export, partitioned corpus sync, D10-safe manifest publishing | 6 |
+| **Total** | | **279** |
 
-All 13 built-ins auto-load by default through `load_default: true` unless the
+All 14 built-ins auto-load by default through `load_default: true` unless the
 operator disables the fleet or an individual server with an override.
 `list_mcp_tools`
 inspects registered tools on demand (D44). On privacy-marked threads the
@@ -288,13 +299,14 @@ needed for the install itself; system package installation does require
 
 Choose one route:
 
-- **Prebuilt binary (Linux x86_64).** Download the published archive. Nothing
-  is compiled locally. See [release status](#release-status) for the verified
-  `v0.42.5` workflow run and checksum.
+- **Prebuilt binary (Linux x86_64).** After the `v0.42.5` release is published,
+  download its archive and checksum. Nothing is compiled locally. Until that
+  release exists, use the source route; do not treat the commands below as
+  evidence of a live release.
 - **Source build.** Compile the pinned release from a checkout, for example
   to inspect or modify the code.
 
-Both routes install the `zed-kask` editor, all **12** `hkask-mcp-*` server
+Both routes install the `zed-kask` editor, all **13** `hkask-mcp-*` server
 binaries, application icons and desktop entry, the pinned Lean/Lake
 proof-checking toolchain, and (by default) the `zk-ref-open` reference corpus.
 
@@ -335,7 +347,7 @@ curl -fsSL https://raw.githubusercontent.com/mdz-axo/zed-kask/v0.42.5/script/ins
 ```
 
 The installer downloads the archive, verifies its published SHA-256 checksum,
-then installs `zed-kask` and all 12 MCP servers to `~/.local/bin`, along with
+then installs `zed-kask` and all 13 MCP servers to `~/.local/bin`, along with
 the icon, desktop entry, and Lean/Lake toolchain. NIP-34 Git operations are
 Rust-native; no Go toolchain or external Git transport helper is installed.
 
@@ -381,7 +393,7 @@ zed-kask --help
 ls ~/.local/bin/hkask-mcp-*
 ```
 
-The second command must list 12 server binaries. If the corpus was installed,
+The second command must list 13 server binaries. If the corpus was installed,
 verify its sealed run identity:
 
 ```bash
@@ -390,7 +402,7 @@ jq -r '.run_id' ~/.local/share/zed-kask/agents/curator/zk-ref-open/run-identity.
 ```
 
 For `v0.42.5`, the expected run id is
-`118577007ee4be206912d9be90e57bfd221054532442040d90af8a74d551ff2b`,
+`e433e6fc6a82ab76303ea318b40145649bc54573a5796238f850e1ec747426b6`,
 matching `kask/registry/zk-ref-open/bundle.json`.
 
 ### Source build (Linux)
@@ -400,7 +412,7 @@ The installer is `kask/scripts/build/install.sh`. The shorter
 the installer; over a pipe it clones the pinned tag and then runs it. The
 installer installs system dependencies through `script/linux`, installs the
 Rust toolchain if needed, provisions Lean/Lake through verified Elan, builds
-the editor with the `release` profile and all 12 MCP servers with
+the editor with the `release` profile and all 13 MCP servers with
 `release-mcp`, and installs everything under `~/.local/bin`.
 
 #### 1. Prerequisites

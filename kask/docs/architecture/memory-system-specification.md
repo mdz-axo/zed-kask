@@ -1,7 +1,7 @@
 ---
 title: "Memory System Specification"
 audience: [developers, architects, agents, operators]
-last_updated: 2026-12-28
+last_updated: 2026-12-29
 version: "5.4.4"
 status: "Active"
 domain: "Lifecycle"
@@ -27,11 +27,14 @@ mds_categories: [lifecycle, domain, curation, trust]
 > **Design decision 2026-09-04 (operator ruling; supersedes the
 > expire/soft-delete concept everywhere it appeared):** there is no
 > "expired" state — memories age and are forgotten or deleted, and
-> forgotten means the row is deleted from the database. There is no
-> validity window or backward-compatibility shape. The `valid_to` column
-> was removed by a historical one-time on-open migration that deleted
-> previously soft-deleted rows and dropped the column. That migration is
-> not part of the current tree; do not cite it as a live startup path. Every removal path hard-deletes:
+> forgotten means the row is deleted from the database. The `valid_to`
+> schema column was removed by a historical one-time on-open migration
+> that deleted previously soft-deleted rows and dropped the column. That
+> migration is not part of the current tree; do not cite it as a live
+> startup path. Payload-level `ValiditySpan` values may still carry
+> optional `valid_from` / `valid_to` timestamps for temporal-conflict
+> analysis (`kask/crates/hkask-memory/src/temporal_conflicts.rs:61-82`);
+> they do not restore a schema validity window or soft deletion. Every removal path hard-deletes:
 > contradiction resolution (`forget`), normalized-value dedup, age prune,
 > the distillation-gated forgetting pass, value/confidence
 > update-replacement, and kanban task/board deletes. Decay (§7) remains a
@@ -127,8 +130,11 @@ narrative generation loop.
 - No promotion, re-tagging, or reflection in consolidation — the
   episodic→semantic promotion pipeline does not exist
   (`kask/crates/hkask-memory/src/consolidation_service.rs::MemoryConsolidator::consolidate`)
-- No query-embedding cache — every recall embeds the query fresh
-  (`kask/crates/kask_bridge/src/memory.rs::RealMemoryPort::recall_from`)
+- No cross-turn query-embedding cache — each pre-turn injection pass memoizes
+  query embeddings per `(private_context, dimensions)` so Curator recall and
+  federated search share one provider call, while a new turn embeds fresh
+  (`kask/crates/kask_bridge/src/memory.rs:707-716@QueryEmbedCache`;
+  `kask/crates/kask_bridge/src/context_injector.rs:476`)
 - Curator-scoped public recall + private-thread preference/context recall (D6 + D100 + D107):
   `BridgeContextInjector::inject_context` returns empty for public non-Curator
   threads, recalls from `curator.db` for public Curator threads, and recalls standing private preferences and private context from `agents/curator/curator-private.db` on privacy-marked (locked) threads (`kask/crates/kask_bridge/src/context_injector.rs:452-574@BridgeContextInjector::inject_context`; `kask/crates/kask_bridge/src/memory.rs:915@RealMemoryPort::recall_context_curator`).
@@ -568,7 +574,7 @@ sequenceDiagram
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-PL-MEMORY-INGEST
-verified_date: 2026-12-26
+verified_date: 2026-12-28
 verified_against: kask/crates/kask_bridge/src/memory/ingest.rs:221-570; kask/crates/kask_bridge/src/goals.rs; kask/crates/kask_bridge/src/memory/curator_stores.rs:28-69
 status: VERIFIED
 -->
@@ -894,7 +900,7 @@ so lessons survive the session without anyone choosing to save them.
   600, 0 = disabled) and `kask.memory.distillation_idle_secs` (default
   300) — `kask/crates/kask_bridge/src/settings.rs:252-306@KaskMemorySettings`, defaults in `Default` (`kask/crates/kask_bridge/src/settings.rs:309-324@KaskMemorySettings::default`), emitted to
   the curator server only via `emit_curator_distillation_env`
-  (`kask/crates/kask_bridge/src/mcp_env.rs:62`), allowlisted at `kask/crates/kask_bridge/src/mcp_servers/catalog.rs:121-122`, read from
+  (`kask/crates/kask_bridge/src/mcp_env.rs:62`), allowlisted at `kask/crates/kask_bridge/src/mcp_servers/catalog.rs:133-134`, read from
   `HKASK_MEMORY_DISTILLATION_CADENCE_SECS` /
   `HKASK_MEMORY_DISTILLATION_IDLE_SECS` with malformed values warned and
   defaulted.
@@ -1115,21 +1121,22 @@ ingestions so they don't contend with the recall path for the SQLite pool
 (`kask/crates/kask_bridge/src/memory.rs`, `impl MemoryPort for RealMemoryPort`,
 `ingest_turn`).
 
-### Why no query-embedding cache?
+### Why query embeddings are cached only within one injection pass
 
-Every recall embeds the query fresh via an HTTP call to the embedding
-provider (~100–300ms). A query-embedding LRU cache would eliminate repeat
-embeddings for identical prompts. But:
+Curator recall and federated search need the same query embedding in one
+pre-turn injection pass. `QueryEmbedCache` memoizes by
+`(private_context, dimensions)` within that pass, avoiding duplicate
+`/embeddings` calls and duplicate failed provider requests
+(`kask/crates/kask_bridge/src/memory.rs:698-716`,
+`kask/crates/kask_bridge/src/context_injector.rs:476`). There is no
+cross-turn or persistent cache: a new turn embeds fresh, so private/public
+routing and provider changes cannot reuse a stale cross-context vector.
 
-1. The `should_recall` gate already skips short prompts (< 20 chars or
-   < 3 words, `kask/crates/kask_bridge/src/context_injector.rs:87`),
-   which are the most common repeat prompts ("yes", "continue", "ok").
-2. The latency is acceptable for the simplicity model.
-3. A cache adds invalidation complexity (when should a cached query
-   embedding be evicted?).
-
-If latency becomes an issue, a small `query → query_vector` LRU is the
-right first step. Not needed now.
+A persistent query→vector LRU remains unwarranted. The `should_recall` gate
+already skips short prompts (< 20 chars or < 3 words,
+`kask/crates/kask_bridge/src/context_injector.rs:87`), and cross-turn caching
+would add invalidation complexity around provider/model changes. If measured
+latency becomes an issue, that would be the first candidate to revisit.
 
 ### Why recall ranks by relevance only
 
@@ -1170,9 +1177,10 @@ floor — live in the curator server, pinned by
 - **`memory_insert`** — evidence-grounded insert; confidence starts at 0.5 whatever
   the caller believes; afterwards only `memory_update` and
   `memory_resolve_contradiction` change it, and the response carries the new
-  `h_mem_id`. The evidence id is checked for existence and lends its private
-  mark, but is not stored with the memory (open operator decision, review
-  finding CU-21). It uses the shared
+  `h_mem_id`. The evidence id is checked for existence, lends its private
+  mark, and is stored in the value's reserved `evidence` array for traceability
+  (`kask/mcp-servers/hkask-mcp-curator/src/tools_write.rs:200-229`, CU-21);
+  callers cannot supply that key themselves. It uses the shared
   `MemoryStore::prepare_semantic_write` operation: retain a supported canonical
   passage, or derive `recall_text` from entity, attribute, and the supplied JSON
   value. Embedding generation must succeed before publication; `SemanticWrite::publish`
@@ -1333,19 +1341,18 @@ sovereignty:
   Federated results label Curator versus corpus provenance explicitly, so
   external evidence cannot masquerade as stored Curator knowledge.
 
-- **The user approves all memory modifications.** Therapy requires user
-  approval for every modification — no autonomous memory editing. The
-  curator proposes; the user approves. The three write tools
-  (`memory_insert`, `memory_update`, `memory_resolve_contradiction`) are
-  available to all threads (the curator-thread gate was removed 2026-09-01
-  by operator decision, pinned by
+- **Explicit memory edits are evidence-gated, and therapy requires user
+  approval.** The three write tools (`memory_insert`, `memory_update`,
+  `memory_resolve_contradiction`) are available to all threads (the
+  curator-thread gate was removed 2026-09-01 by operator decision, pinned by
   `test_curator_memory_edit_tools_available_to_non_curator_threads`); the
-  write invariants — evidence citation, 0.5 confidence floor — are
-  enforced by the curator server regardless of caller. The distillation
-  pass (§6) inserts lesson candidates additively without a consent gate and
-  never modifies an existing lesson. Its private per-thread watermark is
-  operational control state: replacing that marker advances the proven
-  coverage boundary but does not revise user-facing memory content.
+  curator server enforces evidence citation and the 0.5 confidence floor
+  regardless of caller. Therapy proposes changes and the user decides.
+  Two bounded exceptions are named rather than hidden: the distillation pass
+  (§6) inserts lesson candidates additively without a consent gate and never
+  modifies an existing lesson, and the automatic hygiene passes delete only
+  the low-confidence episodic rows and aged turns described below. No
+  autonomous process edits existing user-facing knowledge or deletes lessons.
 
 - **The user can run without recall.** Public non-Curator Zed agent threads
   have no automatic recall — the `MemoryPort` trait's recall methods are
@@ -1388,7 +1395,7 @@ graph TD
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-MEM-WHO
-verified_date: 2026-12-26
+verified_date: 2026-12-28
 verified_against: kask/crates/kask_bridge/src/memory/ingest.rs:221-570; kask/crates/kask_bridge/src/context_injector.rs:318-586; kask/crates/hkask-types/src/ports/memory_port.rs:106,113,135,153; kask/crates/hkask-memory/src/curator_store.rs:125-182
 status: VERIFIED
 -->
@@ -1429,7 +1436,7 @@ share one passphrase architecture:
   half (`provision_db_passphrase`, `kask/crates/kask_bridge/src/identity.rs:132`) is spawned by
   `build_mcp_server_env_with_sweep` at MCP launch time so servers get a
   passphrase
-  (`kask/crates/kask_bridge/src/mcp_servers/env.rs:93@build_mcp_server_env_with_sweep`).
+  (`kask/crates/kask_bridge/src/mcp_servers/env.rs:332@build_mcp_server_env_with_sweep`).
 - **Keychain namespace:** unified `kask://credentials/<key>` with label
   `zed-github-account` — the same schema zed's `CredentialsProvider` uses.
   One passphrase

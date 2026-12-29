@@ -1,7 +1,7 @@
 ---
 title: "MDS — Minimal Domain Specification"
 audience: [architects, developers, agents]
-last_updated: 2026-12-28
+last_updated: 2026-12-29
 version: "0.45.3"
 status: "Active"
 domain: "Cross-cutting"
@@ -16,7 +16,7 @@ mds_categories: [domain, composition, trust, lifecycle, curation]
 
 
 
-**Architecture anchor:** [`zed-host-architecture-plan.md`](../zed-host-architecture-plan.md) §2 (essentialist split). hKask is compiled in-process inside zed-kask. The standalone `hkask-api`, `hkask-cli`, `hkask-repl`, `hkask-identity`, `hkask-communication`, `hkask-acp`, and the `hkask-services-*` subcrates (`chat`, `onboarding`, `skill`, `wallet`) are **removed**. Their jobs move to zed-kask surfaces: zed's agent panel (chat), zed's first-launch (onboarding), upstream-Zed body injection via the project-aware `SkillTool` resolver → `render_skill_envelope` (skill execution — see `crates/agent/src/tools/skill_tool.rs:150,194-240`; resolver at `crates/agent/src/agent.rs:5997@skill_body_resolver_for_project`, registered at `crates/agent/src/agent.rs:1211@NativeAgent::register_session`), and the former gas-budget `hkask-services-wallet` was deleted (2026-08-30) — governed tool-call bounding lives in `hkask-regulation::CallCapManager` (while the separate D110 Cashu + Lightning NWC payment wallet lives in `hkask-wallet-core` + `hkask-mcp-wallet`). The 29 surviving top-level kask crate entries (`26 hkask-*` + `dme-harness` + `kask_bridge` + `wa-read`) and 13 built-in MCP servers (12 workspace packages with 273 tools, plus external Ardia) are listed in the architecture plan §2.2/§2.3.
+**Architecture anchor:** [`zed-host-architecture-plan.md`](../zed-host-architecture-plan.md) §2 (essentialist split). hKask is compiled in-process inside zed-kask. The standalone `hkask-api`, `hkask-cli`, `hkask-repl`, `hkask-identity`, `hkask-communication`, `hkask-acp`, and the `hkask-services-*` subcrates (`chat`, `onboarding`, `skill`, `wallet`) are **removed**. Their jobs move to zed-kask surfaces: zed's agent panel (chat), upstream-Zed body injection via the project-aware `SkillTool` resolver → `render_skill_envelope` (skill execution — see `crates/agent/src/tools/skill_tool.rs:150,194-240`; resolver at `crates/agent/src/agent.rs:5997@skill_body_resolver_for_project`, registered at `crates/agent/src/agent.rs:1211@NativeAgent::register_session`), and the former gas-budget `hkask-services-wallet` was deleted (2026-08-30) — governed tool-call bounding lives in `hkask-regulation::CallCapManager` (while the separate D110 Cashu + Lightning NWC payment wallet lives in `hkask-wallet-core` + `hkask-mcp-wallet`). The former onboarding job has no first-launch successor: D123 deleted that surface, and D130 requires explicit model/provider configuration. The 30 surviving top-level kask crate entries (`27 hkask-*` + `dme-harness` + `kask_bridge` + `wa-read`) include editor-linked libraries and the standalone `dme-harness` / `wa-read` instruments; they are not all loaded into the editor process. The 14 built-in MCP servers (13 workspace packages with 279 tools, plus external Ardia) are listed in the architecture plan §2.2/§2.3.
 
 **Related:** [`PRINCIPLES.md`](PRINCIPLES.md), [`magna-carta.md`](magna-carta.md), [`magnifica-humanitas.md`](magnifica-humanitas.md)
 
@@ -26,7 +26,7 @@ mds_categories: [domain, composition, trust, lifecycle, curation]
 
 The domain ontology is grounded in **Ontology Design Pattern (ODP) methodology** as described by Norouzi et al. (2025, arXiv:2509.23776): compact, requirement-driven extraction patterns rather than navigating entire complex ontologies.[^norouzi-odp]
 
-The ontology is re-anchored to the **29 surviving top-level kask crate entries** (`26 hkask-*` + `dme-harness` + `kask_bridge` + `wa-read`) compiled in-process inside zed-kask (see [`zed-host-architecture-plan.md`](../zed-host-architecture-plan.md) §2.2). Deleted crates are not referenced as current; where a deleted crate's job moved to a zed-kask surface, the entity is mapped to that surface.
+The ontology is re-anchored to the **30 surviving top-level kask crate entries** (`27 hkask-*` + `dme-harness` + `kask_bridge` + `wa-read`) in the workspace (see [`zed-host-architecture-plan.md`](../zed-host-architecture-plan.md) §2.2). Editor-linked platform crates compile into zed-kask; `dme-harness`, `wa-read`, and `hkask-td-probe` remain standalone or development-only instruments rather than editor-loaded libraries (`Cargo.toml:220-253`). Deleted crates are not referenced as current; where a deleted crate's job moved to a zed-kask surface, the entity is mapped to that surface.
 
 ### 1.1 Core Entities
 
@@ -34,7 +34,7 @@ The ontology is re-anchored to the **29 surviving top-level kask crate entries**
 |--------|-------|-------------|---------------|
 | `HumanUser` | zed account (replaces deleted `hkask-identity` user store) | Human identity, role, provider link — owned by zed-kask, not a parallel hKask identity store | P1 |
 | Per-user data directory | zed-kask (replaces deleted `hkask-pods` `AgentPod`) | Runtime container for a user's agent identity (persona, voice). The `UserPod` type does not exist in `hkask-types` — the per-user data directory *is* the agent identity container post-pivot. Pod abstraction deleted in 2026-07-25 cleanup. | P6, P1 |
-| `hMem` | `hkask-storage` | Entity-Attribute-Value knowledge representation, bitemporal | P3 |
+| `hMem` | `hkask-storage` | Entity-Attribute-Value knowledge representation with `valid_from` and operational timestamps. Payload-level `valid_from` / `valid_to` spans feed temporal-conflict analysis (`kask/crates/hkask-memory/src/temporal_conflicts.rs:61-82`); the schema has no `valid_to` column and deletion is hard, not a soft-delete state (`kask/docs/architecture/memory-system-specification.md:27-38`) | P3 |
 | `RegulationLedger` | `hkask-regulation` | Cybernetic nervous system — variety monitoring, alerts, per-agent call caps | P9 |
 | `CallCap` | `hkask-regulation` | Per-agent hard ceiling on governed tool calls per cap-owned window; one call charged per `McpRuntime::invoke`; the cap refills on its own monotonic 10-second deadline independent of the regulation tick (replaces the former gas hold-settle `GasBudget`, deleted 2026-08-03) | P9 |
 
@@ -62,14 +62,14 @@ The ontology is re-anchored to the **29 surviving top-level kask crate entries**
 
 ### 1.3 Service and runtime subsystems
 
-**Crate:** the last `hkask-services-*` crate (`hkask-services-core`) was folded into `hkask-mcp-corpus` (2026-10-13) — it had exactly one consumer and failed the deletion test. Corpus retains the live settings reader in `src/settings.rs`; style operations return the shared MCP tool-error type directly. The editor process owns one `McpRuntime`; it spawns the 12 MCP binaries as child processes over stdio, discovers their tools, and governs dispatch (`kask/crates/hkask-mcp/src/runtime.rs`; registry at `kask/crates/kask_bridge/src/mcp_servers/catalog.rs:36-527@BUILT_IN_MCP_SERVERS`). There is no daemon or `KaskCore` singleton.
+**Crate:** the last `hkask-services-*` crate (`hkask-services-core`) was folded into `hkask-mcp-corpus` (2026-10-13) — it had exactly one consumer and failed the deletion test. Corpus retains the live settings reader in `src/settings.rs`; style operations return the shared MCP tool-error type directly. The editor process owns one `McpRuntime`; it spawns the 13 workspace MCP binaries (plus external Ardia) as child processes over stdio, discovers their tools, and governs dispatch (`kask/crates/hkask-mcp/src/runtime.rs`; registry at `kask/crates/kask_bridge/src/mcp_servers/catalog.rs:28-534@BUILT_IN_MCP_SERVERS`). There is no daemon or `KaskCore` singleton.
 
 The deleted subcrates (`hkask-services-chat`, `hkask-services-onboarding`, `hkask-services-skill`, `hkask-services-wallet`) are **removed**. Their jobs moved to zed-kask surfaces:
 
 | Deleted subcrate | Job moved to |
 |------------------|--------------|
 | `hkask-services-chat` | zed's agent panel (`crates/agent`, `agent_ui`) — zed owns chat |
-| `hkask-services-onboarding` | zed's first-launch flow — zed owns onboarding |
+| `hkask-services-onboarding` | No first-launch successor. D123 deleted `crates/onboarding` and `crates/language_onboarding`; D130 leaves model/provider setup to explicit user configuration in Settings |
 | `hkask-services-skill` | Project-aware body injection via `SkillTool::with_body_resolver` → `render_skill_envelope` (`crates/agent/src/tools/skill_tool.rs:150,194-240`; resolver at `crates/agent/src/agent.rs:5997@skill_body_resolver_for_project`, registered at `crates/agent/src/agent.rs:1211@NativeAgent::register_session`) — skill execution is native, no service layer. |
 | `hkask-services-wallet` | Removed. Governed tool-call bounding now lives in `hkask-regulation::CallCapManager`. |
 
@@ -265,7 +265,7 @@ registry:
 
 ```
 
-> **Note:** The `api` interface column from the pre-fork template is **removed** (the standalone `hkask-api` HTTP server is deleted). It is replaced by `in_process`, reflecting zed-kask's in-process composition root. MCP and CLI remain as equivalent surfaces to the same functional core.
+> **Note:** The `api` interface column from the pre-fork template is **removed** (the standalone `hkask-api` HTTP server is deleted). It is replaced by `in_process`, reflecting zed-kask's in-process composition root. MCP is the remaining programmatic surface; the standalone `hkask-cli` is also removed. The editor's own CLI entrypoints remain product surfaces, not a second hKask API.
 
 ### 7.3 Trust Spec Template
 
@@ -333,7 +333,7 @@ observability:
 
 persistence:
   engine: SQLite + SQLCipher
-  schema: bitemporal_triples
+  schema: hmem_eav  # payload-level validity spans; no valid_to column or soft-delete state
   vector_store: sqlite-vec
   memory_pipelines:
     - name: unified   # the episodic/semantic type distinction was removed (D6) — one store, per-h_mem Visibility
@@ -441,7 +441,7 @@ Cross-references are verified by the link checker in CI (relative links within t
 
 ---
 
-*MDS v0.45.3 — five categories. Re-anchored to the 29 surviving top-level kask crate entries (`26 hkask-*` + `dme-harness` + `kask_bridge` + `wa-read`) loaded into the editor process and 13 governed MCP child binaries (12 workspace packages with 273 tools, plus external Ardia). Goal entities live in `hkask-kata-kanban` and remain canonical after current-state memory indexing. The SpecStore surface in §4 is not implemented.*
+*MDS v0.45.3 — five categories. Re-anchored to the 30 surviving top-level kask workspace crate entries (`27 hkask-*` + `dme-harness` + `kask_bridge` + `wa-read`), of which the editor loads the platform libraries while standalone/development instruments remain outside its process, and 14 governed MCP child binaries (13 workspace packages with 279 tools, plus external Ardia). Goal entities live in `hkask-kata-kanban` and remain canonical after current-state memory indexing. The SpecStore surface in §4 is not implemented.*
 
 ---
 
@@ -449,7 +449,7 @@ Cross-references are verified by the link checker in CI (relative links within t
 
 > The pre-fork `AgentService` orchestration layer, `hkask-cli` `ReplState` wrapper, and `hkask-api` `ApiState` wrapper are not present. The zed-kask composition root (`crates/zed/src/main.rs`) constructs individual hKask components directly and wires them via `kask_bridge` (D8) adapters. See `zed-host-architecture-plan.md` §13.3 for the actual composition-root wiring.
 
-**Boundary:** The Regulation ledger, bridge adapters, and managed `McpRuntime` are process-global in the editor process (`crates/zed/src/main.rs`). The 13 built-in MCP servers are separate child processes over stdio (`kask/crates/hkask-mcp/src/runtime.rs`). The 12 workspace servers link hKask libraries; external Ardia keeps its own packaged runtime. None link Zed crates; Zed-facing access crosses `kask_bridge`. There is no daemon, HTTP server, Matrix transport, or REPL state wrapper.
+**Boundary:** The Regulation ledger, bridge adapters, and managed `McpRuntime` are process-global in the editor process (`crates/zed/src/main.rs`). The 14 built-in MCP servers are separate child processes over stdio (`kask/crates/hkask-mcp/src/runtime.rs`). The 13 workspace servers link hKask libraries; external Ardia keeps its own packaged runtime. None link Zed crates; Zed-facing access crosses `kask_bridge`. There is no daemon, HTTP server, Matrix transport, or REPL state wrapper.
 
 ### Crate-to-Domain Mappings
 
@@ -464,7 +464,7 @@ Cross-references are verified by the link checker in CI (relative links within t
 | `hkask-inference` | Composition | `MediaRouter`, `InferenceIpcClient`, `ProviderId`, `decisions` — reads API keys from env vars injected into MCP children (`kask/crates/hkask-inference/src/config.rs:122-137,160-169,235-246`); media generation is child-local while chat/vision/embed/list/rerank/decide/sign may cross the IPC bridge (`kask/crates/hkask-inference/src/hkask_inference.rs:180-495`). |
 | `hkask-mcp-server` | Composition | Shared MCP response boundary: `execute_tool` isolates per-call inference usage, applies optional ontology annotation, scopes `_meta.inference_provenance`, preserves typed errors, and returns `content` + `duration_ms` + `usage` (`kask/crates/hkask-mcp-server/src/server/tool_execution.rs:71-89`). Outcome recording belongs to host dispatch, not child stderr. |
 | `hkask-mcp-test-support` | Composition | Shared dev-only `Parameters<T>` test harness and envelope assertions for MCP server integration suites. |
-| `hkask-forecast` | Domain | Forecast domain logic: Fermi aggregation, Bayesian updating, Brier scoring, conditional-tree marginalization, posterior inference, and scenario risk over caller-supplied branches. The former prediction-market `market_contract` and DR-AS `volatility` modules were removed with the abandoned market/CMP surface (2026-12-13). The remaining in-tree `cfg(kani)` harness set is `kask/crates/hkask-types/src/json_extract.rs:231-269`. |
+| `hkask-forecast` | Domain | Forecast domain logic: Fermi aggregation, Bayesian updating, Brier scoring, conditional-tree marginalization, posterior inference, and scenario risk over caller-supplied branches. The former prediction-market `market_contract` and DR-AS `volatility` modules were removed with the abandoned market/CMP surface (2026-12-13). The in-tree `cfg(kani)` harness sets include `kask/crates/hkask-types/src/json_extract.rs:231-269` and `kask/crates/hkask-types/src/net_guard.rs:703-725`. |
 | `hkask-kata-kanban` | Domain, Lifecycle | Board, column, task, kata, and canonical goal state machine (`KanbanService`), Mermaid import/export, and idempotency store shared by `hkask-mcp-kata-kanban` and `kask_bridge`. Goal findings adapt to the shared `hkask-rubric` vocabulary without changing goal closure. |
 | `hkask-experimentation` | Domain, Lifecycle | SQLCipher experiment registry (`ExperimentationStore`), rubrics, prospective predictions, seals, and stuck-experiment health snapshot shared by `hkask-mcp-experimentation` and `kask_bridge`. Rubric authority uses the shared `hkask-rubric` vocabulary. |
 | `hkask-media` | Domain | Transcript bundle, educt/media layer algebra, EDL composition, MovieLabs OMC tool mapping (`omc::tool_to_omc`), `media_limits`, `ytdlp`, and `jobs_contract`. |
@@ -476,12 +476,15 @@ Cross-references are verified by the link checker in CI (relative links within t
 | `hkask-nostr-signer` | Trust | Editor-only NIP-49 secret key encryption/decryption and BIP-340 signing (notes, articles, profiles, highlights, lists, Blossom `BUD-11`, NIP-34 Git, NIP-100 Kanban, WoN work records, NIP-57/NIP-61 zaps); linked only by `settings_ui` and `kask_bridge`, never by MCP servers. |
 | `hkask-wallet-core` | Trust | D110 wallet types, checked satoshi arithmetic, rolling spend-cap policy, and Cashu/NWC domain contracts. |
 | `dme-harness` | Domain, Lifecycle | Rust direct-model-edit localization and intervention harness: GGUF editing, rank-one runtime LoRA adapters, optional graph-tensor capture, and measured receipts. |
-| `hkask-condenser` | Curation | Context condensation — pure domain crate (compression algorithms, ontology-aware saliency, `CondenserEngine`). Consumed by `kask_bridge::BridgeThreadCondenser` for in-process thread condensation. |
+| `hkask-condenser` | Curation | Tool-result ingestion compression — pure domain crate (compression algorithms, ontology-aware saliency, `CondenserEngine`). Consumed by `kask_bridge::BridgeThreadCondenser`; thread compaction planning does not route through it. |
 | `hkask-bridge-ontology` | Curation | Ontology bridge — Dublin Core + BIBO + CiTO + PKO core vocabulary and domain supplements (SEPIO, GOLEM, ML-Schema, RDF Data Cube, OMC, SUMO, Schema.org). Single source of truth for ontology URIs and the dual-axis domain-selection logic. |
+| `hkask-td-probe` | Lifecycle, Curation | Technical-debt telemetry probe feeding the read-only `tech-debt-audit` skill and longitudinal debt ledger. |
+| `hkask-templates` | Composition | Unified MiniJinja template registry: canonical root resolution, traversal defense, include handling, contract-header splitting, caching, and explicit strict/lenient undefined-variable policies for host and child rendering. |
+| `hkask-zotero` | Domain, Curation | Zotero Local/Web API v3 client, D10-gated `zk-ref-open` manifest builder, and partitioned `?since=` subscription store backing `hkask-mcp-zotero`. |
 | `hkask-lisp` | Composition | Sandboxed Lisp interpreter (`hkask_lisp::eval_sandboxed_with_cancellation`) for deterministic compute steps invoked by skills via `lisp_eval` — bounded recursion, JSON-native, no I/O, no `eval`, no network. |
 | `hkask-mcp` | Composition | Child-process lifecycle, tool discovery, metering, and dispatch (`McpRuntime::invoke`; the single-implementor `ToolPort` trait was removed 2026-11-24, `e25a006`). Governed completion writes a `SpanKind::ToolCompleted` record to the injected sink and warns at tracing target `reg.mcp` if persistence fails (`kask/crates/hkask-mcp/src/runtime.rs`). |
 | `kask_bridge` | Composition | D8 — the bidirectional seam: in-process bridge exposing hKask port traits (`InferencePort`, `MemoryPort`, etc.) to MCP servers and zed-kask surfaces (composition root wires components directly). WoN signing runs through `nostr_signing.rs`; `nostr_dm.rs` verifies the Rubric Result's assessor/submitter and returns it over NIP-17 DM after native approval. |
-| 13 built-in MCP servers | Composition | The tools — child processes over stdio (D3), governed by the in-process `McpRuntime`: `corpus`, `curator`, `experimentation`, `git-nostr`, `kata-kanban`, `media`, `nostr-blossom`, `nostr-client`, `nostr-relay`, `research`, `scenarios`, `wallet` (273 workspace-pinned tools), plus external `ardia` (runtime-discovered tools). |
+| 14 built-in MCP servers | Composition | The tools — child processes over stdio (D3), governed by the in-process `McpRuntime`: `corpus`, `curator`, `experimentation`, `git-nostr`, `kata-kanban`, `media`, `nostr-blossom`, `nostr-client`, `nostr-relay`, `research`, `scenarios`, `wallet`, `zotero` (279 workspace-pinned tools), plus external `ardia` (runtime-discovered tools). |
 
 > **Deleted crates:** see git history.
 
@@ -497,7 +500,7 @@ graph TD
         REG[Process-global Regulation ledger]
         KEYSTORE[hkask-keystore via oo7]
     end
-    subgraph CHILDREN["13 built-in MCP child processes over stdio"]
+    subgraph CHILDREN["14 built-in MCP child processes over stdio"]
         MCP[MCP server binaries]
         LOCALINF[Child-local hkask-inference]
     end
@@ -515,8 +518,8 @@ graph TD
 ```
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-MDS-001
-verified_date: 2026-12-28
-verified_against: crates/zed/src/main.rs:2874-2878,3954-3964; kask/crates/hkask-mcp/src/runtime.rs; kask/crates/kask_bridge/src/mcp_servers/catalog.rs:28-519; kask/crates/hkask-inference/src/hkask_inference.rs; kask/crates/hkask-keystore/Cargo.toml:14; crates/kanban_panel/src/kanban_panel.rs; crates/media_panel/src/media_panel.rs; crates/nostr_panel/src/nostr_panel.rs; crates/scenarios_panel/src/scenarios_panel.rs
+verified_date: 2026-12-29
+verified_against: crates/zed/src/main.rs:2874-2878,3954-3964; kask/crates/hkask-mcp/src/runtime.rs; kask/crates/kask_bridge/src/mcp_servers/catalog.rs:28-534; kask/crates/hkask-inference/src/hkask_inference.rs; kask/crates/hkask-keystore/Cargo.toml:14; crates/kanban_panel/src/kanban_panel.rs; crates/media_panel/src/media_panel.rs; crates/nostr_panel/src/nostr_panel.rs; crates/scenarios_panel/src/scenarios_panel.rs
 status: VERIFIED
 -->
 
@@ -536,7 +539,7 @@ other than the caller being checked; the rows below satisfy that.
 |----------|-------------|-----------|
 | Delegated tool dispatch | The parent-held grant (`kask/crates/kask_bridge/src/delegation_grants.rs:28`) intersected with the request's tool narrowing at the inference IPC `create_worktree_thread` dispatch (`kask/crates/kask_bridge/src/inference_ipc_server.rs:1431-1445`), fail-closed on a missing narrowing, enforced before the sibling thread is created | P4 |
 | Per-agent tool reach | The granted ceiling derived from the parent grant and the requested narrowing (`kask/crates/kask_bridge/src/delegation_grants.rs:108` `worktree_tools`) — an empty list deliberately creates an inference-only child, never grant-all | P4 |
-| Per-server credentials | Per-server MCP env / credential allowlists (`kask/crates/kask_bridge/src/mcp_servers/catalog.rs:36-527@BUILT_IN_MCP_SERVERS` and `kask/crates/kask_bridge/src/mcp_servers/env.rs:315@build_mcp_server_env`) | P1 |
+| Per-server credentials | Per-server MCP env / credential allowlists (`kask/crates/kask_bridge/src/mcp_servers/catalog.rs:28-534@BUILT_IN_MCP_SERVERS` and `kask/crates/kask_bridge/src/mcp_servers/env.rs:373@build_mcp_server_env`) | P1 |
 | Information flow | **Not enforced by default.** Defense Layer 5 is not a production control: S1 sensors are observe-only (`kask/crates/hkask-mcp/src/runtime.rs:1915`, `crates/agent/src/tools/tool_permissions.rs:25`) and the prototype sanitizer is default-off (`kask/crates/kask_bridge/src/settings.rs:115-118,1565-1569`). Treat tool paths as unenforced unless the operator explicitly enables the prototype | P4 |
 | MCP server isolation | Child processes over stdio, owned by `McpRuntime`; server crates do not link Zed crates (`kask/crates/hkask-mcp/src/runtime.rs`) | P1 |
 | Runaway-loop bounds | Per-window call ceiling charged in `McpRuntime::invoke` (`EnergyBudgetExceeded`, fail-open on an unseeded agent). Breakers and meters, **not** authorization. | P4 |

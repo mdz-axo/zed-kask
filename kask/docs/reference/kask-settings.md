@@ -1,7 +1,7 @@
 ---
 title: "Kask Settings Reference"
 audience: [developers, operators, agents]
-last_updated: 2026-12-24
+last_updated: 2026-12-29
 version: "0.43.1"
 status: "Active"
 domain: "Composition"
@@ -71,11 +71,13 @@ queued or running work and releases capacity.
 ## MCP Servers (`KaskMcpSettings`)
 
 Toggle which of the built-in kask MCP servers are loaded.[^mcp-spec-settings]
-The 12 servers (`BUILT_IN_MCP_SERVERS` registry in `kask/crates/kask_bridge/src/mcp_servers/catalog.rs:36-527@BUILT_IN_MCP_SERVERS`,
-IDs via `builtin_mcp_server_ids()` at `kask/crates/kask_bridge/src/mcp_servers/catalog.rs:539@builtin_mcp_server_ids`):
-`corpus`, `curator`, `experimentation`, `git-nostr`, `kata-kanban`, `media`,
-`nostr-blossom`, `nostr-client`, `nostr-relay`, `research`, `scenarios`, `wallet`.
-The crates live under `kask/mcp-servers/` (12 `hkask-mcp-*` crates).
+The 14 built-ins are the 13 workspace servers (`BUILT_IN_MCP_SERVERS` registry in `kask/crates/kask_bridge/src/mcp_servers/catalog.rs:28-534@BUILT_IN_MCP_SERVERS`,
+IDs via `builtin_mcp_server_ids()` at `kask/crates/kask_bridge/src/mcp_servers/catalog.rs:539@builtin_mcp_server_ids`)
+— `corpus`, `curator`, `experimentation`, `git-nostr`, `kata-kanban`, `media`,
+`nostr-blossom`, `nostr-client`, `nostr-relay`, `research`, `scenarios`, `wallet`,
+`zotero` — plus the external `ardia` executable. The workspace crates live under
+`kask/mcp-servers/` (13 `hkask-mcp-*` crates); Ardia's tool surface is discovered
+at runtime.
 
 | Field | Type | Default |
 |-------|------|--------|
@@ -89,15 +91,18 @@ take precedence. Set `load_default: false` to disable all kask MCP servers.
 ### External Ardia server
 
 `BUILT_IN_MCP_SERVERS` also contains the externally packaged `ardia` executable
-(`binary: "ardia"`, `args: ["mcp"]`), outside the 12-workspace/273-tool count
+(`binary: "ardia"`, `args: ["mcp"]`), outside the 13-workspace/279-tool count
 (`kask/crates/kask_bridge/src/mcp_servers/catalog.rs:512-518`). Its tool surface
-is discovered at runtime. It loads by default like the 12 workspace servers:
+is discovered at runtime. It loads by default like the 13 workspace servers:
 `KaskMcpSettings::server_loaded()` applies `load_default && override` with an
 implicit per-server default of true
 (`kask/crates/kask_bridge/src/settings.rs:205-213`). Set
 `kask.mcp.overrides["ardia"] = false` to turn the browser off, or
 `load_default: false` to disable the whole fleet. `ARDIA_DATA_DIR` is injected
-only for this external server.
+only for this external server. Environment composition fails closed when that
+path is missing, empty, or non-UTF-8, so `ardia mcp` never silently falls back
+to the user's personal browser profile
+(`kask/crates/kask_bridge/src/mcp_servers/env.rs:93-118`).
 Load/unload toggles take effect at runtime: the `SettingsStore` observer
 (`sync_kask_mcp_runtime_servers`, D45) stops/starts the governed server
 through the `McpRuntime`'s own primitives. The servers also appear in
@@ -162,8 +167,8 @@ The evaluator-reliability gate is nested under `reliability`
 
 ## Data Services
 
-API keys for data services (Exa, Tavily, Brave, SerpAPI, FRED, etc.) are stored in the system
-keychain under `kask://credentials/<key>`. Inference-provider keys
+API keys for data services (Exa, Tavily, Brave, SerpAPI, Semantic Scholar, and Zotero) are stored in the system
+keychain under `kask://credentials/<key>`. FRED is retired and is not a current data service (`kask/crates/kask_bridge/src/inference_providers.rs:126-176@DATA_SERVICES`). Inference-provider keys
 (OpenRouter, DeepInfra, RunPod) are the exception — each lives at its
 provider's `api_url` keychain slot (one key, one location), the same slot
 zed's `ApiKeyState` reads; see [Inference Providers](#inference-providers).
@@ -178,6 +183,8 @@ and injects them as environment variables into the MCP server child process.
 | `kask://credentials/tavily` | `HKASK_TAVILY_API_KEY` |
 | `kask://credentials/brave` | `HKASK_BRAVE_API_KEY` |
 | `kask://credentials/serpapi` | `HKASK_SERPAPI_API_KEY` |
+| `kask://credentials/semantic_scholar` | `HKASK_SEMANTIC_SCHOLAR_API_KEY` |
+| `kask://credentials/zotero` | `HKASK_ZOTERO_API_KEY` |
 | `https://api.runpod.io` (provider slot) | `RUNPOD_API_KEY` |
 
 **To configure**: Enter the API key via Settings → Kask → Data Services.
@@ -218,7 +225,7 @@ Providers, find the provider, and add models via its configuration sub-page.
 |-------|------|---------|-------|
 | `always_on` | `bool` | `true` | Curator agent runs regulation loops in background |
 | `algedonic_threshold` | `f64` | `0.8` | Algedonic signal threshold (0.0–1.0) |
-| `interaction_mode` | `CuratorInteractionMode` | `collaboration` | User–Curator dyad level, set only by the user: `control` (Level 1), `collaboration` (Level 2), `learning_collaboration` (Level 3). Read for new and resumed Curator threads; see `architecture/functional-interaction-spec.md` §9 |
+| `interaction_mode` | `CuratorInteractionMode` | `collaboration` | User–Curator dyad level, set only by the user: `control` (Level 1), `collaboration` (Level 2), `learning_collaboration` (Level 3). Read for new and resumed Curator threads; see `architecture/core/co-research-environment.md` §9 |
 
 Interaction mode adds level-specific guidance to the **system prompt's
 Session Context** for each new Curator thread and when a stored Curator thread
@@ -233,7 +240,7 @@ lessons use the review card only when the full `card_write` capability exists
 and otherwise are recorded where the user can review them.
 Level 4 (trust and delegation) is a future design, not a setting.
 The behavior contract and its limits are specified in
-[Functional Interaction Specification §9](../architecture/functional-interaction-spec.md#9-the-usercurator-dyad-and-its-levels).
+[Functional Interaction Specification §9](../architecture/core/co-research-environment.md#9-the-usercurator-dyad-and-its-levels).
 
 ## Affordance (`KaskAffordanceSettingsContent`)
 
@@ -259,10 +266,11 @@ There is no `KaskGuardSettings` struct. Direct chat is unguarded (provider-side 
 
 | Field | Type | Default | Notes |
 |-------|------|---------|-------|
-| `ifc_enabled` | `bool` | `false` | Attach trust labels at ingress and emit observe-only would-be decisions at sensitive sinks; nothing is blocked in this phase |
+| `ifc_enabled` | `bool` | `false` | Attach trust labels at ingress and track turn-scoped taint; sink decisions still follow the rollout mode |
 | `ifc_provenance_prototype` | `bool` | `false` | Experimental control/data-flow provenance prototype for the terminal, independent of `ifc_enabled` |
+| `ifc_sink_rollout` | `SinkRolloutConfig` | unconfigured sinks = `observe` | Per-sink `off`, `observe`, or `enforce`; `enforce` can require approval for sensitive exfiltration, while `observe` only logs and `off` allows |
 
-Both defaults are false (`kask/crates/kask_bridge/src/settings.rs:112-126`); an absent `kask.security` section leaves behavior unchanged.
+The two boolean defaults are false (`kask/crates/kask_bridge/src/settings.rs:112-129`); an absent `kask.security` section leaves behavior unchanged. Rollout resolution and its approval verdict are defined at `kask/crates/hkask-types/src/ifc.rs:597-701`; the Settings UI exposes the rollout at `crates/settings_content/src/settings_content.rs:1773-1776`.
 
 ## Memory (`KaskMemorySettings`)
 
@@ -305,10 +313,10 @@ Step 6 of the settings-flow checklist is **already implemented**, not skipped: S
 | Field | Type | Default | Notes |
 |-------|------|---------|-------|
 | `embedding_dim` | `u32` | `1024` | The width every embed request asks MRL-capable models for via the OpenAI-compatible `dimensions` parameter (the default model, Qwen3-Embedding-8B, truncates its native 4096 to this); must equal the vec0 table width |
-| `embedding_model` | `String` | `"OpenRouter/qwen/qwen3-embedding-8b"` | Corpus-layer default (moved from `ollama/qwen3-embedding:0.6b` on 2026-09-28); `models.embedding_model` overrides it; the OpenRouter route needs `OPENROUTER_API_KEY` |
+| `embedding_model` | `String` | `""` | Deprecated read-only fallback used only when `models.embedding_model` is explicitly empty; the canonical default lives in `KaskModelsSettings` |
 | `template_root` | `String` | `"kask/registry"` | Jinja2 registry root; `mcp_env()` publishes the effective root to MCP servers and `KaskSettings::resolved_template_root()` resolves the same rule in-process (curator memory chunk tagging) |
 
-These are the only `KaskCorpusSettings` fields (`kask/crates/kask_bridge/src/settings.rs:372-383@KaskCorpusSettings`). OCR model selection lives under `KaskModelsSettings`; OCR pipeline thresholds are not Kask settings fields.
+These are the only `KaskCorpusSettings` fields (`kask/crates/kask_bridge/src/settings.rs:372-393@KaskCorpusSettings`). OCR model selection lives under `KaskModelsSettings`; OCR pipeline thresholds are not Kask settings fields.
 
 ### Embedding model lifecycle (2026-09-28 migration)
 
@@ -321,7 +329,10 @@ models are not comparable (stale rows poison KNN rather than erroring, so
 they were purged, not kept).
 
 Resolution is one chain everywhere — `KaskSettings::effective_embedding_model()`
-(`models.embedding_model` → `corpus.embedding_model` → code default). The
+(`models.embedding_model` → deprecated `corpus.embedding_model` fallback →
+empty). The canonical code default is `KaskModelsSettings.embedding_model`;
+both explicit fields empty leaves the value empty rather than inventing a
+hidden model (`kask/crates/kask_bridge/src/settings.rs:1127-1148`). The
 zed-side embedding port binds the provider named by that same chain once at
 startup (`crates/zed/src/main.rs`); MCP children receive the same value as
 `HKASK_EMBEDDING_MODEL`. A mid-session change to the embedding model (or its
@@ -515,16 +526,17 @@ warn and fall back to 30. This policy never touches `media-mcp/generated/`,
 
 ## Models (`KaskModelsSettings`)
 
-Kask-wide model configuration (`settings.rs`). Every model field carries a
-**code default** (operator ruling 2026-09-04, superseding the former
-no-hidden-models spec): the system works out of the box, and the settings
-UI / settings.json overrides the defaults. The default values are the
+Kask-wide model configuration (`settings.rs`). Model fields with an adopted
+shared default carry a **code default** (operator ruling 2026-09-04,
+superseding the former no-hidden-models spec). Explicit-empty fields such as
+`qa_generation_model` stay unconfigured and fail visibly when used. The
+settings UI / settings.json overrides the defaults; the values are the
 operator's configured models, verbatim.[^ousterhout-models-settings]
 
 | Field | Type | Default | Resolution |
 |-------|------|---------|------------|
-| `default_model` | `String` | `"OpenRouter/z-ai/glm-5.3"` | Injected as `HKASK_DEFAULT_MODEL` (`mcp_env.rs`); the zed-side inference stack resolves it from the registry, falling back to the zed default when the provider is not configured |
-| `embedding_model` | `String` | `""` (see note) | `effective_embedding_model()` resolves `models.embedding_model` → `corpus.embedding_model` → empty; the **embedding default lives in `KaskCorpusSettings::default()`** (`"OpenRouter/qwen/qwen3-embedding-8b"` — MRL: every embed request carries `dimensions = embedding_dim`, default 1024, so width-bound vec0 stores keep receiving fitting vectors) so a models-layer default cannot shadow corpus overrides; injected as `HKASK_EMBEDDING_MODEL` |
+| `default_model` | `String` | `"OpenRouter/z-ai/glm-5.3"` | Explicit Kask model choice, injected as `HKASK_DEFAULT_MODEL` for the corpus server only (`kask/crates/kask_bridge/src/mcp_servers/catalog.rs:58-61`). The editor resolves it through `LanguageModelRegistry`; an explicitly empty value uses the user's agent default, and an unresolved non-empty value leaves inference `NotWired` rather than substituting a provider-selected fallback (`crates/zed/src/main.rs:3318-3348`) |
+| `embedding_model` | `String` | `"OpenRouter/qwen/qwen3-embedding-8b"` | Canonical embedding default (`default_embedding_model()`, `kask/crates/kask_bridge/src/settings.rs:395-403,926-930`). `effective_embedding_model()` uses this first, then the deprecated `corpus.embedding_model` fallback, then empty (`settings.rs:1133-1148`). MRL requests carry `dimensions = embedding_dim`, default 1024; injected as `HKASK_EMBEDDING_MODEL` |
 | `classifier_model` | `String` | `"OpenRouter/z-ai/glm-5.2"` (const home: `settings_content::DEFAULT_CLASSIFIER_MODEL`) | Injected as `HKASK_CLASSIFIER_MODEL` (`mcp_env.rs`); consumed by corpus tagging, assertion extraction, the memory write path's chunk tagging, and **context compaction** (`Thread::compaction_model` resolves it from `SettingsStore`; the former `agent.compaction_model` setting and its registry path are removed). glm-5.2 because the classifier must be non-thinking (or thinking-disable-able) — glm-5.3-flash cannot disable thinking |
 | `qa_generation_model` | `String` | `""` | Explicit QA tool `model` > this setting (`HKASK_QA_GENERATION_MODEL`, corpus allowlist). Unset/invalid fails visibly; never the chat or classifier model |
 | `ocr_model` | `String` | `"RunPod/kask-ocr"` (`DEFAULT_OCR_MODEL`) | Shared constant in `hkask_inference::model_constants` — the corpus server's own settings layer references the same literal; injected as `HKASK_OCR_MODEL` |
@@ -674,7 +686,7 @@ keychain) without changing serde-default signatures.
 
 ### First-run provisioning
 
-`kask_bridge::identity::provision_db_passphrase` delegates to the one canonical `hkask_keystore::provision_db_passphrase_string` chain: environment override → existing `kask://credentials/hkask_db_passphrase` entry → generated per-install passphrase (`kask/crates/kask_bridge/src/identity.rs:121-141`; `kask/crates/hkask-keystore/src/keychain.rs:367-429`). Governed MCP server launch calls that wrapper before building the server environment (`kask/crates/kask_bridge/src/mcp_servers/env.rs:93@build_mcp_server_env_with_sweep`).
+`kask_bridge::identity::provision_db_passphrase` delegates to the one canonical `hkask_keystore::provision_db_passphrase_string` chain: environment override → existing `kask://credentials/hkask_db_passphrase` entry → generated per-install passphrase (`kask/crates/kask_bridge/src/identity.rs:121-141`; `kask/crates/hkask-keystore/src/keychain.rs:367-429`). Governed MCP server launch calls that wrapper before building the server environment (`kask/crates/kask_bridge/src/mcp_servers/env.rs:332@build_mcp_server_env_with_sweep`).
 
 On first run, a random 32-byte DB passphrase is generated from the OS CSPRNG
 and stored in the keychain — no source-shipped default exists. There is ONE
@@ -748,6 +760,8 @@ environment. Shell env vars take precedence over keychain values. `KaskSettings:
 | `HKASK_TAVILY_API_KEY` | Tavily |
 | `HKASK_BRAVE_API_KEY` | Brave Search |
 | `HKASK_SERPAPI_API_KEY` | SerpAPI |
+| `HKASK_SEMANTIC_SCHOLAR_API_KEY` | Semantic Scholar (optional rate-limit lift) |
+| `HKASK_ZOTERO_API_KEY` | Zotero Web API |
 | `RUNPOD_API_KEY` | RunPod native provider (serverless OCR endpoint discovery) |
 
 ### Inference Providers
@@ -762,8 +776,11 @@ environment. Shell env vars take precedence over keychain values. `KaskSettings:
 This is an operator-facing selection, not a complete credential/config
 inventory. The authoritative per-server allowlists are the `credentials` and
 `config_env` fields of `BUILT_IN_MCP_SERVERS` in
-`kask/crates/kask_bridge/src/mcp_servers/catalog.rs:26-488`; the CI
-`check-mcp-config-env.sh` gate checks them against each server's source reads.
+`kask/crates/kask_bridge/src/mcp_servers/catalog.rs:28-534@BUILT_IN_MCP_SERVERS`.
+The CI `check-mcp-config-env.sh` gate scans only the four servers that have a
+`src/config.rs`; the other servers rely on registration tests and their own
+allowlist assertions, not fleet-wide source inference
+(`kask/scripts/check-mcp-config-env.sh:16-19,62-66`).
 
 | Env Var | Server | Source setting |
 |---------|--------|----------------|
@@ -792,9 +809,17 @@ inventory. The authoritative per-server allowlists are the `credentials` and
 | `HKASK_NOSTR_BLOSSOM_MAX_BYTES` | nostr-blossom | `nostr.blossom.max_bytes` (always emitted; default 10 GiB; 0 = unlimited) |
 | `HKASK_NOSTR_BLOSSOM_PUBLIC_URL` | nostr-blossom, nostr-client | `nostr.blossom.public_base_url` (always emitted) |
 | `HKASK_NOSTR_BLOSSOM_AUTHORS` | nostr-blossom | `nostr.relay.allowed_authors` (+ `nostr.npub` when valid), comma-joined (always emitted) |
-| `HKASK_DEFAULT_MODEL` | all | `models.default_model` |
-| `HKASK_EMBEDDING_MODEL` | all | `models.embedding_model` / `corpus.embedding_model` |
-| `HKASK_CLASSIFIER_MODEL` | all | `models.classifier_model` |
+| `HKASK_DEFAULT_MODEL` | corpus | `models.default_model` |
+| `HKASK_EMBEDDING_MODEL` | corpus, curator, research, media | `models.embedding_model` / deprecated `corpus.embedding_model` |
+| `HKASK_CLASSIFIER_MODEL` | corpus, curator | `models.classifier_model` |
+| `HKASK_ENABLE_CONTENT_GUARD` | corpus | operator environment override; defaults to true |
+| `HKASK_OCR_INFERENCE_TIMEOUT_SECS` | corpus | operator environment override; falls back to 1200 seconds |
+| `HKASK_OCR_TRIAGE_TEXT_NATIVE_MIN` | corpus | operator environment override; otherwise `TriageConfig::default()` |
+| `HKASK_OCR_TRIAGE_MIN_IMAGE_PT` | corpus | operator environment override; otherwise `TriageConfig::default()` |
+| `HKASK_OCR_TRIAGE_FULL_PAGE_PT` | corpus | operator environment override; otherwise `TriageConfig::default()` |
+| `HKASK_OCR_TRIAGE_EMBEDDED_IMAGE_PT` | corpus | operator environment override; otherwise `TriageConfig::default()` |
+| `HKASK_OCR_TRIAGE_TUNEABLE` | corpus | operator environment override; otherwise `TriageConfig::default()` |
+| `HKASK_INFERENCE_TIMEOUT_SECS` | IPC-connected servers | emitted beside `HKASK_INFERENCE_SOCKET` from `general.inference_timeout_secs` |
 | `HKASK_DECISION_MODEL` | scenarios | `models.decision_model` |
 | `HKASK_PRIVATE_EMBEDDING_MODEL` | curator | `private_inference.embedding_model` (always emitted; empty = explicit opt-out) |
 | `HKASK_PRIVATE_CLASSIFIER_MODEL` | curator | `private_inference.classifier_model` (the distillation pass's private-batch routing, CU-19 b) |
@@ -814,11 +839,14 @@ inventory. The authoritative per-server allowlists are the `credentials` and
 | `HKASK_NOSTR_RELAY_WON_ESCALATION_LIMIT` | nostr-relay | `nostr.relay.won_escalation_limit_per_author` (always emitted) |
 | `HKASK_WEBID` | curator | mapped from `HKASK_CURATOR_WEBID` |
 | `HKASK_CURATOR_DB` | curator | injected by deferred task |
+| `HKASK_CURATOR_PRIVATE_DB` | curator | private-store override; mirrors the editor's resolved private path |
+| `HKASK_MEMORY_DISTILLATION_IDLE_SECS` | curator | `memory.distillation_idle_secs` (non-default values only) |
 | `HKASK_KANBAN_DB` | kata-kanban | Operator override for kanban DB path (default `mcp/kata-kanban/kanban.db`) |
 | `HKASK_RESEARCH_DB` | research | Operator override for research DB path (default `mcp/research/research.db`) |
 
-The collab server is launched directly by zed-kask (not via `mcp_env()`), so
-there are no `collab.*`-derived env vars.
+The former `collab` server is deleted with the real-time collaboration stack
+(D90); there is no current `collab.*` environment surface. The 50-crate
+absence gate keeps it removed (`kask/scripts/check-banned-crates.sh`).
 
 ### Runtime Tuning
 

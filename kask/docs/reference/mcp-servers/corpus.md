@@ -1,7 +1,7 @@
 ---
 title: "Corpus MCP Server — Reference"
 audience: [developers, operators]
-last_updated: 2026-12-23
+last_updated: 2026-12-29
 version: "0.43.2"
 status: "Active"
 domain: "MCP Servers"
@@ -222,14 +222,30 @@ spec had lagged the representations manifest by five sources (424 vs 429 —
 the 2026-10-07 rebuild additions were never realigned), the live serving DB
 was missing those sources' current-tier rows (107 refs), and the seal was
 re-derived after the parity sweep (run `b1583a10…` → `fcca9215…`,
-self-verified). The committed `kask/registry/zk-ref-open/bundle.json` was subsequently
-updated through the `zk-ref-open-sync` single-index pipeline (2026-11-20):
-it now names run `ec25e5b938faa19eb23a7c815f37d74f1ede7d18d2c42ac08b77adcbfdd210a2`
-with **285,588 fine passages across 466 sources** in a single-index `int8`
-`fine.db` (`seal-single-index-run.sh`), published to GitHub
-`corpus-zk-ref-open` and live in `curator_federated_search`. The 2026-10-10/12
-run ids (`3f7533d6…`, `fcca9215…`, 282,947 passages) are the historical record
-of those repairs, not the live manifest.
+self-verified). On 2026-11-20 the committed manifest named run
+`ec25e5b938faa19eb23a7c815f37d74f1ede7d18d2c42ac08b77adcbfdd210a2`
+with 285,588 fine passages across 466 sources. The 2026-10-10/12 run ids
+(`3f7533d6…`, `fcca9215…`, 282,947 passages) are the earlier historical
+record of those repairs.
+
+**Current sealed identity (2026-12-29).** The registry now names run
+`e433e6fc6a82ab76303ea318b40145649bc54573a5796238f850e1ec747426b6`
+with **311,873 fine passages**, 1024 dimensions, and 534 accepted sources in
+the sealed `representations-manifest.json`. The database SHA-256 is
+`1be96115ff43a929bf3cb5bd73c762dc3667fc5b3a925fe437f9016011cf318a`;
+the run-identity and representations-manifest asset digests are
+`8e024e8743825b0285f87e3a2d55140b2e532200da0d9020e0ef4ccc5a6cc794`
+and `ac54298727d66bfc82c91103c2262dcb6c1c4604772a745282c5fe2cfc084e60`
+(`kask/registry/zk-ref-open/bundle.json:5-24`). This run is sealed,
+release-staged, and materialized locally. It is **not published** at the time
+of this pass: `kask/scripts/audit/verify-published-bundle.sh` returns
+`release not found` for its per-run tag. Registry state, local materialization,
+and remote publication must be reported separately. A 2026-12-29 comparison
+of the sealed manifest's 534 `accepted_sources` raw hashes against the
+working tree found **14 modified repo-backed sources** (13 research documents
+plus `architecture/core/magnifica-humanitas.md`). The working tree is therefore
+a post-seal delta, not byte-identical corpus input; the release must re-run
+`zk-ref-open-sync` and bind the new run before publication.
 
 **Per-run release tags (2026-12-10).** A bundle now pins its own release tag
 (`release_tag: corpus-<source_id>-<run_id>`), so a published corpus run is
@@ -315,7 +331,7 @@ shifted 0.004 beyond its spread — disclosed). Commit `c913fce3d4`
 (2026-11-19) removed the legacy float32 query compatibility fallback and
 `convert-vec0-int8` binary; all live stores (`curator.db`,
 `curator-private.db`, `capabilities-researcher/fine.db` run `009913b7…`, and
-`zk-ref-open` run `ec25e5b9…`) now run `int8[$DIM]` exclusively. Because a
+`zk-ref-open` run `e433e6fc…`) now run `int8[$DIM]` exclusively. Because a
 read-write open of a sealed SQLCipher database rewrites its header page and
 invalidates the seal's byte digest (measured: 4,064 bytes = one page), the
 seal binds after the last read-write open — the export itself — and federated

@@ -1,7 +1,7 @@
 ---
 title: "Longitudinal Agent Harness Bindings (Adoption Bar Conditions 2, 3, 6)"
 audience: [architects, developers, agents]
-last_updated: 2026-12-16
+last_updated: 2026-12-29
 version: "0.2.1"
 status: "Active"
 domain: "Cross-cutting"
@@ -24,10 +24,10 @@ This specification maps `zed-kask`'s live, verified Rust and MCP seams onto the 
 
 | Runtime Perimeter | Mechanism | Live Seam (`file:line`) |
 | --- | --- | --- |
-| **Per-user storage isolation (P4.1)** | Dedicated SQLCipher DB per user data directory; no cross-user handle exists | `kask/docs/architecture/core/PRINCIPLES.md:45` |
+| **Per-install storage isolation (P4.1)** | Separate SQLCipher stores live under one install's data directory. Provisioning computes a per-user path, but live startup discards it and opens the shared `curator.db` / `curator-private.db`; no per-user runtime memory isolation is claimed | `crates/zed/src/main.rs:1888-1905`; `kask/docs/architecture/standardized-artifact-storage.md:275-297` |
 | **Delegated tool grant intersection (P4.2)** | Parent-minted `delegation_grants` intersected with caller narrowing; missing token or poisoned lock fails closed | `kask/crates/kask_bridge/src/delegation_grants.rs:28,94,108`; `kask/crates/kask_bridge/src/inference_ipc_server.rs:1431-1445` |
-| **Per-server credential & env allowlist (P4.2)** | Fail-closed server env allowlist; unknown server id rejected | `kask/crates/kask_bridge/src/mcp_servers/catalog.rs:26-488`; `kask/crates/kask_bridge/src/mcp_servers/env.rs:295` |
-| **Mandatory spend & publish approval (D110 / P2)** | `hkask-mcp-wallet` routes every spend through `ApprovalPort::request_spend_approval` (native GPUI approval + `per_tx_cap_sats`, `daily_cap_sats`, `allowed_mints`); `hkask-mcp-nostr-client` holds no secret key and cannot sign locally | `kask/mcp-servers/hkask-mcp-wallet/src/approval.rs:36-48,99-158`; `kask/mcp-servers/hkask-mcp-wallet/src/config.rs:32-42`; `kask/mcp-servers/hkask-mcp-nostr-client/src/hkask_mcp_nostr_client.rs:11-12,177-182` |
+| **Per-server credential & env allowlist (P4.2)** | Fail-closed server env allowlist; unknown server id rejected | `kask/crates/kask_bridge/src/mcp_servers/catalog.rs:28-534@BUILT_IN_MCP_SERVERS`; `kask/crates/kask_bridge/src/mcp_servers/env.rs:295` |
+| **Mandatory spend & publish approval (D110 / P2)** | `hkask-mcp-wallet` routes every Cashu spend through `ApprovalPort::request_spend_approval` (native GPUI approval + `per_tx_cap_sats`, `daily_cap_sats`, `allowed_mints`); NWC spending is disabled because NIP-47 cannot enforce the approved fee cap before settlement (`kask/mcp-servers/hkask-mcp-wallet/src/engine/spend.rs:311`); `hkask-mcp-nostr-client` holds no secret key and cannot sign locally | `kask/mcp-servers/hkask-mcp-wallet/src/approval.rs:36-48,99-158`; `kask/mcp-servers/hkask-mcp-wallet/src/config.rs:32-42`; `kask/mcp-servers/hkask-mcp-nostr-client/src/hkask_mcp_nostr_client.rs:11-12,177-182` |
 | **WoN canonical signing & role binding** | Editor admission requires the `host/sign_nostr_note` grant, an allowed WoN kind, and the canonical encoding of the validated record; a Rubric Result signer must be its assessor and the assessment DM recipient must be its submitter | `kask/crates/kask_bridge/src/nostr_signing/admission.rs:739-757,795-808`; `kask/crates/kask_bridge/src/nostr_dm.rs:732-749` |
 
 **Honest limit:** Information flow control (taint tracking, Defense Layer 5) is not a production enforcement layer (`PRINCIPLES.md:47`). S1 sensors are observe-only and the prototype sanitizer is default-off (`kask/crates/kask_bridge/src/settings.rs:115-118,1565-1569`); treat tool paths as unenforced.
@@ -56,7 +56,7 @@ This specification maps `zed-kask`'s live, verified Rust and MCP seams onto the 
 | --- | --- | --- |
 | **Code & artifact rollback** | Git working-tree discipline (`.rules`: pathspec commits, no working-tree-wide destructive commands); `zk-ref-open-sync` mandates `.pre-<revision>-<YYYY-MM-DD>` snapshots before mutating calibration runs | `.rules`; `.agents/skills/zk-ref-open-sync/SKILL.md` Step 3 |
 | **Data portability & exit (P1 / P11.1)** | Per-install SQLCipher stores (`agents/curator/curator.db`, `curator-private.db`, and `baseline-snapshots.db`) + visible artifacts under `~/Documents/zk-data/`; backup/export is file copy with no vendor lock-in | `kask/docs/architecture/core/PRINCIPLES.md:108` |
-| **Staged financial & public writes** | `hkask-mcp-wallet` requires native editor `ApprovalPort` confirmation + `idempotency_key` before every Cashu/NWC spend; `hkask-mcp-nostr-client` stages media locally before editor-signed publication | `kask/mcp-servers/hkask-mcp-wallet/src/approval.rs:36-48`; `kask/mcp-servers/hkask-mcp-nostr-client/src/blossom.rs:609-619` |
+| **Staged financial & public writes** | `hkask-mcp-wallet` requires native editor `ApprovalPort` confirmation + `idempotency_key` before every Cashu spend; NWC spending is disabled (`engine/spend.rs:311`); `hkask-mcp-nostr-client` stages media locally before editor-signed publication | `kask/mcp-servers/hkask-mcp-wallet/src/approval.rs:36-48`; `kask/mcp-servers/hkask-mcp-nostr-client/src/blossom.rs:609-619` |
 | **Non-delegable human closure** | `NativeGoalHost` requires an authenticated human `ActionChoice` for goal closure — no automated verdict or escrow release can close a human goal | `kask/mcp-servers/hkask-mcp-kata-kanban/GOAL_INTERFACE.md:109-120` |
 | **WoN settlement & escalation** | Exact satisfied/rejected/timeout rows are verified against the pinned terms and a caller-supplied chain snapshot; every row requires `ApprovalPort`; Escalation is evidence-only and cannot create a second verdict, payout row, or timelock pause | `kask/crates/hkask-won/src/settlement.rs:362-412`; `kask/mcp-servers/hkask-mcp-wallet/src/won_settlement.rs:124-147`; `kask/crates/hkask-won/src/types.rs:322-336` |
 

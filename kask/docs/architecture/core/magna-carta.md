@@ -1,7 +1,7 @@
 ---
 title: "The Magna Carta of hKask"
 audience: [architects, users, agents]
-last_updated: 2026-12-16
+last_updated: 2026-12-29
 version: "0.42.5"
 status: "Active"
 domain: "Cross-cutting"
@@ -71,7 +71,7 @@ PID-bound. See the settings reference for provisioning and revocation behavior.
 |---|---|---|
 | `Visibility` enum (`Private`/`Shared`/`Public`) | `kask/crates/hkask-types/src/visibility.rs:34-39` | Per-h_mem data-category classification |
 | Parent-held delegated-tool grant intersected with the request's tool narrowing | `kask/crates/kask_bridge/src/delegation_grants.rs:28` (mint), `:54` (revoke), `:67` (`worktree_tools` intersection) + the `create_worktree_thread` dispatch (`kask/crates/kask_bridge/src/inference_ipc_server.rs:1431-1445`) | Refuses a `server/tool` outside the intersection before a sibling thread is created; missing grant or narrowing denies. Settings unload revokes before child stop. |
-| Per-server MCP env / credential allowlists | `kask/crates/kask_bridge/src/mcp_servers/catalog.rs:36-527@BUILT_IN_MCP_SERVERS` and `kask/crates/kask_bridge/src/mcp_servers/env.rs:315@build_mcp_server_env` | Scopes credentials per server |
+| Per-server MCP env / credential allowlists | `kask/crates/kask_bridge/src/mcp_servers/catalog.rs:28-534@BUILT_IN_MCP_SERVERS` and `kask/crates/kask_bridge/src/mcp_servers/env.rs:373@build_mcp_server_env` | Scopes credentials per server |
 | Call meter / runaway-loop breaker | `hkask-regulation::CallCapManager` (`kask/crates/hkask-regulation/src/energy.rs:132`), charged in `McpRuntime::invoke` (`kask/crates/hkask-mcp/src/runtime.rs`, `McpRuntime::invoke`) | Bounds non-terminating loops and meters usage. **Fail-open** on an unseeded agent — not an authorization gate |
 
 > There is no longer a single "enforcement membrane." Authority is the allowlist
@@ -94,7 +94,7 @@ The following charter types are **design intentions, not verifiable code**. Each
 
 No `reg.sovereignty.*` span namespace is registered: with no emitter, the names were removed from `CANONICAL_NAMESPACES` (2026-09-25). Register one only together with the code that emits it.
 
-The live default-deny enforcement is the **parent-held grant plus request allowlist** on inference IPC `tool_invoke`: absence from either set refuses dispatch (`kask/crates/kask_bridge/src/inference_ipc_server.rs`, `dispatch`). A child cannot grant itself permissions by rewriting its request. The `Visibility` enum carries the per-category sovereign/shared/public classification but does not yet expose a `require_sovereignty` gate function. **Do not implement against the OUGHT types in the rest of this document as if they were live code.**
+The live default-deny enforcement is the **parent-held grant plus request narrowing** on `InferenceMethod::CreateWorktreeThread`: absence of either set refuses dispatch before the spawn port is reached (`kask/crates/kask_bridge/src/inference_ipc_server.rs:1542-1554`). Managed MCP tool calls separately pass through `KaskServerTool`/`McpRuntime` under per-server env/credential allowlists and native tool-permission checks (`crates/agent/src/tools/context_server_registry.rs:678,747-789`). A child cannot grant itself permissions by rewriting its request. The `Visibility` enum carries the per-category sovereign/shared/public classification but does not yet expose a `require_sovereignty` gate function. **Do not implement against the OUGHT types in the rest of this document as if they were live code.**
 
 ---
 
@@ -109,8 +109,10 @@ Data sovereignty boundaries implement the principle of informational self-determ
 > **OUGHT — not implemented.** `DataSovereigntyBoundary` is a charter design
 > intention, not live code (zero hits in `kask/crates/`; see
 > [IS vs OUGHT Status](#is-vs-ought-status)). The live per-h_mem enforcement is
-> the `Visibility` enum at `kask/crates/hkask-types/src/visibility.rs:34-39` and the
-> delegated-tool allowlist on the inference IPC `tool_invoke` dispatch.
+> the `Visibility` enum at `kask/crates/hkask-types/src/visibility.rs:34-39` and
+> the delegated-tool allowlists at the live dispatch surfaces: the
+> `CreateWorktreeThread` parent-grant ∩ request-narrowing check and managed MCP
+> tool invocation under `KaskServerTool`/`McpRuntime` (see IS vs OUGHT Status).
 
 **Default hKask Configuration:**
 - **Sovereign (Private):** episodic_memory, personal_context, capability_tokens, capability_boundaries
@@ -197,7 +199,7 @@ Most-specific grant wins. The verification manifest asserts that consent resolut
 
 ### Fail-Closed Default
 
-`DenyAllConsent` is the **intended** default implementation (OUGHT — not yet implemented in code as of 2026-08-28; zero hits in `kask/crates/`, see [IS vs OUGHT Status](#is-vs-ought-status)) — it denies everything until explicitly granted. If the consent port is misconfigured or missing, the system denies all access. Sovereignty must fail closed. The intended `DataSovereigntyBoundary::hkask_default()` (OUGHT — not yet implemented) would set `requires_affirmative_consent = true`, which would be the structural expression of this default-deny principle. The live default-deny enforcement today is the delegated-tool allowlist on the inference IPC `tool_invoke` dispatch (`kask/crates/kask_bridge/src/inference_ipc_server.rs`) — a request outside the declared allowlist, or one declaring no allowlist, is refused before dispatch.
+`DenyAllConsent` is the **intended** default implementation (OUGHT — not yet implemented in code as of 2026-08-28; zero hits in `kask/crates/`, see [IS vs OUGHT Status](#is-vs-ought-status)) — it denies everything until explicitly granted. If the consent port is misconfigured or missing, the system denies all access. Sovereignty must fail closed. The intended `DataSovereigntyBoundary::hkask_default()` (OUGHT — not yet implemented) would set `requires_affirmative_consent = true`, which would be the structural expression of this default-deny principle. The live default-deny enforcement today is the parent-held grant ∩ request narrowing on `InferenceMethod::CreateWorktreeThread` (`kask/crates/kask_bridge/src/inference_ipc_server.rs:1542-1554`) plus the managed MCP tool permission/allowlist boundary (`crates/agent/src/tools/context_server_registry.rs:678,747-789`) — a worktree request outside the declared narrowing, or declaring none, is refused before dispatch. No generic `tool_invoke` method exists.
 
 ---
 
@@ -248,7 +250,7 @@ per-call capability token today.**
      `create_worktree_thread` dispatch
      (`kask/crates/kask_bridge/src/inference_ipc_server.rs:1431-1445`), fail-closed on a
      missing narrowing;
-   - the per-server MCP env/credential allowlists (`kask/crates/kask_bridge/src/mcp_servers/catalog.rs:36-527@BUILT_IN_MCP_SERVERS`).
+   - the per-server MCP env/credential allowlists (`kask/crates/kask_bridge/src/mcp_servers/catalog.rs:28-534@BUILT_IN_MCP_SERVERS`).
 2. **`require_sovereignty` (OUGHT — not yet enforced)** — Verify the data
    category access is permitted by the user's sovereignty boundary and explicit
    consent. Zero hits in `kask/crates/` as of 2026-08-28; no `SovereigntyChecker`
@@ -265,11 +267,16 @@ check whose authority list is chosen by the party being checked is not a gate.
 - **Caller-independent authority** — An allowlist is a gate only because the
   caller does not choose its contents. This is the property the deleted token
   lacked.
-- **Enforced before dispatch** — The IPC allowlist check runs before any tool is
-  dispatched, so it does not depend on the child process's own matching being
-  correct.
-- **Fail-closed on absence** — A `tool_invoke` request that declares no allowlist
-  is refused outright, never treated as an implicit grant-all.
+- **Enforced before dispatch** — `dispatch_create_worktree_thread` computes the
+  parent-held grant ∩ the requested narrowing before the spawn port is reached,
+  so the child cannot widen its own authority
+  (`kask/crates/kask_bridge/src/inference_ipc_server.rs:1542-1554`).
+- **Fail-closed on absence** — A `CreateWorktreeThread` request with no grant or
+  no explicit narrowing is refused outright, never treated as an implicit
+  grant-all. There is no generic `tool_invoke` method: managed MCP tool calls
+  pass through `KaskServerTool`/`McpRuntime` under per-server env/credential
+  allowlists and native tool-permission checks
+  (`crates/agent/src/tools/context_server_registry.rs:678,747-789`).
 - **No admin override** — There is no "god token" or admin bypass; there is no
   token at all. `McpRuntime::invoke` takes an `agent: WebID` used solely for call
   metering and span attribution.
@@ -314,7 +321,8 @@ The Curator is not just a quality gate. The Curator is the Magna Carta enforcer,
 
 > **OUGHT — charter role.** The sovereignty and consent checking duties below
 > are the Curator's intended charter duties. The live enforcement is the
-> delegated-tool allowlist on the inference IPC `tool_invoke` dispatch; the
+> parent-grant ∩ request-narrowing check on `CreateWorktreeThread` and the
+> managed MCP tool permission/allowlist boundary; the
 > `SovereigntyChecker` / `require_sovereignty` surface is not yet implemented
 > (see [IS vs OUGHT Status](#is-vs-ought-status)).
 
@@ -380,8 +388,12 @@ When triggered, the Curator escalates to:
 > `kask/crates/hkask-types/src/visibility.rs:18-19, 29-31`; `require_sovereignty` has
 > zero hits). The manifest's `gate: require_sovereignty` field describes
 > the intended (OUGHT) surface. The live denial gate is the delegated-tool
-> allowlist on the inference IPC `tool_invoke` dispatch
-> (`kask/crates/kask_bridge/src/inference_ipc_server.rs:918-940`). See
+> allowlists at the two live dispatch surfaces: the worktree-thread
+> parent-grant ∩ request-narrowing check
+> (`kask/crates/kask_bridge/src/inference_ipc_server.rs:1542-1554`) and managed
+> MCP tool invocation under `KaskServerTool`/`McpRuntime`
+> (`crates/agent/src/tools/context_server_registry.rs:678,747-789`). No generic
+> `tool_invoke` method exists. See
 > [IS vs OUGHT Status](#is-vs-ought-status).
 
 The intended verifier would verify each principle using YAML manifests and Jinja2 templates, anchored to the principles for stability as implementations evolve.
@@ -481,12 +493,15 @@ When an assertion fails, the verification report is escalated to the Curator. Th
 > `DenyAllConsent`, `require_sovereignty` — has zero hits in `kask/crates/` and
 > `kask/mcp-servers/` as of 2026-08-28 (see
 > [IS vs OUGHT Status](#is-vs-ought-status)). The live per-h_mem enforcement is
-> the `Visibility` enum at `kask/crates/hkask-types/src/visibility.rs:34-39`; the live denial
-> gate is the delegated-tool allowlist on the inference IPC `tool_invoke` dispatch
-> (`kask/crates/kask_bridge/src/inference_ipc_server.rs:918-940`), with the
+> the `Visibility` enum at `kask/crates/hkask-types/src/visibility.rs:34-39`;
+> the live denial gates are the worktree-thread parent-grant ∩
+> request-narrowing check
+> (`kask/crates/kask_bridge/src/inference_ipc_server.rs:1542-1554`) and managed
+> MCP tool invocation under `KaskServerTool`/`McpRuntime`
+> (`crates/agent/src/tools/context_server_registry.rs:678,747-789`), with the
 > runaway-loop call breaker charged in `McpRuntime::invoke`
-> (`kask/crates/hkask-mcp/src/runtime.rs`, `McpRuntime::invoke`). Treat
-> every block below as OUGHT, not IS.
+> (`kask/crates/hkask-mcp/src/runtime.rs`, `McpRuntime::invoke`). No generic
+> `tool_invoke` method exists. Treat every block below as OUGHT, not IS.
 
 ### Sovereignty State Tracking
 
@@ -545,7 +560,7 @@ impl SovereigntyChecker {
 
 The Magna Carta is not aspirational. It is enforced:
 
-1. **Capability Boundaries (IS)** — The delegated-tool allowlist on the inference IPC `tool_invoke` dispatch verifies authority before dispatch (`kask/crates/kask_bridge/src/inference_ipc_server.rs`)[^miller-ocap]
+1. **Capability Boundaries (IS)** — The parent-held grant ∩ request narrowing on `CreateWorktreeThread` verifies authority before dispatch (`kask/crates/kask_bridge/src/inference_ipc_server.rs:1542-1554`), and managed MCP tools pass through per-server env/credential allowlists and native tool-permission checks (`crates/agent/src/tools/context_server_registry.rs:678,747-789`)[^miller-ocap]
 2. **Sovereignty Checks (OUGHT — not yet enforced)** — The charter intent is that every invocation is sovereignty-checked; `require_sovereignty` is not yet implemented (see [IS vs OUGHT Status](#is-vs-ought-status))
 3. **Consent Verification (OUGHT — not yet enforced)** — Scoped, versioned, expiring consent is the charter intent; `SovereigntyConsent`/`DenyAllConsent` are not yet implemented
 4. **Regulation Alerts (IS)** — Violations of the live capability gate trigger `Regulation` alerts

@@ -1,7 +1,7 @@
 ---
 title: "Standardized Artifact Storage"
 audience: [developers, architects, operators, agents]
-last_updated: 2026-12-26
+last_updated: 2026-12-29
 version: "2.7.0"
 status: "Active"
 domain: "Lifecycle"
@@ -56,10 +56,11 @@ it came from:
 |---|---|---|
 | `{server}-mcp/{artifact-type}/` | an MCP server tool | `mcp_artifacts_subdir` route |
 | `skills/{skill-name}/{date}-{run}/` | one skill run; carries `manifest.json` (skill, thread, time, inputs, outputs) | the skill, per its `SKILL.md` |
+| `nostr-listening/{UTC run}/` | registered listening-session exception: evidence, coverage, report, schema archive, and the panel's reader handoff | `listening` skill and `crates/nostr_panel/src/reader.rs:358-379` |
 
 | `agent-traces/` | removed 2026-10-31 with the D70 `/trace` retirement | — |
 
-Nothing is written at the top level of the tree or in an agent-invented folder.
+Nothing is written at the top level of the tree or in an agent-invented folder except the registered `nostr-listening/{UTC run}/` user-research archive above. New top-level routes require an operator-ruled exception in this table; they are not silently accepted as conventions.
 
 **Readable names (operator ruling 2026-09-26).** Every folder a server or skill creates under this tree has a functional name that says what it holds and when it was made — `{YYYY-MM-DD}-{subject}` (e.g. `2026-09-26-viridien`, `2026-09-18-what-if-staging-drill`) — never a UUID, hash or random id. Machine ids belong inside the artifact's metadata. Servers build names with `agent_paths::functional_dir_name` and de-duplicate same-day names with `agent_paths::unique_child_name` (`-2`, `-3`). Media files the gallery indexes still carry id-based file names inside `media-mcp/generated/`; the gallery, not the folder, is how media is found.
 
@@ -220,7 +221,7 @@ section only defines the resolution precedence.
 `KaskSettings::mcp_env()` emits both `HKASK_DATA_DIR` and
 `HKASK_ARTIFACTS_DIR`; `build_mcp_server_env` filters them through each
 `BuiltinMcpServer.config_env` allowlist before child launch
-(`kask/crates/kask_bridge/src/mcp_servers/env.rs:742-760@filter_config_env_for_server`, allowlists at `kask/crates/kask_bridge/src/mcp_servers/catalog.rs:28-519@BUILT_IN_MCP_SERVERS`). Servers therefore
+(`kask/crates/kask_bridge/src/mcp_servers/env.rs:801-819@filter_config_env_for_server`, allowlists at `kask/crates/kask_bridge/src/mcp_servers/catalog.rs:28-534@BUILT_IN_MCP_SERVERS`). Servers therefore
 receive only the roots they actually resolve.
 
 ## 2. Artifact-class → path mapping
@@ -238,12 +239,13 @@ flowchart TD
 
     A --> CA[corpus-mcp/cache]
     A --> ME[media-mcp/generated]
+    A --> ZO[zotero-mcp/]
 ```
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-ARTIFACT-001
-verified_date: 2026-12-26
-verified_against: kask/crates/hkask-types/src/agent_paths.rs:63-89,120-154,157-229,276-312; kask/crates/kask_bridge/src/mcp_servers/catalog.rs:5-23,28-519
+verified_date: 2026-12-28
+verified_against: kask/crates/hkask-types/src/agent_paths.rs:63-89,120-154,157-229,276-312; kask/crates/kask_bridge/src/mcp_servers/catalog.rs:5-23,28-534
 status: VERIFIED
 -->
 
@@ -254,6 +256,12 @@ status: VERIFIED
 | User agent files | `{data_dir}` | `agents/{agent_name}/` | `agent_name` via `sanitize_name()`; the path helper computes `{agent_name}.db`, but the runtime opens only `agents/curator/curator.db` and `curator-private.db`, not a per-user memory DB | `agent_dir(name)` (`kask/crates/hkask-types/src/agent_paths.rs:159`) + `agent_db(name)` (`kask/crates/hkask-types/src/agent_paths.rs:227`) |
 | Archived chat threads | `{data_dir}` | `threads/` | files: `threads.db` (SQLite) | `resolve_under_data_dir(Path::new("threads/threads.db"))` |
 | User-facing MCP outputs | `{artifacts_dir}` | `{server}-mcp/{artifact-type}/` | readable purpose names such as `reports`, `cache`, `image-cache`, `generated`, `bundles` | `resolve_under_artifacts_dir(mcp_artifacts_subdir(server_id, artifact_type))` (`kask/crates/hkask-types/src/agent_paths.rs:154-156,211`) |
+
+Zotero subscription bindings are internal machine state, not user-facing
+output: `SubscriptionStore::under_data_dir` writes
+`{data_dir}/mcp/zotero/subscriptions.json`
+(`kask/crates/hkask-zotero/src/subscription.rs:41-49`). Its delta-sync
+`staging_dir` is the user-visible output and follows the artifacts route.
 
 ## 3. Ownership principle
 
@@ -267,7 +275,7 @@ The system has three agent classes:
 
 1. **User agent** — the human user. Provisioned by `provision_agent`.
    Has an `agents/{username}/` directory for agent-scoped artifacts. The
-   former per-user memory DB is not a runtime store: `crates/zed/src/main.rs:1573-1578`
+   former per-user memory DB is not a runtime store: `crates/zed/src/main.rs:1888-1905`
    discards the provisioning DB path and opens `agents/curator/curator.db`
    independently. `agent_paths.rs` may still compute a legacy path shape,
    but no memory subsystem uses it. The user is the sovereign party — all
@@ -319,11 +327,15 @@ under the visible artifacts dir at `{server}-mcp/{artifact-type}/`:
 | Corpus cache files | corpus server | `corpus-mcp/cache/` (artifacts dir) |
 | Generated media | media server | `media-mcp/generated/` (artifacts dir) |
 
-No live code stores adapter weights: model training is out of scope for the
-co-researcher mandate, and the training server stopped owning or opening
-`mcp/training/` when it was removed (2026-10-17). The dormant files a prior
-installation left there were deleted at operator direction (2026-10-18); they
-exposed no executable capability.
+No training server or runtime model-training store exists. The removed
+training server stopped owning or opening `mcp/training/` on 2026-10-17, and
+its dormant files were deleted on 2026-10-18. The separate direct-model-edit
+instrument does write run-scoped adapter GGUFs through
+`gguf_writer::write_f32_gguf` (`kask/crates/dme-harness/src/lora.rs:340-354`).
+Those experiment outputs belong under
+`{artifacts_dir}/skills/direct-model-edit/{date}-{run}/` with a manifest, not
+in a training database or an editor-loaded model directory
+(`.agents/skills/direct-model-edit/SKILL.md:327`).
 
 ### Agent DBs that MCP servers read
 
@@ -349,7 +361,7 @@ under `mcp/{server_id}/`.
 
 | Class | Decision | Rationale |
 |---|---|---|
-| MCP servers | Parallel within class (`mcp/{server_id}/`) | Each server owns distinct DBs and credentials — per-entry `credentials`/`config_env` allowlists on `BUILT_IN_MCP_SERVERS` (`mcp_servers/catalog.rs:26-488`); server-ID segment enables browse-by-server. |
+| MCP servers | Parallel within class (`mcp/{server_id}/`) | Each server owns distinct DBs and credentials — per-entry `credentials`/`config_env` allowlists on `BUILT_IN_MCP_SERVERS` (`mcp_servers/catalog.rs:28-534@BUILT_IN_MCP_SERVERS`); server-ID segment enables browse-by-server. |
 | User skills | Shared (flat `skills/{skill_name}/`) | Skills are user-owned, not server-scoped. The skill tool resolves them through the D28 `GLOBAL_SKILLS_DIR_OVERRIDE` hook (`crates/agent_skills/agent_skills.rs:1314-1324`). |
 | User agent files | Shared (flat `agents/{agent_name}/`) | Agents are user-scoped, not server-scoped (`agent_paths.rs:159`). |
 | Archived chat threads | Shared (flat `threads/`) | Threads are user chat history, not server-scoped. |

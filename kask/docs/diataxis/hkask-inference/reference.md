@@ -1,7 +1,7 @@
 ---
 title: "hkask-inference — Reference"
 audience: [developers, architects, agents]
-last_updated: 2026-12-28
+last_updated: 2026-12-29
 version: "3.9.0"
 status: "Active"
 domain: "Inference"
@@ -274,7 +274,7 @@ For chat generation without an explicit override, configure the visible default:
 export HKASK_DEFAULT_MODEL='OpenRouter/vendor/model'
 ```
 
-In zed-kask this value normally comes from `kask.models.default_model` and is injected into the child process. `InferenceConfig::from_env()` leaves `default_model` empty when the variable is absent (`kask/crates/hkask-inference/src/config.rs:116-145`). The direct generation path then returns `InferenceError::NotConfigured` with instructions to set the setting or pass an explicit model; it does not select a code constant (`kask/crates/hkask-inference/src/hkask_inference.rs:258-285`).
+In zed-kask this value normally comes from `kask.models.default_model`. It is injected only into children whose catalog allowlist names `HKASK_DEFAULT_MODEL`; in the built-in fleet that is the corpus server (`kask/crates/kask_bridge/src/mcp_servers/catalog.rs:58-61`). `InferenceConfig::from_env()` leaves `default_model` empty when the variable is absent (`kask/crates/hkask-inference/src/config.rs:116-145`). The direct generation path then returns `InferenceError::NotConfigured` with instructions to set the setting or pass an explicit model; it does not select a code constant (`kask/crates/hkask-inference/src/hkask_inference.rs:258-285`).
 
 When you do pass an explicit model, pass the complete registry name:
 
