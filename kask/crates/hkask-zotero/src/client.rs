@@ -3,42 +3,86 @@
 use std::collections::HashMap;
 use std::fs;
 use std::path::Path;
-use std::time::Duration;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use reqwest::header::{HeaderMap, HeaderValue};
 use reqwest::{Client, Response, StatusCode};
 use serde_json::{Value, json};
+use tokio::sync::Semaphore;
 use uuid::Uuid;
 
 use crate::manifest::extract_extra_field;
+use crate::subscription::validate_subscription_id;
 use crate::types::{
     CitationFormat, DeltaSyncResult, EndpointMode, ItemWithAnnotations, LibraryTarget,
-    PublishManifestRequest, PublishReport, SearchQuery, SearchResponse, ZOTERO_WRITE_BATCH_LIMIT,
-    ZoteroCollectionSummary, ZoteroConfig, ZoteroError, ZoteroItemSummary, ZoteroSubscription,
+    MAX_SYNC_PAGES, PublishManifestRequest, PublishReport, SearchQuery, SearchResponse,
+    ZOTERO_WRITE_BATCH_LIMIT, ZoteroCollectionSummary, ZoteroConfig, ZoteroError,
+    ZoteroItemSummary, ZoteroSubscription, validate_zotero_key,
 };
 
 const MAX_ZOTERO_RESPONSE_BYTES: usize = 16 * 1024 * 1024;
 const MAX_ZOTERO_ERROR_BODY_BYTES: usize = 64 * 1024;
+const MAX_TRANSIENT_RETRIES: usize = 2;
+const MAX_RETRY_AFTER_SECS: u64 = 30;
+const LOCAL_FALLBACK_COOLDOWN: Duration = Duration::from_secs(30);
 
 #[derive(Debug, Clone)]
 pub struct ZoteroClient {
     config: ZoteroConfig,
     http: Client,
+    semaphore: Arc<Semaphore>,
+    local_cooldown_until: Arc<Mutex<Option<Instant>>>,
 }
 
 impl ZoteroClient {
     pub fn new(config: ZoteroConfig) -> Result<Self, ZoteroError> {
         config.validate()?;
+        let semaphore = Arc::new(Semaphore::new(config.max_concurrency));
         let http = Client::builder()
             .connect_timeout(Duration::from_secs(config.timeout_secs.min(10)))
             .timeout(Duration::from_secs(config.timeout_secs))
             .build()
             .map_err(|e| ZoteroError::Transport(format!("build HTTP client: {e}")))?;
-        Ok(Self { config, http })
+        Ok(Self {
+            config,
+            http,
+            semaphore,
+            local_cooldown_until: Arc::new(Mutex::new(None)),
+        })
     }
 
     pub fn config(&self) -> &ZoteroConfig {
         &self.config
+    }
+
+    fn local_in_cooldown(&self) -> bool {
+        let mut guard = self
+            .local_cooldown_until
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        if let Some(until) = *guard {
+            if Instant::now() < until {
+                return true;
+            }
+            *guard = None;
+        }
+        false
+    }
+
+    fn record_local_failure(&self, err: &ZoteroError) {
+        tracing::warn!(
+            error = %err,
+            cooldown_secs = LOCAL_FALLBACK_COOLDOWN.as_secs(),
+            "Zotero Local API unavailable; falling back to Web API"
+        );
+        if matches!(err, ZoteroError::Transport(_)) {
+            let mut guard = self
+                .local_cooldown_until
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            *guard = Some(Instant::now() + LOCAL_FALLBACK_COOLDOWN);
+        }
     }
 
     /// 1. Search items in a Zotero user or group library (optionally scoped to a collection).
@@ -71,16 +115,13 @@ impl ZoteroClient {
 
         let path = match &query.collection_key {
             Some(col) if !col.trim().is_empty() => {
-                format!(
-                    "{}/collections/{}/items/top",
-                    target.api_prefix(),
-                    col.trim()
-                )
+                let col = validate_zotero_key(col, "collection_key")?;
+                format!("{}/collections/{col}/items/top", target.api_prefix())
             }
             _ => format!("{}/items/top", target.api_prefix()),
         };
 
-        let (endpoint, resp) = self.get_with_endpoint(&path, &params, None).await?;
+        let (endpoint, _is_local, resp) = self.get_with_endpoint(&path, &params, None).await?;
         let library_version = parse_u64_header(resp.headers(), "last-modified-version");
         let total_results = parse_u64_header(resp.headers(), "total-results");
         let raw_items: Vec<Value> =
@@ -102,26 +143,54 @@ impl ZoteroClient {
         item_key: &str,
     ) -> Result<ItemWithAnnotations, ZoteroError> {
         target.validate()?;
-        let key = item_key.trim();
-        if key.is_empty() {
-            return Err(ZoteroError::InvalidConfig(
-                "item_key must not be blank".to_string(),
-            ));
-        }
+        let key = validate_zotero_key(item_key, "item_key")?;
 
         let item_path = format!("{}/items/{key}", target.api_prefix());
-        let (endpoint, item_resp) = self
+        let (endpoint, is_local, item_resp) = self
             .get_with_endpoint(&item_path, &[("format", "json".to_string())], None)
             .await?;
         let raw_item: Value =
             read_bounded_json(item_resp, MAX_ZOTERO_RESPONSE_BYTES, "decode item").await?;
 
+        // Reuse the exact endpoint that served the parent item so LocalFirst
+        // never splits parent and child reads across local and web servers.
         let children_path = format!("{}/items/{key}/children", target.api_prefix());
-        let (_, children_resp) = self
-            .get_with_endpoint(&children_path, &[("format", "json".to_string())], None)
-            .await?;
-        let raw_children: Vec<Value> =
-            read_bounded_json(children_resp, MAX_ZOTERO_RESPONSE_BYTES, "decode children").await?;
+        let mut raw_children: Vec<Value> = Vec::new();
+        let mut start = 0usize;
+        let mut pages = 0usize;
+        loop {
+            if pages >= MAX_SYNC_PAGES {
+                return Err(ZoteroError::Transport(format!(
+                    "get_item_with_annotations exceeded maximum page limit ({MAX_SYNC_PAGES})"
+                )));
+            }
+            let children_resp = self
+                .send_get(
+                    &endpoint,
+                    &children_path,
+                    &[
+                        ("format", "json".to_string()),
+                        ("limit", "100".to_string()),
+                        ("start", start.to_string()),
+                    ],
+                    None,
+                    is_local,
+                )
+                .await?;
+            pages += 1;
+            if children_resp.status() == StatusCode::NOT_MODIFIED {
+                break;
+            }
+            let batch: Vec<Value> =
+                read_bounded_json(children_resp, MAX_ZOTERO_RESPONSE_BYTES, "decode children")
+                    .await?;
+            let batch_len = batch.len();
+            raw_children.extend(batch);
+            if batch_len < 100 {
+                break;
+            }
+            start += batch_len;
+        }
 
         let mut notes = Vec::new();
         let mut annotations = Vec::new();
@@ -155,14 +224,12 @@ impl ZoteroClient {
         sub: &ZoteroSubscription,
         staging_root: &Path,
     ) -> Result<DeltaSyncResult, ZoteroError> {
+        validate_subscription_id(&sub.subscription_id)?;
         sub.target.validate()?;
         let path = match &sub.collection_key {
             Some(col) if !col.trim().is_empty() => {
-                format!(
-                    "{}/collections/{}/items/top",
-                    sub.target.api_prefix(),
-                    col.trim()
-                )
+                let col = validate_zotero_key(col, "collection_key")?;
+                format!("{}/collections/{col}/items/top", sub.target.api_prefix())
             }
             _ => format!("{}/items/top", sub.target.api_prefix()),
         };
@@ -179,9 +246,15 @@ impl ZoteroClient {
 
         let mut all_summaries: Vec<ZoteroItemSummary> = Vec::new();
         let mut start = 0usize;
+        let mut pages = 0usize;
         let mut new_version: Option<u64> = None;
 
         loop {
+            if pages >= MAX_SYNC_PAGES {
+                return Err(ZoteroError::Transport(format!(
+                    "sync_collection_delta exceeded maximum page limit ({MAX_SYNC_PAGES})"
+                )));
+            }
             let mut params = vec![
                 ("format", "json".to_string()),
                 ("limit", "100".to_string()),
@@ -194,22 +267,26 @@ impl ZoteroClient {
             let resp = self
                 .send_get(&endpoint, &path, &params, prior_version, is_local)
                 .await?;
+            pages += 1;
 
             if new_version.is_none() {
                 new_version = parse_u64_header(resp.headers(), "last-modified-version");
             }
 
-            if resp.status() == StatusCode::NOT_MODIFIED && start == 0 {
-                return Ok(DeltaSyncResult {
-                    subscription_id: sub.subscription_id.clone(),
-                    endpoint,
-                    cursor_partition,
-                    prior_version,
-                    new_version: new_version.or(prior_version),
-                    not_modified: true,
-                    delta_item_count: 0,
-                    manifest_path: manifest_path.display().to_string(),
-                });
+            if resp.status() == StatusCode::NOT_MODIFIED {
+                if start == 0 {
+                    return Ok(DeltaSyncResult {
+                        subscription_id: sub.subscription_id.clone(),
+                        endpoint,
+                        cursor_partition,
+                        prior_version,
+                        new_version: new_version.or(prior_version),
+                        not_modified: true,
+                        delta_item_count: 0,
+                        manifest_path: manifest_path.display().to_string(),
+                    });
+                }
+                break;
             }
 
             let raw_items: Vec<Value> =
@@ -260,12 +337,16 @@ impl ZoteroClient {
                 item_keys.len()
             )));
         }
+        let validated_keys: Vec<&str> = item_keys
+            .iter()
+            .map(|k| validate_zotero_key(k, "item_keys[]"))
+            .collect::<Result<Vec<_>, _>>()?;
         let path = format!("{}/items", target.api_prefix());
         let params = vec![
-            ("itemKey", item_keys.join(",")),
+            ("itemKey", validated_keys.join(",")),
             ("format", format.as_api_param().to_string()),
         ];
-        let (_, resp) = self.get_with_endpoint(&path, &params, None).await?;
+        let (_, _, resp) = self.get_with_endpoint(&path, &params, None).await?;
         read_bounded_text(resp, MAX_ZOTERO_RESPONSE_BYTES, "read citation export").await
     }
 
@@ -293,10 +374,14 @@ impl ZoteroClient {
         // Publish always writes to the Web API, so collection lookup and existing-item
         // version reads MUST use the exact same Web API endpoint (never local versions).
         let collection_key = match (&req.collection_key, &req.collection_name) {
-            (Some(k), _) if !k.trim().is_empty() => k.trim().to_string(),
+            (Some(k), _) if !k.trim().is_empty() => {
+                validate_zotero_key(k, "collection_key")?.to_string()
+            }
             (_, Some(name)) if !name.trim().is_empty() => {
-                self.resolve_collection_key_web(web_base, target, name.trim())
-                    .await?
+                let resolved = self
+                    .resolve_collection_key_web(web_base, target, name.trim())
+                    .await?;
+                validate_zotero_key(&resolved, "collection_key")?.to_string()
             }
             _ => {
                 return Err(ZoteroError::InvalidConfig(
@@ -324,9 +409,6 @@ impl ZoteroClient {
         for item in &req.items {
             desired_keys.insert(item.source_key.clone(), ());
             let mut payload = item.zotero_data.clone();
-            if let Some(obj) = payload.as_object_mut() {
-                obj.insert("collections".to_string(), json!([collection_key]));
-            }
             if let Some((existing, _)) = existing_by_source.get(&item.source_key) {
                 let ex_sha =
                     extract_extra_field(&existing.extra, "zk-ref-open-sha256").unwrap_or("");
@@ -335,6 +417,15 @@ impl ZoteroClient {
                 if ex_sha == item.sha256 && existing.title == new_title && existing.url == new_url {
                     unchanged += 1;
                 } else {
+                    // Preserve any other collections the item already belongs to
+                    // and union-add the target collection_key without duplicates.
+                    let mut merged_collections = existing.collections.clone();
+                    if !merged_collections.iter().any(|c| c == &collection_key) {
+                        merged_collections.push(collection_key.clone());
+                    }
+                    if let Some(obj) = payload.as_object_mut() {
+                        obj.insert("collections".to_string(), json!(merged_collections));
+                    }
                     to_update.push((
                         item.source_key.clone(),
                         existing.key.clone(),
@@ -343,6 +434,9 @@ impl ZoteroClient {
                     ));
                 }
             } else {
+                if let Some(obj) = payload.as_object_mut() {
+                    obj.insert("collections".to_string(), json!([collection_key]));
+                }
                 to_add.push((item.source_key.clone(), payload));
             }
         }
@@ -392,16 +486,8 @@ impl ZoteroClient {
             let write_token = Uuid::new_v4().simple().to_string();
             let url = format!("{base}{}/items", target.api_prefix());
             let resp = self
-                .http
-                .post(&url)
-                .header("Zotero-API-Version", "3")
-                .header("Zotero-API-Key", api_key)
-                .header("Zotero-Write-Token", &write_token)
-                .json(&bodies)
-                .send()
-                .await
-                .map_err(|e| ZoteroError::Transport(format!("POST {url}: {e}")))?;
-            let resp = check_status(resp, false).await?;
+                .send_post_batch(&url, api_key, &write_token, &bodies)
+                .await?;
             let backoff = parse_u64_header(resp.headers(), "backoff");
             let parsed: Value =
                 read_bounded_json(resp, MAX_ZOTERO_RESPONSE_BYTES, "decode POST batch").await?;
@@ -415,28 +501,26 @@ impl ZoteroClient {
             }
             batches_sent += 1;
             if let Some(secs) = backoff {
-                tokio::time::sleep(Duration::from_secs(secs.min(30))).await;
+                tokio::time::sleep(Duration::from_secs(secs.min(MAX_RETRY_AFTER_SECS))).await;
             }
         }
 
         for (_, item_key, version, payload) in &to_update {
+            let item_key = validate_zotero_key(item_key, "item_key")?;
             let url = format!("{base}{}/items/{item_key}", target.api_prefix());
             let resp = self
-                .http
-                .patch(&url)
-                .header("Zotero-API-Version", "3")
-                .header("Zotero-API-Key", api_key)
-                .header("If-Unmodified-Since-Version", version.to_string())
-                .json(payload)
-                .send()
-                .await
-                .map_err(|e| ZoteroError::Transport(format!("PATCH {url}: {e}")))?;
-            let _ = check_status(resp, false).await?;
+                .send_patch(&url, api_key, *version, payload, "PATCH")
+                .await?;
+            let backoff = parse_u64_header(resp.headers(), "backoff");
             batches_sent += 1;
+            if let Some(secs) = backoff {
+                tokio::time::sleep(Duration::from_secs(secs.min(MAX_RETRY_AFTER_SECS))).await;
+            }
         }
 
         for (_, existing) in &to_contract {
-            let url = format!("{base}{}/items/{}", target.api_prefix(), existing.key);
+            let item_key = validate_zotero_key(&existing.key, "item_key")?;
+            let url = format!("{base}{}/items/{item_key}", target.api_prefix());
             let remaining_cols: Vec<String> = existing
                 .collections
                 .iter()
@@ -452,17 +536,13 @@ impl ZoteroClient {
                 "tags": tags,
             });
             let resp = self
-                .http
-                .patch(&url)
-                .header("Zotero-API-Version", "3")
-                .header("Zotero-API-Key", api_key)
-                .header("If-Unmodified-Since-Version", existing.version.to_string())
-                .json(&patch)
-                .send()
-                .await
-                .map_err(|e| ZoteroError::Transport(format!("PATCH contract {url}: {e}")))?;
-            let _ = check_status(resp, false).await?;
+                .send_patch(&url, api_key, existing.version, &patch, "PATCH contract")
+                .await?;
+            let backoff = parse_u64_header(resp.headers(), "backoff");
             batches_sent += 1;
+            if let Some(secs) = backoff {
+                tokio::time::sleep(Duration::from_secs(secs.min(MAX_RETRY_AFTER_SECS))).await;
+            }
         }
 
         Ok(PublishReport {
@@ -511,18 +591,25 @@ impl ZoteroClient {
                 Ok((base, true, partition))
             }
             EndpointMode::LocalFirst => {
-                let local_base = self.config.local_api_url.trim_end_matches('/').to_string();
-                if let Ok(resp) = self
-                    .send_get(&local_base, &probe_path, &probe_params, None, true)
-                    .await
-                {
-                    let partition = resp
-                        .headers()
-                        .get("zotero-server-id")
-                        .and_then(|v| v.to_str().ok())
-                        .map(|s| format!("local:{s}"))
-                        .unwrap_or_else(|| "local:default".to_string());
-                    return Ok((local_base, true, partition));
+                if !self.local_in_cooldown() {
+                    let local_base = self.config.local_api_url.trim_end_matches('/').to_string();
+                    match self
+                        .send_get(&local_base, &probe_path, &probe_params, None, true)
+                        .await
+                    {
+                        Ok(resp) => {
+                            let partition = resp
+                                .headers()
+                                .get("zotero-server-id")
+                                .and_then(|v| v.to_str().ok())
+                                .map(|s| format!("local:{s}"))
+                                .unwrap_or_else(|| "local:default".to_string());
+                            return Ok((local_base, true, partition));
+                        }
+                        Err(err) => {
+                            self.record_local_failure(&err);
+                        }
+                    }
                 }
                 Ok((
                     self.config.web_api_url.trim_end_matches('/').to_string(),
@@ -533,6 +620,42 @@ impl ZoteroClient {
         }
     }
 
+    async fn fetch_web_json_page(
+        &self,
+        web_base: &str,
+        path: &str,
+        start: usize,
+        pages: &mut usize,
+        caller: &str,
+        decode_ctx: &str,
+    ) -> Result<Option<Vec<Value>>, ZoteroError> {
+        if *pages >= MAX_SYNC_PAGES {
+            return Err(ZoteroError::Transport(format!(
+                "{caller} exceeded maximum page limit ({MAX_SYNC_PAGES})"
+            )));
+        }
+        let resp = self
+            .send_get(
+                web_base,
+                path,
+                &[
+                    ("format", "json".to_string()),
+                    ("limit", "100".to_string()),
+                    ("start", start.to_string()),
+                ],
+                None,
+                false,
+            )
+            .await?;
+        *pages += 1;
+        if resp.status() == StatusCode::NOT_MODIFIED {
+            return Ok(None);
+        }
+        read_bounded_json(resp, MAX_ZOTERO_RESPONSE_BYTES, decode_ctx)
+            .await
+            .map(Some)
+    }
+
     async fn resolve_collection_key_web(
         &self,
         web_base: &str,
@@ -540,38 +663,49 @@ impl ZoteroClient {
         name: &str,
     ) -> Result<String, ZoteroError> {
         let path = format!("{}/collections", target.api_prefix());
-        let resp = self
-            .send_get(
-                web_base,
-                &path,
-                &[("format", "json".to_string()), ("limit", "100".to_string())],
-                None,
-                false,
-            )
-            .await?;
-        let cols: Vec<Value> =
-            read_bounded_json(resp, MAX_ZOTERO_RESPONSE_BYTES, "decode collections").await?;
-        for col in cols {
-            let summary = ZoteroCollectionSummary {
-                key: col
-                    .get("key")
-                    .and_then(Value::as_str)
-                    .unwrap_or("")
-                    .to_string(),
-                version: col.get("version").and_then(Value::as_u64).unwrap_or(0),
-                name: col
-                    .pointer("/data/name")
-                    .and_then(Value::as_str)
-                    .unwrap_or("")
-                    .to_string(),
-                parent_collection: col
-                    .pointer("/data/parentCollection")
-                    .and_then(Value::as_str)
-                    .map(String::from),
+        let mut start = 0usize;
+        let mut pages = 0usize;
+        loop {
+            let Some(cols) = self
+                .fetch_web_json_page(
+                    web_base,
+                    &path,
+                    start,
+                    &mut pages,
+                    "resolve_collection_key_web",
+                    "decode collections",
+                )
+                .await?
+            else {
+                break;
             };
-            if summary.name == name && !summary.key.is_empty() {
-                return Ok(summary.key);
+            let batch_len = cols.len();
+            for col in cols {
+                let summary = ZoteroCollectionSummary {
+                    key: col
+                        .get("key")
+                        .and_then(Value::as_str)
+                        .unwrap_or("")
+                        .to_string(),
+                    version: col.get("version").and_then(Value::as_u64).unwrap_or(0),
+                    name: col
+                        .pointer("/data/name")
+                        .and_then(Value::as_str)
+                        .unwrap_or("")
+                        .to_string(),
+                    parent_collection: col
+                        .pointer("/data/parentCollection")
+                        .and_then(Value::as_str)
+                        .map(String::from),
+                };
+                if summary.name == name && !summary.key.is_empty() {
+                    return Ok(summary.key);
+                }
             }
+            if batch_len < 100 {
+                break;
+            }
+            start += batch_len;
         }
         Err(ZoteroError::NotFound(format!(
             "Zotero collection '{name}' not found under {}",
@@ -587,27 +721,25 @@ impl ZoteroClient {
     ) -> Result<Vec<(ZoteroItemSummary, Value)>, ZoteroError> {
         let mut all = Vec::new();
         let mut start = 0usize;
+        let mut pages = 0usize;
         let path = format!(
             "{}/collections/{collection_key}/items/top",
             target.api_prefix()
         );
         loop {
-            let resp = self
-                .send_get(
+            let Some(batch) = self
+                .fetch_web_json_page(
                     web_base,
                     &path,
-                    &[
-                        ("format", "json".to_string()),
-                        ("limit", "100".to_string()),
-                        ("start", start.to_string()),
-                    ],
-                    None,
-                    false,
+                    start,
+                    &mut pages,
+                    "fetch_all_collection_items_web",
+                    "decode collection items",
                 )
-                .await?;
-            let batch: Vec<Value> =
-                read_bounded_json(resp, MAX_ZOTERO_RESPONSE_BYTES, "decode collection items")
-                    .await?;
+                .await?
+            else {
+                break;
+            };
             let n = batch.len();
             for raw in batch {
                 let summary = parse_item_summary(&raw);
@@ -626,35 +758,40 @@ impl ZoteroClient {
         path: &str,
         params: &[(&str, String)],
         if_modified_since_version: Option<u64>,
-    ) -> Result<(String, Response), ZoteroError> {
+    ) -> Result<(String, bool, Response), ZoteroError> {
         match self.config.endpoint_mode {
             EndpointMode::WebOnly => {
                 let base = self.config.web_api_url.trim_end_matches('/');
                 let resp = self
                     .send_get(base, path, params, if_modified_since_version, false)
                     .await?;
-                Ok((base.to_string(), resp))
+                Ok((base.to_string(), false, resp))
             }
             EndpointMode::LocalOnly => {
                 let base = self.config.local_api_url.trim_end_matches('/');
                 let resp = self
                     .send_get(base, path, params, if_modified_since_version, true)
                     .await?;
-                Ok((base.to_string(), resp))
+                Ok((base.to_string(), true, resp))
             }
             EndpointMode::LocalFirst => {
-                let local_base = self.config.local_api_url.trim_end_matches('/');
-                if let Ok(resp) = self
-                    .send_get(local_base, path, params, if_modified_since_version, true)
-                    .await
-                {
-                    return Ok((local_base.to_string(), resp));
+                if !self.local_in_cooldown() {
+                    let local_base = self.config.local_api_url.trim_end_matches('/');
+                    match self
+                        .send_get(local_base, path, params, if_modified_since_version, true)
+                        .await
+                    {
+                        Ok(resp) => return Ok((local_base.to_string(), true, resp)),
+                        Err(err) => {
+                            self.record_local_failure(&err);
+                        }
+                    }
                 }
                 let web_base = self.config.web_api_url.trim_end_matches('/');
                 let resp = self
                     .send_get(web_base, path, params, if_modified_since_version, false)
                     .await?;
-                Ok((web_base.to_string(), resp))
+                Ok((web_base.to_string(), false, resp))
             }
         }
     }
@@ -668,25 +805,139 @@ impl ZoteroClient {
         is_local: bool,
     ) -> Result<Response, ZoteroError> {
         let url = format!("{base}{path}");
-        let mut req = self
-            .http
-            .get(&url)
-            .header("Zotero-API-Version", "3")
-            .query(params);
-        if !is_local {
-            if let Some(key) = self.config.api_key.as_deref().filter(|k| !k.is_empty()) {
-                req = req.header("Zotero-API-Key", key);
+        for attempt in 0..=MAX_TRANSIENT_RETRIES {
+            let result = {
+                let _permit =
+                    self.semaphore.acquire().await.map_err(|_| {
+                        ZoteroError::Transport("concurrency semaphore closed".into())
+                    })?;
+                let mut req = self
+                    .http
+                    .get(&url)
+                    .header("Zotero-API-Version", "3")
+                    .query(params);
+                if !is_local {
+                    if let Some(key) = self.config.api_key.as_deref().filter(|k| !k.is_empty()) {
+                        req = req.header("Zotero-API-Key", key);
+                    }
+                }
+                if let Some(ver) = if_modified_since_version {
+                    req = req.header("If-Modified-Since-Version", ver.to_string());
+                }
+                let resp = req
+                    .send()
+                    .await
+                    .map_err(|e| ZoteroError::Transport(format!("GET {url}: {e}")))?;
+                check_status(resp, is_local).await
+            };
+            match result {
+                Ok(resp) => return Ok(resp),
+                Err(ZoteroError::RateLimited { retry_after_secs })
+                    if attempt < MAX_TRANSIENT_RETRIES =>
+                {
+                    let sleep_secs = retry_after_secs.min(MAX_RETRY_AFTER_SECS);
+                    tracing::warn!(
+                        url = %url,
+                        attempt = attempt + 1,
+                        sleep_secs,
+                        "Zotero GET transient 429/503; retrying after backoff"
+                    );
+                    tokio::time::sleep(Duration::from_secs(sleep_secs)).await;
+                }
+                Err(err) => return Err(err),
             }
         }
-        if let Some(ver) = if_modified_since_version {
-            req = req.header("If-Modified-Since-Version", ver.to_string());
-        }
-        let resp = req
-            .send()
-            .await
-            .map_err(|e| ZoteroError::Transport(format!("GET {url}: {e}")))?;
-        check_status(resp, is_local).await
+        unreachable!("retry loop always returns on final attempt")
     }
+
+    async fn send_post_batch(
+        &self,
+        url: &str,
+        api_key: &str,
+        write_token: &str,
+        bodies: &[Value],
+    ) -> Result<Response, ZoteroError> {
+        for attempt in 0..=MAX_TRANSIENT_RETRIES {
+            let result = {
+                let _permit =
+                    self.semaphore.acquire().await.map_err(|_| {
+                        ZoteroError::Transport("concurrency semaphore closed".into())
+                    })?;
+                let resp = self
+                    .http
+                    .post(url)
+                    .header("Zotero-API-Version", "3")
+                    .header("Zotero-API-Key", api_key)
+                    .header("Zotero-Write-Token", write_token)
+                    .json(bodies)
+                    .send()
+                    .await
+                    .map_err(|e| ZoteroError::Transport(format!("POST {url}: {e}")))?;
+                check_status(resp, false).await
+            };
+            match result {
+                Ok(resp) => return Ok(resp),
+                Err(ZoteroError::RateLimited { retry_after_secs })
+                    if attempt < MAX_TRANSIENT_RETRIES =>
+                {
+                    sleep_transient_retry(url, "POST", attempt, retry_after_secs).await;
+                }
+                Err(err) => return Err(err),
+            }
+        }
+        unreachable!("retry loop always returns on final attempt")
+    }
+
+    async fn send_patch(
+        &self,
+        url: &str,
+        api_key: &str,
+        version: u64,
+        payload: &Value,
+        context: &str,
+    ) -> Result<Response, ZoteroError> {
+        for attempt in 0..=MAX_TRANSIENT_RETRIES {
+            let result = {
+                let _permit =
+                    self.semaphore.acquire().await.map_err(|_| {
+                        ZoteroError::Transport("concurrency semaphore closed".into())
+                    })?;
+                let resp = self
+                    .http
+                    .patch(url)
+                    .header("Zotero-API-Version", "3")
+                    .header("Zotero-API-Key", api_key)
+                    .header("If-Unmodified-Since-Version", version.to_string())
+                    .json(payload)
+                    .send()
+                    .await
+                    .map_err(|e| ZoteroError::Transport(format!("{context} {url}: {e}")))?;
+                check_status(resp, false).await
+            };
+            match result {
+                Ok(resp) => return Ok(resp),
+                Err(ZoteroError::RateLimited { retry_after_secs })
+                    if attempt < MAX_TRANSIENT_RETRIES =>
+                {
+                    sleep_transient_retry(url, context, attempt, retry_after_secs).await;
+                }
+                Err(err) => return Err(err),
+            }
+        }
+        unreachable!("retry loop always returns on final attempt")
+    }
+}
+
+async fn sleep_transient_retry(url: &str, context: &str, attempt: usize, retry_after_secs: u64) {
+    let sleep_secs = retry_after_secs.min(MAX_RETRY_AFTER_SECS);
+    tracing::warn!(
+        url = %url,
+        context = %context,
+        attempt = attempt + 1,
+        sleep_secs,
+        "Zotero transient 429/503; retrying after backoff"
+    );
+    tokio::time::sleep(Duration::from_secs(sleep_secs)).await;
 }
 
 async fn read_bounded_bytes(
@@ -919,5 +1170,91 @@ mod tests {
         );
         // Different local server ID must never inherit srv-a's cursor.
         assert_eq!(resolve_cursor_for_partition(&cursors, "local:srv-b"), None);
+    }
+
+    #[test]
+    fn config_validates_web_and_local_api_urls_strictly() {
+        for good_web in [
+            "https://api.zotero.org",
+            "http://127.0.0.1:8080",
+            "http://localhost:8080",
+            "http://[::1]:8080",
+        ] {
+            let cfg = ZoteroConfig {
+                web_api_url: good_web.to_string(),
+                ..ZoteroConfig::default()
+            };
+            assert!(cfg.validate().is_ok(), "expected web_api_url {good_web} ok");
+        }
+        for bad_web in [
+            "http://localhost.evil.com",
+            "http://api.zotero.org",
+            "ftp://127.0.0.1:8080",
+            "not-a-url",
+        ] {
+            let cfg = ZoteroConfig {
+                web_api_url: bad_web.to_string(),
+                ..ZoteroConfig::default()
+            };
+            assert!(
+                matches!(cfg.validate(), Err(ZoteroError::InvalidConfig(_))),
+                "expected web_api_url {bad_web} rejected"
+            );
+        }
+
+        for good_local in [
+            "http://localhost:23119/api",
+            "http://127.0.0.1:23119/api",
+            "http://[::1]:23119/api",
+            "https://127.0.0.1:23119/api",
+        ] {
+            let cfg = ZoteroConfig {
+                local_api_url: good_local.to_string(),
+                ..ZoteroConfig::default()
+            };
+            assert!(
+                cfg.validate().is_ok(),
+                "expected local_api_url {good_local} ok"
+            );
+        }
+        for bad_local in [
+            "http://169.254.169.254/latest/meta-data",
+            "http://localhost.evil.com/api",
+            "https://api.zotero.org",
+            "file:///etc/passwd",
+        ] {
+            let cfg = ZoteroConfig {
+                local_api_url: bad_local.to_string(),
+                ..ZoteroConfig::default()
+            };
+            assert!(
+                matches!(cfg.validate(), Err(ZoteroError::InvalidConfig(_))),
+                "expected local_api_url {bad_local} rejected"
+            );
+        }
+    }
+
+    #[test]
+    fn validate_zotero_key_rejects_path_injection() {
+        assert_eq!(
+            validate_zotero_key("ABCD1234", "item_key").unwrap(),
+            "ABCD1234"
+        );
+        for bad in [
+            "",
+            "   ",
+            "../items",
+            "ABCD/1234",
+            "ABCD?x=1",
+            &"A".repeat(33),
+        ] {
+            assert!(
+                matches!(
+                    validate_zotero_key(bad, "item_key"),
+                    Err(ZoteroError::InvalidConfig(_))
+                ),
+                "expected key '{bad}' rejected"
+            );
+        }
     }
 }

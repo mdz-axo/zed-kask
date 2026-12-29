@@ -149,6 +149,141 @@ async fn ardia_env_targets_the_embedded_profile() {
     assert_eq!(env.get("ARDIA_DATA_DIR"), Some("/tmp/ardia profile"));
 }
 
+#[tokio::test]
+async fn ardia_env_fails_closed_when_data_dir_missing_empty_or_non_utf8() {
+    let _guard = ENV_TEST_LOCK.lock().await;
+    let settings = crate::KaskSettings::default();
+    let provider = FakeCredentialsProvider::default();
+    let cx = gpui::TestAppContext::single().to_async();
+
+    // Missing ardia_data_dir must fail closed even if a shell ARDIA_DATA_DIR is set.
+    let prior_shell = std::env::var_os("ARDIA_DATA_DIR");
+    unsafe {
+        std::env::set_var("ARDIA_DATA_DIR", "/tmp/unvalidated-shell-ardia");
+    }
+
+    let missing = try_build_mcp_server_env_with_sweep(
+        "ardia",
+        &settings,
+        &provider,
+        None,
+        None,
+        None,
+        &CredentialSweep::new(),
+        &cx,
+    )
+    .await;
+    assert!(
+        missing.is_err(),
+        "missing ARDIA_DATA_DIR must fail closed, got {missing:?}"
+    );
+
+    let empty = try_build_mcp_server_env_with_sweep(
+        "ardia",
+        &settings,
+        &provider,
+        None,
+        None,
+        Some(std::path::Path::new("")),
+        &CredentialSweep::new(),
+        &cx,
+    )
+    .await;
+    assert!(
+        empty.is_err(),
+        "empty ARDIA_DATA_DIR must fail closed, got {empty:?}"
+    );
+
+    #[cfg(unix)]
+    {
+        use std::ffi::OsStr;
+        use std::os::unix::ffi::OsStrExt;
+        let bad_path = std::path::Path::new(OsStr::from_bytes(b"/tmp/ardia-\xff-profile"));
+        let non_utf8 = try_build_mcp_server_env_with_sweep(
+            "ardia",
+            &settings,
+            &provider,
+            None,
+            None,
+            Some(bad_path),
+            &CredentialSweep::new(),
+            &cx,
+        )
+        .await;
+        assert!(
+            non_utf8.is_err(),
+            "non-UTF-8 ARDIA_DATA_DIR must fail closed, got {non_utf8:?}"
+        );
+    }
+
+    // The infallible wrapper must also fail closed (empty env, no inherited shell ARDIA_DATA_DIR).
+    let fallback_env = build_mcp_server_env_with_sweep(
+        "ardia",
+        &settings,
+        &provider,
+        None,
+        None,
+        None,
+        &CredentialSweep::new(),
+        &cx,
+    )
+    .await;
+    assert_eq!(fallback_env.get("ARDIA_DATA_DIR"), None);
+
+    match prior_shell {
+        Some(val) => unsafe { std::env::set_var("ARDIA_DATA_DIR", val) },
+        None => unsafe { std::env::remove_var("ARDIA_DATA_DIR") },
+    }
+}
+
+#[tokio::test]
+async fn zotero_env_emits_configured_zotero_vars_only_to_zotero() {
+    let _guard = ENV_TEST_LOCK.lock().await;
+    const ZOTERO_VARS: &[(&str, &str)] = &[
+        ("HKASK_ZOTERO_USER_ID", "19230089"),
+        ("HKASK_ZOTERO_DEFAULT_GROUP_ID", "5551234"),
+        ("HKASK_ZOTERO_ENDPOINT_MODE", "web_only"),
+        ("HKASK_ZOTERO_LOCAL_API_URL", "http://127.0.0.1:23119/api"),
+    ];
+    let prior: Vec<(&str, Option<std::ffi::OsString>)> = ZOTERO_VARS
+        .iter()
+        .map(|(k, _)| (*k, std::env::var_os(k)))
+        .collect();
+    for (k, v) in ZOTERO_VARS {
+        unsafe {
+            std::env::set_var(k, v);
+        }
+    }
+
+    let settings = crate::KaskSettings::default();
+    let provider = FakeCredentialsProvider::default();
+    let cx = gpui::TestAppContext::single().to_async();
+
+    let zotero_env = build_mcp_server_env("zotero", &settings, &provider, None, None, &cx).await;
+    let research_env =
+        build_mcp_server_env("research", &settings, &provider, None, None, &cx).await;
+
+    for (k, old) in prior {
+        match old {
+            Some(val) => unsafe { std::env::set_var(k, val) },
+            None => unsafe { std::env::remove_var(k) },
+        }
+    }
+
+    for (k, expected) in ZOTERO_VARS {
+        assert_eq!(
+            zotero_env.get(k),
+            Some(*expected),
+            "zotero ServerEnv must carry {k}"
+        );
+        assert_eq!(
+            research_env.get(k),
+            None,
+            "non-zotero ServerEnv must not receive {k}"
+        );
+    }
+}
+
 /// P12 attribution: every built-in MCP server except `curator` (which uses
 /// `HKASK_CURATOR_WEBID` via `mcp_env()`) and `kata-kanban` (which shares
 /// `WebID::anonymous()` with `GoalHost`, pinned by D58) gets a distinct,
@@ -1091,22 +1226,25 @@ fn shell_set_credential_survives_env_clear() {
     // shell.
     unsafe { std::env::set_var("OPENROUTER_API_KEY", "shell-secret-value") };
 
-    // Mirror the credential loop from `build_mcp_server_env`:
-    //   if parent env has a non-empty value → insert into env, continue
-    //   else → read from keychain (simulated as None here)
-    let mut env = std::collections::HashMap::<String, String>::new();
-    let cred_urls = filter_credentials_for_server("media", &crate::credential_urls_for_mcp());
-    for (env_var, _url) in cred_urls {
-        if let Ok(value) = std::env::var(&env_var)
-            && !value.trim().is_empty()
+    let collect_shell_creds = || {
+        let mut env = std::collections::HashMap::<String, String>::new();
+        for (env_var, _url) in
+            filter_credentials_for_server("media", &crate::credential_urls_for_mcp())
         {
-            let value =
-                crate::mcp_servers::env::trim_credential_for_injection("media", &env_var, value);
-            env.insert(env_var, value);
-            continue;
+            if let Ok(value) = std::env::var(&env_var)
+                && !value.trim().is_empty()
+            {
+                let value = crate::mcp_servers::env::trim_credential_for_injection(
+                    "media", &env_var, value,
+                );
+                env.insert(env_var, value);
+            }
         }
-        // Keychain read would go here; simulated as None for this test.
-    }
+        env
+    };
+
+    // Mirror the credential loop from `build_mcp_server_env`:
+    let env = collect_shell_creds();
 
     // The shell-set credential must be in the output map. If the `continue`
     // were a skip (the pre-fix behavior), this would fail — the value would
@@ -1123,18 +1261,7 @@ fn shell_set_credential_survives_env_clear() {
     // D5-1: surrounding whitespace is trimmed at injection, matching the
     // keychain path.
     unsafe { std::env::set_var("OPENROUTER_API_KEY", "  shell-secret-value  ") };
-    let mut env = std::collections::HashMap::<String, String>::new();
-    let cred_urls = filter_credentials_for_server("media", &crate::credential_urls_for_mcp());
-    for (env_var, _url) in cred_urls {
-        if let Ok(value) = std::env::var(&env_var)
-            && !value.trim().is_empty()
-        {
-            let value =
-                crate::mcp_servers::env::trim_credential_for_injection("media", &env_var, value);
-            env.insert(env_var, value);
-            continue;
-        }
-    }
+    let env = collect_shell_creds();
     assert_eq!(
         env.get("OPENROUTER_API_KEY").map(|v| v.as_str()),
         Some("shell-secret-value"),
@@ -1144,18 +1271,7 @@ fn shell_set_credential_survives_env_clear() {
     // D5-1: a whitespace-only override is unset, so the keychain tier runs
     // (simulated as None here) instead of injecting a blank credential.
     unsafe { std::env::set_var("OPENROUTER_API_KEY", "   ") };
-    let mut env = std::collections::HashMap::<String, String>::new();
-    let cred_urls = filter_credentials_for_server("media", &crate::credential_urls_for_mcp());
-    for (env_var, _url) in cred_urls {
-        if let Ok(value) = std::env::var(&env_var)
-            && !value.trim().is_empty()
-        {
-            let value =
-                crate::mcp_servers::env::trim_credential_for_injection("media", &env_var, value);
-            env.insert(env_var, value);
-            continue;
-        }
-    }
+    let env = collect_shell_creds();
     assert!(
         !env.contains_key("OPENROUTER_API_KEY"),
         "a whitespace-only shell override must fall through to the keychain"

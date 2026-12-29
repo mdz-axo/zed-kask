@@ -68,17 +68,6 @@ pub fn build_zk_ref_open_manifest(
     bundle_json_path: &Path,
     collection_key: Option<&str>,
 ) -> Result<ManifestBuildSummary, ZoteroError> {
-    let run_records_dir = artifacts_dir
-        .join("corpus-mcp")
-        .join("run-records")
-        .join("zk-ref-open-2026-10-05");
-    let pool_dir = artifacts_dir.join("zk-reference-open");
-
-    let census_path = find_latest_census(&run_records_dir)?;
-    let lmap_path = run_records_dir.join("license-map-zkref-open.tsv");
-    let manifest_path = pool_dir.join("sources").join("MANIFEST.json");
-    let acq_path = pool_dir.join("ACQUISITIONS.tsv");
-
     let bundle_raw = fs::read_to_string(bundle_json_path).map_err(|e| {
         ZoteroError::Io(format!(
             "read bundle.json {}: {e}",
@@ -92,6 +81,14 @@ pub fn build_zk_ref_open_manifest(
         .and_then(Value::as_str)
         .ok_or_else(|| ZoteroError::InvalidConfig("bundle.json missing run_id".to_string()))?
         .to_string();
+
+    let run_records_dir = resolve_run_records_dir(artifacts_dir, &run_id)?;
+    let pool_dir = artifacts_dir.join("zk-reference-open");
+
+    let census_path = find_latest_census(&run_records_dir)?;
+    let lmap_path = run_records_dir.join("license-map-zkref-open.tsv");
+    let manifest_path = pool_dir.join("sources").join("MANIFEST.json");
+    let acq_path = pool_dir.join("ACQUISITIONS.tsv");
 
     let census_rows = parse_census(&census_path)?;
     let license_map = parse_license_map(&lmap_path)?;
@@ -191,6 +188,48 @@ pub fn build_zk_ref_open_manifest(
         by_item_type,
         items,
     })
+}
+
+fn resolve_run_records_dir(
+    artifacts_dir: &Path,
+    run_id: &str,
+) -> Result<std::path::PathBuf, ZoteroError> {
+    let root = artifacts_dir.join("corpus-mcp").join("run-records");
+    if !run_id.is_empty()
+        && !run_id.contains("..")
+        && !run_id.contains('/')
+        && !run_id.contains('\\')
+    {
+        let by_run_id = root.join(run_id);
+        if by_run_id.is_dir() {
+            return Ok(by_run_id);
+        }
+    }
+
+    let entries = fs::read_dir(&root)
+        .map_err(|e| ZoteroError::Io(format!("read_dir {}: {e}", root.display())))?;
+    let mut candidates: Vec<(String, std::path::PathBuf)> = Vec::new();
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if !path.is_dir() {
+            continue;
+        }
+        let name = entry.file_name().to_string_lossy().to_string();
+        if name.starts_with("zk-ref-open-") {
+            candidates.push((name, path));
+        }
+    }
+    candidates.sort_by(|a, b| b.0.cmp(&a.0));
+    candidates
+        .into_iter()
+        .next()
+        .map(|(_, p)| p)
+        .ok_or_else(|| {
+            ZoteroError::NotFound(format!(
+                "no zk-ref-open-* run-records directory found under {}",
+                root.display()
+            ))
+        })
 }
 
 fn find_latest_census(run_records_dir: &Path) -> Result<std::path::PathBuf, ZoteroError> {
@@ -496,5 +535,33 @@ mod tests {
 
         let err = build_zk_ref_open_manifest(dir.path(), &bundle, None).unwrap_err();
         assert!(matches!(err, ZoteroError::LicenseGateRejected { .. }));
+    }
+
+    #[test]
+    fn resolves_dynamic_run_records_dir_without_hardcoded_date() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let rr = dir
+            .path()
+            .join("corpus-mcp/run-records/zk-ref-open-2026-12-28");
+        let pool = dir.path().join("zk-reference-open/sources");
+        fs::create_dir_all(&rr).unwrap();
+        fs::create_dir_all(&pool).unwrap();
+        fs::write(
+            rr.join("census-zkref-open-sha256.1-with-manifest-test.txt"),
+            "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb  open-note.md\n",
+        )
+        .unwrap();
+        fs::write(
+            rr.join("license-map-zkref-open.tsv"),
+            "source\tlicense\nopen-note.md\tcc_open\n",
+        )
+        .unwrap();
+        let bundle = dir.path().join("bundle.json");
+        fs::write(&bundle, r#"{"run_id":"zk-ref-open-2026-12-28"}"#).unwrap();
+
+        let summary = build_zk_ref_open_manifest(dir.path(), &bundle, Some("COL12345")).unwrap();
+        assert_eq!(summary.run_id, "zk-ref-open-2026-12-28");
+        assert_eq!(summary.total_items, 1);
+        assert!(summary.census_path.contains("zk-ref-open-2026-12-28"));
     }
 }

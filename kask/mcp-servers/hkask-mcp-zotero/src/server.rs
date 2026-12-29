@@ -1,13 +1,13 @@
 //! `ZoteroServer` — 6-tool MCP surface backed by `hkask-zotero`.
 
-use std::path::PathBuf;
+use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 
 use hkask_mcp_server::server::{McpToolError, execute_tool};
 use hkask_zotero::{
     CitationFormat, CorpusBinding, EndpointMode, LibraryTarget, PublishManifestRequest,
     PublishMode, SearchQuery, SubscriptionStore, ZoteroClient, ZoteroConfig, ZoteroError,
-    ZoteroSubscription, build_zk_ref_open_manifest,
+    ZoteroSubscription, build_zk_ref_open_manifest, validate_subscription_id,
 };
 use rmcp::handler::server::wrapper::Parameters;
 use rmcp::{tool, tool_handler, tool_router};
@@ -36,10 +36,100 @@ fn map_zotero_error(error: ZoteroError) -> McpToolError {
         | ZoteroError::GroupCreationUnsupported => {
             McpToolError::failed_precondition(error.to_string())
         }
-        ZoteroError::RateLimited { .. } | ZoteroError::Io(_) | ZoteroError::Transport(_) => {
-            McpToolError::internal(error.to_string())
+        ZoteroError::RateLimited { .. } => McpToolError::rate_limited(error.to_string()),
+        ZoteroError::Transport(_) => McpToolError::unavailable(error.to_string()),
+        ZoteroError::Io(_) => McpToolError::internal(error.to_string()),
+    }
+}
+
+/// Canonicalize `path` by resolving its deepest existing ancestor and appending
+/// any trailing non-existent components. Rejects any `..` component up front.
+fn resolve_containment_path(raw: &Path, label: &str) -> Result<PathBuf, McpToolError> {
+    if raw.as_os_str().is_empty() {
+        return Err(McpToolError::invalid_argument(format!(
+            "{label} must not be empty"
+        )));
+    }
+    if raw.components().any(|c| matches!(c, Component::ParentDir)) {
+        return Err(McpToolError::invalid_argument(format!(
+            "{label} must not contain '..' path traversal components: '{}'",
+            raw.display()
+        )));
+    }
+    let abs = if raw.is_absolute() {
+        raw.to_path_buf()
+    } else {
+        std::env::current_dir()
+            .map_err(|e| McpToolError::internal(format!("resolve current_dir: {e}")))?
+            .join(raw)
+    };
+    let mut existing = abs.as_path();
+    let mut suffix: Vec<std::ffi::OsString> = Vec::new();
+    while !existing.exists() {
+        match existing.file_name() {
+            Some(name) => {
+                suffix.push(name.to_os_string());
+                match existing.parent() {
+                    Some(parent) if !parent.as_os_str().is_empty() => existing = parent,
+                    _ => break,
+                }
+            }
+            None => break,
         }
     }
+    let mut base = if existing.exists() {
+        std::fs::canonicalize(existing).map_err(|e| {
+            McpToolError::permission_denied(format!(
+                "cannot canonicalize {label} '{}': {e}",
+                raw.display()
+            ))
+        })?
+    } else {
+        existing.to_path_buf()
+    };
+    for part in suffix.into_iter().rev() {
+        base.push(part);
+    }
+    Ok(base)
+}
+
+fn find_repo_root() -> Option<PathBuf> {
+    let mut dir = std::env::current_dir().ok()?;
+    loop {
+        if dir.join(".git").exists()
+            || (dir.join("Cargo.toml").exists() && dir.join("kask").is_dir())
+        {
+            return Some(dir);
+        }
+        if !dir.pop() {
+            return None;
+        }
+    }
+}
+
+fn validate_path_contained_under(
+    candidate: &str,
+    allowed_roots: &[PathBuf],
+    label: &str,
+) -> Result<PathBuf, McpToolError> {
+    let trimmed = candidate.trim();
+    if trimmed.is_empty() {
+        return Err(McpToolError::invalid_argument(format!(
+            "{label} must not be blank"
+        )));
+    }
+    let resolved = resolve_containment_path(Path::new(trimmed), label)?;
+    for root in allowed_roots {
+        if let Ok(canon_root) = resolve_containment_path(root, "allowed_root") {
+            if resolved.starts_with(&canon_root) {
+                return Ok(resolved);
+            }
+        }
+    }
+    Err(McpToolError::permission_denied(format!(
+        "{label} '{}' is outside the allowed directory roots",
+        trimmed
+    )))
 }
 
 fn resolve_target(
@@ -283,6 +373,7 @@ impl ZoteroServer {
                     let subscription_id = req.subscription_id.ok_or_else(|| {
                         McpToolError::invalid_argument("subscription_id required for upsert")
                     })?;
+                    validate_subscription_id(&subscription_id).map_err(map_zotero_error)?;
                     let target = resolve_target(
                         self.client.config(),
                         req.user_id.as_deref(),
@@ -294,19 +385,28 @@ impl ZoteroServer {
                     let db_path = req.db_path.ok_or_else(|| {
                         McpToolError::invalid_argument("db_path required for upsert")
                     })?;
-                    let staging_dir = req.staging_dir.unwrap_or_else(|| {
-                        self.artifacts_dir
+                    let staging_dir = match req.staging_dir {
+                        Some(raw) => validate_path_contained_under(
+                            &raw,
+                            std::slice::from_ref(&self.artifacts_dir),
+                            "staging_dir",
+                        )?
+                        .display()
+                        .to_string(),
+                        None => self
+                            .artifacts_dir
                             .join("zotero-mcp")
                             .join("staging")
                             .join(&subscription_id)
                             .display()
-                            .to_string()
-                    });
-                    let existing_cursors = self
-                        .subscriptions
-                        .get(&subscription_id)
-                        .map(|s| s.cursors)
-                        .unwrap_or_default();
+                            .to_string(),
+                    };
+                    let (existing_cursors, existing_last_synced_at) =
+                        match self.subscriptions.get(&subscription_id) {
+                            Ok(existing) => (existing.cursors, existing.last_synced_at),
+                            Err(ZoteroError::NotFound(_)) => (Default::default(), None),
+                            Err(err) => return Err(map_zotero_error(err)),
+                        };
                     let sub = ZoteroSubscription {
                         subscription_id,
                         target,
@@ -320,7 +420,7 @@ impl ZoteroServer {
                             .license_policy
                             .unwrap_or_else(|| "d10_allowlist".to_string()),
                         cursors: existing_cursors,
-                        last_synced_at: None,
+                        last_synced_at: existing_last_synced_at,
                     };
                     let saved = self.subscriptions.upsert(sub).map_err(map_zotero_error)?;
                     serde_json::to_value(saved).map_err(|e| McpToolError::internal(e.to_string()))
@@ -329,6 +429,7 @@ impl ZoteroServer {
                     let subscription_id = req.subscription_id.ok_or_else(|| {
                         McpToolError::invalid_argument("subscription_id required for remove")
                     })?;
+                    validate_subscription_id(&subscription_id).map_err(map_zotero_error)?;
                     let removed = self
                         .subscriptions
                         .remove(&subscription_id)
@@ -351,11 +452,16 @@ impl ZoteroServer {
         Parameters(req): Parameters<ZoteroSyncDeltaRequest>,
     ) -> Result<String, McpToolError> {
         execute_tool(self, "zotero_sync_delta", async {
+            validate_subscription_id(&req.subscription_id).map_err(map_zotero_error)?;
             let sub = self
                 .subscriptions
                 .get(&req.subscription_id)
                 .map_err(map_zotero_error)?;
-            let staging_root = PathBuf::from(&sub.corpus_binding.staging_dir);
+            let staging_root = validate_path_contained_under(
+                &sub.corpus_binding.staging_dir,
+                std::slice::from_ref(&self.artifacts_dir),
+                "staging_dir",
+            )?;
             let result = self
                 .client
                 .sync_collection_delta(&sub, &staging_root)
@@ -385,7 +491,15 @@ impl ZoteroServer {
                 req.user_id.as_deref(),
                 req.group_id.as_deref(),
             )?;
-            let bundle_path = PathBuf::from(&req.bundle_json_path);
+            let mut allowed_bundle_roots = vec![self.artifacts_dir.clone()];
+            if let Some(repo_root) = find_repo_root() {
+                allowed_bundle_roots.push(repo_root);
+            }
+            let bundle_path = validate_path_contained_under(
+                &req.bundle_json_path,
+                &allowed_bundle_roots,
+                "bundle_json_path",
+            )?;
             let summary = build_zk_ref_open_manifest(
                 &self.artifacts_dir,
                 &bundle_path,
@@ -510,4 +624,24 @@ pub async fn run() -> Result<(), hkask_mcp_server::McpError> {
         credential_requirements(),
     )
     .await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use hkask_types::McpErrorKind;
+
+    #[test]
+    fn map_zotero_error_classifies_rate_limited_and_transport() {
+        let rl = map_zotero_error(ZoteroError::RateLimited {
+            retry_after_secs: 10,
+        });
+        assert_eq!(rl.kind, McpErrorKind::RateLimited);
+
+        let tr = map_zotero_error(ZoteroError::Transport("connection refused".into()));
+        assert_eq!(tr.kind, McpErrorKind::Unavailable);
+
+        let io = map_zotero_error(ZoteroError::Io("disk full".into()));
+        assert_eq!(io.kind, McpErrorKind::Internal);
+    }
 }

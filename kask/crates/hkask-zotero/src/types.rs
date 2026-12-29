@@ -11,6 +11,32 @@ pub const DEFAULT_WEB_API_URL: &str = "https://api.zotero.org";
 pub const DEFAULT_LOCAL_API_URL: &str = "http://localhost:23119/api";
 pub const MAX_WEB_CONCURRENCY: usize = 4;
 pub const ZOTERO_WRITE_BATCH_LIMIT: usize = 50;
+pub const MAX_SYNC_PAGES: usize = 100;
+
+/// Validate a Zotero item or collection key before URL path interpolation.
+///
+/// Keys must be 1..=32 ASCII alphanumeric characters (`[A-Za-z0-9]`).
+pub fn validate_zotero_key<'a>(key: &'a str, field: &str) -> Result<&'a str, ZoteroError> {
+    let trimmed = key.trim();
+    if trimmed.is_empty()
+        || trimmed.len() > 32
+        || !trimmed.chars().all(|c| c.is_ascii_alphanumeric())
+    {
+        return Err(ZoteroError::InvalidConfig(format!(
+            "{field} must be 1..=32 ASCII alphanumeric characters, got '{trimmed}'"
+        )));
+    }
+    Ok(trimmed)
+}
+
+fn is_exact_loopback_host(url: &url::Url) -> bool {
+    match url.host() {
+        Some(url::Host::Domain(domain)) => domain.eq_ignore_ascii_case("localhost"),
+        Some(url::Host::Ipv4(ip)) => ip == std::net::Ipv4Addr::LOCALHOST,
+        Some(url::Host::Ipv6(ip)) => ip == std::net::Ipv6Addr::LOCALHOST,
+        None => false,
+    }
+}
 
 /// Unified error type for `hkask-zotero` — dependency transport/parse errors
 /// are mapped into module-level variants, never leaked raw.
@@ -175,13 +201,30 @@ impl ZoteroConfig {
                 )));
             }
         }
-        if !self.web_api_url.starts_with("https://")
-            && !self.web_api_url.starts_with("http://127.0.0.1")
-            && !self.web_api_url.starts_with("http://localhost")
-        {
+        let web_url = url::Url::parse(&self.web_api_url).map_err(|e| {
+            ZoteroError::InvalidConfig(format!("invalid web_api_url '{}': {e}", self.web_api_url))
+        })?;
+        let web_allowed = (web_url.scheme() == "https" && web_url.host().is_some())
+            || (web_url.scheme() == "http" && is_exact_loopback_host(&web_url));
+        if !web_allowed {
             return Err(ZoteroError::InvalidConfig(format!(
-                "web_api_url must use https:// (or localhost for testing), got '{}'",
+                "web_api_url must use https:// or http:// with an exact loopback host (127.0.0.1, localhost, ::1), got '{}'",
                 self.web_api_url
+            )));
+        }
+
+        let local_url = url::Url::parse(&self.local_api_url).map_err(|e| {
+            ZoteroError::InvalidConfig(format!(
+                "invalid local_api_url '{}': {e}",
+                self.local_api_url
+            ))
+        })?;
+        let local_allowed =
+            matches!(local_url.scheme(), "http" | "https") && is_exact_loopback_host(&local_url);
+        if !local_allowed {
+            return Err(ZoteroError::InvalidConfig(format!(
+                "local_api_url must use http:// or https:// with an exact loopback host (127.0.0.1, localhost, ::1), got '{}'",
+                self.local_api_url
             )));
         }
         Ok(())

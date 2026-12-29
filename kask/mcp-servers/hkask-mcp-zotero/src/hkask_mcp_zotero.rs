@@ -18,14 +18,7 @@ pub mod server;
 
 pub use server::run;
 
-pub const TOOL_NAMES: &[&str] = &[
-    "zotero_export_citations",
-    "zotero_get_item",
-    "zotero_publish_manifest",
-    "zotero_search",
-    "zotero_subscription_manage",
-    "zotero_sync_delta",
-];
+include!(concat!(env!("OUT_DIR"), "/tool_names.gen.rs"));
 
 #[cfg(test)]
 mod tool_surface_tests {

@@ -15,8 +15,9 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use hkask_mcp_zotero::server::{
-    SubscriptionAction, ZoteroExportCitationsRequest, ZoteroGetItemRequest, ZoteroSearchRequest,
-    ZoteroServer, ZoteroSubscriptionManageRequest, ZoteroSyncDeltaRequest,
+    SubscriptionAction, ZoteroExportCitationsRequest, ZoteroGetItemRequest,
+    ZoteroPublishManifestRequest, ZoteroSearchRequest, ZoteroServer,
+    ZoteroSubscriptionManageRequest, ZoteroSyncDeltaRequest,
 };
 use hkask_types::{McpErrorKind, WebID};
 use hkask_zotero::{CitationFormat, SubscriptionStore, ZoteroClient, ZoteroConfig};
@@ -192,4 +193,152 @@ async fn zotero_subscription_manage_round_trips_and_sync_delta_rejects_unknown()
         .expect("remove subscription");
     let removed_json: Value = serde_json::from_str(&removed).expect("remove JSON");
     assert_eq!(removed_json["content"]["removed"].as_bool(), Some(true));
+}
+
+#[tokio::test]
+async fn zotero_rejects_traversal_subscription_id_staging_dir_and_bundle_path() {
+    let dir = TempTestDir::new("b1-containment");
+    let server = test_server(&dir);
+
+    fn upsert_req(
+        dir: &TempTestDir,
+        subscription_id: &str,
+        staging_dir: Option<String>,
+    ) -> ZoteroSubscriptionManageRequest {
+        ZoteroSubscriptionManageRequest {
+            action: SubscriptionAction::Upsert,
+            subscription_id: Some(subscription_id.into()),
+            user_id: Some("42".into()),
+            group_id: None,
+            collection_key: None,
+            entity_ref_prefix: Some("corpus:z:".into()),
+            db_path: Some(dir.0.join("corpus.db").display().to_string()),
+            staging_dir,
+            license_policy: None,
+        }
+    }
+
+    for bad_id in ["../escape", "a/b", "a\\b", ".."] {
+        let err = server
+            .zotero_subscription_manage(Parameters(upsert_req(&dir, bad_id, None)))
+            .await
+            .expect_err("invalid subscription_id must fail");
+        assert_eq!(err.kind, McpErrorKind::InvalidArgument);
+    }
+
+    // staging_dir outside artifacts_dir must be rejected.
+    let err = server
+        .zotero_subscription_manage(Parameters(upsert_req(
+            &dir,
+            "sub-ok",
+            Some("/etc/hosts".into()),
+        )))
+        .await
+        .expect_err("/etc/hosts staging_dir must be rejected");
+    assert_eq!(err.kind, McpErrorKind::PermissionDenied);
+
+    let err = server
+        .zotero_subscription_manage(Parameters(upsert_req(
+            &dir,
+            "sub-ok",
+            Some(format!("{}/../escape", dir.0.display())),
+        )))
+        .await
+        .expect_err(".. traversal staging_dir must be rejected");
+    assert_eq!(err.kind, McpErrorKind::InvalidArgument);
+
+    // bundle_json_path outside artifacts_dir and repo root must be rejected.
+    let err = server
+        .zotero_publish_manifest(Parameters(ZoteroPublishManifestRequest {
+            user_id: Some("42".into()),
+            group_id: None,
+            collection_key: Some("COL12345".into()),
+            collection_name: None,
+            bundle_json_path: "/etc/hosts".into(),
+            dry_run: Some(true),
+        }))
+        .await
+        .expect_err("/etc/hosts bundle_json_path must be rejected");
+    assert_eq!(err.kind, McpErrorKind::PermissionDenied);
+
+    let err = server
+        .zotero_publish_manifest(Parameters(ZoteroPublishManifestRequest {
+            user_id: Some("42".into()),
+            group_id: None,
+            collection_key: Some("COL12345".into()),
+            collection_name: None,
+            bundle_json_path: "../escape/bundle.json".into(),
+            dry_run: Some(true),
+        }))
+        .await
+        .expect_err(".. traversal bundle_json_path must be rejected");
+    assert_eq!(err.kind, McpErrorKind::InvalidArgument);
+}
+
+#[tokio::test]
+async fn zotero_subscription_upsert_preserves_last_synced_at_and_surfaces_corrupt_store() {
+    let dir = TempTestDir::new("sf7-upsert");
+    let server = test_server(&dir);
+
+    server
+        .zotero_subscription_manage(Parameters(ZoteroSubscriptionManageRequest {
+            action: SubscriptionAction::Upsert,
+            subscription_id: Some("sub-keep".into()),
+            user_id: Some("42".into()),
+            group_id: None,
+            collection_key: Some("COL12345".into()),
+            entity_ref_prefix: Some("corpus:z:".into()),
+            db_path: Some(dir.0.join("corpus.db").display().to_string()),
+            staging_dir: None,
+            license_policy: None,
+        }))
+        .await
+        .expect("initial upsert");
+
+    server
+        .subscriptions
+        .update_cursor("sub-keep", "web", 99, "2026-12-28T12:00:00Z".into())
+        .expect("update_cursor");
+
+    let reupserted = server
+        .zotero_subscription_manage(Parameters(ZoteroSubscriptionManageRequest {
+            action: SubscriptionAction::Upsert,
+            subscription_id: Some("sub-keep".into()),
+            user_id: Some("42".into()),
+            group_id: None,
+            collection_key: Some("COL99999".into()),
+            entity_ref_prefix: Some("corpus:z:".into()),
+            db_path: Some(dir.0.join("corpus.db").display().to_string()),
+            staging_dir: None,
+            license_policy: None,
+        }))
+        .await
+        .expect("re-upsert");
+    let reupserted_json: Value = serde_json::from_str(&reupserted).unwrap();
+    assert_eq!(
+        reupserted_json["content"]["cursors"]["web"].as_u64(),
+        Some(99)
+    );
+    assert_eq!(
+        reupserted_json["content"]["last_synced_at"].as_str(),
+        Some("2026-12-28T12:00:00Z")
+    );
+
+    // Corrupt subscriptions.json must surface an error rather than being silently overwritten.
+    std::fs::write(server.subscriptions.path(), "{not valid json").unwrap();
+    let err = server
+        .zotero_subscription_manage(Parameters(ZoteroSubscriptionManageRequest {
+            action: SubscriptionAction::Upsert,
+            subscription_id: Some("sub-new".into()),
+            user_id: Some("42".into()),
+            group_id: None,
+            collection_key: None,
+            entity_ref_prefix: Some("corpus:z:".into()),
+            db_path: Some(dir.0.join("corpus.db").display().to_string()),
+            staging_dir: None,
+            license_policy: None,
+        }))
+        .await
+        .expect_err("corrupt store must surface error");
+    assert_eq!(err.kind, McpErrorKind::InvalidArgument);
 }

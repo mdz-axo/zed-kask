@@ -30,24 +30,11 @@ pub(crate) fn tool_to_dc(tool_name: &str) -> Option<DcConcept> {
     }
 }
 
-pub fn annotate(tool_name: &str, mut payload: serde_json::Value) -> serde_json::Value {
-    if let Some(obj) = payload.as_object_mut() {
-        let mut onto = serde_json::Map::new();
-        if let Some(pko) = tool_to_pko(tool_name) {
-            onto.insert(
-                "pko_procedure".to_string(),
-                serde_json::Value::String(pko.to_string()),
-            );
-        }
-        if let Some(dc) = tool_to_dc(tool_name) {
-            onto.insert(
-                "dc_type".to_string(),
-                serde_json::Value::String(dc.to_string()),
-            );
-        }
-        if !onto.is_empty() {
-            obj.insert("ontology".to_string(), serde_json::Value::Object(onto));
-        }
-    }
-    payload
-}
+hkask_mcp_server::dual_axis_annotate!(
+    tool_to_pko,
+    tool_to_dc,
+    PkoConcept,
+    DcConcept,
+    &["zotero_"],
+    &[],
+);

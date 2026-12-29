@@ -90,7 +90,38 @@ pub(crate) fn default_server_webid(server_id: &str) -> Option<hkask_types::WebID
 /// `stream_completion` establishment deadline to child-process IPC clients so
 /// they can align their read deadline; see
 /// `hkask_ipc_wire::inference_ipc::INFERENCE_TIMEOUT_ENV`.
-pub async fn build_mcp_server_env_with_sweep(
+/// Resolve `ARDIA_DATA_DIR` for servers whose catalog `config_env` requires it.
+///
+/// Fails closed with `Err` when `ardia_data_dir` is `None`, empty, or not valid
+/// UTF-8 so `ardia` is never silently spawned without an explicit embedded
+/// profile directory (which would fall back to the user's personal browser profile).
+pub fn resolve_ardia_data_dir(
+    server_id: &str,
+    ardia_data_dir: Option<&std::path::Path>,
+) -> Result<Option<String>, String> {
+    if !find_server(server_id).is_some_and(|server| server.config_env.contains(&"ARDIA_DATA_DIR")) {
+        return Ok(None);
+    }
+    match ardia_data_dir {
+        None => Err(format!(
+            "refusing to compose env for '{server_id}': ARDIA_DATA_DIR is missing"
+        )),
+        Some(path) => match path.to_str() {
+            Some(valid) if !valid.is_empty() => Ok(Some(valid.to_string())),
+            Some(_) => Err(format!(
+                "refusing to compose env for '{server_id}': ARDIA_DATA_DIR is empty"
+            )),
+            None => Err(format!(
+                "refusing to compose env for '{server_id}': ARDIA_DATA_DIR is not valid UTF-8"
+            )),
+        },
+    }
+}
+
+/// Fallible counterpart to [`build_mcp_server_env_with_sweep`] that fails closed
+/// when a required launch directory (such as `ARDIA_DATA_DIR` for `ardia`)
+/// cannot be resolved or UTF-8 encoded.
+pub async fn try_build_mcp_server_env_with_sweep(
     server_id: &str,
     settings: &crate::KaskSettings,
     credentials_provider: &dyn credentials_provider::CredentialsProvider,
@@ -99,26 +130,13 @@ pub async fn build_mcp_server_env_with_sweep(
     ardia_data_dir: Option<&std::path::Path>,
     sweep: &CredentialSweep,
     cx: &gpui::AsyncApp,
-) -> hkask_types::ServerEnv {
+) -> Result<hkask_types::ServerEnv, String> {
     // 1. Config env: build, then filter per-server. `mcp_env()` is the full
     //    unfiltered map; the allowlist is what keeps unrelated config out.
     let mut env = filter_config_env_for_server(server_id, &settings.mcp_env());
-    if find_server(server_id).is_some_and(|server| server.config_env.contains(&"ARDIA_DATA_DIR")) {
-        match ardia_data_dir
-            .and_then(|path| path.to_str())
-            .filter(|path| !path.is_empty())
-        {
-            Some(path) => {
-                env.insert("ARDIA_DATA_DIR".to_string(), path.to_string());
-            }
-            None => {
-                tracing::warn!(
-                    target: "reg.mcp",
-                    server_id = %server_id,
-                    "Ardia MCP data directory is missing or not UTF-8; the child cannot be aimed at the embedded profile"
-                );
-            }
-        }
+    env.remove("ARDIA_DATA_DIR");
+    if let Some(path) = resolve_ardia_data_dir(server_id, ardia_data_dir)? {
+        env.insert("ARDIA_DATA_DIR".to_string(), path);
     }
 
     if !env.contains_key("HKASK_WEBID")
@@ -302,7 +320,48 @@ pub async fn build_mcp_server_env_with_sweep(
         );
     }
 
-    hkask_types::ServerEnv::from_canonical(env)
+    Ok(hkask_types::ServerEnv::from_canonical(env))
+}
+
+/// Canonical per-server env composer with a shared [`CredentialSweep`].
+///
+/// Delegates to [`try_build_mcp_server_env_with_sweep`]. When a required launch
+/// path such as `ARDIA_DATA_DIR` fails validation, logs an error and returns an
+/// empty [`hkask_types::ServerEnv`] (stripping grants and credentials) rather
+/// than composing a partial environment.
+pub async fn build_mcp_server_env_with_sweep(
+    server_id: &str,
+    settings: &crate::KaskSettings,
+    credentials_provider: &dyn credentials_provider::CredentialsProvider,
+    inference_socket: Option<&str>,
+    inference_timeout_secs: Option<u64>,
+    ardia_data_dir: Option<&std::path::Path>,
+    sweep: &CredentialSweep,
+    cx: &gpui::AsyncApp,
+) -> hkask_types::ServerEnv {
+    match try_build_mcp_server_env_with_sweep(
+        server_id,
+        settings,
+        credentials_provider,
+        inference_socket,
+        inference_timeout_secs,
+        ardia_data_dir,
+        sweep,
+        cx,
+    )
+    .await
+    {
+        Ok(env) => env,
+        Err(error) => {
+            tracing::error!(
+                target: "reg.mcp",
+                server_id = %server_id,
+                %error,
+                "Refusing to compose MCP server env; failing closed"
+            );
+            hkask_types::ServerEnv::from_canonical(std::collections::HashMap::new())
+        }
+    }
 }
 
 /// The canonical per-server env composer with a fresh

@@ -540,6 +540,10 @@ const SETTINGS_BACKED_CONFIG_ENV_VARS: &[&str] = &[
     hkask_inference::model_constants::PRIVATE_CLASSIFIER_MODEL_ENV,
     "HKASK_OCR_MODEL",
     "HKASK_RERANK_MODEL",
+    // Owned exclusively by `build_mcp_server_env_with_sweep`'s explicit
+    // `ardia_data_dir` parameter so a missing/non-UTF-8 embedded profile path
+    // fails closed instead of inheriting an unvalidated shell override.
+    "ARDIA_DATA_DIR",
 ];
 
 /// Pass through operator/process overrides for server `config_env` knobs that

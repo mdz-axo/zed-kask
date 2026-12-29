@@ -19,10 +19,10 @@ pub mod types;
 
 pub use client::ZoteroClient;
 pub use manifest::{ManifestBuildSummary, build_zk_ref_open_manifest};
-pub use subscription::SubscriptionStore;
+pub use subscription::{SubscriptionStore, validate_subscription_id};
 pub use types::{
     CitationFormat, CorpusBinding, DeltaSyncResult, EndpointMode, ItemWithAnnotations,
-    LibraryTarget, PublishItemPayload, PublishManifestRequest, PublishMode, PublishReport,
-    SearchQuery, SearchResponse, ZoteroCollectionSummary, ZoteroConfig, ZoteroError,
-    ZoteroItemSummary, ZoteroSubscription,
+    LibraryTarget, MAX_SYNC_PAGES, PublishItemPayload, PublishManifestRequest, PublishMode,
+    PublishReport, SearchQuery, SearchResponse, ZoteroCollectionSummary, ZoteroConfig, ZoteroError,
+    ZoteroItemSummary, ZoteroSubscription, validate_zotero_key,
 };
