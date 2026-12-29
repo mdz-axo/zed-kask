@@ -9,8 +9,8 @@
 # downloads.
 #
 # Usage:
-#   bash kask/scripts/build/package-release.sh --version 0.42.3
-#   bash kask/scripts/build/package-release.sh --version 0.42.3 --skip-build \
+#   bash kask/scripts/build/package-release.sh --version 0.42.5
+#   bash kask/scripts/build/package-release.sh --version 0.42.5 --skip-build \
 #     --output-dir /tmp/hkask-dist
 #
 # Options:

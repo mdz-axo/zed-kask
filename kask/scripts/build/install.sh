@@ -9,14 +9,14 @@
 #
 # Usage:
 #   # Binary install (downloads the published release archive):
-#   curl -fsSL https://raw.githubusercontent.com/mdz-axo/zed-kask/v0.42.3/script/install.sh | bash -s -- --binary
+#   curl -fsSL https://raw.githubusercontent.com/mdz-axo/zed-kask/v0.42.5/script/install.sh | bash -s -- --binary
 #   # Source install (clones the tag and builds locally):
-#   curl -fsSL https://raw.githubusercontent.com/mdz-axo/zed-kask/v0.42.3/script/install.sh | bash
+#   curl -fsSL https://raw.githubusercontent.com/mdz-axo/zed-kask/v0.42.5/script/install.sh | bash
 #   bash kask/scripts/build/install.sh --fast --skip-deps
 #
 # Environment variables:
 #   HKASK_VERSION       Tag to clone/install (default: derived from the workspace
-#                       Cargo.toml version, or 0.42.3 if unreadable; falls back
+#                       Cargo.toml version, or 0.42.5 if unreadable; falls back
 #                       to main only if HKASK_ALLOW_FALLBACK=true)
 #   HKASK_BINARY_MODE   Set to "true" by --binary
 #   HKASK_RELEASE_URL_BASE  Directory containing release archives (default:
@@ -43,7 +43,7 @@ _HKASK_INSTALL_DIR="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" && pwd)"
 if [ ! -f "$_HKASK_INSTALL_DIR/install-common.sh" ]; then
     echo "Error: install-common.sh not found beside install.sh." >&2
     echo "Use the bootstrap installer instead:" >&2
-    echo "  curl -fsSL https://raw.githubusercontent.com/mdz-axo/zed-kask/v0.42.3/script/install.sh | bash -s -- --binary" >&2
+    echo "  curl -fsSL https://raw.githubusercontent.com/mdz-axo/zed-kask/v0.42.5/script/install.sh | bash -s -- --binary" >&2
     exit 1
 fi
 # shellcheck source=install-common.sh
@@ -106,7 +106,7 @@ clone_repo() {
             HKASK_VERSION="$(awk -F'"' '/^version *=* "/{print $2; exit}' "$local_root/Cargo.toml")"
         fi
         if [ -z "$HKASK_VERSION" ]; then
-            HKASK_VERSION="0.42.3"
+            HKASK_VERSION="0.42.5"
             log_warning "Could not derive version from Cargo.toml — using default $HKASK_VERSION"
         fi
     fi
@@ -171,7 +171,7 @@ install_binary_release() {
         fi
     fi
     if [ -z "$version" ]; then
-        version="0.42.3"
+        version="0.42.5"
         log_warning "Could not derive version — using default $version"
     fi
     case "$version" in
@@ -1037,7 +1037,7 @@ Options:
 
 Environment Variables:
     HKASK_VERSION         Tag to install (default: derived from workspace
-                          Cargo.toml version, or 0.42.3 if unreadable)
+                          Cargo.toml version, or 0.42.5 if unreadable)
     HKASK_BINARY_MODE     true for --binary, false for --source
     HKASK_RELEASE_URL_BASE Directory containing release archives
                           (default: the v<version> GitHub release)
@@ -1083,10 +1083,10 @@ Runtime tools for full media/PDF functionality (not installed automatically):
 
 Examples:
     # Install the published binary release
-    curl -fsSL https://raw.githubusercontent.com/mdz-axo/zed-kask/v0.42.3/script/install.sh | bash -s -- --binary
+    curl -fsSL https://raw.githubusercontent.com/mdz-axo/zed-kask/v0.42.5/script/install.sh | bash -s -- --binary
 
     # Build and install from the pinned source tag
-    curl -fsSL https://raw.githubusercontent.com/mdz-axo/zed-kask/v0.42.3/script/install.sh | bash -s -- --source
+    curl -fsSL https://raw.githubusercontent.com/mdz-axo/zed-kask/v0.42.5/script/install.sh | bash -s -- --source
 
     # Quick rebuild from an existing checkout (parity flags, no LTO)
     bash kask/scripts/build/install.sh --source --fast --skip-deps

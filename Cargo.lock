@@ -1151,7 +1151,7 @@ dependencies = [
 
 [[package]]
 name = "ardia_browser"
-version = "0.42.3"
+version = "0.42.5"
 dependencies = [
  "agent",
  "agent-client-protocol",
@@ -3299,7 +3299,7 @@ dependencies = [
 
 [[package]]
 name = "composition_panel"
-version = "0.42.3"
+version = "0.42.5"
 dependencies = [
  "anyhow",
  "fs",
@@ -4675,7 +4675,7 @@ dependencies = [
 
 [[package]]
 name = "dme-harness"
-version = "0.42.3"
+version = "0.42.5"
 dependencies = [
  "anyhow",
  "hkask-lisp",
@@ -7233,7 +7233,7 @@ checksum = "3011d1213f159867b13cfd6ac92d2cd5f1345762c63be3554e84092d85a50bbd"
 
 [[package]]
 name = "hkask-bridge-ontology"
-version = "0.42.3"
+version = "0.42.5"
 dependencies = [
  "oxrdf",
  "oxrdfio",
@@ -7246,7 +7246,7 @@ dependencies = [
 
 [[package]]
 name = "hkask-condenser"
-version = "0.42.3"
+version = "0.42.5"
 dependencies = [
  "blake3",
  "criterion",
@@ -7261,7 +7261,7 @@ dependencies = [
 
 [[package]]
 name = "hkask-experimentation"
-version = "0.42.3"
+version = "0.42.5"
 dependencies = [
  "chrono",
  "hkask-rubric",
@@ -7279,7 +7279,7 @@ dependencies = [
 
 [[package]]
 name = "hkask-forecast"
-version = "0.42.3"
+version = "0.42.5"
 dependencies = [
  "proptest",
  "thiserror 2.0.21",
@@ -7288,7 +7288,7 @@ dependencies = [
 
 [[package]]
 name = "hkask-git-nostr"
-version = "0.42.3"
+version = "0.42.5"
 dependencies = [
  "hex",
  "hkask-nostr-core",
@@ -7302,14 +7302,14 @@ dependencies = [
 
 [[package]]
 name = "hkask-graph-core"
-version = "0.42.3"
+version = "0.42.5"
 dependencies = [
  "gpui",
 ]
 
 [[package]]
 name = "hkask-graph-widget"
-version = "0.42.3"
+version = "0.42.5"
 dependencies = [
  "anyhow",
  "gpui",
@@ -7324,7 +7324,7 @@ dependencies = [
 
 [[package]]
 name = "hkask-inference"
-version = "0.42.3"
+version = "0.42.5"
 dependencies = [
  "base64 0.22.1",
  "futures 0.3.34",
@@ -7344,7 +7344,7 @@ dependencies = [
 
 [[package]]
 name = "hkask-ipc-wire"
-version = "0.42.3"
+version = "0.42.5"
 dependencies = [
  "hkask-types",
  "log",
@@ -7354,7 +7354,7 @@ dependencies = [
 
 [[package]]
 name = "hkask-kanban-nostr"
-version = "0.42.3"
+version = "0.42.5"
 dependencies = [
  "hkask-git-nostr",
  "hkask-ipc-wire",
@@ -7369,7 +7369,7 @@ dependencies = [
 
 [[package]]
 name = "hkask-kanban-widget"
-version = "0.42.3"
+version = "0.42.5"
 dependencies = [
  "anyhow",
  "gpui",
@@ -7388,7 +7388,7 @@ dependencies = [
 
 [[package]]
 name = "hkask-kata-kanban"
-version = "0.42.3"
+version = "0.42.5"
 dependencies = [
  "anyhow",
  "chrono",
@@ -7411,7 +7411,7 @@ dependencies = [
 
 [[package]]
 name = "hkask-keystore"
-version = "0.42.3"
+version = "0.42.5"
 dependencies = [
  "async-lock",
  "hex",
@@ -7426,7 +7426,7 @@ dependencies = [
 
 [[package]]
 name = "hkask-lisp"
-version = "0.42.3"
+version = "0.42.5"
 dependencies = [
  "criterion",
  "proptest",
@@ -7438,7 +7438,7 @@ dependencies = [
 
 [[package]]
 name = "hkask-mcp"
-version = "0.42.3"
+version = "0.42.5"
 dependencies = [
  "futures 0.3.34",
  "hkask-regulation",
@@ -7457,7 +7457,7 @@ dependencies = [
 
 [[package]]
 name = "hkask-mcp-corpus"
-version = "0.42.3"
+version = "0.42.5"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -7499,7 +7499,7 @@ dependencies = [
 
 [[package]]
 name = "hkask-mcp-curator"
-version = "0.42.3"
+version = "0.42.5"
 dependencies = [
  "chrono",
  "hkask-bridge-ontology",
@@ -7523,7 +7523,7 @@ dependencies = [
 
 [[package]]
 name = "hkask-mcp-experimentation"
-version = "0.42.3"
+version = "0.42.5"
 dependencies = [
  "chrono",
  "hkask-bridge-ontology",
@@ -7544,7 +7544,7 @@ dependencies = [
 
 [[package]]
 name = "hkask-mcp-git-nostr"
-version = "0.42.3"
+version = "0.42.5"
 dependencies = [
  "hex",
  "hkask-bridge-ontology",
@@ -7575,7 +7575,7 @@ dependencies = [
 
 [[package]]
 name = "hkask-mcp-kata-kanban"
-version = "0.42.3"
+version = "0.42.5"
 dependencies = [
  "anyhow",
  "chrono",
@@ -7602,7 +7602,7 @@ dependencies = [
 
 [[package]]
 name = "hkask-mcp-media"
-version = "0.42.3"
+version = "0.42.5"
 dependencies = [
  "base64 0.22.1",
  "chrono",
@@ -7641,7 +7641,7 @@ dependencies = [
 
 [[package]]
 name = "hkask-mcp-nostr-blossom"
-version = "0.42.3"
+version = "0.42.5"
 dependencies = [
  "base64 0.22.1",
  "bytes 1.12.2",
@@ -7675,7 +7675,7 @@ dependencies = [
 
 [[package]]
 name = "hkask-mcp-nostr-client"
-version = "0.42.3"
+version = "0.42.5"
 dependencies = [
  "async-wsocket",
  "base64 0.22.1",
@@ -7710,7 +7710,7 @@ dependencies = [
 
 [[package]]
 name = "hkask-mcp-nostr-relay"
-version = "0.42.3"
+version = "0.42.5"
 dependencies = [
  "base64 0.22.1",
  "futures 0.3.34",
@@ -7741,7 +7741,7 @@ dependencies = [
 
 [[package]]
 name = "hkask-mcp-research"
-version = "0.42.3"
+version = "0.42.5"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -7773,7 +7773,7 @@ dependencies = [
 
 [[package]]
 name = "hkask-mcp-scenarios"
-version = "0.42.3"
+version = "0.42.5"
 dependencies = [
  "chrono",
  "hkask-bridge-ontology",
@@ -7798,7 +7798,7 @@ dependencies = [
 
 [[package]]
 name = "hkask-mcp-server"
-version = "0.42.3"
+version = "0.42.5"
 dependencies = [
  "async-wsocket",
  "futures 0.3.34",
@@ -7825,7 +7825,7 @@ dependencies = [
 
 [[package]]
 name = "hkask-mcp-test-support"
-version = "0.42.3"
+version = "0.42.5"
 dependencies = [
  "hkask-mcp-server",
  "hkask-types",
@@ -7837,7 +7837,7 @@ dependencies = [
 
 [[package]]
 name = "hkask-mcp-wallet"
-version = "0.42.3"
+version = "0.42.5"
 dependencies = [
  "async-trait",
  "bitcoin",
@@ -7877,7 +7877,7 @@ dependencies = [
 
 [[package]]
 name = "hkask-mcp-zotero"
-version = "0.42.3"
+version = "0.42.5"
 dependencies = [
  "chrono",
  "hkask-bridge-ontology",
@@ -7895,7 +7895,7 @@ dependencies = [
 
 [[package]]
 name = "hkask-media"
-version = "0.42.3"
+version = "0.42.5"
 dependencies = [
  "hkask-bridge-ontology",
  "hkask-ipc-wire",
@@ -7909,7 +7909,7 @@ dependencies = [
 
 [[package]]
 name = "hkask-media-benchmarks"
-version = "0.42.3"
+version = "0.42.5"
 dependencies = [
  "anyhow",
  "criterion",
@@ -7926,7 +7926,7 @@ dependencies = [
 
 [[package]]
 name = "hkask-media-widget"
-version = "0.42.3"
+version = "0.42.5"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -7961,7 +7961,7 @@ dependencies = [
 
 [[package]]
 name = "hkask-memory"
-version = "0.42.3"
+version = "0.42.5"
 dependencies = [
  "anyhow",
  "blake3",
@@ -7979,7 +7979,7 @@ dependencies = [
 
 [[package]]
 name = "hkask-nostr-core"
-version = "0.42.3"
+version = "0.42.5"
 dependencies = [
  "bech32 0.12.0",
  "hex",
@@ -7992,7 +7992,7 @@ dependencies = [
 
 [[package]]
 name = "hkask-nostr-signer"
-version = "0.42.3"
+version = "0.42.5"
 dependencies = [
  "bech32 0.12.0",
  "chacha20poly1305 0.11.0",
@@ -8009,7 +8009,7 @@ dependencies = [
 
 [[package]]
 name = "hkask-panel-ui"
-version = "0.42.3"
+version = "0.42.5"
 dependencies = [
  "gpui",
  "ui",
@@ -8018,7 +8018,7 @@ dependencies = [
 
 [[package]]
 name = "hkask-regulation"
-version = "0.42.3"
+version = "0.42.5"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -8037,7 +8037,7 @@ dependencies = [
 
 [[package]]
 name = "hkask-rubric"
-version = "0.42.3"
+version = "0.42.5"
 dependencies = [
  "serde",
  "thiserror 2.0.21",
@@ -8045,7 +8045,7 @@ dependencies = [
 
 [[package]]
 name = "hkask-scenarios-benchmarks"
-version = "0.42.3"
+version = "0.42.5"
 dependencies = [
  "chrono",
  "criterion",
@@ -8061,7 +8061,7 @@ dependencies = [
 
 [[package]]
 name = "hkask-steer"
-version = "0.42.3"
+version = "0.42.5"
 dependencies = [
  "acp_thread",
  "agent",
@@ -8085,7 +8085,7 @@ dependencies = [
 
 [[package]]
 name = "hkask-storage"
-version = "0.42.3"
+version = "0.42.5"
 dependencies = [
  "anyhow",
  "chrono",
@@ -8104,7 +8104,7 @@ dependencies = [
 
 [[package]]
 name = "hkask-td-probe"
-version = "0.42.3"
+version = "0.42.5"
 dependencies = [
  "clap",
  "serde",
@@ -8118,7 +8118,7 @@ dependencies = [
 
 [[package]]
 name = "hkask-templates"
-version = "0.42.3"
+version = "0.42.5"
 dependencies = [
  "minijinja",
  "serde",
@@ -8129,7 +8129,7 @@ dependencies = [
 
 [[package]]
 name = "hkask-tool-invoker"
-version = "0.42.3"
+version = "0.42.5"
 dependencies = [
  "futures 0.3.34",
  "gpui",
@@ -8139,7 +8139,7 @@ dependencies = [
 
 [[package]]
 name = "hkask-types"
-version = "0.42.3"
+version = "0.42.5"
 dependencies = [
  "chrono",
  "dirs",
@@ -8159,7 +8159,7 @@ dependencies = [
 
 [[package]]
 name = "hkask-viz-core"
-version = "0.42.3"
+version = "0.42.5"
 dependencies = [
  "anyhow",
  "gpui",
@@ -8177,7 +8177,7 @@ dependencies = [
 
 [[package]]
 name = "hkask-wallet-core"
-version = "0.42.3"
+version = "0.42.5"
 dependencies = [
  "async-trait",
  "bip39",
@@ -8196,7 +8196,7 @@ dependencies = [
 
 [[package]]
 name = "hkask-won"
-version = "0.42.3"
+version = "0.42.5"
 dependencies = [
  "base64 0.22.1",
  "bitcoin",
@@ -8216,7 +8216,7 @@ dependencies = [
 
 [[package]]
 name = "hkask-zotero"
-version = "0.42.3"
+version = "0.42.5"
 dependencies = [
  "schemars 1.0.4",
  "serde",
@@ -9386,7 +9386,7 @@ dependencies = [
 
 [[package]]
 name = "kanban_panel"
-version = "0.42.3"
+version = "0.42.5"
 dependencies = [
  "anyhow",
  "editor",
@@ -9415,7 +9415,7 @@ dependencies = [
 
 [[package]]
 name = "kask_bridge"
-version = "0.42.3"
+version = "0.42.5"
 dependencies = [
  "acp_thread",
  "agent",
@@ -10665,7 +10665,7 @@ dependencies = [
 
 [[package]]
 name = "media_panel"
-version = "0.42.3"
+version = "0.42.5"
 dependencies = [
  "acp_thread",
  "agent-client-protocol",
@@ -11713,7 +11713,7 @@ dependencies = [
 
 [[package]]
 name = "nostr_panel"
-version = "0.42.3"
+version = "0.42.5"
 dependencies = [
  "acp_thread",
  "agent-client-protocol",
@@ -15557,7 +15557,7 @@ dependencies = [
 
 [[package]]
 name = "scenarios_panel"
-version = "0.42.3"
+version = "0.42.5"
 dependencies = [
  "anyhow",
  "chrono",
@@ -19285,7 +19285,7 @@ dependencies = [
 
 [[package]]
 name = "wa-read"
-version = "0.42.3"
+version = "0.42.5"
 
 [[package]]
 name = "wait-timeout"
@@ -20981,7 +20981,7 @@ dependencies = [
 
 [[package]]
 name = "won-interop-a"
-version = "0.42.3"
+version = "0.42.5"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -21001,7 +21001,7 @@ dependencies = [
 
 [[package]]
 name = "won-interop-b"
-version = "0.42.3"
+version = "0.42.5"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -21020,7 +21020,7 @@ dependencies = [
 
 [[package]]
 name = "won-regtest"
-version = "0.42.3"
+version = "0.42.5"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -21467,7 +21467,7 @@ dependencies = [
 
 [[package]]
 name = "zed"
-version = "0.42.3"
+version = "0.42.5"
 dependencies = [
  "acp_thread",
  "action_log",
@@ -21746,7 +21746,7 @@ dependencies = [
 
 [[package]]
 name = "zed_ardia_host"
-version = "0.42.3"
+version = "0.42.5"
 dependencies = [
  "anyhow",
  "ardia-app",

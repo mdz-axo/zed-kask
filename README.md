@@ -24,11 +24,11 @@ its governed MCP tool fleet.
 
 ## Release status
 
-**Workspace version:** `0.42.3`. **Tag:** `v0.42.3`. **Upstream base:**
+**Workspace version:** `0.42.5`. **Tag:** `v0.42.5`. **Upstream base:**
 `7abc5cfe`.
 
-The `v0.42.3` archive and checksum are published on the
-[release page](https://github.com/mdz-axo/zed-kask/releases/tag/v0.42.3).
+The `v0.42.5` archive and checksum are published on the
+[release page](https://github.com/mdz-axo/zed-kask/releases/tag/v0.42.5).
 The tag-triggered
 [release workflow](https://github.com/mdz-axo/zed-kask/actions/workflows/kask-release.yml)
 builds the editor, `zed_ardia_host`, and all 12 MCP servers. Its `smoke-install`
@@ -290,7 +290,7 @@ Choose one route:
 
 - **Prebuilt binary (Linux x86_64).** Download the published archive. Nothing
   is compiled locally. See [release status](#release-status) for the verified
-  `v0.42.3` workflow run and checksum.
+  `v0.42.5` workflow run and checksum.
 - **Source build.** Compile the pinned release from a checkout, for example
   to inspect or modify the code.
 
@@ -331,7 +331,7 @@ The pinned one-liner selects both the bootstrap script and the installed
 release:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/mdz-axo/zed-kask/v0.42.3/script/install.sh | HKASK_VERSION=0.42.3 bash -s -- --binary
+curl -fsSL https://raw.githubusercontent.com/mdz-axo/zed-kask/v0.42.5/script/install.sh | HKASK_VERSION=0.42.5 bash -s -- --binary
 ```
 
 The installer downloads the archive, verifies its published SHA-256 checksum,
@@ -342,15 +342,15 @@ Rust-native; no Go toolchain or external Git transport helper is installed.
 To inspect the bootstrap first:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/mdz-axo/zed-kask/v0.42.3/script/install.sh -o /tmp/zed-kask-install.sh
+curl -fsSL https://raw.githubusercontent.com/mdz-axo/zed-kask/v0.42.5/script/install.sh -o /tmp/zed-kask-install.sh
 less /tmp/zed-kask-install.sh
-HKASK_VERSION=0.42.3 bash /tmp/zed-kask-install.sh --binary
+HKASK_VERSION=0.42.5 bash /tmp/zed-kask-install.sh --binary
 ```
 
 To verify release assets manually:
 
 ```bash
-version=0.42.3
+version=0.42.5
 target=x86_64-unknown-linux-gnu
 base="https://github.com/mdz-axo/zed-kask/releases/download/v${version}"
 curl -fLO "${base}/zed-kask-${version}-${target}.tar.gz"
@@ -361,7 +361,7 @@ sha256sum -c "zed-kask-${version}-${target}.tar.gz.sha256"
 The corpus installs by default. To skip it:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/mdz-axo/zed-kask/v0.42.3/script/install.sh | HKASK_VERSION=0.42.3 bash -s -- --binary --skip-corpora
+curl -fsSL https://raw.githubusercontent.com/mdz-axo/zed-kask/v0.42.5/script/install.sh | HKASK_VERSION=0.42.5 bash -s -- --binary --skip-corpora
 ```
 
 #### 3. Put the commands on your PATH
@@ -389,7 +389,7 @@ ls ~/.local/share/zed-kask/agents/curator/zk-ref-open/
 jq -r '.run_id' ~/.local/share/zed-kask/agents/curator/zk-ref-open/run-identity.json
 ```
 
-For `v0.42.3`, the expected run id is
+For `v0.42.5`, the expected run id is
 `118577007ee4be206912d9be90e57bfd221054532442040d90af8a74d551ff2b`,
 matching `kask/registry/zk-ref-open/bundle.json`.
 
@@ -414,7 +414,7 @@ it cannot link against Zed's bundled libraries.
 #### 2. Build and install
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/mdz-axo/zed-kask/v0.42.3/script/install.sh | bash -s -- --source
+curl -fsSL https://raw.githubusercontent.com/mdz-axo/zed-kask/v0.42.5/script/install.sh | bash -s -- --source
 ```
 
 From an existing checkout:
@@ -482,7 +482,7 @@ Optional workflows remain opt-in:
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
-| `HKASK_VERSION` | `0.42.3` in the bootstrap wrapper | Pin a release tag |
+| `HKASK_VERSION` | `0.42.5` in the bootstrap wrapper | Pin a release tag |
 | `HKASK_BINARY_MODE` | `false` | `true` for `--binary`, `false` for `--source` |
 | `HKASK_RELEASE_URL_BASE` | the `v<version>` GitHub release | Override the archive directory |
 | `HKASK_CORPUS_URL_BASE` | GitHub releases; each corpus manifest supplies `release_tag` | Override the corpus bundle download base |
@@ -501,10 +501,10 @@ Flags: `--binary`, `--source` (default), `--install` (default), `--uninstall`,
 
 ### Updating
 
-To update a binary install to `0.42.3`, rerun the pinned binary installer:
+To update a binary install to `0.42.5`, rerun the pinned binary installer:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/mdz-axo/zed-kask/v0.42.3/script/install.sh | HKASK_VERSION=0.42.3 bash -s -- --binary
+curl -fsSL https://raw.githubusercontent.com/mdz-axo/zed-kask/v0.42.5/script/install.sh | HKASK_VERSION=0.42.5 bash -s -- --binary
 ```
 
 From a local checkout, rebuild with

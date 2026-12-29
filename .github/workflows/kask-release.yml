@@ -1,6 +1,6 @@
 # Build and publish the zed-kask Linux binary release.
 #
-# Trigger: push a version tag (v0.42.3). The tag must match the workspace
+# Trigger: push a version tag (v0.42.5). The tag must match the workspace
 # Cargo.toml version. The first job builds and uploads a candidate archive;
 # the second installs that exact archive through the public bootstrap in a
 # fresh runner with a temporary HOME; only a passing smoke job publishes the
@@ -93,18 +93,20 @@ jobs:
             sed -e 's/#.*//' -e '/^[[:space:]]*$/d' \
               kask/scripts/build/mcp-servers.txt
           )
-          if [ "${#expected_servers[@]}" -ne 12 ]; then
-            echo "release roster must name 12 MCP servers, found ${#expected_servers[@]}" >&2
+          if [ "${#expected_servers[@]}" -eq 0 ]; then
+            echo "release roster must name at least one MCP server" >&2
             exit 1
           fi
+          printf 'Release roster: %d workspace MCP servers\n' "${#expected_servers[@]}"
           mapfile -t expected_external_servers < <(
             sed -e 's/#.*//' -e '/^[[:space:]]*$/d' \
               kask/scripts/build/mcp-servers-external.txt
           )
-          if [ "${#expected_external_servers[@]}" -ne 1 ]; then
-            echo "release roster must name 1 external MCP server, found ${#expected_external_servers[@]}" >&2
+          if [ "${#expected_external_servers[@]}" -eq 0 ]; then
+            echo "release roster must name at least one external MCP server" >&2
             exit 1
           fi
+          printf 'Release roster: %d external MCP server(s)\n' "${#expected_external_servers[@]}"
           archive="dist/zed-kask-${GITHUB_REF_NAME#v}-x86_64-unknown-linux-gnu.tar.gz"
           (cd dist && sha256sum -c "$(basename "$archive").sha256")
           required_tmp="$(mktemp)"

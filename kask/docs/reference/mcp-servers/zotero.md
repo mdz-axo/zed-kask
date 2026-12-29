@@ -2,7 +2,7 @@
 title: "Zotero MCP Server (`hkask-mcp-zotero`) — Reference"
 audience: [developers, architects, operators, agents]
 last_updated: 2026-12-28
-version: "0.42.3"
+version: "0.42.5"
 status: "Active"
 domain: "Research / Corpus Curation / Data Services"
 mds_categories: [domain, composition, trust, lifecycle]
