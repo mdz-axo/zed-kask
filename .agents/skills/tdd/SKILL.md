@@ -138,7 +138,12 @@ failure. Inject boundaries through traits the code already takes
 ## Instructions
 
 1. **Red before green.** Run the new test and see it fail for the expected
-   reason before writing code. Then write only enough code to pass it.
+   reason before writing code. Then write only enough code to pass it. If a Red
+   or Green test fails for an unexpected reason (setup/fixture bug vs.
+   implementation defect), prefer a one-shot Zed DAP probe (`debug_breakpoints`
+   + `debug_session(launch)` + `debug_inspect(summary → values)`, then
+   `terminate` + `clear`) over adding temporary `eprintln!` statements — while
+   keeping the test itself strictly black-box at the confirmed seam.
 2. **One slice at a time.** One seam, one test, one minimal implementation.
 3. **Refactor while green.** After the smallest green implementation, refactor
    the code and tests this slice touched without changing behavior, keeping

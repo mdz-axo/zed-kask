@@ -86,7 +86,7 @@ and `lisp_eval` only — never from the model scoring its own output.
 |------|------|-----------------|
 | Prior context | D | `curator_memory_recall` returns stored rows; relevance is P, critiqued by the workload render |
 | 1 Workload | D render → P | `render_template` is D; entity/path/invariant extraction is P, critiqued by step 2 and the operator |
-| 2 Anomaly audit | D render → P | `render_template` is D; anomaly classification and interleavings are P; step 3's reproduction tests are the collapse path |
+| 2 Anomaly audit | D render → P | `render_template` is D; anomaly classification and interleavings are P; step 3's reproduction tests are the collapse path (when a concurrency anomaly is timing-sensitive, you may optionally use `debug_breakpoints` + `debug_session` + `debug_inspect` to hold one thread at a read/lock seam and observe the interleaving deterministically before locking it down as an automated `cargo test` prevention test, always cleaning up with `terminate` + `clear`) |
 | 3 Implement | P + D | Isolation/locking/optimistic choices and test authoring are P, critiqued by `tdd`, `code-review` and the compiler; the anomaly tests are D |
 | 4 Verify | D | `cargo test`, `cargo clippy`, and `lisp_eval` DS-1/DS-2/DS-3 over the measured counts; no model-typed signal |
 | 5 Act | D | DS-3 branches on the measured `open_findings` and `iteration` |

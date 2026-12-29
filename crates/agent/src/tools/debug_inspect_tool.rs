@@ -558,7 +558,10 @@ async fn run_summary(
         });
         let scopes = await_bounded(scopes_task, event_stream, cx, "DAP scopes").await?;
 
-        for scope in scopes.into_iter().filter(|s| !s.expensive) {
+        for scope in scopes
+            .into_iter()
+            .filter(|s| !s.expensive && !is_noisy_non_local_scope(&s.name))
+        {
             if scope.variables_reference == 0 {
                 scope_summaries.push(ScopeSummary {
                     name: scope.name,
@@ -651,7 +654,10 @@ async fn run_values(
     let scopes = await_bounded(scopes_task, event_stream, cx, "DAP scopes").await?;
 
     let mut matched: Vec<(String, InspectedVariable)> = Vec::new();
-    for scope in scopes.into_iter().filter(|s| !s.expensive) {
+    for scope in scopes
+        .into_iter()
+        .filter(|s| !s.expensive && !is_noisy_non_local_scope(&s.name))
+    {
         if scope.variables_reference == 0 {
             continue;
         }
@@ -762,6 +768,13 @@ fn run_output(
     }))
 }
 
+fn is_noisy_non_local_scope(name: &str) -> bool {
+    name.eq_ignore_ascii_case("registers")
+        || name.eq_ignore_ascii_case("static")
+        || name.eq_ignore_ascii_case("global")
+        || name.eq_ignore_ascii_case("globals")
+}
+
 fn detect_missing_symbols(
     frames: &[InspectedStackFrame],
     scopes: &[ScopeSummary],
@@ -778,13 +791,11 @@ fn detect_missing_symbols(
     let all_frames_missing_source = frames
         .iter()
         .all(|frame| frame.source_path.is_none() && frame.line == 0);
-    let non_register_scopes: Vec<&ScopeSummary> = scopes
+    let local_scopes: Vec<&ScopeSummary> = scopes
         .iter()
-        .filter(|scope| !scope.name.eq_ignore_ascii_case("registers"))
+        .filter(|scope| !is_noisy_non_local_scope(&scope.name))
         .collect();
-    let all_variable_scopes_empty = non_register_scopes
-        .iter()
-        .all(|scope| scope.variables.is_empty());
+    let all_variable_scopes_empty = local_scopes.iter().all(|scope| scope.variables.is_empty());
     if all_frames_missing_source {
         return (
             true,
@@ -794,11 +805,11 @@ fn detect_missing_symbols(
             ),
         );
     }
-    if !non_register_scopes.is_empty() && all_variable_scopes_empty {
+    if !scopes.is_empty() && (local_scopes.is_empty() || all_variable_scopes_empty) {
         let note = if is_historic_snapshot {
-            "All inspected variable scopes in this historic snapshot have zero cached variables (historic snapshots only retain UI-expanded scopes)."
+            "All inspected local scopes in this historic snapshot have zero cached variables (historic snapshots only retain UI-expanded scopes)."
         } else {
-            "All inspected variable scopes (excluding Registers) returned zero variables (debug symbols may be limited/line-tables-only, stripped, or optimized out; for Rust tests in this workspace, pass `--profile dbg` for full DWARF locals)."
+            "All inspected local scopes returned zero variables (debug symbols may be limited/split-debuginfo=unpacked, stripped, or optimized out; for Rust tests in this workspace, pass env {\"CARGO_PROFILE_DEV_DEBUG\":\"full\",\"CARGO_PROFILE_DEV_SPLIT_DEBUGINFO\":\"off\"})."
         };
         return (true, Some(note.to_string()));
     }
@@ -1016,7 +1027,7 @@ mod tests {
         let (unavailable, note) =
             detect_missing_symbols(&good_frames, &registers_only_scopes, false);
         assert!(unavailable);
-        assert!(note.unwrap().contains("line-tables-only"));
+        assert!(note.unwrap().contains("CARGO_PROFILE_DEV_SPLIT_DEBUGINFO"));
     }
 
     #[test]
