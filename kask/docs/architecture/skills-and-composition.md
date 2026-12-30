@@ -526,7 +526,7 @@ A skill is a directory under `.agents/skills/<name>/` (repo root, not under `kas
     - `name` (required, matches directory name) and `description` (required, ≤ 1024 bytes).
     - `audience` (required on all shipped skills): `user` (46), `platform` (19), or `curator` (8). Labels purpose without gating availability; Settings > Skills groups skills into ordered non-empty sections (`User`, `Platform`, `Curator`, `Other`) via `crates/settings_ui/src/pages/skills_setup.rs@group_skills_by_audience`.
     - `core: true` (optional, bare boolean): marks the 9 system-critical Curator/infrastructure skills (`gemba-walk`, `falsifiability`, `metacognition`, `pragmatic-cybernetics`, `pragmatic-semantics`, `skill-discovery`, `skill-maintenance`, `superforecasting`, `therapy`), compiled into `CORE_SKILL_NAMES`. Core skills are re-seeded and content-verified on startup, unshadowable by project-local or user-global skills, pre-authorized in `SkillTool::run`, and locked in Settings > Skills.
-    - `dependencies: [...]` (optional YAML list): skill names composed by this skill (currently declared on 27/73 skills). Validated at build time in `build.rs` for target existence, uniqueness, no self-dependencies, and **core delegation closure** (every dependency of a `core: true` skill must also be `core: true`), and checked fail-fast at invocation time by `SkillTool::run`.
+    - `dependencies: [...]` (optional YAML list): skill names composed by this skill (currently declared on 27/72 skills). Validated at build time in `build.rs` for target existence, uniqueness, no self-dependencies, and **core delegation closure** (every dependency of a `core: true` skill must also be `core: true`), and checked fail-fast at invocation time by `SkillTool::run`.
     - `disable-model-invocation: true` (optional): prevents autonomous model invocation while keeping explicit user invocation available.
 - **Template crates** under `kask/registry/templates/<name>/` are optional companion resources. A skill body may instruct the model to call the `render_template` tool to render a Jinja2 template from a template crate. The template crate is not required for skill execution — it is a resource the skill body may reference.
 - **Development skill identity:** when this checkout exists, discovery reads authored skills directly from `.agents/skills/<name>/` as global catalog entries and skips those files in project discovery. Redundant global copies of authored skills are removed, not linked or archived. The model and `skill` tool therefore see one body per authored skill name; global-only user skills remain separate. Installed binaries without a source checkout seed a disk body from the bundled payload.
@@ -578,7 +578,7 @@ Invoke the skill-listing surface from the agent panel. The output shows the skil
 
 ### Skill Auditing
 
-Run the on-disk skill verification suite to check all **73 skills** (including `zotero`, `tech-debt-audit`, `ardia-mastery`, enhanced `listening` with Brainstorm/Nostr WoT, and D148 debugger-backed `diagnose`/`bug-hunt`) and **255 `.j2` templates** across **65 namespaces**:
+Run the on-disk skill verification suite to check all **72 skills** (including `zotero`, `tech-debt-audit`, `ardia-mastery`, enhanced `listening` with Brainstorm/Nostr WoT, and D148 debugger-backed `diagnose`/`bug-hunt`) and **251 `.j2` templates** across **64 namespaces**:
 - `kask/scripts/check-skill-lisp-forms.sh` — parses every Lisp candidate and evaluates every `lisp-receipts` block against `hkask-lisp`
 - `kask/scripts/check-skill-crossrefs.sh` — verifies skill↔template and retired-skill cross-references
 - `kask/scripts/check-skill-crate-refs.sh` — verifies crate references against the workspace
@@ -715,7 +715,7 @@ The convergence signal is typically produced by a `lisp_eval` call that determin
 
 ### Skill Inventory and Composition Topology (73 Skills)
 
-Orchestrator and meta-skills compose peer skills by invoking them through the `skill` tool or delegating isolated sub-tasks via `spawn_agent` (27 composing skills declare explicit `dependencies:` lists enforced by `crates/agent_skills/build.rs`), while sharing `render_template` (255 `.j2` resources across 65 namespaces) and `lisp_eval` (67/73 skills with 232 executable `lisp-receipts` fences in `SKILL.md`, plus 5 in the `listening` offline profile) as deterministic scaffolding:
+Orchestrator and meta-skills compose peer skills by invoking them through the `skill` tool or delegating isolated sub-tasks via `spawn_agent` (27 composing skills declare explicit `dependencies:` lists enforced by `crates/agent_skills/build.rs`), while sharing `render_template` (251 `.j2` resources across 64 namespaces) and `lisp_eval` (66/72 skills with 227 executable `lisp-receipts` fences in `SKILL.md`, plus 5 in the `listening` offline profile) as deterministic scaffolding:
 
 ```mermaid
 flowchart TD
@@ -1120,7 +1120,7 @@ builds and copies the child binary.
 > **Layout:** A skill is a directory under `.agents/skills/<name>/` (repo root, not under `kask/`)
 > containing a `SKILL.md` file with YAML frontmatter (`name`, `description`, required `audience` in
 > `{user, platform, curator}`, optional `core: true`, optional `dependencies: [...]`, and optional
-> `disable-model-invocation: true`) plus a markdown body of process instructions. **73 skills** are
+> `disable-model-invocation: true`) plus a markdown body of process instructions. **72 skills** are
 > authored here and available in every zed-kask install. **255 Jinja2 templates across 65
 > template namespaces** remain under `kask/registry/templates/` for use by `render_template`; these
 > are companion resources, not the source of truth for skill execution.
@@ -1143,12 +1143,12 @@ carrier of the loop itself.
 
 | Surface | Count | Notes |
 |---------|-------|-------|
-| `SKILL.md` directories (`.agents/skills/*/`, repo root) | **73** | filesystem count: `find .agents/skills -mindepth 2 -maxdepth 2 -name SKILL.md`. |
+| `SKILL.md` directories (`.agents/skills/*/`, repo root) | **72** | filesystem count: `find .agents/skills -mindepth 2 -maxdepth 2 -name SKILL.md`. |
 | Core skills (`core: true` → `CORE_SKILL_NAMES`) | **9** | Derived at build time in `crates/agent_skills/build.rs`: `gemba-walk`, `falsifiability`, `metacognition`, `pragmatic-cybernetics`, `pragmatic-semantics`, `skill-discovery`, `skill-maintenance`, `superforecasting`, `therapy`. Runtime-locked (re-seeded on startup, unshadowable, pre-authorized, non-editable in UI) and closed under `dependencies:` (Rule 3). |
-| Audience breakdown (`audience:`) | **46 `user` · 19 `platform` · 8 `curator`** | Enforced on all 73 shipped skills by `crates/agent_skills/build.rs`; rendered as ordered sections in Settings > Skills (`crates/settings_ui/src/pages/skills_setup.rs@group_skills_by_audience`). |
-| Declared composition edges (`dependencies:`) | **27 / 73 skills** | Validated for target existence, uniqueness, no self-dependencies, and core delegation closure in `crates/agent_skills/build.rs`; checked fail-fast at invocation time by `SkillTool::run`. |
-| Template namespaces (`kask/registry/templates/*/`) | **65** (**255** `.j2` templates) | Companion Jinja2 resources for `render_template` (63 skill namespaces + `docproc` + `experimentation`); counts come directly from the current tree. |
-| Executable Lisp gate receipts (`lisp-receipts`) | **67 / 73 skills** (**232** fenced blocks in `SKILL.md` + 5 in the `listening` offline profile = **237**; checker parses **355** candidates) | Re-verified 2026-12-29 by `kask/scripts/check-skill-lisp-forms.sh` (`0` defects; 334 files scanned). The 6 skills without a fenced gate in `SKILL.md` are `ardia-mastery`, `grill-me`, `listening` (offline profile fences counted separately), `program-manager`, `speaking`, and `zotero`. |
+| Audience breakdown (`audience:`) | **45 `user` · 19 `platform` · 8 `curator`** | Enforced on all 72 shipped skills by `crates/agent_skills/build.rs`; rendered as ordered sections in Settings > Skills (`crates/settings_ui/src/pages/skills_setup.rs@group_skills_by_audience`). |
+| Declared composition edges (`dependencies:`) | **27 / 72 skills** | Validated for target existence, uniqueness, no self-dependencies, and core delegation closure in `crates/agent_skills/build.rs`; checked fail-fast at invocation time by `SkillTool::run`. |
+| Template namespaces (`kask/registry/templates/*/`) | **64** (**251** `.j2` templates) | Companion Jinja2 resources for `render_template` (62 skill namespaces + `docproc` + `experimentation`); counts come directly from the current tree. |
+| Executable Lisp gate receipts (`lisp-receipts`) | **66 / 72 skills** (**227** fenced blocks in `SKILL.md` + 5 in the `listening` offline profile = **232**; checker parses **350** candidates) | Re-verified 2026-12-29 by `kask/scripts/check-skill-lisp-forms.sh` (`0` defects; 329 files scanned). The 6 skills without a fenced gate in `SKILL.md` are `ardia-mastery`, `grill-me`, `listening` (offline profile fences counted separately), `program-manager`, `speaking`, and `zotero`. |
 
 ### Current skill surface
 
@@ -1226,7 +1226,6 @@ The bench instruments — what a zed-kask user (the principal investigator) invo
 | `elicit-rubric` | Bounded discovery interview that builds a DomainProfile, then elicits an expert's standard into a reviewable draft rubric pack with typed criteria, evidence/authority bindings, a standard-setting record, a non-compensatory decision rule, an evidence-linked decision-rationale and improvement-guidance contract, independent validation, and optional expert-vetoed Fermi/EQM probes. Draft-first: never activates a rubric or writes a board without explicit approval |
 | `build-corpus-pipeline` | 10-stage corpus pipeline: convert → chunk → tag → embed → query → build_prompts → ingest_qa → assemble_dataset |
 | `zotero` | Zotero personal/group library and PDF-annotation access, citation export, partitioned `?since=` corpus sync, and D10-validated `zk-ref-open` manifest mirroring through `hkask-mcp-zotero` (dry-run by default) |
-| `direct-model-edit` | Direct weight-space model editing: check a run against a named vendor-card row, route blocker vs capability gap, localize a candidate direction by contrast, test it by intervention (random-direction control, strength series), edit under a surface budget, and attribute the measured change from paired answers (anchored on MIT CSAIL's "Sparks of Weight-Space Programming", 2026-11-02; added 2026-11-06) |
 
 #### Working with the agent
 

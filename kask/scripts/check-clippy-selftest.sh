@@ -2,7 +2,7 @@
 # Exercise check-clippy.sh against a fake `cargo` so every case is
 # deterministic and needs no build: a clean clippy passes, clippy's own
 # failure propagates, and the package flags the gate passes are the
-# canonical set (hkask-*, kask_bridge, dme-harness, every server from
+# canonical set (hkask-*, kask_bridge, wa-read, every server from
 # build/mcp-servers.txt) — a gate whose package set goes vacuous is not a
 # gate.
 set -euo pipefail
@@ -37,7 +37,7 @@ expect "clippy failure propagates" 1 101
 
 # Vacuity guard: the gate must ask cargo for clippy over the canonical
 # package set — every server in build/mcp-servers.txt, the hkask-* glob,
-# kask_bridge and dme-harness, with --locked.
+# kask_bridge and wa-read, with --locked.
 PATH="$fixture:$PATH" FAKE_ARGS="$fixture/args" FAKE_EXIT=0 bash "$gate" >/dev/null 2>&1 || true
 while IFS= read -r server; do
   case "$server" in ''|'#'*) continue ;; esac
@@ -46,12 +46,12 @@ while IFS= read -r server; do
     exit 1
   fi
 done < "$repo_root/kask/scripts/build/mcp-servers.txt"
-for wanted in 'hkask-*' kask_bridge dme-harness clippy --locked; do
+for wanted in 'hkask-*' kask_bridge wa-read clippy --locked; do
   if ! grep -qxF -- "$wanted" "$fixture/args"; then
     echo "FAIL (package set): $wanted missing from the clippy selection — the gate went vacuous." >&2
     exit 1
   fi
 done
-echo "OK (package set): clippy over hkask-*, kask_bridge, dme-harness and every MCP server."
+echo "OK (package set): clippy over hkask-*, kask_bridge, wa-read and every MCP server."
 
 echo 'OK: the clippy gate passes clean runs, propagates failures, and pins the canonical package set.'

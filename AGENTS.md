@@ -10,7 +10,7 @@ in SKILL.md, and explanation/reference in kask/docs/. -->
 agents hold instruments, methods, and memory
 (`kask/docs/architecture/core/co-research-environment.md`). The `kask/` tree
 holds hKask libraries and MCP servers; `hkask-` is the usual prefix
-(`kask_bridge` and `dme-harness` excepted). Version: root `Cargo.toml`.
+(`kask_bridge` and `wa-read` excepted). Version: root `Cargo.toml`.
 
 Read `.rules` first for binding discipline. The grounding charters are
 `kask/docs/architecture/core/magna-carta.md` (P1–P4),
@@ -129,7 +129,7 @@ Curator/regulation: `pragmatic-cybernetics`, `pragmatic-semantics`, `metacogniti
 
 - Pre-flight & local CI guidance: `bash kask/scripts/check-ci-static.sh --plan` (prints the exact local commands covering every affected `.github/workflows/kask-invariants.yml` job for your diff; `--run-plan` executes them; `--fast` runs the ~25s static/hygiene/citation/duplication battery; `--full` matches the CI `check` job 1:1).
 - Build: `cargo build`.
-- Kask tests: `bash kask/scripts/test` (nextest, `[profile.kask]`; `--cargo` is the serial cargo fallback). The default package set is `hkask-*`, `kask_bridge`, `dme-harness`, and every server in `kask/scripts/build/mcp-servers.txt`.
+- Kask tests: `bash kask/scripts/test` (nextest, `[profile.kask]`; `--cargo` is the serial cargo fallback). The default package set is `hkask-*`, `kask_bridge`, `wa-read`, and every server in `kask/scripts/build/mcp-servers.txt`.
 - Scoped iteration: run the touched crate's tests; before finishing, run the validation appropriate to the change and report the actual command and result.
 - Lint: `bash kask/scripts/check-clippy.sh` (kask CI workspace profile) and `./script/clippy` (local `--deny warnings`, includes kask-scoped `cargo machete`). Format: `bash kask/scripts/check-rustfmt.sh` (zed-kask workspace members; vendored Ardia sources under `vendor/` are excluded per D144).
 - Main pushes also run `cargo check -p zed`; the workflow defines every other gate.

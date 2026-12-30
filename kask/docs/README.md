@@ -34,8 +34,8 @@ mds_categories: [domain, composition, trust, lifecycle, curation]
 | Documentation corpus | **73 files: 72 Markdown + 1 YAML** | `find kask/docs -type f` |
 | MCP fleet | **13 workspace servers / 279 tools + external Ardia** | `kask/scripts/build/mcp-servers.txt`; `BUILT_IN_MCP_SERVERS`; `mcp-servers-external.txt`; `tool_surface_pin!` |
 | Embedded browser | **Ardia host + external `ardia mcp`** | `crates/zed_ardia_host/src/lib.rs`; `crates/zed/src/zed/app_menus.rs:61`; `crates/zed/src/zed.rs:418-423,618-636`; `kask/crates/kask_bridge/src/settings.rs:205-213` |
-| Skills | **73 skills / 9 core** | `.agents/skills/*/SKILL.md`; `crates/agent_skills/build.rs` |
-| Prompt templates | **255 `.j2` / 65 namespaces** | `kask/registry/templates/` |
+| Skills | **72 skills / 9 core** | `.agents/skills/*/SKILL.md`; `crates/agent_skills/build.rs` |
+| Prompt templates | **251 `.j2` / 64 namespaces** | `kask/registry/templates/` |
 | Diataxis sets | **12 artifacts / 8 sets** | [Diataxis map](#diataxis-map) |
 | Diagram records | **86 current records / 86 unique IDs** | [`DIAGRAMS_INDEX.md`](DIAGRAMS_INDEX.md) |
 | Loop register | **21 current records (20 live + L20 retired); 4 historical-only IDs** | [`loop-register.md`](loop-register.md) |
@@ -92,7 +92,6 @@ completed or stale plans are removed, with git history as the archive.
 | Document | Description |
 | --- | --- |
 | [`reference/testing-protocol.md`](reference/testing-protocol.md) | Expectation contracts, test layers, bounded proofs, WoN/rubric verification, the almost.green CTest adapter, and the consolidated shared test-harness framework/composition rules. |
-| [dme-harness README](../crates/dme-harness/README.md) | Rust direct-model-edit instrument: probe, contrast, convert, GGUF edit, rank-one LoRA adapter, and summary modes; optional `dme-capture`; Lisp decision gates. Its process authority is the [`direct-model-edit` skill](../../.agents/skills/direct-model-edit/SKILL.md). |
 | [WoN protocol and schemas](../crates/hkask-won/schemas/README.md) | WoN v1 event kinds, work/assessment flow, rubric execution, signed DM return, settlement rows, and verification. |
 | [Rubric runtime data contracts](../../.agents/skills/elicit-rubric/data-contracts.md) | `elicit-rubric` authoring contracts mapped to the `hkask-rubric` runtime subset. |
 | [`reference/verification-ladder.md`](reference/verification-ladder.md) | Presence, liveness, truth, grounding, and binding rungs; provenance lattice; open gaps; the Dunning lens as a hypothesis generator for independent verification; magic-number audit. |
@@ -176,7 +175,7 @@ design rationales live under `Design rationale`); one tutorial remains at
 
 The 13 workspace MCP server crates are documented cross-cuttingly in the
 [server registry](reference/mcp-servers/README.md), not duplicated as 13 more
-Diataxis sets. The `kask/crates/` inventory has **30 top-level entries**: 29
+Diataxis sets. The `kask/crates/` inventory has **29 top-level entries**: 28
 platform crates plus `wa-read`. Seven
 have retained crate-named sets above; `hkask-bridge-ontology` is covered by
 [`ontology-bridge.md`](reference/ontology-bridge.md). Small support crates are

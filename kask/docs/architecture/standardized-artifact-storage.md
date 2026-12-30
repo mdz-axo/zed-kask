@@ -329,13 +329,9 @@ under the visible artifacts dir at `{server}-mcp/{artifact-type}/`:
 
 No training server or runtime model-training store exists. The removed
 training server stopped owning or opening `mcp/training/` on 2026-10-17, and
-its dormant files were deleted on 2026-10-18. The separate direct-model-edit
-instrument does write run-scoped adapter GGUFs through
-`gguf_writer::write_f32_gguf` (`kask/crates/dme-harness/src/lora.rs:340-354`).
-Those experiment outputs belong under
-`{artifacts_dir}/skills/direct-model-edit/{date}-{run}/` with a manifest, not
-in a training database or an editor-loaded model directory
-(`.agents/skills/direct-model-edit/SKILL.md:327`).
+its dormant files were deleted on 2026-10-18. The former standalone
+direct-model-edit instrument (`dme-harness` / `direct-model-edit`) was
+retired on 2026-12-29.
 
 ### Agent DBs that MCP servers read
 

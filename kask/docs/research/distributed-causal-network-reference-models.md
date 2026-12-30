@@ -42,8 +42,8 @@ Bridges `pearl-causality-2009`, `weight-space-programming-commentary.md`, and `n
 - **In-Context Learning and Induction Heads (Olsson et al., 2022):** A two-layer attention circuit (previous-token head + matching/copying head) implements $[A][B] \dots [A] \to [B]$ pattern continuation. Induction/copying circuits are a distinct mechanistic rival when diagnosing repetition loops or large zero-shot vs. few-shot conformance gaps.
 
 ### Mapping onto zed-kask (`IS` vs. `OUGHT`)
-- **`IS`:** `.agents/skills/direct-model-edit/SKILL.md` (`dme-harness`, `DME-0..DME-4`, `kask/lean/dme_gates.lean`) explicitly marks Step 3 (`Localize`, `SKILL.md:146`) as correlational and tests whole-weight GGUF edits with norm-matched random-direction control (`DME-2c`) and strength series (`DME-2d`). Standard GGUF/`llama.cpp` serving does not expose arbitrary mid-pass activation patching.
-- **`OUGHT`:** Never claim IIA without activation-level interchange intervention. Label behavioral minimal-pair checks honestly as **counterfactual invariance controls**, declare the putative symbolic variable before editing, and treat induction-head copying circuits as an explicit rival during Step 1/2 (`DME-1` / `DME-1S`) triage.
+- **`IS`:** No live weight-space editing harness remains in zed-kask (`dme-harness` and the `direct-model-edit` skill were retired on 2026-12-29 after card-row controls and recency-eligible baselines showed no blocker loops warranting weight edits). Standard GGUF/`llama.cpp` serving does not expose arbitrary mid-pass activation patching.
+- **`OUGHT`:** In any future neural-intervention work, never claim IIA without activation-level interchange intervention. Label behavioral minimal-pair checks honestly as **counterfactual invariance controls**, declare the putative symbolic variable before editing, and treat induction-head copying circuits as an explicit rival during triage.
 
 ---
 

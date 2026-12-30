@@ -41,7 +41,7 @@ mds_categories: [composition, trust, lifecycle]
 
 ---
 
-> **Current state (2026-12-28):** `kask/crates/` contains 30 top-level entries (`27 hkask-*` + `dme-harness` + `kask_bridge` + `wa-read`) and `kask/mcp-servers/` contains 13 server packages (279 registered tools), plus the externally packaged `ardia` built-in (14 built-ins total). Fifty unused upstream crates are pruned and pinned absent by `kask/scripts/check-banned-crates.sh` (D124/D147). Native agent capabilities include the D148 DAP debugger tools (`debug_inspect`, `debug_breakpoints`, `debug_session`) and 73 skills. The editor-side integration includes the Kanban, Media, Nostr, and Scenarios Steer panels plus inline viz widgets. [`DIVERGENCE.md`](../../../DIVERGENCE.md) is the authoritative Zed-side seam table; retired numbers are not active seams.
+> **Current state (2026-12-29):** `kask/crates/` contains 29 top-level entries (`27 hkask-*` + `kask_bridge` + `wa-read`) and `kask/mcp-servers/` contains 13 server packages (279 registered tools), plus the externally packaged `ardia` built-in (14 built-ins total). Fifty unused upstream crates are pruned and pinned absent by `kask/scripts/check-banned-crates.sh` (D124/D147). Native agent capabilities include the D148 DAP debugger tools (`debug_inspect`, `debug_breakpoints`, `debug_session`) and 72 skills. The editor-side integration includes the Kanban, Media, Nostr, and Scenarios Steer panels plus inline viz widgets. [`DIVERGENCE.md`](../../../DIVERGENCE.md) is the authoritative Zed-side seam table; retired numbers are not active seams.
 
 ---
 
@@ -88,7 +88,7 @@ Inference routing (`crates/language_model`, `language_model_core`, `language_mod
 
 ### 2.2 hKask keeps (unique: curator + sovereignty + tools) — compiled into zed-kask
 
-> **Status (re-verified 2026-12-28):** **30 top-level kask crate entries** under `kask/crates/` (`27 hkask-*` + `dme-harness` + `kask_bridge` + `wa-read`; the corpus settings reader resides in `kask/mcp-servers/hkask-mcp-corpus/src/settings.rs`) plus **13 MCP server crates** under `kask/mcp-servers/` (279 tools), the external `ardia` executable, and zed-side crates (`kanban_panel`, `media_panel`, `nostr_panel`, `scenarios_panel`, `hkask-steer`, `hkask-viz-core`, `hkask-*-widget`, `hkask-tool-invoker`, `hkask-panel-ui`). Fourteen built-ins are registered: thirteen on disk plus external Ardia (`curator` and `ardia` may be unloaded via `kask.mcp.overrides`).
+> **Status (re-verified 2026-12-29):** **29 top-level kask crate entries** under `kask/crates/` (`27 hkask-*` + `kask_bridge` + `wa-read`; the corpus settings reader resides in `kask/mcp-servers/hkask-mcp-corpus/src/settings.rs`) plus **13 MCP server crates** under `kask/mcp-servers/` (279 tools), the external `ardia` executable, and zed-side crates (`kanban_panel`, `media_panel`, `nostr_panel`, `scenarios_panel`, `hkask-steer`, `hkask-viz-core`, `hkask-*-widget`, `hkask-tool-invoker`, `hkask-panel-ui`). Fourteen built-ins are registered: thirteen on disk plus external Ardia (`curator` and `ardia` may be unloaded via `kask.mcp.overrides`).
 
 | Crate | Why irreducible |
 | --- | --- |
@@ -103,7 +103,7 @@ Inference routing (`crates/language_model`, `language_model_core`, `language_mod
 | `hkask-mcp-test-support` | Shared dev-only `Parameters<T>` test harness and envelope assertions across MCP server integration tests. |
 | `hkask-forecast`, `hkask-bridge-ontology`, `hkask-lisp` | Forecasting math and posterior calibration, pinned-source ontology ladder, and sandboxed deterministic Lisp evaluator. |
 | `hkask-kata-kanban`, `hkask-experimentation`, `hkask-media`, `hkask-zotero`, `hkask-td-probe` | Extracted domain/persistence engines for boards/tasks/goals, experiment registries, transcript/layer/EDL/OMC media algebra, Zotero Local/Web API v3 + D10 manifest sync, and technical-debt telemetry probing. |
-| `hkask-nostr-core`, `hkask-nostr-signer`, `hkask-git-nostr`, `hkask-kanban-nostr`, `hkask-won`, `hkask-rubric`, `hkask-wallet-core`, `dme-harness` | Key-free Nostr event verification/NIP-19 codecs, editor-only NIP-49 key custody & signing, pure zero-network NIP-34 Git, NIP-100 Kanban, and WoN micro-NIP codecs with privacy/integrity gates, the shared rubric assessment runtime, D110 wallet types/checked arithmetic/rolling spend-cap policy, and Rust direct-model-edit harness (GGUF edit, rank-one runtime LoRA producer, and optional graph-tensor capture). |
+| `hkask-nostr-core`, `hkask-nostr-signer`, `hkask-git-nostr`, `hkask-kanban-nostr`, `hkask-won`, `hkask-rubric`, `hkask-wallet-core` | Key-free Nostr event verification/NIP-19 codecs, editor-only NIP-49 key custody & signing, pure zero-network NIP-34 Git, NIP-100 Kanban, and WoN micro-NIP codecs with privacy/integrity gates, the shared rubric assessment runtime, and D110 wallet types/checked arithmetic/rolling spend-cap policy. |
 | `hkask-mcp` | Child-process lifecycle, MCP dispatch (`McpRuntime::invoke`), and metering (`kask/crates/hkask-mcp/src/runtime.rs`). |
 | `hkask-condenser` | Tool-result ingestion compression only (`kask/crates/kask_bridge/src/condenser_bridge.rs:7-10`); thread compaction planning no longer routes through `BridgeThreadCondenser`. |
 | `kask_bridge` | Single bidirectional adapter seam between Zed host crates and hKask port traits (D8). |
@@ -426,13 +426,13 @@ Everything hKask lives under one top-level dir so "ours" is isolated from "upstr
 
 ```
 zed-kask/
-├── .agents/skills/    # 73 executable SKILL.md specifications
+├── .agents/skills/    # 72 executable SKILL.md specifications
 ├── crates/            # upstream zed + isolated D-seam edits
 ├── extensions/        # upstream
 └── kask/              # ── OURS (additive; upstream never touches here) ──
-    ├── crates/        # 30 top-level entries (27 hkask-* + dme-harness + kask_bridge + wa-read)
+    ├── crates/        # 29 top-level entries (27 hkask-* + kask_bridge + wa-read)
     ├── mcp-servers/   # the 13 on-disk servers (279 tools; curator may be unloaded via override)
-    ├── registry/      # 65 prompt-template directories (255 .j2 templates) under registry/templates/
+    ├── registry/      # 64 prompt-template directories (251 .j2 templates) under registry/templates/
     ├── scripts/       # check-hkask-no-zed-deps.sh + hKask admin/build scripts
     └── docs/          # ← documentation home (see 14.3)
 ```
