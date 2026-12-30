@@ -41,7 +41,7 @@ mds_categories: [domain, composition, trust, lifecycle, curation]
 | Loop register | **21 current records (20 live + L20 retired); 4 historical-only IDs** | [`loop-register.md`](loop-register.md) |
 | Derived ontology registry | **335 derived concepts on `HEAD`** | `kask/crates/hkask-bridge-ontology/src/derived.rs` (335 top-level `DerivedConcept` entries) |
 | D-seam register | **D1–D148 (97 active + 14 removal records + 3 RETIRED marker rows = 114 live rows; 34 retired numbers; 50 banned upstream crates)** | [`DIVERGENCE.md`](../../DIVERGENCE.md); `check-d-seam-audit-ledger.sh`; `check-banned-crates.sh` |
-| `zk-ref-open` alignment | **Sealed run `e433e6fc…` / 311,873 passages (0 post-seal source deltas)** | [`kask/registry/zk-ref-open/bundle.json`](../../kask/registry/zk-ref-open/bundle.json); `accepted_sources` raw-hash census |
+| `zk-ref-open` alignment | **Sealed run `23dcb13d…` / 311,857 passages (0 post-seal source deltas)** | [`kask/registry/zk-ref-open/bundle.json`](../../kask/registry/zk-ref-open/bundle.json); `accepted_sources` raw-hash census |
 
 **Corpus size (measured 2026-12-29):** 73 files total under `find kask/docs -type f | wc -l` — 72 Markdown documents plus the live [`architecture/principle-constraints.yaml`](architecture/principle-constraints.yaml) inventory, under the fewer-than-80 cap (working target 70). Three operator-retained `Proposed` plans remain under `plans/`; active-document folds reduced the tree without deleting open work.
 `principle-constraints.yaml` is a live governance inventory consumed by

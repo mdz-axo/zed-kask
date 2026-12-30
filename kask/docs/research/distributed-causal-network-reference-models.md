@@ -36,7 +36,7 @@ These three models govern **coordination-free convergence** across autonomous re
 
 ## 2. Causal Abstraction and Mechanistic Interpretability (Geiger et al. 2021; Olsson et al. 2022)
 
-Bridges `pearl-causality-2009`, `weight-space-programming-commentary.md`, and `neurosymbolic-master-loop-reference-model.md`.
+Bridges `pearl-causality-2009` and `neurosymbolic-master-loop-reference-model.md`.
 
 - **Causal Abstractions of Neural Networks (Geiger et al., 2021):** Linear probes and activation contrasts are correlational and can decode features the network does not causally use. Under **Interchange Intervention**, an activation vector captured from a source input $s$ at neural site $N$ is patched into the forward pass on a base input $b$. Site $N$ implements a high-level symbolic causal variable $V$ if neural interchange interventions agree with setting $V$ in the symbolic causal model across counterfactual pairs $(b, s)$; the agreement rate is **Interchange Intervention Accuracy (IIA)**. Input–output behavioral minimal pairs test *invariance* (necessary), **not** internal causal abstraction (sufficient).
 - **In-Context Learning and Induction Heads (Olsson et al., 2022):** A two-layer attention circuit (previous-token head + matching/copying head) implements $[A][B] \dots [A] \to [B]$ pattern continuation. Induction/copying circuits are a distinct mechanistic rival when diagnosing repetition loops or large zero-shot vs. few-shot conformance gaps.
