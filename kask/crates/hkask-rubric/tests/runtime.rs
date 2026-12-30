@@ -11,6 +11,7 @@ fn criteria() -> Vec<Criterion> {
             tier: None,
             scale: Scale::Binary,
             evidence_rule: "CI report".into(),
+            verifiability_risks: Vec::new(),
         },
         Criterion {
             id: "d1".into(),
@@ -21,6 +22,7 @@ fn criteria() -> Vec<Criterion> {
             tier: None,
             scale: Scale::Binary,
             evidence_rule: "diff scan".into(),
+            verifiability_risks: Vec::new(),
         },
         Criterion {
             id: "q1".into(),
@@ -31,6 +33,7 @@ fn criteria() -> Vec<Criterion> {
             tier: Some(QualityTier::Mandatory),
             scale: Scale::Binary,
             evidence_rule: "architect review".into(),
+            verifiability_risks: Vec::new(),
         },
         Criterion {
             id: "q2".into(),
@@ -41,6 +44,7 @@ fn criteria() -> Vec<Criterion> {
             tier: Some(QualityTier::Optional),
             scale: Scale::Anchored02,
             evidence_rule: "judge report".into(),
+            verifiability_risks: Vec::new(),
         },
     ]
 }
@@ -67,6 +71,7 @@ fn finding(
         note: format!("{} assessed", criterion.id),
         rating: (criterion.scale == Scale::Anchored02 && verdict != Verdict::Unknown)
             .then_some(2.0),
+        judgment_delta: None,
     }
 }
 
@@ -445,6 +450,7 @@ fn anchored_failure_keeps_partial_credit() {
         tier: Some(QualityTier::Mandatory),
         scale: Scale::Anchored02,
         evidence_rule: "review".into(),
+        verifiability_risks: Vec::new(),
     };
     let mut finding = finding(
         &anchored,
@@ -557,4 +563,156 @@ fn decision_precedence_matches_the_gate_contract() {
         receipt.status,
         DecisionStatus::RequiredConditionNotEstablished
     );
+}
+
+#[test]
+fn verifiability_risks_enforce_uniqueness_and_non_deterministic_judgment() {
+    let mut c = criteria();
+    // Named-human criterion may carry open_world_judgment and confounded_outcome.
+    c[2].verifiability_risks = vec![
+        VerifiabilityRisk::OpenWorldJudgment,
+        VerifiabilityRisk::LongFeedbackLoop,
+    ];
+    assert!(validate_criteria(&c).is_ok());
+
+    // Duplicate risk is rejected.
+    c[2].verifiability_risks
+        .push(VerifiabilityRisk::OpenWorldJudgment);
+    let err = validate_criteria(&c).unwrap_err();
+    assert!(matches!(
+        err,
+        RubricError::InvalidField {
+            field: "criterion.verifiability_risks",
+            ..
+        }
+    ));
+
+    // Deterministic gate cannot carry open_world_judgment or confounded_outcome.
+    let mut det_judgment = criteria();
+    det_judgment[0].verifiability_risks = vec![VerifiabilityRisk::OpenWorldJudgment];
+    let err = validate_criteria(&det_judgment).unwrap_err();
+    assert!(matches!(
+        err,
+        RubricError::InvalidField {
+            field: "criterion.verifiability_risks",
+            ..
+        }
+    ));
+
+    let mut det_confounded = criteria();
+    det_confounded[0].verifiability_risks = vec![VerifiabilityRisk::ConfoundedOutcome];
+    let err = validate_criteria(&det_confounded).unwrap_err();
+    assert!(matches!(
+        err,
+        RubricError::InvalidField {
+            field: "criterion.verifiability_risks",
+            ..
+        }
+    ));
+
+    // Backward-compatible serde: omitted verifiability_risks defaults to empty.
+    let legacy_json = r#"{
+        "id": "g1",
+        "class": "gate",
+        "statement": "tests pass",
+        "authority": "deterministic",
+        "weight": 0,
+        "scale": "binary",
+        "evidence_rule": "CI report"
+    }"#;
+    let parsed: Criterion = serde_json::from_str(legacy_json).expect("legacy criterion parses");
+    assert!(parsed.verifiability_risks.is_empty());
+}
+
+#[test]
+fn judgment_delta_enforces_human_confirmation_and_change_invariants() {
+    let c = criteria();
+    let base_findings = || {
+        vec![
+            finding(&c[0], Verdict::Pass, "ci", ProducedBy::Agent, Some("alice")),
+            finding(&c[1], Verdict::Pass, "ci", ProducedBy::Agent, Some("alice")),
+            finding(
+                &c[2],
+                Verdict::Fail,
+                "alice",
+                ProducedBy::Human,
+                Some("alice"),
+            ),
+            finding(
+                &c[3],
+                Verdict::Pass,
+                "judge-1",
+                ProducedBy::Agent,
+                Some("alice"),
+            ),
+        ]
+    };
+
+    // Valid override delta: human overrode agent's Pass -> Fail.
+    let mut valid = base_findings();
+    valid[2].judgment_delta = Some(JudgmentDelta {
+        prior_verdict: Verdict::Pass,
+        prior_note: "agent thought architecture held".into(),
+        assistance: HumanAssistanceKind::OverrodeVerdict,
+        delta_reason: "introduced hidden circular dependency across crates".into(),
+    });
+    assert!(validate_findings(&c, &valid).is_ok());
+
+    // Unconfirmed finding cannot carry a judgment delta.
+    let mut unconfirmed = valid.clone();
+    unconfirmed[2].confirmed_by = None;
+    let err = validate_findings(&c, &unconfirmed).unwrap_err();
+    assert!(matches!(
+        err,
+        RubricError::InvalidField {
+            field: "finding.judgment_delta",
+            ..
+        }
+    ));
+
+    // Parse-don't-validate: `"none"` is rejected at deserialization rather than runtime.
+    let noop_json =
+        r#"{"prior_verdict":"pass","prior_note":"x","assistance":"none","delta_reason":"y"}"#;
+    assert!(serde_json::from_str::<JudgmentDelta>(noop_json).is_err());
+
+    // Blank delta_reason is rejected.
+    let mut blank_reason = valid.clone();
+    blank_reason[2]
+        .judgment_delta
+        .as_mut()
+        .unwrap()
+        .delta_reason = "   ".into();
+    let err = validate_findings(&c, &blank_reason).unwrap_err();
+    assert!(matches!(
+        err,
+        RubricError::InvalidField {
+            field: "finding.judgment_delta",
+            ..
+        }
+    ));
+
+    // OverrodeVerdict requires prior_verdict != verdict.
+    let mut unchanged = valid.clone();
+    unchanged[2].judgment_delta.as_mut().unwrap().prior_verdict = Verdict::Fail;
+    let err = validate_findings(&c, &unchanged).unwrap_err();
+    assert!(matches!(
+        err,
+        RubricError::InvalidField {
+            field: "finding.judgment_delta",
+            ..
+        }
+    ));
+
+    // Backward-compatible serde: omitted judgment_delta defaults to None.
+    let legacy_json = r#"{
+        "criterion_id": "g1",
+        "verdict": "pass",
+        "authority": "deterministic",
+        "assessor": "ci",
+        "produced_by": "agent",
+        "evidence_refs": ["e1"],
+        "note": "ok"
+    }"#;
+    let parsed: Finding = serde_json::from_str(legacy_json).expect("legacy finding parses");
+    assert!(parsed.judgment_delta.is_none());
 }

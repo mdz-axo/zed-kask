@@ -28,6 +28,9 @@ contract:
 - **Statement:** {{ row.criterion.statement }}
 - **Authority:** {{ row.criterion.authority }}
 - **Evidence rule:** {{ row.criterion.evidence_rule }}
+{% if row.criterion.verifiability_risks | default([]) %}
+- **Verifiability risks:** {{ row.criterion.verifiability_risks | join(", ") }}
+{% endif %}
 - **Assignment:** {{ row.assignment.mode | default("unassigned") }} ({{ row.assignment.assignee | default("unassigned") }})
 - **Prompt:** {{ row.prompt }}
 {% for descriptor in analytic_descriptors | default([]) %}
@@ -53,6 +56,11 @@ contract:
 - **Note:** {{ row.finding.note }}
 {% if row.finding.rating is defined and row.finding.rating is not none %}
 - **Rating:** {{ row.finding.rating }}
+{% endif %}
+{% if row.finding.judgment_delta %}
+- **Judgment delta:** {{ row.finding.judgment_delta.assistance }} (prior: {{ row.finding.judgment_delta.prior_verdict }}) — {{ row.finding.judgment_delta.delta_reason }}
+{% elif worksheet.stage == "human_mediated" %}
+- **Judgment delta (if edited/rejected):** assistance (`clarified_spec` | `redirected_path` | `overrode_verdict` | `rescued_artifact`) + 1-line why: _____________________________________________
 {% endif %}
 {% else %}
 - **Finding:** ______________________________________________

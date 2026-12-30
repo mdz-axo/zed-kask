@@ -112,6 +112,9 @@ legal or contractual acceptance authority is claimed.
 - **Weight:** {{ criterion.weight }}
 - **Scale:** {{ criterion.scale }}
 - **Evidence rule:** {{ criterion.evidence_rule }}
+{% if criterion.verifiability_risks | default([]) %}
+- **Verifiability risks:** {{ criterion.verifiability_risks | join(", ") }}
+{% endif %}
 - **Rationale guidance (pass):** {{ criterion.rationale_guidance.pass | default("") }}
 - **Rationale guidance (fail):** {{ criterion.rationale_guidance.fail | default("") }}
 - **Source refs:** {{ criterion.source_refs | default([]) }}
@@ -145,6 +148,9 @@ legal or contractual acceptance authority is claimed.
 - **Scale rationale:** {{ criterion.scale_rationale | default("") }}
 - **Anchor clarity:** {{ criterion.anchor_clarity | default("") }}
 - **Evidence rule:** {{ criterion.evidence_rule }}
+{% if criterion.verifiability_risks | default([]) %}
+- **Verifiability risks:** {{ criterion.verifiability_risks | join(", ") }}
+{% endif %}
 - **Rationale guidance (pass):** {{ criterion.rationale_guidance.pass | default("") }}
 - **Rationale guidance (fail):** {{ criterion.rationale_guidance.fail | default("") }}
 - **Source refs:** {{ criterion.source_refs | default([]) }}
@@ -312,6 +318,16 @@ standard always wins over the probe.
 {% endif %}
 {% if calibration.evaluation_report %}
 - **Evaluation report:** {{ calibration.evaluation_report }}
+{% endif %}
+{% if calibration.delayed_hook %}
+### Delayed-outcome calibration hook
+- **Horizon (days):** {{ calibration.delayed_hook.horizon_days }}
+- **Discriminating observation:** {{ calibration.delayed_hook.discriminating_observation }}
+- **Confounders:** {{ calibration.delayed_hook.confounders | default([]) }}
+- **Min sample size:** {{ calibration.delayed_hook.min_sample_size | default(5) }}
+{% if calibration.delayed_hook.scenario_project_id %}
+- **Scenario project:** {{ calibration.delayed_hook.scenario_project_id }}
+{% endif %}
 {% endif %}
 {% else %}
 No calibration record supplied. Plan: two independent raters score the

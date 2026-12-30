@@ -43,7 +43,7 @@ impl Worksheet {
                 }
                 ExecutionStage::HumanMediated => (
                     finding,
-                    "Confirm, edit, or reject the proposed finding; record the human confirmation."
+                    "Confirm, edit, or reject the proposed finding; record the human confirmation and, if changed, a 1-line judgment delta (assistance kind + why)."
                         .to_string(),
                 ),
                 ExecutionStage::HumanManaged => (

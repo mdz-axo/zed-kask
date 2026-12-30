@@ -263,6 +263,7 @@ impl CriterionFinding {
             evidence_refs: self.evidence_ids.clone(),
             note: self.note.clone(),
             rating: None,
+            judgment_delta: None,
         }
     }
 }

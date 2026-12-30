@@ -332,6 +332,7 @@ fn rubric_assessment(
             tier: None,
             scale: Scale::Binary,
             evidence_rule: rubric.evidence.clone(),
+            verifiability_risks: Vec::new(),
         })
         .collect();
     let verdict = if rejected {
@@ -355,6 +356,7 @@ fn rubric_assessment(
                 "criterion verified".into()
             },
             rating: None,
+            judgment_delta: None,
         })
         .collect();
     let decision = compute_decision(&criteria, &findings, None);

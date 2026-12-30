@@ -59,6 +59,29 @@ pub fn validate_criteria(criteria: &[Criterion]) -> Result<(), RubricError> {
                 format!("`{}` has a blank evidence rule", criterion.id),
             ));
         }
+        let mut seen_risks = HashSet::new();
+        for &risk in &criterion.verifiability_risks {
+            if !seen_risks.insert(risk) {
+                return Err(RubricError::field(
+                    "criterion.verifiability_risks",
+                    format!("`{}` has duplicate verifiability risk", criterion.id),
+                ));
+            }
+            if criterion.authority == Authority::Deterministic
+                && matches!(
+                    risk,
+                    VerifiabilityRisk::OpenWorldJudgment | VerifiabilityRisk::ConfoundedOutcome
+                )
+            {
+                return Err(RubricError::field(
+                    "criterion.verifiability_risks",
+                    format!(
+                        "`{}` cannot use deterministic authority alone with open_world_judgment or confounded_outcome",
+                        criterion.id
+                    ),
+                ));
+            }
+        }
         match criterion.class {
             CriterionClass::Gate => {
                 if criterion.authority != Authority::Deterministic {
@@ -481,6 +504,37 @@ pub fn validate_findings(criteria: &[Criterion], findings: &[Finding]) -> Result
                 "finding.evidence_refs",
                 format!("`{}` requires evidence", finding.criterion_id),
             ));
+        }
+        if let Some(delta) = &finding.judgment_delta {
+            if !finding.confirmed_by.as_deref().is_some_and(nonblank) {
+                return Err(RubricError::field(
+                    "finding.judgment_delta",
+                    format!(
+                        "`{}` judgment delta requires named-human confirmation",
+                        finding.criterion_id
+                    ),
+                ));
+            }
+            if !nonblank(&delta.delta_reason) {
+                return Err(RubricError::field(
+                    "finding.judgment_delta",
+                    format!(
+                        "`{}` judgment delta requires a nonblank delta_reason",
+                        finding.criterion_id
+                    ),
+                ));
+            }
+            if delta.assistance == HumanAssistanceKind::OverrodeVerdict
+                && delta.prior_verdict == finding.verdict
+            {
+                return Err(RubricError::field(
+                    "finding.judgment_delta",
+                    format!(
+                        "`{}` overrode_verdict delta requires prior_verdict != verdict",
+                        finding.criterion_id
+                    ),
+                ));
+            }
         }
         match criterion.scale {
             Scale::Binary => {

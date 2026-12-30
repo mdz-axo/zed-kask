@@ -65,6 +65,16 @@ pub enum Scale {
     Anchored02,
 }
 
+/// Structural reason a criterion is hard to verify.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum VerifiabilityRisk {
+    LongFeedbackLoop,
+    GeneralizationRisk,
+    OpenWorldJudgment,
+    ConfoundedOutcome,
+}
+
 /// One atomic condition of satisfaction.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Criterion {
@@ -79,6 +89,8 @@ pub struct Criterion {
     #[serde(default)]
     pub scale: Scale,
     pub evidence_rule: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub verifiability_risks: Vec<VerifiabilityRisk>,
 }
 
 /// Graduated execution stage. The stage changes who produces and confirms
@@ -143,6 +155,26 @@ pub enum ProducedBy {
     Human,
 }
 
+/// How a named human intervened during a human-mediated assessment.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum HumanAssistanceKind {
+    ClarifiedSpec,
+    RedirectedPath,
+    OverrodeVerdict,
+    RescuedArtifact,
+}
+
+/// Preserved error signal when a human edits, redirects, or overrides
+/// an agent-proposed finding instead of silently overwriting it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct JudgmentDelta {
+    pub prior_verdict: Verdict,
+    pub prior_note: String,
+    pub assistance: HumanAssistanceKind,
+    pub delta_reason: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Finding {
     pub criterion_id: String,
@@ -157,6 +189,8 @@ pub struct Finding {
     pub note: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rating: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub judgment_delta: Option<JudgmentDelta>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

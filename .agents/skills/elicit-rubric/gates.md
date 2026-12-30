@@ -163,12 +163,17 @@ may rely on it. The pack must carry `domain_profile_ref`.
   (define count-class (lambda (cs target) (if (is_null cs) 0 (+ (if (string= (text (car cs) "class") target) 1 0) (count-class (cdr cs) target)))))
   (define count-quality (lambda (cs tier) (if (is_null cs) 0 (+ (if (and (string= (text (car cs) "class") "quality") (not (string= (text (car cs) "authority") "pinned_ai_judge")) (or (string= tier "") (string= (text (car cs) "tier") tier))) 1 0) (count-quality (cdr cs) tier)))))
   (define sum-quality-weight (lambda (cs) (if (is_null cs) 0 (+ (if (and (string= (text (car cs) "class") "quality") (numberp (field (car cs) "weight"))) (field (car cs) "weight") 0) (sum-quality-weight (cdr cs))))))
+  (define valid-risks (list "long_feedback_loop" "generalization_risk" "open_world_judgment" "confounded_outcome"))
+  (define risks-valid (lambda (rs) (if (is_null rs) true (and (one-of (car rs) valid-risks) (risks-valid (cdr rs))))))
+  (define risks-has-dup (lambda (rs all) (if (is_null rs) false (or (> (count-id (car rs) all) 1) (risks-has-dup (cdr rs) all)))))
+  (define risks-block-det (lambda (rs) (if (is_null rs) false (or (string= (car rs) "open_world_judgment") (string= (car rs) "confounded_outcome") (risks-block-det (cdr rs))))))
   (define criterion-errors
     (lambda (c ids)
       (let ((id (text c "id")) (cl (text c "class")) (st (text c "statement"))
             (au (text c "authority")) (ev (text c "evidence_rule"))
             (w (field c "weight")) (sc (text c "scale"))
-            (anchors (field c "anchors")) (tier (text c "tier")))
+            (anchors (field c "anchors")) (tier (text c "tier"))
+            (vr (field c "verifiability_risks")))
         (flatten
           (list
             (err (not (nonblank id)) "blank_id")
@@ -176,6 +181,10 @@ may rely on it. The pack must carry `domain_profile_ref`.
             (err (not (nonblank st)) (concat id ":blank_statement"))
             (err (not (one-of cl (list "quality" "gate" "disqualifier"))) (concat id ":bad_class"))
             (err (not (nonblank ev)) (concat id ":blank_evidence_rule"))
+            (err (and (not (is_null vr)) (not (listp vr))) (concat id ":bad_verifiability_risk"))
+            (err (and (listp vr) (not (risks-valid vr))) (concat id ":bad_verifiability_risk"))
+            (err (and (listp vr) (risks-valid vr) (risks-has-dup vr vr)) (concat id ":duplicate_verifiability_risk"))
+            (err (and (listp vr) (string= au "deterministic") (risks-block-det vr)) (concat id ":deterministic_cannot_cover_verifiability_risk"))
             (cond
               ((string= cl "quality")
                 (flatten (list
@@ -230,6 +239,9 @@ may rely on it. The pack must carry `domain_profile_ref`.
 {"gate":"RUBRIC-DRAFT-1","case":"advisory-only-invalid","env":{"pack":{"id":"p","version":"1.0.0","scope":"s","author":"a","domain_profile_ref":"consumer_med_interaction@0.1.0","status":"draft"},"criteria":[{"id":"q1","class":"quality","statement":"accurate","authority":"pinned_ai_judge","weight":3,"scale":"binary","anchors":["a"],"tier":"optional","evidence_rule":"citation"}],"decision_rule":{"threshold":null,"human_closure_required":true}},"expected":{"status":"invalid","errors":["acceptance_condition_required"],"criteria_count":1,"gate_count":0,"quality_count":1,"positive_weight_total":3}}
 {"gate":"RUBRIC-DRAFT-1","case":"mandatory-ai-is-invalid","env":{"pack":{"id":"p","version":"1.0.0","scope":"s","author":"a","domain_profile_ref":"consumer_med_interaction@0.1.0","status":"draft"},"criteria":[{"id":"g1","class":"gate","statement":"present","authority":"deterministic","weight":0,"evidence_rule":"text"},{"id":"d1","class":"disqualifier","statement":"unsafe","authority":"named_human","weight":0,"evidence_rule":"quote"},{"id":"q1","class":"quality","statement":"accurate","authority":"pinned_ai_judge","weight":3,"scale":"binary","anchors":["a"],"tier":"mandatory","evidence_rule":"citation"}],"decision_rule":{"threshold":0.75,"human_closure_required":true}},"expected":{"status":"invalid","errors":["q1:mandatory_quality_cannot_be_advisory","threshold_requires_scored_quality"],"criteria_count":3,"gate_count":1,"quality_count":1,"positive_weight_total":3}}
 {"gate":"RUBRIC-DRAFT-1","case":"invalid-pack","env":{"pack":{"id":"p","version":"1.0.0","scope":"s","author":"a","status":"draft"},"criteria":[{"id":"g1","class":"gate","statement":"x","authority":"pinned_ai_judge","weight":0,"evidence_rule":"e"},{"id":"q1","class":"quality","statement":"x","authority":"named_human","weight":0,"scale":"binary","anchors":["a"],"tier":"mandatory","evidence_rule":"e"},{"id":"q1","class":"quality","statement":"y","authority":"named_human","weight":1,"scale":"binary","anchors":["a"],"tier":"mandatory","evidence_rule":"e"}],"decision_rule":{"threshold":1.5,"human_closure_required":false}},"expected":{"status":"invalid","errors":["domain_profile_ref_required","g1:gate_authority_must_be_deterministic","duplicate_id:q1","q1:bad_weight","duplicate_id:q1","bad_threshold","human_closure_required"],"criteria_count":3,"gate_count":1,"quality_count":2,"positive_weight_total":1}}
+{"gate":"RUBRIC-DRAFT-1","case":"verifiability-risks-valid-on-named-human","env":{"pack":{"id":"p","version":"1.0.0","scope":"s","author":"a","domain_profile_ref":"research@0.1.0","status":"draft"},"criteria":[{"id":"q1","class":"quality","statement":"novelty holds","authority":"named_human","weight":2,"scale":"binary","anchors":["a"],"tier":"mandatory","evidence_rule":"review","verifiability_risks":["open_world_judgment","long_feedback_loop"]}],"decision_rule":{"threshold":null,"human_closure_required":true}},"expected":{"status":"valid","errors":[],"criteria_count":1,"gate_count":0,"quality_count":1,"positive_weight_total":2}}
+{"gate":"RUBRIC-DRAFT-1","case":"verifiability-risks-block-deterministic-judgment","env":{"pack":{"id":"p","version":"1.0.0","scope":"s","author":"a","domain_profile_ref":"research@0.1.0","status":"draft"},"criteria":[{"id":"g1","class":"gate","statement":"good judgment","authority":"deterministic","weight":0,"evidence_rule":"script","verifiability_risks":["open_world_judgment"]}],"decision_rule":{"threshold":null,"human_closure_required":true}},"expected":{"status":"invalid","errors":["g1:deterministic_cannot_cover_verifiability_risk"],"criteria_count":1,"gate_count":1,"quality_count":0,"positive_weight_total":0}}
+{"gate":"RUBRIC-DRAFT-1","case":"verifiability-risks-reject-duplicate-and-unknown","env":{"pack":{"id":"p","version":"1.0.0","scope":"s","author":"a","domain_profile_ref":"research@0.1.0","status":"draft"},"criteria":[{"id":"q1","class":"quality","statement":"a","authority":"named_human","weight":1,"scale":"binary","anchors":["a"],"tier":"mandatory","evidence_rule":"e","verifiability_risks":["long_feedback_loop","long_feedback_loop"]},{"id":"q2","class":"quality","statement":"b","authority":"named_human","weight":1,"scale":"binary","anchors":["a"],"tier":"optional","evidence_rule":"e","verifiability_risks":["made_up_risk"]}],"decision_rule":{"threshold":null,"human_closure_required":true}},"expected":{"status":"invalid","errors":["q1:duplicate_verifiability_risk","q2:bad_verifiability_risk"],"criteria_count":2,"gate_count":0,"quality_count":2,"positive_weight_total":2}}
 ```
 
 ### Gate `RUBRIC-COMPOSE-1`
