@@ -229,7 +229,8 @@ mod tests {
                 "brave",
                 "serpapi",
                 "semantic_scholar",
-                "runpod"
+                "runpod",
+                "zotero",
             ]
             .into_iter()
             .collect::<std::collections::HashSet<_>>()

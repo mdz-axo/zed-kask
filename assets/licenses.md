@@ -301,7 +301,7 @@ THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES WITH RE
 ## Overview of licenses:
 
 * Apache License 2.0 (903)
-* MIT License (386)
+* MIT License (387)
 * Unicode License v3 (24)
 * Mozilla Public License 2.0 (19)
 * BSD 3-Clause "New" or "Revised" License (18)
@@ -13668,7 +13668,7 @@ limitations under the License.
 * [tempfile 3.27.0]( https://github.com/Stebalien/tempfile )
 * [tendril 0.5.1]( https://github.com/servo/html5ever )
 * [thread_local 1.1.9]( https://github.com/Amanieu/thread_local-rs )
-* [tiny_http 0.12.0]( https://github.com/tiny-http/tiny-http )
+* [tiny_http 0.12.2]( https://github.com/tiny-http/tiny-http )
 * [tinytemplate 1.2.1]( https://github.com/bheisler/TinyTemplate )
 * [ttf-parser 0.25.1]( https://github.com/harfbuzz/ttf-parser )
 * [tungstenite 0.26.2]( https://github.com/snapview/tungstenite-rs )
@@ -23293,11 +23293,11 @@ SOFTWARE.
 
 ##### Used by:
 
-* [zbus 5.19.0]( https://github.com/z-galaxy/zbus/ )
-* [zbus_macros 5.19.0]( https://github.com/z-galaxy/zbus/ )
+* [zbus 5.19.2]( https://github.com/z-galaxy/zbus/ )
+* [zbus_macros 5.19.2]( https://github.com/z-galaxy/zbus/ )
 * [zbus_names 4.3.5]( https://github.com/z-galaxy/zbus/ )
 * [zbus_xml 5.1.1]( https://github.com/z-galaxy/zbus/ )
-* [zvariant 5.15.1]( https://github.com/z-galaxy/zbus/ )
+* [zvariant 5.15.2]( https://github.com/z-galaxy/zbus/ )
 * [zvariant_derive 5.15.1]( https://github.com/z-galaxy/zbus/ )
 
 Copyright (c) 2024 Zeeshan Ali Khan &amp; zbus contributors
@@ -25380,6 +25380,7 @@ SOFTWARE.
 * [hkask-kata-kanban 0.42.5]( https://crates.io/crates/hkask-kata-kanban )
 * [hkask-keystore 0.42.5]( https://crates.io/crates/hkask-keystore )
 * [hkask-lisp 0.42.5]( https://crates.io/crates/hkask-lisp )
+* [hkask-listen 0.42.5]( https://crates.io/crates/hkask-listen )
 * [hkask-mcp 0.42.5]( https://crates.io/crates/hkask-mcp )
 * [hkask-mcp-server 0.42.5]( https://crates.io/crates/hkask-mcp-server )
 * [hkask-mcp-test-support 0.42.5]( https://crates.io/crates/hkask-mcp-test-support )
@@ -25723,7 +25724,7 @@ SOFTWARE.
 * [zbus-lockstep 0.5.2]( https://github.com/luukvanderduim/zbus-lockstep )
 * [zmij 1.0.23]( https://github.com/dtolnay/zmij )
 * [zmij_ecma 1.0.23]( https://github.com/magic-akari/zmij_ecma )
-* [zvariant_utils 4.2.0]( https://github.com/z-galaxy/zbus/ )
+* [zvariant_utils 4.2.1]( https://github.com/z-galaxy/zbus/ )
 
 Permission is hereby granted, free of charge, to any
 person obtaining a copy of this software and associated
