@@ -95,9 +95,11 @@ Run the profile for the post's `kind`:
 | `nostr_follow_set` | `profiles/nostr-follow-set.md` |
 | `nostr_author` | `profiles/nostr-author.md` |
 | `nostr_wot` | `profiles/nostr-wot.md` (requires explicit operator-selected `observer`; disabled otherwise) |
-| `substack_rss` | `profiles/substack-rss.md` |
+| `substack_rss` | `profiles/substack-rss.md` (D-region via `hkask-listen rss`) |
+| `rss` | `profiles/rss.md` (D-region via `hkask-listen rss`) |
+| `github_follows` | `profiles/github-follows.md` (D-region via `hkask-listen github-follows`) |
+| `huggingface_follows` | `profiles/huggingface-follows.md` (D-region via `hkask-listen huggingface-follows`) |
 | `newsletter_email` | Gated — no profile; requires the mailbox provider/scope decision (t12) |
-| `rss` | Gated — no profile yet; do not dispatch |
 | `web` | Gated — no profile yet; do not dispatch |
 | `offline_chat` | `profiles/offline-chat.md` (authorized offline copy; explicit operator selection only) |
 

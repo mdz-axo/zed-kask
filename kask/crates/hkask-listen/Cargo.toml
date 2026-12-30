@@ -1,0 +1,30 @@
+[package]
+name = "hkask-listen"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Thin deterministic transport layer for the listening skill: SSRF-safe HTTPS fetch, quick-xml RSS/Atom parsing, and keychain-backed GitHub/HuggingFace JSON projection. Filtering policy lives in adaptive Lisp forms."
+
+[lib]
+path = "src/hkask_listen.rs"
+
+[[bin]]
+name = "hkask-listen"
+path = "src/bin/hkask_listen.rs"
+
+[dependencies]
+chrono.workspace = true
+clap = { workspace = true, features = ["derive"] }
+hkask-keystore.workspace = true
+hkask-types.workspace = true
+quick-xml.workspace = true
+reqwest.workspace = true
+serde = { workspace = true, features = ["derive"] }
+serde_json.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+url.workspace = true
+zeroize.workspace = true
+
+[lints]
+workspace = true

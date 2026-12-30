@@ -12,10 +12,21 @@ replay, or unofficial API is used.
    publication's standard feed locations in order: `<publication_url>/feed`,
    then `<publication_url>/rss/`. Record each attempted URL, HTTP status,
    final URL after redirects, and result. Stop at the first valid feed.
-2. Fetch the feed with `curl -sS -L --max-time 30` (or `web_extract` when the
-   terminal has no network). Require HTTP 200 and an XML body containing
-   `<rss` or `<feed` and a channel/feed title. Record the final URL, byte
-   count, SHA-256 of the raw feed, feed title, item count, and retrieval time.
+2. Fetch and parse the feed deterministically via `hkask-listen rss`
+   (SSRF-checked public `https://`, `quick-xml` parser, SHA-256 `content_hash`,
+   `ETag`/`Last-Modified` conditional cache, paywall/truncation labeling):
+   ```bash
+   cargo run -q -p hkask-listen -- rss \
+     --post-id "<post-id>" \
+     --kind substack_rss \
+     --feed-url "<feed_url>" \
+     --window-hours <window_hours> \
+     --output "$RUN_DIR/evidence-<post-id>.jsonl" \
+     --cache-file "$DATA_DIR/mcp/listening/cache-<post-id>.json"
+   ```
+   (Fallback when `hkask-listen` is unavailable: `curl -sS -L --max-time 30` or
+   `web_extract`, requiring HTTP 200 and `<rss`/`<feed` XML.) Record the final
+   URL, raw-feed SHA-256, feed title, item count, and retrieval time.
 3. A feed that fails discovery/test is a post error: keep the post disabled
    for rotation, record the failure in runtime state, and report it. Never
    substitute a scraped HTML page for the feed.

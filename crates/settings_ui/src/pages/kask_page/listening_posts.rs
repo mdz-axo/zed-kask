@@ -19,8 +19,10 @@ const KIND_LABELS: &[&str] = &[
     "RSS",
     "Web",
     "Offline chat",
+    "GitHub follows",
+    "HuggingFace follows",
 ];
-const KIND_VALUES: [KaskListeningPostKind; 8] = [
+const KIND_VALUES: [KaskListeningPostKind; 10] = [
     KaskListeningPostKind::NostrFollowSet,
     KaskListeningPostKind::NostrAuthor,
     KaskListeningPostKind::NostrWot,
@@ -29,6 +31,8 @@ const KIND_VALUES: [KaskListeningPostKind; 8] = [
     KaskListeningPostKind::Rss,
     KaskListeningPostKind::Web,
     KaskListeningPostKind::OfflineChat,
+    KaskListeningPostKind::GithubFollows,
+    KaskListeningPostKind::HuggingfaceFollows,
 ];
 const TRUST_LABELS: &[&str] = &["Discovery", "Evidence", "Authoritative"];
 const TRUST_VALUES: [KaskListeningTrustLevel; 3] = [
@@ -332,6 +336,29 @@ fn config_rows(post: &KaskListeningPostContent) -> Vec<AnyElement> {
                     move |value, cx| {
                         update_post(cx, id.clone(), move |post| {
                             post.config.profile = Some(value)
+                        });
+                    }
+                },
+            ));
+        }
+        KaskListeningPostKind::GithubFollows | KaskListeningPostKind::HuggingfaceFollows => {
+            let placeholder = if post.kind == KaskListeningPostKind::GithubFollows {
+                "github-handle (or blank for gh auth)"
+            } else {
+                "huggingface-handle (or blank for whoami)"
+            };
+            rows.push(text_row(
+                format!("listening-post-{id}-population"),
+                "Account handle",
+                post.config.population.clone().unwrap_or_default(),
+                placeholder,
+                {
+                    let id = id.clone();
+                    move |value, cx| {
+                        update_post(cx, id.clone(), move |post| {
+                            let trimmed = value.trim();
+                            post.config.population =
+                                (!trimmed.is_empty()).then(|| trimmed.to_string());
                         });
                     }
                 },

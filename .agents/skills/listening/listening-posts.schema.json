@@ -25,7 +25,9 @@
             "newsletter_email",
             "rss",
             "web",
-            "offline_chat"
+            "offline_chat",
+            "github_follows",
+            "huggingface_follows"
           ]
         },
         "domain": {"type": "string", "minLength": 1},

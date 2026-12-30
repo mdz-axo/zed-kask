@@ -1897,6 +1897,8 @@ pub enum KaskListeningPostKind {
     Rss,
     Web,
     OfflineChat,
+    GithubFollows,
+    HuggingfaceFollows,
 }
 
 /// Scoped trust decision for a listening post.

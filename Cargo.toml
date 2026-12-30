@@ -250,6 +250,7 @@ members = [
     "kask/crates/wa-read",
     "kask/crates/hkask-td-probe",
     "kask/crates/hkask-zotero",
+    "kask/crates/hkask-listen",
 
     "crates/hkask-tool-invoker",
     "crates/hkask-viz-core",

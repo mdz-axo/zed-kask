@@ -79,6 +79,11 @@ NIP-51 follow-set list id), `relays` (optional), `window_hours` (default 24),
      textual evidence.
    Mark each followed pubkey `active`, `active (code-only)`, `inactive`, or
    `unresolved`. Report counts by kind.
+   - *Optional deterministic D-region pre-filter:* project collected events to
+     `{events: [{id, author, kind, created_at, content, title}], quota_per_author}`
+     and run `lisp_eval` with `form_path: ~/.agents/skills/listening/filters/nostr.lisp`
+     (or a `/tmp/*.lisp` scratch copy) to strip `30443`/reactions/deletions/chatter
+     before P-region synthesis.
 6. Synthesize `report.md` using **author-normalized analytical weighting**
    rather than social frequency or social proof:
    - **Equal author budget:** cap each followed pubkey at
