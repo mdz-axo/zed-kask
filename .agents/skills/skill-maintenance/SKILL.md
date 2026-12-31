@@ -229,10 +229,8 @@ Fagan, "Design and code inspections to reduce errors in program development," IB
      ```
 3. Include specific evidence for any fail results (file path, line number).
 4. Provide actionable fix suggestions for any failures.
-5. Read `gemba-walk`'s **Skill-change evidence contract** section (load via `skill`; do not start a walk); use its evidence
-   classes and statuses for validation observations, not a blanket pass.
-   For material-change proposals, carry all three forms through the
-   Proposal card handoff below; do not infer deployment or acceptance.
+5. Keep check statuses honest (`pass`, `fail`, `unknown`, `blocked`, `not_run`);
+   do not coerce missing checks to `pass` or infer deployment or human acceptance.
 6. Compute `overall` with `lisp_eval` gate **`SM-status`**, after SM-2.
    Project `evaluated_checks` and `statuses` from the same
    `validation_results` array with `jq` (`map(.check)` and `map(.status)`);
@@ -293,11 +291,9 @@ attachments, the returned card ID, and blocked-filing behavior. Keep that card
 ID as the proposal reference and as `algedonic_reference` when a later
 `selection_record` carries the operator's verdict. This skill's card content is
 the target, full diff, predeclared tasks, measured outcomes (or
-`unverified`), verification criteria and open falsifiers, with the three
-shared forms in `gemba-walk`'s **Skill-change evidence contract** section (load via `skill`; do not start a walk). Read that
-contract for evidence classes, read/write identity and stable-tree/cleanup
-receipts; attach them to this same card, not a second queue. Each follow-up
-stage produces or rechecks its own evidence. A design-only instruction
+`unverified`), verification criteria and open falsifiers — concise and
+functional, stating what changes for the operator and what was checked vs.
+not checked. A design-only instruction
 repair may be proposed with efficacy explicitly unmeasured; this does not
 select a candidate or bypass the experimentation path for comparisons. An explicit operator
 direction may re-target the filing (for example, a program's gate reports

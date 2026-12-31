@@ -307,14 +307,10 @@ Generate the skill artifacts:
    under the effective `{artifacts_dir}/skills/<name>/{date}-{run}/` with
    `manifest.json`, temporary-state cleanup and deliberately retained items.
    Point to `kask/docs/architecture/standardized-artifact-storage.md` rather
-   than copying its layout. Separately, for this authoring run, read
-   `gemba-walk`'s **Skill-change evidence contract** section (load via `skill`; do not start a walk)
-   and carry its evidence ladder, read/write identity matrix, and
-   stable-tree/cleanup receipts in the existing report/manifest. Phase 4
-   produces its own observations; Phase 5's `done` is worker convergence,
-   not deployment, human acceptance or efficacy. Record unrun classes
-   distinctly; identity non-applicability needs a reason. Do not scaffold
-   this platform-specific contract into unrelated domain skills.
+   than copying its layout. Keep Phase 4's structural checks, deployment,
+   and human acceptance distinct: record what was actually checked vs. not
+   run (`not_run` is never `pass`), and Phase 5's `done` is worker
+   convergence, not human acceptance or efficacy.
 4. **Pre-check before handing over:** verify naming rules and Registry Templates row parity in `lisp_eval` gate **`CS-1`**:
    - form:
      ```lisp

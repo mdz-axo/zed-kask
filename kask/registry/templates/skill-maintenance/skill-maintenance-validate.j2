@@ -40,13 +40,10 @@ and the manifest-era E-checks are abolished.
    their IDs against the actual S1–S15/T1–T5 list (counts alone miss
    duplicates). If `lisp_eval` is unavailable, report that check as
    unverified; never interpret a template's claimed verdict as a tool run.
-3. For each check, record its ID, status and evidence using
-   `gemba-walk`'s **Skill-change evidence contract** section (load via `skill`; do not start a walk). Read that shared contract;
-   keep source, deployment, deterministic, live-probe and human rows separate.
-   Every fail cites file:line; unknown, blocked and not_run are not failures
-   or passes. A follow-up stage rechecks evidence rather than inheriting pass.
-4. For each fail, provide an actionable fix suggestion. Material proposals
-   carry all three shared forms through the existing Proposal card handoff.
+3. For each check, record its ID, status (`pass`, `fail`, `unknown`, `blocked`,
+   or `not_run`), and concise evidence. Every fail cites file:line; unknown,
+   blocked and not_run are not failures or passes.
+4. For each fail, provide an actionable fix suggestion.
 5. Compute overall with the SKILL.md's `SM-status` Lisp gate after `SM-2`,
    using check IDs and statuses projected from the same validation rows.
    Copy its tool-produced result; do not model-type an aggregate verdict.
