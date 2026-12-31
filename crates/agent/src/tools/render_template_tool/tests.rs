@@ -2126,6 +2126,28 @@ fn expectation_inquiry_requires_active_user_goal() {
         serde_json::json!("Investigate meaningful surprises"),
     );
     validate_contract_inputs(&template, &context).expect("goal-carrying inquiry admits");
+
+    let rendered = render_template_for_test(
+        "gradient-hunter/expectation-inquiry",
+        serde_json::json!({
+            "active_goal": "Investigate meaningful surprises",
+            "operator_feedback": null,
+            "expectation": {"statement": "expected"},
+            "observation": {"statement": "observed"},
+            "probe_results": []
+        }),
+    )
+    .expect("expectation-inquiry renders");
+    for field in [
+        "prior_recall|static_retrieval|episode_observation",
+        "memory_insert_required|not_needed",
+        "persistence_reason",
+    ] {
+        assert!(
+            rendered.contains(field),
+            "expectation-inquiry missing {field}"
+        );
+    }
 }
 
 #[test]
@@ -2960,6 +2982,7 @@ fn eureka_recombination_provenance_does_not_duplicate_diversity_rules() {
     assert!(rendered.contains("downstream"));
     assert!(rendered.contains("What Changed?"));
     assert!(rendered.contains("problem-first vs. solution-first"));
+    assert!(rendered.contains("rival hypotheses or blocking assumptions"));
     assert!(!rendered.contains("unlikely candidate"));
     assert!(!rendered.contains("obvious explanation"));
 }

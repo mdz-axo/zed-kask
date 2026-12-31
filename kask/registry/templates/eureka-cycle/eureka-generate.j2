@@ -67,8 +67,9 @@ Each candidate is an object with exactly these fields:
 - `hypothesis` — the falsifiable claim or answerable question, one sentence.
 - `citations` — array of prior-artifact references (ids with a phrase of what
   they established).
-- `expected_value_sketch` — one sentence on why this candidate beats the null
-  of doing nothing.
+- `expected_value_sketch` — 1–2 concise sentences stating why this candidate
+  beats the null of doing nothing and which rival hypotheses or blocking assumptions
+  it discriminates.
 - `budget_ask` — an object `{unit, amount}`: `unit` is `max_runs` (experiments)
   or `call_cap` (research runs), `amount` a non-negative integer. Never a bare
   string, never unnumbered.

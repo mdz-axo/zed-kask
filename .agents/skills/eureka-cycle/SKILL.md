@@ -131,8 +131,9 @@ itself; it routes to the owners and carries the cycle's memory.
    `shape_pass` is only a shape result. Uncited candidates are dropped. When
    `prior_context` carries fossils, check whether any blocking assumption has
    changed since rejection ("What Changed?"); distinguish problem-first
-   candidates from solution-first ones in `expected_value_sketch` so the PI
-   funding gate can judge demand. Framing,
+   candidates from solution-first ones in `expected_value_sketch` and name which
+   rival hypotheses or blocking assumptions each candidate discriminates so the
+   PI funding gate can weigh discriminating power alongside demand and cost. Framing,
    design, execution and audit remain with their downstream owners (router-not-owner).
 
    `eureka-cycle/eureka-generate`:

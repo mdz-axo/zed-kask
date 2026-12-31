@@ -75,7 +75,14 @@ must not suggest a new investigation. Otherwise, on subsequent passes, use
 actual probe_results to mark each explanation retained/eliminated/undetermined,
 with cited evidence; preserve the original
 prediction. State a revised conditional expectation, or explicitly keep the
-unknown. An independent subsequent case is needed before claiming that the
+unknown (when `expectation_status` is `unresolved` and no belief revision
+occurred, set `update` to `null`). For any non-null `update`, classify
+`attribution` in the closed set
+`prior_recall|static_retrieval|episode_observation` (never credit pretrained
+priors or static retrieval as within-episode learning), set `persistence` to
+`memory_insert_required` only when an `episode_observation` update must survive
+context compaction, else `not_needed`, and supply a non-blank
+`persistence_reason` whenever `persistence` is `not_needed` (`null` otherwise). An independent subsequent case is needed before claiming that the
 revision improves predictions. Persistent irreducible noise is a stop, not a
 permanent curiosity reward. At most two probes per question; do not widen
 permissions to finish.
@@ -87,5 +94,5 @@ Output JSON with exactly:
   "expectation_status": "contradicted|vague|measurement_problem|reconciled|unresolved",
   "competing_explanations": [{"explanation": "...", "predicted_probe_result": "...", "verdict": "untested|retained|eliminated|undetermined", "evidence": "..."}],
   "next_probe": {"tool": "...", "target": "...", "discriminating_outcomes": "..."} or null,
-  "update": {"revised_expectation": "...", "basis": "...", "independent_check": "measured|pending", "remaining_unknown": "..."} or null
+  "update": {"revised_expectation": "...", "basis": "...", "attribution": "prior_recall|static_retrieval|episode_observation", "persistence": "memory_insert_required|not_needed", "persistence_reason": "...|null", "independent_check": "measured|pending", "remaining_unknown": "..."} or null
 }
