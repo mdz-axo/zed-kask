@@ -172,6 +172,32 @@ pub fn parse_feed_xml(
                     &mut cur_description,
                 );
             }
+            Ok(Event::GeneralRef(e)) => {
+                let resolved = match e.as_ref() {
+                    "lt" => Some("<".to_string()),
+                    "gt" => Some(">".to_string()),
+                    "amp" => Some("&".to_string()),
+                    "quot" => Some("\"".to_string()),
+                    "apos" => Some("'".to_string()),
+                    "nbsp" => Some(" ".to_string()),
+                    _ => e.resolve_char_ref().ok().flatten().map(|ch| ch.to_string()),
+                };
+                if let Some(text) = resolved {
+                    push_text(
+                        &active_tag,
+                        in_author,
+                        &text,
+                        &mut feed_title,
+                        &mut cur_title,
+                        &mut cur_link,
+                        &mut cur_guid,
+                        &mut cur_date,
+                        &mut cur_author,
+                        &mut cur_content,
+                        &mut cur_description,
+                    );
+                }
+            }
             Ok(Event::End(ref e)) => {
                 let name = e.name().as_ref().to_ascii_lowercase();
                 if name == "item" || name == "entry" {
@@ -488,6 +514,10 @@ mod tests {
         assert_eq!(
             parsed.items[0].evidence.url.as_deref(),
             Some("https://github.com/org/repo/releases/tag/v1.2.0")
+        );
+        assert_eq!(
+            parsed.items[0].evidence.text_excerpt.as_deref(),
+            Some("Release v1.2.0 — Shipped deterministic RSS.")
         );
     }
 }
