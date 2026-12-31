@@ -13,7 +13,9 @@ use serde_json::{Value, json};
 use tokio::process::Command;
 use zeroize::Zeroizing;
 
-use hkask_listen::{FeedCacheEntry, FetchOutcome, fetch_public_https, parse_feed_xml};
+use hkask_listen::{
+    FeedCacheEntry, FetchOutcome, fetch_public_https, parse_feed_xml, update_post_state,
+};
 
 #[derive(Parser)]
 #[command(
@@ -41,18 +43,30 @@ enum Commands {
         output: PathBuf,
         #[arg(long)]
         cache_file: Option<PathBuf>,
+        #[arg(long)]
+        state_path: Option<PathBuf>,
+        #[arg(long)]
+        session_id: Option<String>,
     },
     /// Project GitHub follows `received_events` (via authenticated `gh` CLI) to compact JSON for `filters/github.lisp`.
     GithubRaw {
+        #[arg(long, default_value = "github-follows")]
+        post_id: String,
         #[arg(long)]
         handle: Option<String>,
         #[arg(long, default_value_t = 48)]
         window_hours: i64,
         #[arg(long)]
         output: PathBuf,
+        #[arg(long)]
+        state_path: Option<PathBuf>,
+        #[arg(long)]
+        session_id: Option<String>,
     },
     /// Project HuggingFace follows models+datasets (via OS keychain `hf_token`) to compact JSON for `filters/huggingface.lisp`.
     HuggingfaceRaw {
+        #[arg(long, default_value = "huggingface-follows")]
+        post_id: String,
         #[arg(long)]
         handle: Option<String>,
         #[arg(long, default_value = "kask://credentials/hf_token")]
@@ -61,6 +75,10 @@ enum Commands {
         window_hours: i64,
         #[arg(long)]
         output: PathBuf,
+        #[arg(long)]
+        state_path: Option<PathBuf>,
+        #[arg(long)]
+        session_id: Option<String>,
     },
 }
 
@@ -97,6 +115,8 @@ async fn run() -> Result<(), String> {
             window_hours,
             output,
             cache_file,
+            state_path,
+            session_id,
         } => {
             let cache = cache_file
                 .as_ref()
@@ -109,6 +129,18 @@ async fn run() -> Result<(), String> {
                 FetchOutcome::NotModified { final_url } => {
                     write_parent(&output)?;
                     fs::write(&output, "").map_err(|e| e.to_string())?;
+                    if let Some(sp) = state_path {
+                        let sid = session_id
+                            .unwrap_or_else(|| now.format("%Y-%m-%dT%H%M%SZ").to_string());
+                        update_post_state(
+                            &sp,
+                            &post_id,
+                            &sid,
+                            json!({"final_url": final_url, "not_modified": true}),
+                            None,
+                        )
+                        .map_err(|e| e.to_string())?;
+                    }
                     println!(
                         "{}",
                         json!({"status": "not_modified", "post_id": post_id, "final_url": final_url, "items": 0})
@@ -148,6 +180,18 @@ async fn run() -> Result<(), String> {
                         )
                         .map_err(|e| e.to_string())?;
                     }
+                    if let Some(sp) = state_path {
+                        let sid = session_id
+                            .unwrap_or_else(|| now.format("%Y-%m-%dT%H%M%SZ").to_string());
+                        update_post_state(
+                            &sp,
+                            &post_id,
+                            &sid,
+                            json!({"final_url": final_url, "raw_sha256": sha256}),
+                            None,
+                        )
+                        .map_err(|e| e.to_string())?;
+                    }
                     println!(
                         "{}",
                         json!({
@@ -165,9 +209,12 @@ async fn run() -> Result<(), String> {
             }
         }
         Commands::GithubRaw {
+            post_id,
             handle,
             window_hours,
             output,
+            state_path,
+            session_id,
         } => {
             let login = match handle.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
                 Some(h) => h.to_string(),
@@ -236,16 +283,30 @@ async fn run() -> Result<(), String> {
                 serde_json::to_string(&env).map_err(|e| e.to_string())?,
             )
             .map_err(|e| e.to_string())?;
+            if let Some(sp) = state_path {
+                let sid = session_id.unwrap_or_else(|| now.format("%Y-%m-%dT%H%M%SZ").to_string());
+                update_post_state(
+                    &sp,
+                    &post_id,
+                    &sid,
+                    json!({"handle": login, "until": now.timestamp()}),
+                    None,
+                )
+                .map_err(|e| e.to_string())?;
+            }
             println!(
                 "{}",
                 json!({"status": "ok", "handle": login, "projected_events": projected.len(), "output": output})
             );
         }
         Commands::HuggingfaceRaw {
+            post_id,
             handle,
             credential_ref,
             window_hours,
             output,
+            state_path,
+            session_id,
         } => {
             let raw = Keychain
                 .retrieve_by_url_async(&credential_ref)
@@ -352,6 +413,18 @@ async fn run() -> Result<(), String> {
                 serde_json::to_string(&env).map_err(|e| e.to_string())?,
             )
             .map_err(|e| e.to_string())?;
+            if let Some(sp) = state_path {
+                let sid = session_id.unwrap_or_else(|| now.format("%Y-%m-%dT%H%M%SZ").to_string());
+                let err_note = (!gaps.is_empty()).then(|| gaps.join("; "));
+                update_post_state(
+                    &sp,
+                    &post_id,
+                    &sid,
+                    json!({"handle": user, "until": now.timestamp()}),
+                    err_note.as_deref(),
+                )
+                .map_err(|e| e.to_string())?;
+            }
             println!(
                 "{}",
                 json!({"status": status, "handle": user, "projected_records": records.len(), "gaps": gaps.len(), "output": output})

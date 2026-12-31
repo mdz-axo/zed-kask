@@ -134,9 +134,18 @@ pub(crate) struct SendToSteer {
 
 impl EventEmitter<SendToSteer> for NostrViewer {}
 
+/// Emitted when the user clicks `Edit .lisp` in the Listening tab (Slice D).
+#[derive(Debug, Clone)]
+pub struct OpenFilterFile {
+    pub relative_path: String,
+}
+
+impl EventEmitter<OpenFilterFile> for NostrViewer {}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ViewerTab {
     Timeline,
+    Listening,
     Notifications,
     Conversation,
     Relay,
@@ -305,6 +314,8 @@ pub struct NostrViewer {
     auto_zap_tracker: AutoZapTracker,
     /// Editor-only NIP-17 encrypted DMs view (SQLCipher-backed, never in Steer/MCP).
     dm_view: Option<Entity<NostrDmView>>,
+    /// Unified Listening Streams view state (Nostr + RSS + GitHub + HuggingFace).
+    pub(crate) listening: crate::nostr_listening_view::ListeningViewState,
 }
 
 // ── Reading tool results ────────────────────────────────────────────
@@ -631,6 +642,7 @@ impl NostrViewer {
             _auto_refresh_task: None,
             auto_zap_tracker: AutoZapTracker::new(),
             dm_view: None,
+            listening: crate::nostr_listening_view::ListeningViewState::default(),
         }
     }
 
@@ -695,6 +707,9 @@ impl NostrViewer {
                 self.mark_alerts_read();
             }
         }
+        if tab == ViewerTab::Listening && self.listening.session.is_none() {
+            self.load_listening_session(cx);
+        }
         cx.notify();
     }
 
@@ -748,6 +763,7 @@ impl NostrViewer {
                 relay_view.update(cx, |view, cx| view.load_relay(cx));
             }
             ViewerTab::Notifications => self.load_notifications(cx),
+            ViewerTab::Listening => self.load_listening_session(cx),
             ViewerTab::Messages => {
                 let dm = self.ensure_dm_view(cx);
                 dm.update(cx, |view, cx| view.sync_dms(cx));
@@ -1640,7 +1656,7 @@ impl NostrViewer {
             ViewerTab::Timeline => &self.active_timeline_feed()?.rows,
             ViewerTab::Notifications => &self.notifications_feed.as_ref()?.rows,
             ViewerTab::Conversation => &self.conversation.as_ref()?.rows,
-            ViewerTab::Relay | ViewerTab::Messages => return None,
+            ViewerTab::Listening | ViewerTab::Relay | ViewerTab::Messages => return None,
         };
         rows.iter().find(|row| &row.event.id == id)
     }
@@ -2378,7 +2394,7 @@ impl NostrViewer {
                 .as_ref()
                 .map(|f| f.rows.as_slice())?,
             ViewerTab::Conversation => self.conversation.as_ref().map(|c| c.rows.as_slice())?,
-            ViewerTab::Relay | ViewerTab::Messages => return None,
+            ViewerTab::Listening | ViewerTab::Relay | ViewerTab::Messages => return None,
         };
         rows.iter()
             .find(|r| r.event.id == id)
@@ -2401,7 +2417,7 @@ impl NostrViewer {
                 .as_ref()
                 .map(|c| c.rows.iter().map(|r| r.event.id.clone()).collect())
                 .unwrap_or_default(),
-            ViewerTab::Relay | ViewerTab::Messages => return,
+            ViewerTab::Listening | ViewerTab::Relay | ViewerTab::Messages => return,
         };
         if rows.is_empty() {
             return;
@@ -2448,6 +2464,7 @@ impl Render for NostrViewer {
 
         let body = match self.tab {
             ViewerTab::Timeline => self.render_timeline(window, cx),
+            ViewerTab::Listening => self.render_listening(cx),
             ViewerTab::Notifications => self.render_notifications(window, cx),
             ViewerTab::Conversation => self.render_conversation(window, cx),
             ViewerTab::Relay => self.render_relay(cx),
@@ -2539,6 +2556,7 @@ impl Render for NostrViewer {
                         cx,
                     ))
                     .child(self.tab_button(ViewerTab::Conversation, "Thread".into(), cx))
+                    .child(self.tab_button(ViewerTab::Listening, "Listening".into(), cx))
                     .child(self.tab_button(ViewerTab::Relay, "Relay".into(), cx))
                     .child(self.tab_button(ViewerTab::Messages, "DMs".into(), cx))
                     .child(
@@ -2588,6 +2606,9 @@ impl Render for NostrViewer {
                                 ui::IconButton::new("nostr-viewer-refresh", ui::IconName::RotateCw)
                                     .icon_size(ui::IconSize::Small)
                                 .tooltip(ui::Tooltip::text(match self.tab {
+                                    ViewerTab::Listening => {
+                                        "Reload the latest listening session archive (Nostr, RSS, GitHub, HuggingFace)."
+                                    }
                                     ViewerTab::Notifications => {
                                         "Reload notifications from the local relay and seed relays."
                                     }

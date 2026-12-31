@@ -24,6 +24,7 @@ pub(crate) mod nostr_composer;
 pub(crate) mod nostr_composer_view;
 pub(crate) mod nostr_dm_view;
 pub(crate) mod nostr_event_model;
+pub(crate) mod nostr_listening_view;
 pub(crate) mod nostr_relay_view;
 pub(crate) mod nostr_zap_view;
 mod reader;
@@ -104,6 +105,8 @@ pub struct NostrPanel {
     thread_observation: Option<gpui::Subscription>,
     /// Subscription forwarding `SendToSteer` events from `NostrViewer`.
     _viewer_steer_subscription: gpui::Subscription,
+    /// Subscription opening adaptive `.lisp` filter forms from the Listening tab.
+    _viewer_filter_subscription: gpui::Subscription,
     /// Resumes a database thread in this panel's Steer surface.
     thread_picker: Entity<hkask_steer::ThreadPicker>,
     /// The steer pane's share of the panel height. In-memory only.
@@ -132,6 +135,34 @@ impl NostrPanel {
                     cx.notify();
                 },
             );
+            let viewer_filter_subscription = cx.subscribe_in(
+                &viewer,
+                _window,
+                |this, _viewer, event: &nostr_viewer::OpenFilterFile, window, cx| {
+                    let rel = event.relative_path.clone();
+                    let _ = this.workspace_handle.update(cx, |workspace, cx| {
+                        let abs = workspace
+                            .project()
+                            .read(cx)
+                            .worktrees(cx)
+                            .next()
+                            .map(|wt| wt.read(cx).abs_path().join(&rel));
+                        if let Some(path) = abs {
+                            workspace
+                                .open_abs_path(
+                                    path,
+                                    workspace::OpenOptions {
+                                        visible: Some(workspace::OpenVisible::All),
+                                        ..Default::default()
+                                    },
+                                    window,
+                                    cx,
+                                )
+                                .detach_and_log_err(cx);
+                        }
+                    });
+                },
+            );
             Self {
                 focus_handle: cx.focus_handle(),
                 steer: hkask_steer::SteerSurface::new(),
@@ -141,6 +172,7 @@ impl NostrPanel {
                 viewer,
                 thread_observation: None,
                 _viewer_steer_subscription: viewer_steer_subscription,
+                _viewer_filter_subscription: viewer_filter_subscription,
                 thread_picker,
                 split: hkask_steer::VerticalSplitState::default(),
             }

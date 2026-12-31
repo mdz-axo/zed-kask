@@ -10,7 +10,11 @@
 pub mod error;
 pub mod rss;
 pub mod ssrf;
+pub mod store;
 
 pub use error::ListenError;
 pub use rss::{AccessLabel, EvidenceItem, ParsedFeed, ParsedFeedItem, parse_feed_xml};
 pub use ssrf::{FeedCacheEntry, FetchOutcome, fetch_public_https, validate_public_https_url};
+pub use store::{
+    LoadedListeningSession, load_latest_listening_items, stage_item_for_corpus, update_post_state,
+};

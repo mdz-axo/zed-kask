@@ -365,8 +365,8 @@ install_rust() {
 # only the zed binary's profile differs between build types.
 build_mcp_servers() {
     local jobs="$1"
-    log "Building MCP servers on the release-mcp profile..."
-    local server_args=()
+    log "Building MCP servers and hkask-listen on the release-mcp profile..."
+    local server_args=(--package hkask-listen)
     for server in "${MCP_SERVERS[@]}"; do
         server_args+=(--package "$server")
     done
@@ -589,6 +589,9 @@ install_binaries() {
         else
             publish_binaries "$zed_profile_dir" "$mcp_profile_dir" "$strip_binaries"
         fi
+    if [ -x "$mcp_profile_dir/hkask-listen" ]; then
+        cp -f "$mcp_profile_dir/hkask-listen" "$BIN_DIR/hkask-listen.tmp" && mv -f "$BIN_DIR/hkask-listen.tmp" "$BIN_DIR/hkask-listen"
+    fi
 
     # Stamp build provenance beside the installed binaries so live debugging
     # can tell which commit, upstream base, and profile produced $BIN_DIR.

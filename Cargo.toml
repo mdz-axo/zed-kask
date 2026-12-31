@@ -706,6 +706,7 @@ serde_yaml_ng = "0.10"
 sha2 = "0.10"
 blake3 = "1"
 hkask-types = { path = "kask/crates/hkask-types" }
+hkask-listen = { path = "kask/crates/hkask-listen" }
 hkask-keystore = { path = "kask/crates/hkask-keystore" }
 hkask-forecast = { path = "kask/crates/hkask-forecast" }
 hkask-templates = { path = "kask/crates/hkask-templates" }

@@ -30,6 +30,7 @@ image.workspace = true
 # neither server: the relay brings an LMDB store and an HTTP listener, the
 # client a relay client, and neither belongs in the editor process.
 hkask-types.workspace = true
+hkask-listen.workspace = true
 hkask-ipc-wire.workspace = true
 hkask-git-nostr.workspace = true
 hkask-kanban-nostr.workspace = true

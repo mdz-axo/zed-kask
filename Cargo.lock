@@ -11703,6 +11703,7 @@ dependencies = [
  "hkask-git-nostr",
  "hkask-ipc-wire",
  "hkask-kanban-nostr",
+ "hkask-listen",
  "hkask-media-widget",
  "hkask-nostr-core",
  "hkask-nostr-signer",
