@@ -17,26 +17,29 @@ skills belongs to `create-skill`; finding coverage gaps to `skill-discovery`.
 
 ## The skill model
 
-A kask skill has two artifacts, in **two different locations**:
+A `zed-kask` skill is a **decoupled neuro-symbolic continuous-improvement procedure** split across two locations:
 
 ```
 .agents/skills/<name>/
-└── SKILL.md              # Process instructions (source of truth)
+└── SKILL.md              # Canonical process instructions + embedded Kata PDCA + lisp_eval gates
 
 kask/registry/templates/<name>/
-└── <phase>.j2            # Prompt templates (companion resources)
+└── <phase>.j2            # Deterministic Jinja2 prompt leaves (companion resources)
 ```
 
-Templates do NOT live next to the SKILL.md — `render_template` resolves
-refs against the registry base path (`kask/registry/templates/`), so a
-template placed in `.agents/skills/<name>/` is unreachable (see check T5).
+What distinguishes a `zed-kask` skill:
+- **Probabilistic / deterministic (`P`/`D`) balance:** LLM judgment (`P`, scaffolded by `.j2` leaves via `render_template`) is paired with embedded deterministic symbolic oracles (`D`: `lisp_eval` gates, `onto_anchor`, optional `lean_check` for finite safety/decision invariants, and Rust/bash checks) — **never Python**.
+- **Embedded Improvement Kata / PDCA:** every skill states an observable initial condition, target condition, Check signal, bound, and Act re-entry so running the process is itself a practice of continuous improvement.
 
-The agent reads the SKILL.md, follows its instructions, and calls tools
-(`lisp_eval`, MCP tools, `read_file`, `skill`) as directed.
+Templates do NOT live next to `SKILL.md` — `render_template` resolves refs against `kask/registry/templates/`, so a template placed in `.agents/skills/<name>/` is unreachable (check T5).
 
 ## Reference models
 
-Fagan, "Design and code inspections to reduce errors in program development," IBM Systems Journal 15(3) (1976) — the audit method's spine: defect detection separated from correction (the audit finds and scores; the score is advisory; deletion and deprecation belong to the operator), severity classification (critical/high/medium/low), and follow-up verification (an accepted proposal is applied by a delegated agent and done only when verified). The inspection is a three-role discipline — author, inspector, follow-up verifier; a decoupled critic (an agent that neither designed nor edits nor judges acceptance) is the inspector role. Goodhart's law (`onto_anchor` → derived `goodharts_law`, operator ruling 2026-09-24) governs the evaluation separation: the session that designed a candidate cannot also be the judge that accepts it. The optimize loop is a project PDCA adaptation; the S13 condition vocabulary follows Toyota Kata (Rother). It is not Deming's PDSA: the Deming Institute explicitly distinguishes Study from Check (https://deming.org/explore/pdsa/). The check set S1–S15/T1–T5, the Gemba walk board and the proposal-card workflow are project machinery — unanchored, labeled as such.
+- **Belle & Marcus (AAAI-26)** (`kask/docs/research/neurosymbolic-master-loop-reference-model.md`, `zk-ref-open`) — decoupled neuro-symbolic pipelines: explicit `P`/`D` separation, guarding against translation gaps, tool-use gaps, and reasoning shortcuts behind structural gates (`SM-LV-1`).
+- **Rother, *Toyota Kata* (2010)** — embedded Improvement Kata / PDCA continuous-improvement loops (initial condition, target condition, Check signal, bound, Act re-entry; check S13). Not Deming's PDSA.
+- **Fagan (1976)**, *IBM Systems Journal* 15(3) — defect detection separated from correction, severity tiers (`critical`/`high`/`medium`/`low`), and follow-up verification.
+- **Goodhart's law** (`onto_anchor` → derived `goodharts_law`, operator ruling 2026-09-24) — the session that designs a candidate never judges or accepts it; the operator decides in the gemba walk.
+- The check set `S1`–`S15`/`T1`–`T5` and the proposal-card workflow are project machinery — unanchored, labeled as such.
 
 ## Initial and target condition
 
@@ -74,150 +77,26 @@ Fagan, "Design and code inspections to reduce errors in program development," IB
 ### skill-maintenance-validate
 
 1. Validate the specified skill or all skills in `.agents/skills/` against:
-   - **S1**: SKILL.md exists in `.agents/skills/<name>/SKILL.md`
-   - **S2**: SKILL.md frontmatter has `name` and `description` fields
-   - **S3**: SKILL.md `name` matches the directory name
-   - **S4**: SKILL.md `description` is present and non-empty (1-500 chars)
-   - **S5**: SKILL.md has a "When to Use" section
-   - **S6**: SKILL.md has an "Instructions" section with numbered steps
-   - **S7**: SKILL.md instructions reference concrete tools (`lisp_eval`,
-     MCP tools, `read_file`, `render_template`, `skill`) — not abstract "the system will" language
-   - **S8**: SKILL.md has a "Constraints" section
-   - **S9**: No `visibility` field in frontmatter. Mechanical enforcement
-     point: `kask/scripts/audit/skill-corpus-s9-s10-sweep.sh` (frontmatter
-     dispatch-key sweep).
-   - **S10**: SKILL.md does not use removed vocabulary (`compute_ref`,
-     `action:`, `template_ref` as a manifest dispatch key, `convergence_signal`,
-     `input_mapping`, `on_failure`, `ordinal:`, `category:`, a `shipped` key or
-     release-state wording for skills and templates) or vestigial `steps`
-     frontmatter with `id`/`tools` dispatch structure (manifest-executor
-     remnant). The `render_template` tool's `template_ref` parameter, named
-     in call instructions, is the live contract — not a violation. Quoting
-     the removed tokens to define this check (here and in the Constraints)
-     is definitional use, not a violation. Mechanical
-     enforcement point: `kask/scripts/audit/skill-corpus-s9-s10-sweep.sh`
-     (frontmatter dispatch keys + body key-form sweep of the no-live-contract
-     tokens; `template_ref`/`action` body usages adjudicate at read-triage
-     under this check).
-   - **S11**: If `core: true` is declared, the name must be in
-     `CORE_SKILL_NAMES` (enforced by `agent_skills` at load time)
-   - **S12**: Every `lisp_eval` form pinned in a SKILL.md's instructions
-     evaluates against the interpreter's builtin surface. Method:
-     extract each pinned form; run it via `lisp_eval` with a stub env
-     (empty list for list-shaped variables, 0 for numeric ones); an
-     `unbound symbol: X` error where X is not one of your stub variables
-     is a broken form (missing builtin or special form). Type or runtime
-     errors over stub values are fine — the form's symbols resolved.
-   - **S13**: Every SKILL.md body states an observable initial condition
-     and target condition and contains a bounded PDCA (Plan→Do→Check→Act)
-     loop as its core process. The loop lives in the SKILL.md body —
-     templates are leaves, never its carrier. Check measures the gap to
-     that target and names a threshold or convergence criterion; Act
-     closes on a passing first check or re-enters a named phase on a gap,
-     within a bound. A body with phases but no observed Check→Act return,
-     or with no initial/target condition, fails this check.
-     Loop vocabulary recognition (auditor guidance): the loop may be
-     carried in any of these forms — (a) explicit PDCA phases; (b) a
-     convergence gate (lisp_eval or otherwise) plus a named re-entry
-     point; (c) bounded rounds or escalation (max rounds, max
-     attempts, escalate-after-N); (d) cycle vocabulary
-     (red-green-refactor with routing re-entry, zero-delta abort,
-     per-turn gate with a revision bound, elimination-to-survivor with
-     a materiality guard). In every form the auditor requires the four
-     anatomy parts: a named Check signal, a threshold or convergence
-     criterion, a bound (a maximum iteration count; a stability/abort
-     condition may stop earlier but does not replace it), and an Act re-entry (the phase that re-enters, or an
-     explicit terminal action: escalate/halt/report). A loop whose
-     Check→Act lives only in a template's purpose text fails — the
-     loop lives in the body (composition law).
-     The former DR-S13a exemptions were superseded by the operator's
-     2026-09-25 all-skills direction. A role guide or one-shot actuator
-     can close after a single passing Check; it is not exempt from
-     stating the initial/target condition and what a failed Check does.
-     Do not add a useless second run merely to display PDCA vocabulary.
-     Mechanical enforcement point: `kask/scripts/audit/skill-corpus-prescreen.sh`
-     checks that every body states both an initial and a target condition;
-     `kask/scripts/check-skill-corpus-dp-labels-selftest.sh` pins canonical,
-     compact, initial-only, target-only, and frontmatter-only controls. This is
-     the syntax floor only — Check signal, threshold, bound, and Act re-entry
-     remain read-triage judgments under this check.
-   - **S14**: No model-typed deterministic output. For every instruction
-        step and template output: a value that is a function of inputs
-        already available to a deterministic engine — a count or other
-        arithmetic over in-scope data, a verification verdict on a quoted
-        substring, a parsed value — is computed by that engine, never typed
-        by the model. Classify each such output: template-computable (render
-        via Jinja filters over the template's own variables —
-        `selectattr`|`length`, the therapy report-counts precedent, commit
-        54eabe4f8e), `lisp_eval`-computable (a form over the data), or
-        genuinely semantic (judgment — keep). A model-filled placeholder
-        over in-scope data ("<count of ...>" while the list is a template
-        variable) is the canonical violation. Render call points carry
-        complete, copyable context shapes (a fenced block naming every
-        contract field at the call point), never prose field lists an agent
-        must reconstruct — reconstruction drops fields (the prompt-enhance
-        friction class, commit 992f456790). Mechanical enforcement point:
-        none as a standalone script — the D/P label presence check
-        (prescreen) already enforces the labels exist; S14 is the
-        content-level complement (the labelled D steps are actually D),
-        judged at read-triage and by the periodic systematic sweep (card
-        c30df9f3 is the first corpus-wide run).
-   - **S15**: Decision points are named and oracled. For every bounded
-     structured judgment the skill or its templates instruct — a threshold
-     call, a ranking, a go/no-go, a severity assignment, a calibrated score
-     over a fixed answer space — the instruction names (a) the answer space
-     (the admissible values the judgment ranges over) and (b) the
-     verification oracle that adjudicates its deterministic consequences: a
-     pinned test, a named `lisp_eval` form/gate, or an operator checkpoint.
-     The complement of S14: S14 moves what a deterministic engine can
-     compute out of the model; S15 requires what the model must judge to
-     carry declared bounds and a named oracle — counts, threshold
-     applications and weighted totals over a decision's scores still route
-     to the named engine (S14 applies). A bounded judgment with an implicit
-     answer space or an unnamed oracle fails this check at read-triage.
-     Where a decision-model setting exists and is configured, decision
-     routes pass through it with fail-visible resolution; the setting
-     exists since the operator's 2026-11-06 adoption —
-     `kask.models.decision_model` (env `HKASK_DECISION_MODEL`, default
-     `DEFAULT_DECISION_MODEL`: TypeSafe's Jev, a System One decision model
-     served over the Decisions API, never a chat endpoint) — and
-     server-side decision-shaped calls route through it (unset is a
-     typed error naming the setting, never a silent chat-model fallback);
-     thread-inline judgments run on the thread's model with their named
-     oracles unless a skill routes them through the setting. Mechanical enforcement
-     point: none as a standalone script — read-triage under this check
-     (the prescreen's D/P labelling is the floor). In-corpus precedents:
-     SF-3 (superforecasting), TB-2 (task-breakdown),
-     KSA-1/KSA-2 (kask-seam-audit), CR-1 (code-review).
-   - **T1**: Each `.j2` template referenced in SKILL.md instructions exists
-     in the skill's registry template crate
-     (`kask/registry/templates/<name>/`)
-   - **T2**: Each `.j2` template carries a `{# goal: ... #}` annotation
-     describing its purpose — verified deterministically by `read_file` +
-     `lisp_eval` gate **`SM-1`** in the template-goal audit; a comment header
-     in any other form is a fail (an unparseable goal is unauditable). Mechanical
-     enforcement point: `kask/scripts/audit/skill-corpus-prescreen.sh` (goal
-     presence, length, content-overlap and goal-wrap pre-screen over the whole
-     corpus, plus the body-side D/P labelling presence check — P8.4's audit
-     floor; flagged items get read-triage under this check).
-   - **T3**: Each `.j2` template defines expected output fields (as comments
-     or schema description)
-   - **T4**: a `.j2` template carries at most one `[inference]` block — the
-     header, holding only `contract.input`/`contract.output`, terminated by
-     a lone `---` line. `render_template` reads `contract.input`
-     (`validate_contract_inputs`) and strips the header; nothing reads any
-     other key. A `visibility:` key or a body `[inference]` parameter
-     stanza (temperature/work_effort/verbosity/thinking_budget) is
-     performative and a fail (removed corpus-wide 2026-09-28). A header
-     missing its `---` terminator is a fail. Mechanically enforced by
-     `corpus_templates_strip_without_leaking_metadata`
-     (crates/agent/src/tools/render_template_tool.rs).
-   - **T5**: If a template is referenced for rendering via `render_template`,
-     it is reachable from the `render_template` base path (registry templates
-     directory, not the skill directory). Mechanically enforced corpus-wide
-     by `corpus_templates_render_without_error` and
-     `corpus_includes_resolve_and_strip`
-     (crates/agent/src/tools/render_template_tool.rs).
+   - **S1**: `SKILL.md` exists in `.agents/skills/<name>/SKILL.md`.
+   - **S2**: Frontmatter has `name` and `description`.
+   - **S3**: Frontmatter `name` matches the directory name.
+   - **S4**: `description` is non-empty (1–500 chars).
+   - **S5**: Has a "When to Use" section.
+   - **S6**: Has an "Instructions" section with numbered steps.
+   - **S7**: Instructions reference concrete tools (`lisp_eval`, MCP tools, `read_file`, `render_template`, `skill`) — not abstract "the system will" language.
+   - **S8**: Has a "Constraints" section.
+   - **S9**: No `visibility` field in frontmatter (`kask/scripts/audit/skill-corpus-s9-s10-sweep.sh`).
+   - **S10**: No removed manifest-dispatch vocabulary (`compute_ref`, `action:`, `template_ref` as a dispatch key, `convergence_signal`, `input_mapping`, `on_failure`, `ordinal:`, `category:`, `shipped`, or vestigial `steps` frontmatter). Naming `render_template`'s live `template_ref` parameter or quoting tokens to define this check is not a violation (`kask/scripts/audit/skill-corpus-s9-s10-sweep.sh`).
+   - **S11**: If `core: true`, name is in `CORE_SKILL_NAMES` (enforced by `agent_skills`).
+   - **S12**: Every pinned `lisp_eval` form resolves against the interpreter's builtins (`kask/scripts/check-skill-lisp-forms.sh`).
+   - **S13**: `SKILL.md` states an observable initial condition, target condition, and a bounded PDCA / Kata loop in the body (never only in a template): Check signal, threshold/convergence criterion, maximum iteration bound, and Act re-entry or terminal action. One-shot actuators may close on a passing first Check without inventing a second run (`kask/scripts/audit/skill-corpus-prescreen.sh`, `kask/scripts/check-skill-corpus-dp-labels-selftest.sh`).
+   - **S14**: No model-typed deterministic output — arithmetic, counts, substring checks, and parsed values over in-scope data route to Jinja filters or `lisp_eval`, never the model. `render_template` call points carry complete, copyable JSON context shapes rather than prose field lists.
+   - **S15**: Every bounded structured judgment names its admissible answer space and verification oracle (test, `lisp_eval` gate, or operator checkpoint); server-side decision calls route through `kask.models.decision_model` (`HKASK_DECISION_MODEL`) with fail-visible errors.
+   - **T1**: Every `.j2` template referenced in `SKILL.md` exists under `kask/registry/templates/<name>/`.
+   - **T2**: Every `.j2` template carries a `{# goal: ... #}` annotation verified by `SM-1` (`kask/scripts/audit/skill-corpus-prescreen.sh`).
+   - **T3**: Every `.j2` template defines expected output fields.
+   - **T4**: At most one `[inference]` block — the header holding only `contract.input`/`contract.output`, terminated by a lone `---` line; no `visibility:` or parameter stanzas (`corpus_templates_strip_without_leaking_metadata` in `crates/agent/src/tools/render_template_tool.rs`).
+   - **T5**: Every rendered template is reachable from the registry templates base path (`corpus_templates_render_without_error`, `corpus_includes_resolve_and_strip` in `crates/agent/src/tools/render_template_tool.rs`).
 2. Evaluate every check for every targeted skill without omissions, and verify 20-check ID completeness deterministically via `lisp_eval` gate **`SM-2`**:
    - form: `(and (= (length evaluated_checks) 20) (member "S1" evaluated_checks) (member "S2" evaluated_checks) (member "S3" evaluated_checks) (member "S4" evaluated_checks) (member "S5" evaluated_checks) (member "S6" evaluated_checks) (member "S7" evaluated_checks) (member "S8" evaluated_checks) (member "S9" evaluated_checks) (member "S10" evaluated_checks) (member "S11" evaluated_checks) (member "S12" evaluated_checks) (member "S13" evaluated_checks) (member "S14" evaluated_checks) (member "S15" evaluated_checks) (member "T1" evaluated_checks) (member "T2" evaluated_checks) (member "T3" evaluated_checks) (member "T4" evaluated_checks) (member "T5" evaluated_checks))`
    - env: `{ "evaluated_checks": <array of check IDs evaluated> }`
@@ -309,7 +188,7 @@ This loop runs within one session and ends in a **proposal card**, never an appl
 Baseline-only pre-seal fitness is required headroom evidence, not challenger or confirmatory peeking. Do not redesign the same experiment after baseline inspection. A saturated baseline is rejected for no headroom; any harder eval set or changed contract requires a new experiment linked through `continues_experiment_id`, with independent frozen state and budget. Never mutate the parent experiment or weaken evaluators. The seal fingerprints the already-declared contract; post-seal fitness and final evaluation remain distinct from baseline measurement and from human acceptance.
 
 1. **Plan:** Read the canonical SKILL.md and referenced .j2 templates via `read_file`; obtain the operator's task/outcome and relevant historical constraints. Specify baseline behavior and a fixed, independently judged set of representative, negative, boundary and held-out tasks with expected results before revising anything. Select success, regression, safety and cost measures and a feasible run budget. `skill-maintenance-audit` and `skill-maintenance-validate` identify defects, but passing them does not establish task success. If the objective or oracle cannot be established, ask for it or return `unverified`; do not optimize to a proxy health score.
-2. **Do:** Render `skill-maintenance-optimize` to lay out at most four genuinely different candidates: unchanged baseline, surgical repair, remove/merge/simplify, and replacement of the process architecture. Permit elimination of a template, reallocation of responsibilities or a new skill boundary if the task justifies it; preserve only externally required contracts. Record why a candidate class is inapplicable rather than forcing a change. For .j2 reasoning defects, run the template-goal audit below on the template as a leaf; the optimize loop owns SKILL.md changes and integration. A template-contract change lands with its live render pin — a render on known inputs asserting the changed behavior, its counts checked against hand-computed expectations — and the corpus suites green; the pin is a step of this Do phase, not a precedent. Do not use a legacy manifest as the process specification.
+2. **Do:** Default to **subtraction or the smallest surgical repair** (Occam's razor — minimum complexity, maximum efficiency). Only render `skill-maintenance-optimize` for a multi-candidate comparison (up to 4 candidates: baseline, surgical repair, remove/merge/simplify, or process replacement) when a simple fix fails or the operator explicitly requests an A/B architecture comparison. Permit elimination of a template or reallocation of responsibilities if justified; preserve only externally required contracts. For `.j2` reasoning defects, run the template-goal audit below on the template as a leaf. A template-contract change lands with its live render pin and the corpus suites green. Do not use a legacy manifest as the process specification.
 3. **Check (measure, do not judge):** Run baseline and candidate implementations against the **same** tasks and evaluator when a deterministic harness can run them; validate S1–S15/T1–T5 and render reachability for every finalist. Call `lisp_eval` to reconcile task IDs, run counts, arithmetic and hard-gate results from recorded data; retain measured run evidence with the proposal card (attach existing harness artifacts using `kanban_task_add_deliverable` when applicable). A self-scored answer, static template overlap, or a green structural check is not evidence of improved task outcomes. Missing runs and unavailable harnesses are `unverified`, never wins.
 4. **Formal gate when applicable:** Invoke `lean-prover` only if a candidate depends on a precisely stated finite decision rule or safety invariant whose proof changes the choice (e.g. no unapproved write transition). State assumptions, compile the exact declaration in the pinned Lean version, inspect `#print axioms` and negative controls, and test that the production decision rule matches the model. Lean cannot prove semantic quality or an absolute optimum. If no such obligation exists, record `not applicable`; if needed but uncheckable, record `unverified`.
 5. **Act (card or drop):** A candidate that satisfies hard constraints and has measured evidence becomes a proposal card using the Proposal card handoff above. Give it a title naming the skill and change, and a description containing the full diff, predeclared tasks, measured before/after (or `unverified`), verification criteria and open falsifiers. Attach existing harness artifacts with `kanban_task_add_deliverable` when relevant. Keep the returned card ID as the proposal reference. Otherwise drop the candidate and keep the baseline. For a new falsifier, revise the design and rerun the same held-out cases at most once in this session. Do not edit the SKILL.md, record a verdict, or claim an improvement in this session. The proposal is decided in the gemba walk by the operator, or by the Curator under an operator grant; an accepted proposal is applied by a delegated agent and is done only when verified (`gemba-walk`, Proposal authority and done).
@@ -340,7 +219,7 @@ Audits one `.j2` template's logic against its `{# goal: ... #}` annotation and t
      ```
    - `auditable`, or `unauditable` with `problems` (`target_not_a_template`, `goal_annotation_missing`, `goal_text_too_short` — under ten characters) and the measured `goal_chars`.
    If `SM-1` returns `unauditable`, report the template unauditable with its problems and stop (never invent a goal). Read the invoking phase and the inputs it passes and outputs it consumes; record any mismatch. Fix the acceptance cases before revising: one representative success, one failure, and for a live template one downstream handoff, with expected outputs, hard contracts, costs and one evaluation method for every candidate. No fixtures or trustworthy evaluator → mark the comparison `unverified`.
-2. **Do — critique and generate.** Render `skill-maintenance/logic-critique-template` with `goal`, `target_path`, `target_content`, `template_type`, `invoking_phase`, and `acceptance_cases`; cite concrete defects against goal and phase; reject style-only concerns. `kask/scripts/audit/skill-corpus-prescreen.sh` and `skill-corpus-contract-audit.sh` give shape leads, not proof. Render `skill-maintenance/logic-critique-critique` with `goal` and `prior_critique` to drop unsupported concerns. Generate at most four distinct candidates — unchanged baseline, localized repair, subtraction, a replacement structure — and say why a class is inapplicable rather than forcing it.
+2. **Do — critique and generate.** Render `skill-maintenance/logic-critique-template` with `goal`, `target_path`, `target_content`, `template_type`, `invoking_phase`, and `acceptance_cases`; cite concrete defects against goal and phase; reject style-only concerns. `kask/scripts/audit/skill-corpus-prescreen.sh` and `skill-corpus-contract-audit.sh` give shape leads, not proof. Render `skill-maintenance/logic-critique-critique` with `goal` and `prior_critique` to drop unsupported concerns. Default to subtraction or localized repair; only generate up to 4 candidates (baseline, localized repair, subtraction, replacement) when a simple repair does not resolve the defect.
 3. **Check — compare.** Render `skill-maintenance/logic-compare-candidates` with `goal`, `invoking_phase`, `acceptance_cases`, `candidates`, and `observations`; run the same cases on every candidate through the available harness, and check rendering, contract and handoff shape separately. Judge semantic correctness against the predeclared expected behavior or independent human judgment, never the candidate's own critique. Call `lisp_eval` on the recorded case/candidate records for completeness, counts, hard gates and arithmetic; missing observations or a failed hard gate block an improvement claim. Invoke `lean-prover` only for an exact, finite decision rule (e.g. selection never permits an unapproved edit); Lean does not prove a prompt good.
 4. **Act — card or keep.** Name a candidate only if it clears every hard contract, improves the fixed outcome over the baseline, and has no unacceptable regression; otherwise keep the baseline and report the gaps. Re-enter generation at most once for a newly found falsifier on the same held-out cases. For a qualifying candidate, render `skill-maintenance/logic-compose-proposal` with `goal`, `target_path`, `original_content`, `valid_concerns`, `comparison`, `winning_content`, and `user_counter_proposal` (the simplest passing candidate, with its full unified diff), recheck its goal, contract and rendering. Use the Proposal card handoff above with a title naming the target change and a description containing the target, goal, full diff, case evidence, verification criteria and open falsifiers. Attach existing artifacts via `kanban_task_add_deliverable` when relevant; retain its card ID. Do not edit the target; the operator accepts, rejects or counters it on the card in the gemba walk, and an accepted diff is applied only if it still matches the current file.
 
