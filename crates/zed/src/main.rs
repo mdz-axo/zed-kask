@@ -1941,19 +1941,25 @@ pub fn run(hosted: bool) {
                         {
                             let baseline_registry = database_registry.clone();
                             let baseline_passphrase = passphrase.clone();
+                            let baseline_tokio = gpui_tokio::Tokio::handle_async(&*cx);
                             let loop_for_baseline =
                                 cybernetics_loop_for_panel_deferred.clone();
                             let baseline_summary_for_task = baseline_summary.clone();
-                            cx.spawn(async move |cx|
+                            cx.spawn(async move |_cx| {
+                                let opened = match baseline_tokio
+                                    .spawn_blocking(move || {
+                                        kask_bridge::BaselineSnapshotStore::open(
+                                            &baseline_registry,
+                                            &baseline_passphrase,
+                                        )
+                                    })
+                                    .await
                                 {
-                                    let opened = cx
-                                        .background_spawn(async move {
-                                            kask_bridge::BaselineSnapshotStore::open(
-                                                &baseline_registry,
-                                                &baseline_passphrase,
-                                            )
-                                        })
-                                        .await;
+                                    Ok(result) => result,
+                                    Err(error) => {
+                                        Err(format!("baseline open task failed: {error}"))
+                                    }
+                                };
                                     match opened {
                                         Ok(store) => {
                                             let store = std::sync::Arc::new(store);
@@ -2533,6 +2539,7 @@ pub fn run(hosted: bool) {
                     )
                     .with_regulation_enabled(kask_settings.curator.always_on)
                     .with_board(board.clone(), cx.background_executor().clone())
+                    .with_tokio_handle(gpui_tokio::Tokio::handle_async(&*cx))
                     .with_baseline_summary_source(baseline_summary.clone());
                     if let Some(memory) = memory_for_status.clone() {
                         status_provider = status_provider.with_memory_port(memory);

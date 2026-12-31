@@ -39,14 +39,18 @@ pub struct BridgeMetacognitionProvider {
     memory_port: Option<Arc<crate::memory::RealMemoryPort>>,
     /// Read the board on demand rather than caching a count that would miss
     /// operator moves and newly created proposal cards.
-    board: Option<(
-        Arc<crate::gemba_walk_board::BoardAlertEscalationSink>,
-        gpui::BackgroundExecutor,
-    )>,
+    board: Option<Arc<crate::gemba_walk_board::BoardAlertEscalationSink>>,
+    /// GPUI background executor for driving async status tasks (`health_snapshot`
+    /// and `baseline_analysis`) off the UI thread.
+    executor: Option<gpui::BackgroundExecutor>,
     /// E4 baseline window summary. `None` until the composition root attaches
     /// the shared slot; the slot itself distinguishes pending, empty,
     /// populated, and configured-but-unavailable states.
     baseline_summary: Option<Arc<BaselineSummarySlot>>,
+    /// Tokio runtime handle used to offload blocking SQLCipher probes
+    /// (`memory_health`, `baseline_window`, and `baseline_analysis`) off
+    /// GPUI's cooperative `BackgroundExecutor` pool.
+    tokio_handle: Option<tokio::runtime::Handle>,
 }
 
 impl BridgeMetacognitionProvider {
@@ -56,7 +60,9 @@ impl BridgeMetacognitionProvider {
             regulation_enabled: true,
             memory_port: None,
             board: None,
+            executor: None,
             baseline_summary: None,
+            tokio_handle: None,
         }
     }
 
@@ -72,7 +78,14 @@ impl BridgeMetacognitionProvider {
         board: Arc<crate::gemba_walk_board::BoardAlertEscalationSink>,
         executor: gpui::BackgroundExecutor,
     ) -> Self {
-        self.board = Some((board, executor));
+        self.board = Some(board);
+        self.executor = Some(executor);
+        self
+    }
+
+    #[cfg(test)]
+    fn with_executor(mut self, executor: gpui::BackgroundExecutor) -> Self {
+        self.executor = Some(executor);
         self
     }
 
@@ -87,6 +100,13 @@ impl BridgeMetacognitionProvider {
     /// reads the current summary without opening another database.
     pub fn with_baseline_summary_source(mut self, slot: Arc<BaselineSummarySlot>) -> Self {
         self.baseline_summary = Some(slot);
+        self
+    }
+
+    /// Attach the Tokio runtime handle for offloading blocking SQLCipher reads
+    /// off GPUI's cooperative `BackgroundExecutor` pool.
+    pub fn with_tokio_handle(mut self, handle: tokio::runtime::Handle) -> Self {
+        self.tokio_handle = Some(handle);
         self
     }
 }
@@ -486,15 +506,157 @@ mod tests {
             BaselineAnalysis::Unavailable("baseline snapshot recorder unavailable".to_string())
         );
     }
+
+    /// expect: "health_snapshot and baseline_analysis offload SQLCipher probes to Tokio's blocking pool when a runtime handle is wired"
+    #[gpui::test]
+    async fn baseline_analysis_offloads_via_tokio_blocking_pool(cx: &mut gpui::TestAppContext) {
+        use crate::baseline_snapshot::{BaselineSnapshotStore, BaselineSummarySlot};
+        use hkask_regulation::{BaselineSnapshotSink, InferenceCircuitState, InferenceSnapshot};
+        use hkask_storage::database::driver::{DatabaseDriver, TransactionOps};
+        use hkask_storage::database::sqlite::SqliteDriver;
+        use hkask_storage::database::types::DbError;
+        use hkask_storage::database::value::{DbRow, DbValue};
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        struct TokioThreadCheckDriver {
+            inner: Arc<dyn DatabaseDriver>,
+            saw_tokio_query: AtomicBool,
+            saw_tokio_optional: AtomicBool,
+        }
+
+        impl DatabaseDriver for TokioThreadCheckDriver {
+            fn execute(&self, sql: &str, params: &[DbValue]) -> Result<usize, DbError> {
+                self.inner.execute(sql, params)
+            }
+
+            fn execute_batch(&self, sql: &str) -> Result<(), DbError> {
+                self.inner.execute_batch(sql)
+            }
+
+            fn query(&self, sql: &str, params: &[DbValue]) -> Result<Vec<DbRow>, DbError> {
+                if tokio::runtime::Handle::try_current().is_ok() {
+                    self.saw_tokio_query.store(true, Ordering::SeqCst);
+                }
+                self.inner.query(sql, params)
+            }
+
+            fn query_optional(
+                &self,
+                sql: &str,
+                params: &[DbValue],
+            ) -> Result<Option<DbRow>, DbError> {
+                if tokio::runtime::Handle::try_current().is_ok() {
+                    self.saw_tokio_optional.store(true, Ordering::SeqCst);
+                }
+                self.inner.query_optional(sql, params)
+            }
+
+            fn as_any(&self) -> &dyn std::any::Any {
+                self
+            }
+
+            fn transaction(
+                &self,
+                f: &mut dyn FnMut(&dyn TransactionOps) -> Result<(), DbError>,
+            ) -> Result<(), DbError> {
+                self.inner.transaction(f)
+            }
+        }
+
+        cx.executor().allow_parking();
+        let handle = cx.update(|cx| {
+            gpui_tokio::init(cx);
+            gpui_tokio::Tokio::handle(cx)
+        });
+        let loop_ = Arc::new(MetacognitionLoop::new(Arc::new(tokio::sync::RwLock::new(
+            hkask_regulation::RegulationLedger::default(),
+        ))));
+        let driver = Arc::new(TokioThreadCheckDriver {
+            inner: SqliteDriver::in_memory_driver(),
+            saw_tokio_query: AtomicBool::new(false),
+            saw_tokio_optional: AtomicBool::new(false),
+        });
+        let store = Arc::new(BaselineSnapshotStore::with_driver(driver.clone(), 100));
+        store
+            .append(&InferenceSnapshot {
+                observed_at: chrono::DateTime::from_timestamp(0, 0)
+                    .expect("timestamp")
+                    .with_timezone(&chrono::Utc),
+                in_flight: 1,
+                max_concurrency: 10,
+                recent_timeout_count: 0,
+                circuit_state: InferenceCircuitState::Closed,
+            })
+            .expect("first snapshot");
+        store
+            .append(&InferenceSnapshot {
+                observed_at: chrono::DateTime::from_timestamp(60, 0)
+                    .expect("timestamp")
+                    .with_timezone(&chrono::Utc),
+                in_flight: 10,
+                max_concurrency: 10,
+                recent_timeout_count: 1,
+                circuit_state: InferenceCircuitState::Closed,
+            })
+            .expect("second snapshot");
+        let slot = Arc::new(BaselineSummarySlot::new());
+        slot.set_store(store);
+
+        // No board attached — offload must work independently of `board`.
+        let provider = BridgeMetacognitionProvider::new(loop_)
+            .with_executor(cx.background_executor.clone())
+            .with_tokio_handle(handle)
+            .with_baseline_summary_source(slot);
+
+        let snapshot = provider
+            .health_snapshot()
+            .await
+            .expect("offloaded health snapshot");
+        assert_eq!(
+            snapshot.baseline_window,
+            Some(BaselineWindowStatus::collecting(
+                2,
+                Some("1970-01-01T00:00:00+00:00".to_string()),
+                Some("1970-01-01T00:01:00+00:00".to_string()),
+            ))
+        );
+        assert!(
+            driver.saw_tokio_optional.load(Ordering::SeqCst),
+            "health_snapshot baseline_window probe must execute inside Tokio's blocking pool"
+        );
+
+        let analysis = provider
+            .baseline_analysis()
+            .await
+            .expect("offloaded baseline analysis");
+        assert!(matches!(
+            analysis,
+            BaselineAnalysis::Ready {
+                coverage: BaselineCoverageStatus {
+                    scored_windows: 1,
+                    missing_windows: 1,
+                    timeout_transition_count: 1,
+                    saturation_snapshot_count: 1,
+                    ..
+                },
+                ..
+            }
+        ));
+        assert!(
+            driver.saw_tokio_query.load(Ordering::SeqCst),
+            "baseline_analysis scan must execute inside Tokio's blocking pool"
+        );
+    }
 }
 
 impl agent::MetacognitionProvider for BridgeMetacognitionProvider {
     fn health_snapshot(&self) -> Task<Option<MetacognitionSnapshot>> {
         // `last_snapshot_blocking` uses a parking_lot RwLock read — in-memory
-        // only, no I/O. SQLite probes (`memory_health`, `baseline_summary`) and
-        // the board IPC read run on the background executor when attached so
-        // foreground callers (`Thread::run_turn_start_hooks`) never block the
-        // GPUI UI thread on database I/O.
+        // only, no I/O. SQLCipher probes (`memory_health`, `baseline_summary`)
+        // offload to Tokio's blocking pool when `tokio_handle` is attached so
+        // neither the UI thread nor GPUI's cooperative `BackgroundExecutor`
+        // stalls on SQLite I/O; the board IPC read runs asynchronously on the
+        // background executor.
         let regulation_enabled = self.regulation_enabled;
         // Declared human doors for Manual/Prompted stages (Fermi
         // STAGE_ACTIONS) are configuration, not tick-dependent.
@@ -616,29 +778,57 @@ impl agent::MetacognitionProvider for BridgeMetacognitionProvider {
 
         let memory_port = self.memory_port.clone();
         let baseline_summary = self.baseline_summary.clone();
-        let Some((board, executor)) = self.board.as_ref() else {
+        let Some(executor) = self.executor.clone() else {
             snapshot.editor_store_degraded = memory_port
                 .as_ref()
                 .map(|port| port.memory_health().is_degraded());
             snapshot.baseline_window = baseline_summary.as_deref().map(read_baseline_window);
             return Task::ready(Some(snapshot));
         };
-        let board = board.clone();
+        let board = self.board.clone();
+        let tokio_handle = self.tokio_handle.clone();
         executor.spawn(async move {
             // Editor-process memory-health probe (`editor_store` scope),
             // distinct from the Curator MCP child's `curator_ping`. Computed
             // unconditionally so an outage is visible even before the first
             // tick or when regulation is disabled.
-            snapshot.editor_store_degraded = memory_port
-                .as_ref()
-                .map(|port| port.memory_health().is_degraded());
-            snapshot.baseline_window = baseline_summary.as_deref().map(read_baseline_window);
+            if let Some(handle) = tokio_handle {
+                match handle
+                    .spawn_blocking(move || {
+                        let degraded = memory_port
+                            .as_ref()
+                            .map(|port| port.memory_health().is_degraded());
+                        let baseline_window = baseline_summary.as_deref().map(read_baseline_window);
+                        (degraded, baseline_window)
+                    })
+                    .await
+                {
+                    Ok((degraded, baseline_window)) => {
+                        snapshot.editor_store_degraded = degraded;
+                        snapshot.baseline_window = baseline_window;
+                    }
+                    Err(error) => {
+                        tracing::warn!(
+                            target: "reg.alert",
+                            %error,
+                            "SQLCipher health probe task failed; editor_store_degraded and baseline_window unknown"
+                        );
+                    }
+                }
+            } else {
+                snapshot.editor_store_degraded = memory_port
+                    .as_ref()
+                    .map(|port| port.memory_health().is_degraded());
+                snapshot.baseline_window = baseline_summary.as_deref().map(read_baseline_window);
+            }
             // The board count is independent of the regulation snapshot:
             // an empty/disabled loop must still report its review backlog.
-            match board.awaiting_review_count().await {
-                Ok(count) => snapshot.pending_escalations = Some(count),
-                Err(error) => tracing::warn!(target: "reg.alert", %error,
-                    "Gemba walk board count not delivered; awaiting-review count unknown"),
+            if let Some(board) = board {
+                match board.awaiting_review_count().await {
+                    Ok(count) => snapshot.pending_escalations = Some(count),
+                    Err(error) => tracing::warn!(target: "reg.alert", %error,
+                        "Gemba walk board count not delivered; awaiting-review count unknown"),
+                }
             }
             Some(snapshot)
         })
@@ -648,9 +838,29 @@ impl agent::MetacognitionProvider for BridgeMetacognitionProvider {
         let Some(slot) = self.baseline_summary.clone() else {
             return Task::ready(None);
         };
-        let Some((_, executor)) = self.board.as_ref() else {
+        let Some(executor) = self.executor.clone() else {
             return Task::ready(Some(read_baseline_analysis(&slot)));
         };
+        if let Some(handle) = self.tokio_handle.clone() {
+            return executor.spawn(async move {
+                match handle
+                    .spawn_blocking(move || read_baseline_analysis(&slot))
+                    .await
+                {
+                    Ok(analysis) => Some(analysis),
+                    Err(error) => {
+                        tracing::warn!(
+                            target: "reg.alert",
+                            %error,
+                            "baseline analysis blocking task failed"
+                        );
+                        Some(BaselineAnalysis::Unavailable(format!(
+                            "baseline analysis task failed: {error}"
+                        )))
+                    }
+                }
+            });
+        }
         executor.spawn(async move { Some(read_baseline_analysis(&slot)) })
     }
 }

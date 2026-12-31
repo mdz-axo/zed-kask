@@ -51,10 +51,30 @@ pub fn baseline_snapshot_db_path() -> PathBuf {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct ClimatologyCacheKey {
+    horizon_secs: u64,
+    snapshot_count: u64,
+    min_id: Option<i64>,
+    max_id: Option<i64>,
+}
+
+#[derive(Debug, Clone)]
+struct CachedBaselineClimatology {
+    key: ClimatologyCacheKey,
+    climatology: BaselineClimatology,
+}
+
 /// SQLCipher-backed baseline snapshot store.
 pub struct BaselineSnapshotStore {
     driver: Arc<dyn DatabaseDriver>,
     max_rows: u64,
+    /// Exact memoization of the last computed climatology, keyed on
+    /// `(horizon_secs, snapshot_count, min_id, max_id)` over the monotonic
+    /// `AUTOINCREMENT` primary key and invalidated on `append`. Avoids
+    /// full-table SQLCipher scans on repeated `curator_status` calls when no
+    /// row has been inserted or evicted, with zero staleness.
+    climatology_cache: RwLock<Option<CachedBaselineClimatology>>,
 }
 
 impl BaselineSnapshotStore {
@@ -92,14 +112,19 @@ impl BaselineSnapshotStore {
         let store = Self {
             driver,
             max_rows: DEFAULT_BASELINE_SNAPSHOT_ROWS,
+            climatology_cache: RwLock::new(None),
         };
         store.initialize()?;
         Ok(store)
     }
 
     #[cfg(test)]
-    fn with_driver(driver: Arc<dyn DatabaseDriver>, max_rows: u64) -> Self {
-        let store = Self { driver, max_rows };
+    pub(crate) fn with_driver(driver: Arc<dyn DatabaseDriver>, max_rows: u64) -> Self {
+        let store = Self {
+            driver,
+            max_rows,
+            climatology_cache: RwLock::new(None),
+        };
         store.initialize().expect("baseline schema");
         store
     }
@@ -274,16 +299,122 @@ impl BaselineSummarySlot {
 }
 
 impl BaselineSnapshotStore {
+    fn id_bounds(&self) -> Result<(u64, Option<i64>, Option<i64>), BaselineSnapshotError> {
+        let row = self
+            .driver
+            .query_optional(
+                "SELECT COUNT(*), MIN(id), MAX(id) FROM baseline_snapshots",
+                &[],
+            )
+            .map_err(|error| BaselineSnapshotError(error.to_string()))?;
+        let Some(row) = row else {
+            return Ok((0, None, None));
+        };
+        let count = row
+            .get_int(0)
+            .map_err(|error| BaselineSnapshotError(error.to_string()))?;
+        if count == 0 {
+            return Ok((0, None, None));
+        }
+        let snapshot_count = u64::try_from(count)
+            .map_err(|error| BaselineSnapshotError(format!("snapshot_count: {error}")))?;
+        let min_id = row.get_int(1).ok();
+        let max_id = row.get_int(2).ok();
+        Ok((snapshot_count, min_id, max_id))
+    }
+
+    fn snapshots_with_id_bounds(
+        &self,
+    ) -> Result<(Vec<InferenceSnapshot>, u64, Option<i64>, Option<i64>), BaselineSnapshotError>
+    {
+        let rows = self
+            .driver
+            .query(
+                "SELECT id, observed_at, in_flight, max_concurrency, recent_timeout_count, \
+                        circuit_state \
+                 FROM baseline_snapshots ORDER BY observed_at ASC, id ASC",
+                &[],
+            )
+            .map_err(|error| BaselineSnapshotError(error.to_string()))?;
+        let mut min_id: Option<i64> = None;
+        let mut max_id: Option<i64> = None;
+        let mut snapshots = Vec::with_capacity(rows.len());
+        for row in &rows {
+            let text = |index| {
+                row.get_str(index)
+                    .map_err(|error| BaselineSnapshotError(error.to_string()))
+            };
+            let int = |index| {
+                row.get_int(index)
+                    .map_err(|error| BaselineSnapshotError(error.to_string()))
+            };
+            let id = int(0)?;
+            min_id = Some(min_id.map_or(id, |current| current.min(id)));
+            max_id = Some(max_id.map_or(id, |current| current.max(id)));
+            snapshots.push(InferenceSnapshot {
+                observed_at: Self::parse_time(text(1)?)?,
+                in_flight: usize::try_from(int(2)?)
+                    .map_err(|error| BaselineSnapshotError(format!("in_flight: {error}")))?,
+                max_concurrency: usize::try_from(int(3)?)
+                    .map_err(|error| BaselineSnapshotError(format!("max_concurrency: {error}")))?,
+                recent_timeout_count: u64::try_from(int(4)?).map_err(|error| {
+                    BaselineSnapshotError(format!("recent_timeout_count: {error}"))
+                })?,
+                circuit_state: Self::parse_circuit_state(text(5)?)?,
+            });
+        }
+        let count = snapshots.len() as u64;
+        Ok((snapshots, count, min_id, max_id))
+    }
+
     /// Compute the provisional baseline climatology over the stored window.
+    ///
+    /// Reuses the cached result when `(horizon_secs, snapshot_count, min_id,
+    /// max_id)` is unchanged so repeated status reads within the same
+    /// observation tick avoid a full-table scan without introducing staleness.
     pub fn climatology(
         &self,
         horizon_secs: u64,
     ) -> Result<BaselineClimatology, BaselineSnapshotError> {
-        let snapshots = BaselineSnapshotSink::snapshots(self)?;
-        Ok(hkask_regulation::baseline_climatology(
-            &snapshots,
+        let (snapshot_count, min_id, max_id) = self.id_bounds()?;
+        let current_key = ClimatologyCacheKey {
             horizon_secs,
-        ))
+            snapshot_count,
+            min_id,
+            max_id,
+        };
+        {
+            let cache = self
+                .climatology_cache
+                .read()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            if let Some(cached) = cache.as_ref()
+                && cached.key == current_key
+            {
+                return Ok(cached.climatology.clone());
+            }
+        }
+
+        let (snapshots, computed_count, computed_min_id, computed_max_id) =
+            self.snapshots_with_id_bounds()?;
+        let computed_key = ClimatologyCacheKey {
+            horizon_secs,
+            snapshot_count: computed_count,
+            min_id: computed_min_id,
+            max_id: computed_max_id,
+        };
+        let climatology = hkask_regulation::baseline_climatology(&snapshots, horizon_secs);
+        {
+            let mut cache = self
+                .climatology_cache
+                .write()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            *cache = Some(CachedBaselineClimatology {
+                key: computed_key,
+                climatology: climatology.clone(),
+            });
+        }
+        Ok(climatology)
     }
 }
 
@@ -311,7 +442,13 @@ impl BaselineSnapshotSink for BaselineSnapshotStore {
                 ],
             )
             .map_err(|error| BaselineSnapshotError(error.to_string()))?;
-        self.enforce_retention()
+        let result = self.enforce_retention();
+        let mut cache = self
+            .climatology_cache
+            .write()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        *cache = None;
+        result
     }
 
     fn summary(&self) -> Result<BaselineWindowSummary, BaselineSnapshotError> {
@@ -439,6 +576,98 @@ mod tests {
         assert_eq!(stored.len(), 2);
         assert_eq!(stored[0].observed_at, snapshot(2, 0, 1).observed_at);
         assert_eq!(stored[1].observed_at, snapshot(3, 0, 1).observed_at);
+    }
+
+    #[test]
+    fn climatology_cache_hits_when_unchanged_and_invalidates_on_append_or_eviction() {
+        use hkask_storage::database::driver::TransactionOps;
+        use hkask_storage::database::types::DbError;
+        use hkask_storage::database::value::DbRow;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        struct CountingDriver {
+            inner: Arc<dyn DatabaseDriver>,
+            full_scans: AtomicUsize,
+        }
+
+        impl DatabaseDriver for CountingDriver {
+            fn execute(&self, sql: &str, params: &[DbValue]) -> Result<usize, DbError> {
+                self.inner.execute(sql, params)
+            }
+
+            fn execute_batch(&self, sql: &str) -> Result<(), DbError> {
+                self.inner.execute_batch(sql)
+            }
+
+            fn query(&self, sql: &str, params: &[DbValue]) -> Result<Vec<DbRow>, DbError> {
+                if sql.contains("ORDER BY observed_at") {
+                    self.full_scans.fetch_add(1, Ordering::SeqCst);
+                }
+                self.inner.query(sql, params)
+            }
+
+            fn query_optional(
+                &self,
+                sql: &str,
+                params: &[DbValue],
+            ) -> Result<Option<DbRow>, DbError> {
+                self.inner.query_optional(sql, params)
+            }
+
+            fn as_any(&self) -> &dyn std::any::Any {
+                self
+            }
+
+            fn transaction(
+                &self,
+                f: &mut dyn FnMut(&dyn TransactionOps) -> Result<(), DbError>,
+            ) -> Result<(), DbError> {
+                self.inner.transaction(f)
+            }
+        }
+
+        let driver = Arc::new(CountingDriver {
+            inner: SqliteDriver::in_memory_driver(),
+            full_scans: AtomicUsize::new(0),
+        });
+        let store = BaselineSnapshotStore::with_driver(driver.clone(), 3);
+        store.append(&snapshot(0, 0, 0)).expect("first");
+        store
+            .append(&snapshot(0, 0, 0))
+            .expect("second duplicate ts");
+        store.append(&snapshot(10, 0, 0)).expect("third");
+
+        let first = store.climatology(10).expect("first climatology");
+        assert_eq!(driver.full_scans.load(Ordering::SeqCst), 1);
+        assert_eq!(first.timeout.event_count, 0);
+
+        // Second call with unchanged window MUST skip the full-table scan.
+        let second = store.climatology(10).expect("cached climatology");
+        assert_eq!(second, first);
+        assert_eq!(driver.full_scans.load(Ordering::SeqCst), 1);
+
+        // Duplicate-timestamp retention eviction: rows shift from
+        // [(id=1, t=0), (id=2, t=0), (id=3, t=10)] to
+        // [(id=2, t=0), (id=3, t=10), (id=4, t=10, timeout=1, sat=10)].
+        // (count=3, first=0, last=10) is unchanged, so only min_id/max_id +
+        // append invalidation prevents a stale cache hit.
+        store
+            .append(&snapshot(10, 1, 10))
+            .expect("fourth (evicts id=1, preserves timestamp bounds)");
+        let third = store.climatology(10).expect("post-eviction climatology");
+        assert_eq!(driver.full_scans.load(Ordering::SeqCst), 2);
+        assert_eq!(third.timeout.event_count, 1);
+        assert_eq!(third.saturation.event_count, 1);
+
+        // Repeat call after eviction hits cache again without re-scanning.
+        let fourth = store.climatology(10).expect("cached post-eviction");
+        assert_eq!(fourth, third);
+        assert_eq!(driver.full_scans.load(Ordering::SeqCst), 2);
+
+        // Different horizon invalidates the cache key and triggers a scan.
+        let wide = store.climatology(20).expect("wider horizon");
+        assert_eq!(driver.full_scans.load(Ordering::SeqCst), 3);
+        assert_eq!(wide.horizon_secs, 20);
     }
 
     #[test]

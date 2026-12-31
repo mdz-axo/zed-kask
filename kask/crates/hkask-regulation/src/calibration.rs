@@ -415,6 +415,12 @@ pub fn baseline_climatology(
     snapshots: &[InferenceSnapshot],
     horizon_secs: u64,
 ) -> BaselineClimatology {
+    debug_assert!(
+        snapshots
+            .windows(2)
+            .all(|pair| pair[0].observed_at <= pair[1].observed_at),
+        "baseline_climatology requires snapshots in observed-time order"
+    );
     let mut timeout_transition_count = 0u64;
     let mut saturation_snapshot_count = 0u64;
     let mut largest_observation_gap_secs = None;
@@ -440,38 +446,45 @@ pub fn baseline_climatology(
 
     let horizon = chrono::Duration::from_std(std::time::Duration::from_secs(horizon_secs))
         .unwrap_or_else(|_| chrono::Duration::zero());
+    let last_observed_at = snapshots.last().map(|last| last.observed_at);
     let mut scored_windows = 0u64;
     let mut missing_windows = 0u64;
     let mut timeout_events = 0u64;
     let mut saturation_events = 0u64;
 
+    // Two-pointer sliding window over `(index, right)` where `snapshots[k].observed_at <= end`
+    // for every `k` in `index + 1 .. right`. Because `snapshots` is in observed-time order,
+    // `end = s0.observed_at + horizon` is monotonically non-decreasing, so each snapshot enters
+    // and leaves the window at most once (O(N)).
+    let mut right = 1usize;
+    let mut window_timeouts = 0usize;
+    let mut window_saturations = 0usize;
+
     for (index, s0) in snapshots.iter().enumerate() {
+        if index > 0 {
+            if right > index {
+                window_timeouts -=
+                    usize::from(timeout_event(&snapshots[index - 1], &snapshots[index]));
+                window_saturations -= usize::from(saturation_event(&snapshots[index]));
+            } else {
+                right = index + 1;
+            }
+        }
         let Some(end) = s0.observed_at.checked_add_signed(horizon) else {
             missing_windows += 1;
             continue;
         };
-        let mut previous = s0;
-        let mut has_future = false;
-        let mut timeout_occurred = false;
-        let mut saturation_occurred = false;
-        for current in &snapshots[index + 1..] {
-            if current.observed_at > end {
-                break;
-            }
-            has_future = true;
-            if timeout_event(previous, current) {
-                timeout_occurred = true;
-            }
-            if saturation_event(current) {
-                saturation_occurred = true;
-            }
-            previous = current;
+        while right < snapshots.len() && snapshots[right].observed_at <= end {
+            window_timeouts += usize::from(timeout_event(&snapshots[right - 1], &snapshots[right]));
+            window_saturations += usize::from(saturation_event(&snapshots[right]));
+            right += 1;
         }
-        let covered_to_horizon = snapshots.last().is_some_and(|last| last.observed_at >= end);
+        let has_future = right > index + 1;
+        let covered_to_horizon = last_observed_at.is_some_and(|last| last >= end);
         if has_future && covered_to_horizon {
             scored_windows += 1;
-            timeout_events += u64::from(timeout_occurred);
-            saturation_events += u64::from(saturation_occurred);
+            timeout_events += u64::from(window_timeouts > 0);
+            saturation_events += u64::from(window_saturations > 0);
         } else {
             missing_windows += 1;
         }
@@ -644,6 +657,115 @@ mod tests {
         assert_eq!(empty.scored_windows, 0);
         assert_eq!(empty.timeout.event_rate, None);
         assert_eq!(empty.timeout.brier_reference, None);
+    }
+
+    #[test]
+    fn baseline_climatology_sliding_window_matches_reference_scan() {
+        fn reference_climatology(
+            snapshots: &[InferenceSnapshot],
+            horizon_secs: u64,
+        ) -> (u64, u64, u64, u64) {
+            let horizon = chrono::Duration::from_std(std::time::Duration::from_secs(horizon_secs))
+                .unwrap_or_else(|_| chrono::Duration::zero());
+            let mut scored = 0u64;
+            let mut missing = 0u64;
+            let mut timeout_events = 0u64;
+            let mut saturation_events = 0u64;
+            for (index, s0) in snapshots.iter().enumerate() {
+                let Some(end) = s0.observed_at.checked_add_signed(horizon) else {
+                    missing += 1;
+                    continue;
+                };
+                let mut previous = s0;
+                let mut has_future = false;
+                let mut timeout_occurred = false;
+                let mut saturation_occurred = false;
+                for current in &snapshots[index + 1..] {
+                    if current.observed_at > end {
+                        break;
+                    }
+                    has_future = true;
+                    if timeout_event(previous, current) {
+                        timeout_occurred = true;
+                    }
+                    if saturation_event(current) {
+                        saturation_occurred = true;
+                    }
+                    previous = current;
+                }
+                let covered = snapshots.last().is_some_and(|last| last.observed_at >= end);
+                if has_future && covered {
+                    scored += 1;
+                    timeout_events += u64::from(timeout_occurred);
+                    saturation_events += u64::from(saturation_occurred);
+                } else {
+                    missing += 1;
+                }
+            }
+            (scored, missing, timeout_events, saturation_events)
+        }
+
+        let cases: &[(&str, Vec<InferenceSnapshot>, &[u64])] = &[
+            ("empty", vec![], &[0, 10, 60]),
+            ("single", vec![baseline_snapshot(0, 0, 10)], &[0, 10, 60]),
+            (
+                "duplicates_and_gaps",
+                vec![
+                    baseline_snapshot(0, 0, 0),
+                    baseline_snapshot(0, 1, 10),
+                    baseline_snapshot(5, 1, 0),
+                    baseline_snapshot(120, 1, 0),
+                    baseline_snapshot(130, 2, 0),
+                    baseline_snapshot(130, 2, 10),
+                    baseline_snapshot(145, 0, 0),
+                    baseline_snapshot(155, 1, 0),
+                    baseline_snapshot(200, 1, 10),
+                ],
+                &[0, 5, 10, 30, 60, 150],
+            ),
+            (
+                "dense_burst",
+                (0..40)
+                    .map(|i| {
+                        baseline_snapshot(i * 10, (i / 7) as u64, if i % 9 == 0 { 10 } else { 2 })
+                    })
+                    .collect(),
+                &[0, 10, 25, 60, 120],
+            ),
+            (
+                "timestamp_overflow_tail",
+                vec![
+                    baseline_snapshot(0, 0, 0),
+                    baseline_snapshot(10, 1, 10),
+                    InferenceSnapshot {
+                        observed_at: chrono::DateTime::<Utc>::MAX_UTC,
+                        in_flight: 10,
+                        max_concurrency: 10,
+                        recent_timeout_count: 2,
+                        circuit_state: crate::inference_resilience::InferenceCircuitState::Closed,
+                    },
+                ],
+                &[10, 60],
+            ),
+        ];
+
+        for (name, snapshots, horizons) in cases {
+            for &horizon_secs in *horizons {
+                let actual = baseline_climatology(snapshots, horizon_secs);
+                let (scored, missing, timeout_events, saturation_events) =
+                    reference_climatology(snapshots, horizon_secs);
+                assert_eq!(
+                    (
+                        actual.scored_windows,
+                        actual.missing_windows,
+                        actual.timeout.event_count,
+                        actual.saturation.event_count,
+                    ),
+                    (scored, missing, timeout_events, saturation_events),
+                    "parity mismatch on case {name} horizon={horizon_secs}"
+                );
+            }
+        }
     }
 
     #[test]
