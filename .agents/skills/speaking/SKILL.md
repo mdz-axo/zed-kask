@@ -96,7 +96,11 @@ Before publication, show:
 - the destination kind and its concrete target (relays, publication, or
   file path);
 - the exact JSON arguments for a Nostr tool, or the exact Markdown for a
-  Substack draft;
+  Substack draft (note: `kask.nostr.autopublish` is editor-only and never
+  delivered to MCP servers; when `autopublish` bypasses interactive
+  approval at signing time, the editor appends NIP-32 delegation
+  disclosure tags `["L", "kask.delegation"]` and
+  `["l", "autopublish", "kask.delegation"]` to the signed event);
 - the evidence links included and any item excluded, with the reason.
 
 ### 4. Publish through the destination tool's approval policy
@@ -138,9 +142,10 @@ archive after the write.
 
 ### 6. Report
 
-Report each destination, its approval or autopublish basis, the accepted
-refs, the archive path, and any destination that was skipped or refused.
-Stop at the operator's command.
+Report each destination, its approval or autopublish basis (including
+whether editor-side NIP-32 `kask.delegation` / `autopublish` disclosure
+applied), the accepted refs, the archive path, and any destination that
+was skipped or refused. Stop at the operator's command.
 
 ## Constraints
 

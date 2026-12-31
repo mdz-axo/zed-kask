@@ -21,7 +21,7 @@ Two-directional provider contract audit over kask-adopted vendors — inbound (d
 | Step | Type | Oracle / critique |
 |------|------|-------------------|
 | Enumerate (derive) | D | `bash kask/scripts/check-provider-profiles.sh` — the adopted set derived from tree anchors, never memory; its exit code is the gate (`PA-1`) |
-| Inbound B1–B6 | P | the operator; every verdict cites dated evidence (doc URL + extraction date, probe receipt, or tree file:line) |
+| Inbound B1–B7 | P | the operator; every verdict cites dated evidence (doc URL + extraction date, probe receipt, or tree file:line) |
 | Outbound O1–O4 | P (O1 grep receipts are D-assisted) | the operator; grep receipts pinned to file:line; `PA-2` reads both renders' `checks` |
 | Calibration | D | `lisp_eval` gate `PA-3` over the two retrodiction renders |
 | Findings routing | P | the operator accepts/rejects/overrides |
@@ -63,9 +63,9 @@ Fix the trigger (adoption | drift | scheduled | announcement | retirement) and t
 
 Read `kask/registry/providers/<vendor>.yaml` per scoped vendor. Fields marked `first_audit_pending: true` (data terms, status surface, pricing) are read-and-dated **this run** — never assumed, never smoothed.
 
-### Step 4 — Inbound pass (B1–B6), per vendor
+### Step 4 — Inbound pass (B1–B7), per vendor
 
-Render `provider-audit/inbound` with the vendor, its profile, and the trigger; produce one dated-evidence verdict per check:
+Render `provider-audit/inbound` with the vendor, its profile, and the trigger; produce one dated-evidence verdict (`pass` | `fail` | `unverified`) per check:
 
 - **B1 credential contract:** one key, one location (D5) — the profile's slot matches the tree's reads; an unset key surfaces `permission_denied` naming the env var; no silent fallback.
 - **B2 error taxonomy:** failures classify per-variant (auth, rate, not-found), never blanket `internal`.
@@ -73,6 +73,7 @@ Render `provider-audit/inbound` with the vendor, its profile, and the trigger; p
 - **B4 status surface:** status page; SLA presence; incident history.
 - **B5 pricing transparency:** published; machine-readable source named.
 - **B6 values posture:** open weights; portability; V1–V8.
+- **B7 retained control & serving-policy posture (inference/media providers; `control_posture:` block):** upstream serving-policy or system-prompt overrides beyond base weights; silent model-version, quantization, or sub-provider routing; refusal-attribution clarity (provider policy vs. model vs. rate/auth); and billing/token-consumption incentive alignment (Cheong et al., 2026, RT2). Routing aggregators (e.g. OpenRouter) must state their explicit `attestation_boundary` (aggregator controls vs. per-request upstream model hosts). Default severity for B7 failures is `major` (B1/B3 remain `blocking`).
 
 A check not performed this run is `unverified` — never passed.
 
@@ -136,7 +137,7 @@ Render `provider-audit/findings` with the per-vendor findings and the calibratio
 
 ### Step 8 — Profile updates
 
-Record this run's readings into the profiles: dated `data_terms`, `status_surface`, `pricing`; new `consumed_capabilities`; new `deliberate_non_consumption` entries with reasons. Clear `first_audit_pending` only on the fields actually read.
+Record this run's readings into the profiles: dated `data_terms`, `status_surface`, `pricing`, and (for inference/media providers) `control_posture`; new `consumed_capabilities`; new `deliberate_non_consumption` entries with reasons. Clear `first_audit_pending` only on the fields actually read.
 
 ### Step 9 — Retirement pass (retirement trigger only)
 
@@ -171,7 +172,7 @@ Call `lisp_eval` (`PA-4`) over the renders and the run's re-entry log (`<run_dir
 
 | Template | Purpose |
 |----------|---------|
-| `inbound.j2` | Read one vendor's inbound contract — credential slot, error taxonomy, data terms, status surface, pricing, values posture — against the project's principles, producing dated evidence for every check. |
+| `inbound.j2` | Read one vendor's inbound contract — credential slot, error taxonomy, data terms, status surface, pricing, values posture, retained control — against the project's principles, producing dated evidence for every check. |
 | `outbound.j2` | Read one vendor's outbound alignment — stale docs, unconsumed capabilities, churn, degradation honesty — against the tree, distinguishing recorded choice from silent gap. |
 | `findings.j2` | Compose the audit's findings artifact with severity, file:line or URL evidence, routing, and the retrodictive calibration receipts. |
 
@@ -206,7 +207,7 @@ Copyable context documents (field names and nested shapes verified against each 
 ```json
 {
   "vendor": "<vendor id>",
-  "findings": [{ "id": "PA-01", "severity": "<blocking|major|minor>", "check": "<B1..B6|O1..O4>", "evidence": "<file:line or URL + date>" }],
+  "findings": [{ "id": "PA-01", "severity": "<blocking|major|minor>", "check": "<B1..B7|O1..O4>", "evidence": "<file:line or URL + date>" }],
   "calibration": { "known_good_pass": true, "known_bad_flag": true }
 }
 ```

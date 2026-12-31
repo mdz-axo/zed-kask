@@ -1,4 +1,4 @@
-{# goal: Read one vendor's inbound contract — credential slot, error taxonomy, data terms, status surface, pricing, values posture — against the project's principles, producing dated evidence for every check. #}
+{# goal: Read one vendor's inbound contract — credential slot, error taxonomy, data terms, status surface, pricing, values posture, and retained-control posture — against the project's principles, producing dated evidence for every check. #}
 [inference]
 contract:
   input:
@@ -38,6 +38,7 @@ Produce one dated-evidence verdict per check:
 - **B4 status surface** — status page; SLA presence; incident history.
 - **B5 pricing transparency** — published; machine-readable source named.
 - **B6 values posture** — open weights; portability; V1–V8.
+- **B7 retained control & serving-policy posture** (inference/media providers) — upstream serving-policy or system-prompt overrides, silent model/version/quantization routing, refusal-attribution clarity, and token-billing incentive alignment; state the explicit `attestation_boundary` for routing aggregators (e.g. aggregator controls vs. per-request upstream hosts). Default failure severity is `major`.
 
 ## Output
 
