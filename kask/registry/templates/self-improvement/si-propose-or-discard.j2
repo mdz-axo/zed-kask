@@ -7,7 +7,6 @@ contract:
     improvement_plan: object
     proposed_artifact: object
   output:
-    decision: string
     proposal: object|null
     failure_mode: string|null
     next_step: string
@@ -31,12 +30,11 @@ the executor controls stops measuring (Goodhart's law).
 
 ## Rules
 
-- `decision` is exactly `propose` when the gate is `true`, and exactly
-  `discard` otherwise. You cannot override the gate in either direction.
-- A proposal carries evidence, not a verdict: the diff, the measured
+- The orchestrator computes `decision` (`propose`, `discard`, or `blocked`) deterministically from `gate_result` and the filing receipt. Do not emit `decision`; you cannot override the gate in either direction.
+- When `gate_result` is `true`, populate `proposal` with evidence, not a verdict: the diff, the measured
   baseline and candidate results, the evaluation method, where the harness
   logs are, and what the measurement does not cover. Write claims as claims.
-- Discard leaves the configuration unchanged; name the failure mode.
+- When `gate_result` is `false`, set `proposal` to `null` and name the `failure_mode`.
 - `next_step`: `re-enter` to try another candidate this session, `refine`
   to re-plan after a discard, `exit` when the session's iteration bound is
   reached or the target condition is met pending review.
@@ -45,7 +43,6 @@ Return one JSON object:
 
 ```json
 {
-  "decision": "propose | discard",
   "proposal": {
     "target": "skill or component the change applies to",
     "change": "the diff or exact replacement",
