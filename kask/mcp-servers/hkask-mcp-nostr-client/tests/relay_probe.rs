@@ -152,15 +152,21 @@ async fn relay_probe_states_the_address_policy_of_the_build() {
 /// post: exactly the bound's worth of reports, and the count not probed.
 #[tokio::test]
 async fn relay_probe_is_bounded_and_says_what_it_skipped() {
-    let mut addresses = Vec::new();
+    // Hold every loopback listener until all ports are allocated so the OS
+    // cannot recycle a just-dropped port into a duplicate URL.
+    let mut listeners = Vec::with_capacity(MAX_SEED_RELAYS + 2);
     for _ in 0..MAX_SEED_RELAYS + 2 {
-        addresses.push(
-            stopped_relay_url()
+        listeners.push(
+            tokio::net::TcpListener::bind("127.0.0.1:0")
                 .await
-                .expect("a free port is found")
-                .to_string(),
+                .expect("a free loopback port is bound"),
         );
     }
+    let addresses: Vec<String> = listeners
+        .iter()
+        .map(|l| format!("ws://{}", l.local_addr().expect("bound addr")))
+        .collect();
+    drop(listeners);
     let account = invoke_tool!(
         server_with_seed_relays(&addresses),
         nostr_account,

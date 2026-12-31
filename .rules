@@ -56,6 +56,8 @@ Never state OUGHT as IS.
   the numstat against what you measured. Never run a working-tree-wide
   mutation (bare stash, restore ., reset --hard, fmt --all). Preserve other
   sessions' edits; account for every file in your change scope.
+* Never file upstream pull requests or patches (Zed, Ardia, or any dependency);
+  keep fixes local to zed-kask.
 * If you cannot finish a change in one pass, do not leave the tree broken.
 * Local Kask settings are inputs, not constants: read effective `kask` settings
   and, for child servers, injected `HKASK_*` env before using a path, model,

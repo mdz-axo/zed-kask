@@ -186,7 +186,8 @@ where
     // kask server's dispatch — the tools/call `_meta` mark (parent-set,
     // the calling thread's D100 mark) scopes the per-call provenance
     // handlers read; every method delegates untouched.
-    let server = crate::server::call_provenance::ProvenanceScopedService(server);
+    let server =
+        crate::server::call_provenance::ProvenanceScopedService::new(server, server_name, version);
     let max_message_bytes = resolve_max_message_bytes();
     let (stdin, stdout) = rmcp::transport::stdio();
     let transport = rmcp::transport::async_rw::AsyncRwTransport::new(stdin, stdout)

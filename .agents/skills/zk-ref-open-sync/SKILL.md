@@ -274,7 +274,9 @@ File document:
    `cargo run -p hkask-storage --bin purge-orphaned-vectors` — never raw
    `DELETE FROM vec_embeddings` via the `sqlcipher` CLI.
 3. For every `add` and `modify` source, run `corpus_embed` over the delta rows
-   from `representations/fine-children.jsonl` into `fine.db` and record
+   from `representations/fine-children.jsonl` into `fine.db` using the
+   provider-routed embedding model ID from the prior run's `embed-arguments` or
+   effective settings (never an un-routed bare model name), and record
    provider-confirmed model identity and zero failures.
 4. Run `corpus_embedding_inventory` on `fine.db` against
    `representations/fine-children.jsonl`. Require `missing == 0` and
@@ -302,7 +304,9 @@ File document:
    `representations-manifest.json`). Commit pathspec-only after checking the
    staged index (`git --no-optional-locks status`) when operator-authorized.
 3. If `release_in_scope` is true, create the per-run
-   `corpus-zk-ref-open-<run_id>` GitHub release if absent and upload the
+   `corpus-zk-ref-open-<run_id>` GitHub release if absent (always passing
+   `-R mdz-axo/zed-kask` to `gh release create`/`delete` so a fork checkout
+   never targets upstream) and upload the
    exported assets plus the `bundle.json` convenience copy (retryable last
    step — never gates local state). Per-run tags are immutable: never clobber
    a published run's assets. Per-run tags are the only published form; the

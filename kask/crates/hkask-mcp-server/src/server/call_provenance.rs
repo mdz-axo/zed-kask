@@ -84,10 +84,28 @@ pub fn request_meta_provenance(
 
 /// A `Service<RoleServer>` decorator that scopes the per-call
 /// provenance from the tools/call request's `_meta` around the inner
-/// service's handling — every kask MCP server gets the M5 read side by
-/// construction (wired once in `run_stdio_server`; zero per-server
-/// edits). Every method delegates; only the tools/call arm scopes.
-pub struct ProvenanceScopedService<S>(pub S);
+/// service's handling and stamps the server's real crate name/version
+/// onto `get_info()` — every kask MCP server gets both by construction
+/// (wired once in `run_stdio_server`; zero per-server edits).
+pub struct ProvenanceScopedService<S> {
+    inner: S,
+    server_name: String,
+    server_version: String,
+}
+
+impl<S> ProvenanceScopedService<S> {
+    pub fn new(
+        inner: S,
+        server_name: impl Into<String>,
+        server_version: impl Into<String>,
+    ) -> Self {
+        Self {
+            inner,
+            server_name: server_name.into(),
+            server_version: server_version.into(),
+        }
+    }
+}
 
 impl<S> rmcp::Service<rmcp::RoleServer> for ProvenanceScopedService<S>
 where
@@ -131,7 +149,7 @@ where
                             calling_actor,
                             CALL_PROVENANCE.scope(
                                 provenance,
-                                self.0.handle_request(
+                                self.inner.handle_request(
                                     rmcp::model::ClientRequest::CallToolRequest(call),
                                     context,
                                 ),
@@ -141,7 +159,7 @@ where
                         .map(kind_rmcp_decode_rejection)
                 })
             }
-            other => Box::pin(self.0.handle_request(other, context)),
+            other => Box::pin(self.inner.handle_request(other, context)),
         };
         fut
     }
@@ -152,17 +170,22 @@ where
         context: rmcp::service::NotificationContext<rmcp::RoleServer>,
     ) -> impl Future<Output = Result<(), rmcp::ErrorData>> + rmcp::service::MaybeSendFuture + '_
     {
-        self.0.handle_notification(notification, context)
+        self.inner.handle_notification(notification, context)
     }
 
     fn get_info(&self) -> <rmcp::RoleServer as rmcp::service::ServiceRole>::Info {
-        self.0.get_info()
+        self.inner
+            .get_info()
+            .with_server_info(rmcp::model::Implementation::new(
+                self.server_name.clone(),
+                self.server_version.clone(),
+            ))
     }
 
     fn supported_protocol_versions(
         &self,
     ) -> std::borrow::Cow<'static, [rmcp::model::ProtocolVersion]> {
-        self.0.supported_protocol_versions()
+        self.inner.supported_protocol_versions()
     }
 }
 
@@ -327,6 +350,37 @@ mod tests {
                 "only the exact private string claims private"
             );
         }
+    }
+
+    #[test]
+    fn get_info_stamps_server_name_and_version_while_preserving_instructions() {
+        struct DefaultServer;
+        impl rmcp::ServerHandler for DefaultServer {}
+
+        struct InstructedServer;
+        impl rmcp::ServerHandler for InstructedServer {
+            fn get_info(&self) -> rmcp::model::ServerConfig {
+                rmcp::model::ServerConfig::new(
+                    rmcp::model::ServerCapabilities::builder()
+                        .enable_tools()
+                        .build(),
+                )
+                .with_instructions("keep me")
+            }
+        }
+
+        let default_wrapped =
+            ProvenanceScopedService::new(DefaultServer, "hkask-mcp-curator", "0.42.5");
+        let default_info = rmcp::Service::get_info(&default_wrapped);
+        assert_eq!(default_info.server_info.name, "hkask-mcp-curator");
+        assert_eq!(default_info.server_info.version, "0.42.5");
+
+        let instructed_wrapped =
+            ProvenanceScopedService::new(InstructedServer, "hkask-mcp-wallet", "0.42.5");
+        let instructed_info = rmcp::Service::get_info(&instructed_wrapped);
+        assert_eq!(instructed_info.server_info.name, "hkask-mcp-wallet");
+        assert_eq!(instructed_info.server_info.version, "0.42.5");
+        assert_eq!(instructed_info.instructions.as_deref(), Some("keep me"));
     }
 
     #[test]

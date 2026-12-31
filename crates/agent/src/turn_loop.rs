@@ -1092,6 +1092,11 @@ pub(crate) async fn run_turn(
     let mut turn_memory_status: Option<SharedString> = None;
     let mut explicit_memory_system_note: Option<String> = None;
     let mut model_requests = 0;
+    let mut completion_attempts = 0usize;
+    let mut compaction_continues = 0usize;
+    let mut refusal_retries = 0usize;
+    let mut error_retries = 0usize;
+    let mut tool_result_batches = 0usize;
 
     // Turn-start hooks: refresh the Curator's regulation state block once
     // per turn, before the request is built.
@@ -1121,7 +1126,7 @@ pub(crate) async fn run_turn(
                 .unwrap_or_default();
             log::warn!(
                 target: "agent.thread",
-                "[thread {thread_id}] Turn stopped after {model_requests} model requests without an end turn"
+                "[thread {thread_id}] Turn stopped after {model_requests} model requests without an end turn (completions={completion_attempts}, tool_batches={tool_result_batches}, compaction_retries={compaction_continues}, refusal_retries={refusal_retries}, error_retries={error_retries})"
             );
             event_stream.send_stop(acp_v2::StopReason::MaxTurnRequests);
             return Ok(());
@@ -1159,7 +1164,10 @@ pub(crate) async fn run_turn(
         .await?
         {
             crate::turn_loop::LoopFlow::Proceed => {}
-            crate::turn_loop::LoopFlow::ContinueIteration => continue,
+            crate::turn_loop::LoopFlow::ContinueIteration => {
+                compaction_continues += 1;
+                continue;
+            }
             crate::turn_loop::LoopFlow::EndTurn => return Ok(()),
         }
 
@@ -1204,6 +1212,7 @@ pub(crate) async fn run_turn(
         );
 
         log::debug!("Calling model.stream_completion, attempt {}", attempt);
+        completion_attempts += 1;
 
         // Stream leg (moved to turn_loop::stream_completion_events):
         // the establishment race with timeout, the event/tool-result/
@@ -1240,10 +1249,14 @@ pub(crate) async fn run_turn(
                 cx,
             )
             .await?;
+            refusal_retries += 1;
             continue;
         }
 
         let end_turn = tool_results.is_empty() && early_tool_results.is_empty();
+        if !end_turn {
+            tool_result_batches += 1;
+        }
 
         // Tool-result leg (moved to turn_loop::process_tool_results):
         // drain the early and in-flight results, then flush the pending
@@ -1283,7 +1296,10 @@ pub(crate) async fn run_turn(
             )
             .await?
             {
-                crate::turn_loop::LoopFlow::ContinueIteration => continue,
+                crate::turn_loop::LoopFlow::ContinueIteration => {
+                    error_retries += 1;
+                    continue;
+                }
                 crate::turn_loop::LoopFlow::EndTurn => return Ok(()),
                 crate::turn_loop::LoopFlow::Proceed => {}
             }
