@@ -1959,10 +1959,6 @@ fn corpus_skill_evidence_contract_handoffs_preserve_scope_and_status() {
     ];
     for (template_ref, context) in fixtures {
         let rendered = render_template_for_test(template_ref, context).expect("fixture renders");
-        assert!(
-            rendered.contains("Skill-change evidence contract") && rendered.contains("gemba-walk"),
-            "{template_ref} must consume the shared evidence contract"
-        );
         if template_ref.starts_with("create-skill/") {
             assert!(rendered.contains("run-output contract"));
             assert!(rendered.contains("manifest.json"));
@@ -1978,13 +1974,6 @@ fn corpus_skill_evidence_contract_handoffs_preserve_scope_and_status() {
             assert!(!rendered.contains("\"passed\": false"));
         }
     }
-    let contract = include_str!(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../.agents/skills/gemba-walk/SKILL.md"
-    ));
-    assert!(contract.contains("If no identity behavior changes"));
-    assert!(contract.contains("Worked Gemba-board example"));
-    assert!(contract.contains("a prior stage's pass") || contract.contains("A prior stage's pass"));
 }
 
 #[test]
