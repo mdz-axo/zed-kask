@@ -75,4 +75,25 @@ pricing:
     yes — https://openrouter.ai/api/v1/models returns per-model pricing
     objects (verified by live call 2026-10-13); platform fee 5.5% Standard /
     8% Business (pricing page, extracted 2026-10-13).
+control_posture:
+  extracted_at: "2026-12-30"
+  attestation_boundary: >-
+    OpenRouter is a routing aggregator; this block attests to OpenRouter's own
+    routing and policy controls, not per-request downstream model hosts whose
+    moderation, quantization, and serving policies vary by provider.
+  serving_policy_overrides: >-
+    OpenRouter does not inject hidden system prompts at the router layer, but
+    upstream Model Providers may apply safety/moderation filters and serving
+    policies beyond base weights.
+  silent_routing_or_version_swap: >-
+    Possible across upstream providers for unpinned aliases unless provider
+    routing preferences / quantization filters are pinned per request.
+  refusal_attribution: >-
+    Partial — HTTP/provider error codes distinguish router-level rate/auth
+    failures from model completions, but upstream provider moderation refusals
+    are not uniformly separated from in-weights model refusals.
+  incentive_notes: >-
+    Per-token pass-through billing plus platform fee (5.5% Standard / 8%
+    Business); long agentic reasoning loops directly increase spend (tracked
+    locally via reg.agent.turn_cost).
 first_audit_pending: false

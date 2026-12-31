@@ -168,9 +168,14 @@ fn blossom_upload_and_imeta_note_sign_and_verify() {
     .expect("valid Blossom upload admitted");
 
     let ncryptsec = encrypted_example("correct horse");
-    let auth_event =
-        sign_operation_with_slots(&ncryptsec, "correct horse", EXAMPLE_NPUB, &upload_op)
-            .expect("signs Blossom auth");
+    let auth_event = sign_operation_with_slots(
+        &ncryptsec,
+        "correct horse",
+        EXAMPLE_NPUB,
+        &upload_op,
+        ApprovalPath::OperatorApproved,
+    )
+    .expect("signs Blossom auth");
     assert_eq!(auth_event["kind"], 24_242);
     let parsed_auth =
         hkask_nostr_core::Event::from_json(&auth_event.to_string()).expect("Blossom auth verifies");
@@ -194,9 +199,14 @@ fn blossom_upload_and_imeta_note_sign_and_verify() {
         Vec::new(),
     )
     .expect("imeta note admitted");
-    let note_event =
-        sign_operation_with_slots(&ncryptsec, "correct horse", EXAMPLE_NPUB, &imeta_op)
-            .expect("signs imeta note");
+    let note_event = sign_operation_with_slots(
+        &ncryptsec,
+        "correct horse",
+        EXAMPLE_NPUB,
+        &imeta_op,
+        ApprovalPath::OperatorApproved,
+    )
+    .expect("signs imeta note");
     let parsed_note =
         hkask_nostr_core::Event::from_json(&note_event.to_string()).expect("imeta note verifies");
     assert_eq!(parsed_note.kind(), 1);
@@ -228,6 +238,7 @@ async fn after_approval_the_two_slots_are_read_and_the_note_is_signed(
             hashtags: Vec::new(),
         },
         "",
+        ApprovalPath::OperatorApproved,
         &mut async_cx,
     )
     .await
@@ -260,6 +271,7 @@ async fn after_approval_the_two_slots_are_read_and_the_note_is_signed(
             hashtags: Vec::new(),
         },
         EXAMPLE_NPUB,
+        ApprovalPath::OperatorApproved,
         &mut async_cx,
     )
     .await
@@ -524,14 +536,26 @@ fn zap_and_nutzap_require_zap_grant_and_sign_and_verify() {
     );
 
     let enc = encrypted_example("correct horse");
-    let signed_zap = sign_operation_with_slots(&enc, "correct horse", EXAMPLE_NPUB, &zap_op)
-        .expect("sign kind 9734");
+    let signed_zap = sign_operation_with_slots(
+        &enc,
+        "correct horse",
+        EXAMPLE_NPUB,
+        &zap_op,
+        ApprovalPath::OperatorApproved,
+    )
+    .expect("sign kind 9734");
     let parsed_zap =
         hkask_nostr_core::Event::from_json(&signed_zap.to_string()).expect("kind 9734 verifies");
     assert_eq!(parsed_zap.kind(), hkask_nostr_core::ZAP_REQUEST_KIND);
 
-    let signed_nz = sign_operation_with_slots(&enc, "correct horse", EXAMPLE_NPUB, &nutzap_op)
-        .expect("sign kind 9321");
+    let signed_nz = sign_operation_with_slots(
+        &enc,
+        "correct horse",
+        EXAMPLE_NPUB,
+        &nutzap_op,
+        ApprovalPath::OperatorApproved,
+    )
+    .expect("sign kind 9321");
     let parsed_nz_ev =
         hkask_nostr_core::Event::from_json(&signed_nz.to_string()).expect("kind 9321 verifies");
     let parsed_nz = hkask_nostr_core::parse_nutzap(&parsed_nz_ev).expect("parse nutzap");
@@ -590,8 +614,14 @@ fn admit_nip100_kanban_enforces_grant_kind_and_gemba_walk_gate() {
     // Valid 30301 board admitted and signs cleanly.
     let op = admit_nip100_kanban(Some(&grant), Some(&board_wire)).expect("board admitted");
     let enc = encrypted_example("correct horse");
-    let signed = sign_operation_with_slots(&enc, "correct horse", EXAMPLE_NPUB, &op)
-        .expect("sign kind 30301");
+    let signed = sign_operation_with_slots(
+        &enc,
+        "correct horse",
+        EXAMPLE_NPUB,
+        &op,
+        ApprovalPath::OperatorApproved,
+    )
+    .expect("sign kind 30301");
     let parsed =
         hkask_nostr_core::Event::from_json(&signed.to_string()).expect("kind 30301 verifies");
     assert_eq!(parsed.kind(), hkask_nostr_signer::KANBAN_BOARD_KIND);
@@ -749,8 +779,14 @@ fn admit_won_enforces_grant_kind_and_protocol_tags() {
 
     let op = admit_won(Some(&grant), Some(&offer_wire)).expect("offer admitted");
     let enc = encrypted_example("correct horse");
-    let signed = sign_operation_with_slots(&enc, "correct horse", EXAMPLE_NPUB, &op)
-        .expect("sign WoN offer");
+    let signed = sign_operation_with_slots(
+        &enc,
+        "correct horse",
+        EXAMPLE_NPUB,
+        &op,
+        ApprovalPath::OperatorApproved,
+    )
+    .expect("sign WoN offer");
     let parsed =
         hkask_nostr_core::Event::from_json(&signed.to_string()).expect("WoN offer verifies");
     assert_eq!(parsed.kind(), hkask_nostr_signer::WON_OFFER_KIND);
@@ -777,7 +813,7 @@ fn nested_reply_uses_distinct_root_and_parent_authors() {
         relays: vec![],
         pow_bits: None,
     });
-    let event = sign_operation_with_key(&key, &operation).expect("signs");
+    let event = sign_operation_with_key(&key, &operation, None).expect("signs");
     let tags = event.tags();
     assert!(tags.contains(&vec!["E".into(), root, String::new(), root_author.clone()]));
     assert!(tags.contains(&vec!["P".into(), root_author]));
@@ -806,11 +842,90 @@ fn top_level_reply_defaults_the_root_author_to_the_target() {
         relays: vec![],
         pow_bits: None,
     });
-    let event = sign_operation_with_key(&key, &operation).expect("signs");
+    let event = sign_operation_with_key(&key, &operation, None).expect("signs");
     let tags = event.tags();
     assert!(tags.contains(&vec!["E".into(), root, String::new(), author.clone()]));
     assert!(tags.contains(&vec!["P".into(), author.clone()]));
     assert!(tags.contains(&vec!["p".into(), author]));
+}
+
+#[test]
+fn autopublish_bypass_emits_nip32_delegation_tags_on_external_ops_only() {
+    let key = hkask_nostr_signer::SecretKey::from_nsec(EXAMPLE_NSEC).expect("key");
+    let ns = vec!["L".to_string(), "kask.delegation".to_string()];
+    let label = vec![
+        "l".to_string(),
+        "autopublish".to_string(),
+        "kask.delegation".to_string(),
+    ];
+
+    // Plain Note: OperatorApproved stays untagged; AutopublishBypassed skips
+    // the tagless fast path and emits NIP-32 tags.
+    let plain_note = NostrSignOperation::Note {
+        content: "plain autopublish note".to_string(),
+        created_at: 1_700_000_000,
+        relays: Vec::new(),
+        imeta: Vec::new(),
+        quote: None,
+        pow_bits: None,
+        hashtags: Vec::new(),
+    };
+    let approved = sign_operation_with_key(
+        &key,
+        &plain_note,
+        ApprovalPath::OperatorApproved.disclosure(),
+    )
+    .expect("operator-approved note signs");
+    assert!(approved.tags().is_empty());
+
+    let autopublished = sign_operation_with_key(
+        &key,
+        &plain_note,
+        ApprovalPath::AutopublishBypassed.disclosure(),
+    )
+    .expect("autopublished note signs");
+    assert!(autopublished.tags().contains(&ns));
+    assert!(autopublished.tags().contains(&label));
+
+    // Public kind: 30302 Kanban card gets NIP-32 disclosure when autopublished.
+    let card =
+        NostrSignOperation::Nip100Kanban(hkask_ipc_wire::nostr_wire::NostrKanbanNip100Wire {
+            kind: hkask_nostr_signer::KANBAN_CARD_KIND,
+            created_at: 1_700_000_001,
+            tags: vec![
+                vec!["d".to_string(), "card-1".to_string()],
+                vec!["title".to_string(), "Card".to_string()],
+                vec!["a".to_string(), format!("30301:{}:board-1", "a".repeat(64))],
+            ],
+            content: "body".to_string(),
+            relays: Vec::new(),
+        });
+    let signed_card =
+        sign_operation_with_key(&key, &card, ApprovalPath::AutopublishBypassed.disclosure())
+            .expect("autopublished card signs");
+    assert!(signed_card.tags().contains(&ns));
+    assert!(signed_card.tags().contains(&label));
+
+    // Internal BlossomUpload auth token stays untagged even under AutopublishBypassed.
+    let blossom = NostrSignOperation::BlossomUpload {
+        created_at: 1_700_000_000,
+        expiration: 1_700_000_300,
+        server_domains: vec!["blossom.example".to_string()],
+        server_urls: vec!["https://blossom.example".to_string()],
+        blobs: vec![hkask_ipc_wire::nostr_wire::BlossomBlobSummary {
+            path: "/tmp/a.txt".to_string(),
+            sha256: "a".repeat(64),
+            size: 12,
+            mime_type: "text/plain".to_string(),
+        }],
+    };
+    let signed_blossom = sign_operation_with_key(
+        &key,
+        &blossom,
+        ApprovalPath::AutopublishBypassed.disclosure(),
+    )
+    .expect("blossom auth signs");
+    assert!(!signed_blossom.tags().contains(&ns));
 }
 
 #[test]

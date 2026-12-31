@@ -55,4 +55,7 @@ pricing:
     token tables, service tiers Standard 1x / Priority 1.5x / Flex 0.8x,
     custom-LLM GPU-hour rates); no public machine-readable pricing API
     found this run — web tables only.
+control_posture:
+  extracted_at: null
+  first_audit_pending: true
 first_audit_pending: false

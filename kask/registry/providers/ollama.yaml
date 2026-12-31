@@ -53,4 +53,20 @@ pricing:
   machine_readable: >-
     partial — the terms (read 2026-10-13) reference paid subscription features;
     a public cloud pricing page was not read this run — evidence gap.
+control_posture:
+  extracted_at: "2026-12-30"
+  attestation_boundary: >-
+    Applies to local self-hosted Ollama inference (localhost:11434); excludes
+    any optional Ollama cloud subscription features.
+  serving_policy_overrides: >-
+    None at the runtime layer — operator controls local model weights,
+    Modelfile system prompts, and serving parameters.
+  silent_routing_or_version_swap: >-
+    None — local model blobs are content-addressed; updates occur only when
+    the operator explicitly pulls a model tag.
+  refusal_attribution: >-
+    Any refusal originates strictly from the local model weights or the
+    operator's own Modelfile/harness prompt (zero remote shadow principal).
+  incentive_notes: >-
+    Zero per-token vendor billing incentive on local hardware.
 first_audit_pending: false

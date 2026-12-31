@@ -57,6 +57,8 @@ status_surface:
   status_page: none
 pricing:
   machine_readable: none
+control_posture:
+  first_audit_pending: true
 first_audit_pending: true
 EOF
 }
@@ -110,6 +112,15 @@ rm "$root/registry/providers/ghostvendor.yaml"
 # Case 6: a required key missing from a profile must fail.
 sed -i '/^pricing:/,+1d' "$root/registry/providers/alpha.yaml"
 expect_fail "missing required key (pricing)"
+profile alpha
+
+# Case 6b: control_posture is required for inference/media vendors (testvendor)
+# and optional for research/data-only vendors (alpha).
+sed -i '/^control_posture:/,+1d' "$root/registry/providers/testvendor.yaml"
+expect_fail "missing control_posture on inference/media vendor"
+profile testvendor
+sed -i '/^control_posture:/,+1d' "$root/registry/providers/alpha.yaml"
+expect_pass "omitted control_posture on research-only vendor"
 profile alpha
 
 # Case 7: missing INFERENCE_PROVIDERS anchor — the id arm's source file is

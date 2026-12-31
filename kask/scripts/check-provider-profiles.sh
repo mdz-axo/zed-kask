@@ -60,12 +60,17 @@ done
 [ -d "$PROFILES_DIR" ] || { echo "FAIL: profile dir missing: $PROFILES_DIR" >&2; exit 1; }
 
 # ── Derive the adopted set from the tree anchors ──
-adopted="$(
+model_vendors="$(
   {
     # Inference provider descriptor ids (INFERENCE_PROVIDERS).
     sed -nE 's/^[[:space:]]*id: "([^"]+)".*/\1/p' "$INFERENCE_SRC" | tr '[:upper:]' '[:lower:]'
     # Media provider structs (DeepInfraMediaProvider → deepinfra).
     sed -nE 's/^pub struct ([A-Za-z]+)MediaProvider.*/\1/p' "$MEDIA_SRC" | tr '[:upper:]' '[:lower:]'
+  } | sort -u
+)"
+adopted="$(
+  {
+    printf '%s\n' "$model_vendors"
     # The training-host anchor was removed with the training server
     # (model training is out of scope for the co-researcher mandate).
     # Research provider modules. Module spellings normalize to the
@@ -100,6 +105,7 @@ FAIL=0
 fail() { echo "FAIL: $*" >&2; FAIL=1; }
 
 is_adopted() { printf '%s\n' "$adopted" | grep -qx "$1"; }
+is_model_vendor() { printf '%s\n' "$model_vendors" | grep -qx "$1"; }
 
 # ── Checks 1-3: every adopted vendor has a contract-complete profile ──
 for v in $adopted; do
@@ -111,6 +117,9 @@ for v in $adopted; do
   for key in id name status roles keychain consumed_capabilities deliberate_non_consumption data_terms status_surface pricing; do
     grep -qE "^${key}:" "$p" || fail "$p is missing required key '${key}:'"
   done
+  if is_model_vendor "$v"; then
+    grep -qE "^control_posture:" "$p" || fail "$p is missing required key 'control_posture:' (required for inference/media providers)"
+  fi
   pid="$(sed -nE 's/^id:[[:space:]]*([A-Za-z0-9_-]+).*/\1/p' "$p")"
   [ "$pid" = "$v" ] || fail "$p id '$pid' does not match filename stem '$v'"
   st="$(sed -nE 's/^status:[[:space:]]*(active|retired).*/\1/p' "$p")"

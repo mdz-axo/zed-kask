@@ -123,6 +123,42 @@ pub struct ImetaAttachment {
     pub fallback_urls: Vec<String>,
 }
 
+/// Outward-looking NIP-32 delegation disclosure attached when an event is
+/// signed without interactive operator approval (e.g. `kask.nostr.autopublish`).
+///
+/// Closed enum: callers cannot inject arbitrary Nostr tags through this type.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DelegationDisclosure {
+    /// Event was signed under standing `autopublish` authorization without
+    /// interactive operator approval.
+    Autopublish,
+}
+
+impl DelegationDisclosure {
+    /// Exact NIP-32 self-labeling tags (`L` namespace + `l` label).
+    pub fn nip32_tags(self) -> [Vec<String>; 2] {
+        match self {
+            Self::Autopublish => [
+                vec!["L".to_string(), "kask.delegation".to_string()],
+                vec![
+                    "l".to_string(),
+                    "autopublish".to_string(),
+                    "kask.delegation".to_string(),
+                ],
+            ],
+        }
+    }
+}
+
+fn push_delegation_disclosure(
+    tags: &mut Vec<Vec<String>>,
+    disclosure: Option<DelegationDisclosure>,
+) {
+    if let Some(d) = disclosure {
+        tags.extend(d.nip32_tags());
+    }
+}
+
 /// Why nothing was signed. No variant carries key material.
 #[derive(Debug, Error, PartialEq, Eq)]
 pub enum SignError {
@@ -441,6 +477,7 @@ pub fn sign_highlight(
     created_at: u64,
     quoted_text: &str,
     draft: &HighlightDraft,
+    disclosure: Option<DelegationDisclosure>,
 ) -> Result<Event, SignError> {
     let trimmed = quoted_text.trim();
     if trimmed.is_empty() || trimmed.chars().count() > 4_000 {
@@ -520,6 +557,7 @@ pub fn sign_highlight(
         }
         tags.push(vec!["comment".to_string(), comment.to_string()]);
     }
+    push_delegation_disclosure(&mut tags, disclosure);
     sign_verified_parts(key, HIGHLIGHT_KIND, created_at, tags, trimmed)
 }
 
@@ -747,6 +785,7 @@ pub fn sign_note_with_imeta_quote_pow_and_hashtags(
     quote: Option<&QuoteTarget>,
     pow_bits: Option<u8>,
     hashtags: &[String],
+    disclosure: Option<DelegationDisclosure>,
 ) -> Result<Event, SignError> {
     if attachments.len() > MAX_IMETA_ATTACHMENTS {
         return Err(SignError::InvalidAttachment {
@@ -804,6 +843,7 @@ pub fn sign_note_with_imeta_quote_pow_and_hashtags(
         ]);
         tags.push(vec!["p".to_string(), quote.author_pubkey_hex.clone()]);
     }
+    push_delegation_disclosure(&mut tags, disclosure);
     if let Some(bits) = pow_bits {
         let pubkey = key.x_only_public_key();
         let nonce_tag = hkask_nostr_core::mine_nip13_nonce(
@@ -834,6 +874,7 @@ pub fn sign_note_with_imeta_quote_and_pow(
         quote,
         pow_bits,
         &[],
+        None,
     )
 }
 
@@ -845,6 +886,7 @@ pub fn sign_reaction(
     target_event_id_hex: &str,
     target_pubkey_hex: &str,
     content: &str,
+    disclosure: Option<DelegationDisclosure>,
 ) -> Result<Event, SignError> {
     if !is_lower_sha256_hex(target_event_id_hex) {
         return Err(SignError::InvalidReaction {
@@ -862,10 +904,11 @@ pub fn sign_reaction(
             reason: "reaction content must be 1..=32 characters (e.g. '+' or an emoji)",
         });
     }
-    let tags = vec![
+    let mut tags = vec![
         vec!["e".to_string(), target_event_id_hex.to_string()],
         vec!["p".to_string(), target_pubkey_hex.to_string()],
     ];
+    push_delegation_disclosure(&mut tags, disclosure);
     sign_verified_parts(key, REACTION_KIND, created_at, tags, reaction)
 }
 
@@ -892,6 +935,7 @@ pub fn sign_reply_with_pow(
     content: &str,
     target: &ReplyTarget,
     pow_bits: Option<u8>,
+    disclosure: Option<DelegationDisclosure>,
 ) -> Result<Event, SignError> {
     if content.trim().is_empty() {
         return Err(SignError::InvalidReply {
@@ -979,6 +1023,7 @@ pub fn sign_reply_with_pow(
         ];
         (COMMENT_KIND, tags)
     };
+    push_delegation_disclosure(&mut tags, disclosure);
     if let Some(bits) = pow_bits {
         let pubkey = key.x_only_public_key();
         let nonce_tag =
@@ -1365,6 +1410,7 @@ pub fn sign_repost(
     target_pubkey_hex: &str,
     target_kind: u16,
     relay_hint: Option<&str>,
+    disclosure: Option<DelegationDisclosure>,
 ) -> Result<Event, SignError> {
     if !is_lower_sha256_hex(target_event_id_hex) {
         return Err(SignError::InvalidRepost {
@@ -1388,6 +1434,7 @@ pub fn sign_repost(
         tags.push(vec!["k".to_string(), target_kind.to_string()]);
         GENERIC_REPOST_KIND
     };
+    push_delegation_disclosure(&mut tags, disclosure);
     sign_verified_parts(key, kind, created_at, tags, "")
 }
 
@@ -1690,7 +1737,7 @@ mod tests {
         let key = SecretKey::from_nsec(NIP19_NSEC).expect("published nsec parses");
         let target_id = "a".repeat(64);
         let target_pk = "b".repeat(64);
-        let event = sign_reaction(&key, 1_700_000_000, &target_id, &target_pk, "+")
+        let event = sign_reaction(&key, 1_700_000_000, &target_id, &target_pk, "+", None)
             .expect("valid NIP-25 reaction signs");
         assert_eq!(event.kind(), REACTION_KIND);
         assert_eq!(event.content(), "+");
@@ -1799,6 +1846,7 @@ mod tests {
                 root_kind: 1,
             },
             None,
+            None,
         )
         .expect("NIP-10 reply signs");
         assert_eq!(nip10.kind(), NOTE_KIND);
@@ -1822,6 +1870,7 @@ mod tests {
                 parent_author_pubkey_hex: author.clone(),
                 root_kind: 30023,
             },
+            None,
             None,
         )
         .expect("NIP-22 comment signs");
@@ -1850,6 +1899,7 @@ mod tests {
                 root_kind: 30023,
             },
             None,
+            None,
         )
         .expect("NIP-22 nested comment signs");
 
@@ -1873,7 +1923,7 @@ mod tests {
         let target_id = "a".repeat(64);
         let target_pk = "b".repeat(64);
 
-        let r6 = sign_repost(&key, 1_700_000_000, &target_id, &target_pk, 1, None)
+        let r6 = sign_repost(&key, 1_700_000_000, &target_id, &target_pk, 1, None, None)
             .expect("kind:6 repost signs");
         assert_eq!(r6.kind(), REPOST_KIND);
         assert_eq!(r6.content(), "");
@@ -1893,6 +1943,7 @@ mod tests {
             &target_pk,
             30023,
             Some("wss://nos.lol"),
+            None,
         )
         .expect("kind:16 generic repost signs");
         assert_eq!(r16.kind(), GENERIC_REPOST_KIND);
@@ -2065,6 +2116,7 @@ mod tests {
             None,
             None,
             &["#Nostr".to_string(), "jumble".to_string()],
+            None,
         )
         .expect("note with decoupled hashtags signs");
         assert_eq!(
@@ -2083,6 +2135,7 @@ mod tests {
                 None,
                 None,
                 &["two words".to_string()],
+                None,
             )
             .is_err()
         );
@@ -2230,6 +2283,7 @@ mod tests {
                 source_url: Some("https://example.com/conant-ashby".into()),
                 comment: Some("Core cybernetics axiom".into()),
             },
+            None,
         )
         .expect("9802 signs");
         assert_eq!(ev.kind(), HIGHLIGHT_KIND);
@@ -2247,7 +2301,7 @@ mod tests {
             "Core cybernetics axiom".to_string()
         ]));
         assert!(matches!(
-            sign_highlight(&key, 1_700_000_000, "   ", &HighlightDraft::default()),
+            sign_highlight(&key, 1_700_000_000, "   ", &HighlightDraft::default(), None),
             Err(SignError::InvalidHighlight { .. })
         ));
         // Reject malformed addressable coordinates (non-addressable kind, bad pubkey, empty d-tag)
@@ -2265,10 +2319,93 @@ mod tests {
                         source_address: Some(bad_addr),
                         ..HighlightDraft::default()
                     },
+                    None,
                 ),
                 Err(SignError::InvalidHighlight { .. })
             ));
         }
+    }
+
+    #[test]
+    fn delegation_disclosure_emits_nip32_tags_before_nip13_pow() {
+        let key = SecretKey::from_bytes(&[23u8; 32]).expect("valid test key");
+        let disclosure = Some(DelegationDisclosure::Autopublish);
+        let expected_ns = vec!["L".to_string(), "kask.delegation".to_string()];
+        let expected_label = vec![
+            "l".to_string(),
+            "autopublish".to_string(),
+            "kask.delegation".to_string(),
+        ];
+
+        let note = sign_note_with_imeta_quote_pow_and_hashtags(
+            &key,
+            1_700_000_000,
+            "Autopublished note with PoW",
+            &[],
+            None,
+            Some(4),
+            &[],
+            disclosure,
+        )
+        .expect("note with disclosure + PoW signs");
+        let verified = Event::from_json(&note.to_json()).expect("signature verifies");
+        assert_eq!(verified.tags()[0], expected_ns);
+        assert_eq!(verified.tags()[1], expected_label);
+        assert_eq!(verified.tags()[2][0], "nonce");
+
+        let target_id = "a".repeat(64);
+        let target_pk = "b".repeat(64);
+        let reply = sign_reply_with_pow(
+            &key,
+            1_700_000_001,
+            "Autopublished reply with PoW",
+            &ReplyTarget {
+                root_event_id_hex: target_id.clone(),
+                reply_to_event_id_hex: None,
+                root_author_pubkey_hex: target_pk.clone(),
+                parent_author_pubkey_hex: target_pk.clone(),
+                root_kind: 1,
+            },
+            Some(4),
+            disclosure,
+        )
+        .expect("reply with disclosure + PoW signs");
+        let verified_reply = Event::from_json(&reply.to_json()).expect("reply verifies");
+        assert!(verified_reply.tags().contains(&expected_ns));
+        assert!(verified_reply.tags().contains(&expected_label));
+        assert_eq!(
+            verified_reply.tags().last().map(|t| t[0].as_str()),
+            Some("nonce")
+        );
+
+        let rx = sign_reaction(&key, 1_700_000_002, &target_id, &target_pk, "+", disclosure)
+            .expect("reaction signs");
+        assert!(rx.tags().contains(&expected_ns));
+        assert!(rx.tags().contains(&expected_label));
+
+        let rp = sign_repost(
+            &key,
+            1_700_000_003,
+            &target_id,
+            &target_pk,
+            1,
+            None,
+            disclosure,
+        )
+        .expect("repost signs");
+        assert!(rp.tags().contains(&expected_ns));
+        assert!(rp.tags().contains(&expected_label));
+
+        let hl = sign_highlight(
+            &key,
+            1_700_000_004,
+            "Highlighted text",
+            &HighlightDraft::default(),
+            disclosure,
+        )
+        .expect("highlight signs");
+        assert!(hl.tags().contains(&expected_ns));
+        assert!(hl.tags().contains(&expected_label));
     }
 
     #[test]

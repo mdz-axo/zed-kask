@@ -48,4 +48,7 @@ pricing:
   machine_readable: >-
     pricing published (runpod.ai/pricing, HTTP 200, probed 2026-10-13); no
     machine-readable pricing source found this run.
+control_posture:
+  extracted_at: null
+  first_audit_pending: true
 first_audit_pending: false

@@ -32,6 +32,28 @@ use zeroize::Zeroizing;
 
 use crate::settings::KaskSettings;
 
+/// Execution path taken to authorize a Nostr signing operation.
+///
+/// Keying outward-looking NIP-32 delegation disclosure on the actual execution
+/// path (not merely `kask.nostr.autopublish`) ensures an IFC-forced interactive
+/// approval is never mislabeled as `autopublish`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ApprovalPath {
+    OperatorApproved,
+    AutopublishBypassed,
+}
+
+impl ApprovalPath {
+    fn disclosure(self) -> Option<hkask_nostr_signer::DelegationDisclosure> {
+        match self {
+            Self::OperatorApproved => None,
+            Self::AutopublishBypassed => {
+                Some(hkask_nostr_signer::DelegationDisclosure::Autopublish)
+            }
+        }
+    }
+}
+
 /// What the admitted Nostr sign request asks the editor to sign.
 #[derive(Debug)]
 pub(crate) enum NostrSignOperation {
@@ -222,6 +244,7 @@ pub(crate) fn sign_with_slots(
             pow_bits: None,
             hashtags: Vec::new(),
         },
+        ApprovalPath::OperatorApproved,
     )
 }
 
@@ -230,6 +253,7 @@ pub(crate) fn sign_operation_with_slots(
     password: &str,
     configured_npub: &str,
     operation: &NostrSignOperation,
+    approval_path: ApprovalPath,
 ) -> Result<serde_json::Value, InferenceErrorPayload> {
     let key = hkask_nostr_signer::decrypt_ncryptsec(ncryptsec, password).map_err(|_| {
         refusal(
@@ -245,7 +269,7 @@ pub(crate) fn sign_operation_with_slots(
             "the saved key is not the identity set in kask.nostr.npub; nothing was signed",
         ));
     }
-    let event = sign_operation_with_key(&key, operation)?;
+    let event = sign_operation_with_key(&key, operation, approval_path.disclosure())?;
     if matches!(operation, NostrSignOperation::Won(_)) {
         hkask_won::decode_event(&event).map_err(|error| {
             refusal(
@@ -266,6 +290,7 @@ pub(crate) fn sign_operation_with_slots(
 fn sign_operation_with_key(
     key: &hkask_nostr_signer::SecretKey,
     operation: &NostrSignOperation,
+    disclosure: Option<hkask_nostr_signer::DelegationDisclosure>,
 ) -> Result<hkask_nostr_core::Event, InferenceErrorPayload> {
     let event = match operation {
         NostrSignOperation::Note {
@@ -276,7 +301,12 @@ fn sign_operation_with_key(
             pow_bits,
             hashtags,
             ..
-        } if imeta.is_empty() && quote.is_none() && pow_bits.is_none() && hashtags.is_empty() => {
+        } if imeta.is_empty()
+            && quote.is_none()
+            && pow_bits.is_none()
+            && hashtags.is_empty()
+            && disclosure.is_none() =>
+        {
             hkask_nostr_signer::sign_event(
                 &key,
                 hkask_nostr_signer::NOTE_KIND,
@@ -318,6 +348,7 @@ fn sign_operation_with_key(
                 quote_target.as_ref(),
                 *pow_bits,
                 hashtags,
+                disclosure,
             )
             .map_err(|error| refusal("InvalidArgument", format!("signing failed: {error}")))?
         }
@@ -365,6 +396,7 @@ fn sign_operation_with_key(
             &rx.target_event_id_hex,
             &rx.target_pubkey_hex,
             &rx.content,
+            disclosure,
         )
         .map_err(|error| refusal("InvalidArgument", format!("signing failed: {error}")))?,
         NostrSignOperation::Reply(reply) => {
@@ -387,6 +419,7 @@ fn sign_operation_with_key(
                 &reply.content,
                 &target,
                 reply.pow_bits,
+                disclosure,
             )
             .map_err(|error| refusal("InvalidArgument", format!("signing failed: {error}")))?
         }
@@ -405,6 +438,7 @@ fn sign_operation_with_key(
             &repost.target_pubkey_hex,
             repost.target_kind,
             repost.relay_hint.as_deref(),
+            disclosure,
         )
         .map_err(|error| refusal("InvalidArgument", format!("signing failed: {error}")))?,
         NostrSignOperation::Follows(follows) => hkask_nostr_signer::sign_follows(
@@ -447,8 +481,14 @@ fn sign_operation_with_key(
                 source_url: hl.source_url.clone(),
                 comment: hl.comment.clone(),
             };
-            hkask_nostr_signer::sign_highlight(&key, hl.created_at, &hl.quoted_text, &draft)
-                .map_err(|error| refusal("InvalidArgument", format!("signing failed: {error}")))?
+            hkask_nostr_signer::sign_highlight(
+                &key,
+                hl.created_at,
+                &hl.quoted_text,
+                &draft,
+                disclosure,
+            )
+            .map_err(|error| refusal("InvalidArgument", format!("signing failed: {error}")))?
         }
         NostrSignOperation::Nip34Git(git) => hkask_nostr_signer::sign_nip34_git(
             &key,
@@ -458,14 +498,22 @@ fn sign_operation_with_key(
             &git.content,
         )
         .map_err(|error| refusal("InvalidArgument", format!("signing failed: {error}")))?,
-        NostrSignOperation::Nip100Kanban(kanban) => hkask_nostr_signer::sign_nip100_kanban(
-            &key,
-            kanban.kind,
-            kanban.created_at,
-            kanban.tags.clone(),
-            &kanban.content,
-        )
-        .map_err(|error| refusal("InvalidArgument", format!("signing failed: {error}")))?,
+        NostrSignOperation::Nip100Kanban(kanban) => {
+            let mut tags = kanban.tags.clone();
+            if kanban.kind == hkask_nostr_signer::KANBAN_CARD_KIND {
+                if let Some(d) = disclosure {
+                    tags.extend(d.nip32_tags());
+                }
+            }
+            hkask_nostr_signer::sign_nip100_kanban(
+                &key,
+                kanban.kind,
+                kanban.created_at,
+                tags,
+                &kanban.content,
+            )
+            .map_err(|error| refusal("InvalidArgument", format!("signing failed: {error}")))?
+        }
         NostrSignOperation::Won(won) => hkask_nostr_signer::sign_won_event(
             &key,
             won.kind,
@@ -676,7 +724,7 @@ async fn handle_inner(
     }
     let ifc_requires_approval =
         ifc_verdict == hkask_types::ifc::IfcEnforcedVerdict::RequireApproval;
-    if is_zap_op || always_prompt_op || ifc_requires_approval || !autopublish {
+    let approval_path = if is_zap_op || always_prompt_op || ifc_requires_approval || !autopublish {
         let window = cx
             .update(|cx| {
                 cx.active_window()
@@ -717,9 +765,12 @@ async fn handle_inner(
         if !approved {
             return Err(refusal("Cancelled", decline_msg));
         }
-    }
+        ApprovalPath::OperatorApproved
+    } else {
+        ApprovalPath::AutopublishBypassed
+    };
 
-    sign_operation_after_approval(operation, &configured_npub, cx).await
+    sign_operation_after_approval(operation, &configured_npub, approval_path, cx).await
 }
 
 fn prompt_spec(
@@ -1150,6 +1201,7 @@ fn rebase_blossom_window(mut operation: NostrSignOperation, now_secs: u64) -> No
 pub(crate) async fn sign_operation_after_approval(
     operation: NostrSignOperation,
     configured_npub: &str,
+    approval_path: ApprovalPath,
     cx: &mut AsyncApp,
 ) -> Result<serde_json::Value, InferenceErrorPayload> {
     let now_secs = std::time::SystemTime::now()
@@ -1221,7 +1273,8 @@ pub(crate) async fn sign_operation_after_approval(
         );
         let ephemeral_key = hkask_nostr_signer::SecretKey::from_nsec(&ephemeral_nsec)
             .map_err(|error| refusal("Generation", format!("ephemeral key failed: {error}")))?;
-        let template = sign_operation_with_key(&ephemeral_key, &operation)?;
+        let template =
+            sign_operation_with_key(&ephemeral_key, &operation, approval_path.disclosure())?;
         drop(ephemeral_key);
         let mut tags = template.tags().to_vec();
         let pow_bits = match &operation {
@@ -1267,7 +1320,13 @@ pub(crate) async fn sign_operation_after_approval(
     let configured_npub = configured_npub.to_string();
     cx.background_executor()
         .spawn(async move {
-            sign_operation_with_slots(&ncryptsec, &password, &configured_npub, &operation)
+            sign_operation_with_slots(
+                &ncryptsec,
+                &password,
+                &configured_npub,
+                &operation,
+                approval_path,
+            )
         })
         .await
 }

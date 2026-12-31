@@ -1280,6 +1280,7 @@ mod won_fixtures {
             tier: None,
             scale: Scale::Binary,
             evidence_rule: "CI output".into(),
+            verifiability_risks: Vec::new(),
         }];
         let findings = vec![Finding {
             criterion_id: "r1".into(),
@@ -1291,6 +1292,7 @@ mod won_fixtures {
             evidence_refs: vec!["git-commit".into()],
             note: "tests pass".into(),
             rating: None,
+            judgment_delta: None,
         }];
         let decision = compute_decision(&criteria, &findings, None);
         let rationale = DecisionRationale {
